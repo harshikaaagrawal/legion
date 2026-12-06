@@ -17,13 +17,23 @@ import (
 // Counting candidates also catches a window arm that still reaches 100 items but loses most
 // of the 1,000 windows from which it chooses them.
 func TestPerKindMeaningWalksKeepExactSortReach(t *testing.T) {
+	testMeaningWalksKeepExactSortReach(t, false)
+}
+
+func TestSharedMeaningWalksKeepExactSortReach(t *testing.T) {
+	testMeaningWalksKeepExactSortReach(t, true)
+}
+
+func testMeaningWalksKeepExactSortReach(t *testing.T, shared bool) {
 	t.Parallel()
 	fixture := newSearchResultsFixture(t)
 	ctx := context.Background()
-	// The shared index can win on a tiny limit even with sorting disabled. Remove it only
-	// from this disposable database, so the executed walk must use its own kind's index.
-	if _, err := fixture.database.Pool.Exec(ctx, "drop index embeddings_cosine"); err != nil {
-		t.Fatal(err)
+	// A per-kind index must not lose to the shared index on this small fixture.
+	// The document and comment controls instead exercise that shared index itself.
+	if !shared {
+		if _, err := fixture.database.Pool.Exec(ctx, "drop index embeddings_cosine"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	walkSettings := append(searchScanSettings(searchMeaningScan, searchStatementBound), searchPlanSettings...)
 	walkSettings = append(walkSettings, "set local jit = off", searchGenericPlanSetting)
@@ -44,7 +54,7 @@ func TestPerKindMeaningWalksKeepExactSortReach(t *testing.T) {
 		t.Fatalf("candidate read never executed %s:\n%s", indexName, raw)
 	}
 	for index, kind := range searchResultsKinds {
-		if kind.kind != "issue" && kind.kind != "ask" && kind.kind != "message" {
+		if shared != (kind.kind == "document" || kind.kind == "comment") {
 			continue
 		}
 		for _, shape := range []struct {
@@ -119,6 +129,10 @@ select count(*) from ` + source
 				t.Logf("%s: candidates %d/%d, reachable %d/%d", indexName, got, want, gotAnswer.reachable, wantAnswer.reachable)
 			})
 		}
+	}
+
+	if shared {
+		return
 	}
 
 	t.Run("full walk skips the exact read", func(t *testing.T) {

@@ -52,10 +52,7 @@ func TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan(t *testing.T) {
 
 	for kind, index := range searchMeaningArmIndexes {
 		t.Run(kind, func(t *testing.T) {
-			alias := "meaning_" + kind + "_candidates"
-			if kind == "issue" || kind == "ask" || kind == "message" {
-				alias = "meaning_" + kind + "_walk"
-			}
+			alias := "meaning_" + kind + "_walk"
 			leg := root.find(func(node planNode) bool {
 				return node.SubplanName == "CTE "+alias || node.Alias == alias
 			})
@@ -270,9 +267,11 @@ func TestTheScopedMeaningStatementReadsTheProjectIndex(t *testing.T) {
 	recordEmbeddingProjectKeyFill(t, database, true)
 	root, planJSON := meaningPlanOf(t, database, embedder, meaningStatementAsSearchPicksIt(t, database, "SARM"),
 		"SARM", "set local enable_seqscan = off")
-	leg := root.find(func(node planNode) bool { return node.Alias == "meaning_comment_candidates" })
+	leg := root.find(func(node planNode) bool {
+		return node.SubplanName == "CTE meaning_comment_walk" || node.Alias == "meaning_comment_walk"
+	})
 	if leg == nil {
-		t.Fatalf("the plan has no node for meaning_comment_candidates:\n%s", planString(t, planJSON))
+		t.Fatalf("the plan has no node for meaning_comment_walk:\n%s", planString(t, planJSON))
 	}
 	scan := leg.find(func(node planNode) bool { return node.IndexName == "embeddings_kind_project" })
 	if scan == nil {
@@ -299,9 +298,11 @@ func TestTheScopedMeaningStatementReadsTheProjectIndex(t *testing.T) {
 	recordEmbeddingProjectKeyFill(t, database, false)
 	joined := meaningStatementAsSearchPicksIt(t, database, "SARM")
 	root, planJSON = meaningPlanOf(t, database, embedder, joined, "SARM", "set local enable_seqscan = off")
-	leg = root.find(func(node planNode) bool { return node.Alias == "meaning_comment_candidates" })
+	leg = root.find(func(node planNode) bool {
+		return node.SubplanName == "CTE meaning_comment_walk" || node.Alias == "meaning_comment_walk"
+	})
 	if leg == nil {
-		t.Fatalf("the plan has no node for meaning_comment_candidates:\n%s", planString(t, planJSON))
+		t.Fatalf("the plan has no node for meaning_comment_walk:\n%s", planString(t, planJSON))
 	}
 	limit := leg.find(func(node planNode) bool { return node.NodeType == "Limit" })
 	if limit == nil {

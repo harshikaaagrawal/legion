@@ -924,10 +924,9 @@ var searchWindowLimit = "limit " + strconv.Itoa(searchWindowCandidates)
 //     not move at ef_search 40, 400 or 1,000, with iterative_scan relaxed_order or off, at
 //     work_mem 256MB or hnsw.scan_mem_multiplier 16 - so neither the LIMIT nor
 //     hnsw.max_scan_tuples (20,000) was what ended the walk. Near-duplicate vectors can exhaust
-//     the graph before its limit (INFRA-988). The issue, ask and message arms reuse a short
-//     per-kind walk when it covers all qualifying rows, or use an exact sort otherwise
-//     (searchMeaningCandidates). The document and comment arms keep the shared index's approximate
-//     reach. Relaxed rather than
+//     the graph before its limit (INFRA-988). Every arm reuses a short walk when it covers all
+//     qualifying rows, or uses an exact sort otherwise (searchMeaningCandidates), whether the
+//     walk reads a per-kind index or the shared index. Relaxed rather than
 //     strict: every arm re-ranks its rows by r (distinct on, then ranked), so nothing downstream
 //     reads the index's order.
 //
@@ -1171,7 +1170,7 @@ func (s *server) beginSearchScan(ctx context.Context, scan []string, bound time.
 // noise, not a weak match, and reaching legs at all would put it on the page as an answer and
 // score it as one.
 //
-// The per-kind arms count their materialized walk once (searchMeaningCandidates). A full walk
+// Every arm counts its materialized walk once (searchMeaningCandidates). A full walk
 // supplies the candidates. A short walk checks whether more rows qualify: it is reused when
 // complete, or replaced by an exact sort otherwise, with `distance + 0` preventing another
 // HNSW walk. This also applies to both issue branches and every joined scope.
@@ -1346,22 +1345,19 @@ func searchQueryMeaningBody(keywordLegs, fused, exclude string, seen int, scope 
 // project scope, date window and kinds so the fused result observes the same filters.
 func buildSearchMeaningBody(keywordLegs, fused, exclude string, seen int, scope meaningProjectScope, window searchWindow, kinds searchKinds) string {
 	issue := searchMeaningIssueArm(scope, window, seen)
-	document := `meaning_document_candidates as (
+	document := searchMeaningCandidates("meaning_document", `
   select a.issue_key, a.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
          coalesce(i.updated_at, ds.created_at) as updated_at,
          e.embedding <=> $9::vector as distance
     from embeddings e
-    join artifacts a on a.id = ` + windowOwnerUUID + `
+    join artifacts a on a.id = `+windowOwnerUUID+`
     left join issues i on i.key = a.issue_key
     join projects p on p.key = a.project_key
     join lateral (select ds.created_at from document_search ds where ds.artifact_id = a.id limit 1) ds on true, q
-   where e.kind = 'document_block' and a.kind = 'doc' and e.embedding is not null and e.model = $11` + scope.candidateProject("p.key") + `
-     and ` + refs.VisibleKind("artifact", "a.ref_key", searchParam(seen)) +
-		searchRowFilters("i.status", "a.created_by", "ds.created_at", window) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
-` + searchMeaningDocumentProjection
+   where e.kind = 'document_block' and a.kind = 'doc' and e.embedding is not null and e.model = $11`+scope.candidateProject("p.key")+`
+     and `+refs.VisibleKind("artifact", "a.ref_key", searchParam(seen))+
+		searchRowFilters("i.status", "a.created_by", "ds.created_at", window),
+		"e.embedding <=> $9::vector", strconv.Itoa(searchWindowCandidates)) + searchMeaningDocumentProjection
 	comment := searchMeaningCommentArm(scope, window, seen) + ",\n"
 	ask := searchMeaningCandidates("meaning_ask", `
   select k.issue_key, k.artifact_id, k.block_artifact_id, k.anchor, k.id, `+askBlockNodeSQL+` as block_id, e.id as window_id, e.covers,
@@ -1655,11 +1651,10 @@ func searchMeaningIssueArmJoined(scope meaningProjectScope, window searchWindow,
 // the reason that constant gives: one long thread's windows would otherwise fill the arm. What
 // the index delivers against it is its own: searchMeaningScan sets hnsw.iterative_scan to
 // relaxed_order, which lets an HNSW scan carry on past the first hnsw.ef_search = 400 vectors
-// rather than stopping there, and that is the whole of what it promises. It does not fill the
-// LIMIT - measured on the load-test corpus, this arm forced through embeddings_cosine over
-// 1,104 qualifying rows took 245, unmoved by every scan setting tried (the list beside
-// searchMeaningScan holds the numbers) - so the depth is a request, not a guarantee, and a
-// project the index does not reach is as absent as one a predicate excluded.
+// rather than stopping there, but does not promise to fill the LIMIT. Measured on the load-test
+// corpus, this arm forced through embeddings_cosine over 1,104 qualifying rows took 245,
+// unmoved by every scan setting tried (the list beside searchMeaningScan holds the numbers).
+// searchMeaningCandidates replaces such an incomplete walk with an exact sort of the same scope.
 //
 // Everything else is as the other window arms have it, bar where q's filters run. The floor
 // (searchMeaningFloor, $10) and the per-item window dedup - `distinct on` over the comment, its
@@ -1684,17 +1679,14 @@ func searchMeaningCommentArm(scope meaningProjectScope, window searchWindow, see
 	if scope.joined() {
 		return searchMeaningCommentArmJoined(scope, window, seen)
 	}
-	return `meaning_comment_candidates as (
-  select e.id as window_id, e.covers, ` + windowItemUUID + ` as comment_id,
+	return searchMeaningCandidates("meaning_comment", `
+  select e.id as window_id, e.covers, `+windowItemUUID+` as comment_id,
          e.embedding <=> $9::vector as distance
     from embeddings e
-   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11` +
-		scope.candidateProject(searchMeaningCommentProject) + `
-     and ` + refs.VisibleKind("comment", windowItemUUID+`::text`, searchParam(seen)) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
-meaning_comment as (
+   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11`+
+		scope.candidateProject(searchMeaningCommentProject)+`
+     and `+refs.VisibleKind("comment", windowItemUUID+`::text`, searchParam(seen)),
+		"e.embedding <=> $9::vector", strconv.Itoa(searchWindowCandidates)) + `meaning_comment as (
   select distinct on (c.id) 'comment' as kind, 'meaning' as list, c.issue_key, c.artifact_id, coalesce(c.artifact_id, (c.anchor->>'artifact_id')::uuid), c.id::text, null::text,
          meaning_comment_candidates.window_id, meaning_comment_candidates.covers,
          i.title, i.status, p.key, a.slug, a.name,
@@ -1723,23 +1715,20 @@ const searchMeaningCommentProject = `coalesce(i.project_key, p.key)`
 // not been filled, and prevents windows outside the requested project, status,
 // author, date range, or visibility from consuming the candidate budget.
 func searchMeaningCommentArmJoined(scope meaningProjectScope, window searchWindow, seen int) string {
-	return `meaning_comment_candidates as (
+	return searchMeaningCandidates("meaning_comment", `
   select c.issue_key, c.artifact_id, c.anchor, c.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
          coalesce(i.updated_at, c.created_at) as updated_at,
          e.embedding <=> $9::vector as distance
     from embeddings e
-    join comments c on c.id = ` + windowItemUUID + `
+    join comments c on c.id = `+windowItemUUID+`
     left join issues i on i.key = c.issue_key
     left join artifacts a on a.id = c.artifact_id
     left join projects p on p.key = a.project_key, q
-   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11` +
-		scope.candidateProject(searchMeaningCommentProject) + `
-     and ` + refs.VisibleKind("comment", "c.id::text", searchParam(seen)) +
-		searchRowFilters("i.status", "c.author", "coalesce(c.edited_at, c.created_at)", window) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
-` + searchMeaningCommentJoinedProjection
+   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11`+
+		scope.candidateProject(searchMeaningCommentProject)+`
+     and `+refs.VisibleKind("comment", "c.id::text", searchParam(seen))+
+		searchRowFilters("i.status", "c.author", "coalesce(c.edited_at, c.created_at)", window),
+		"e.embedding <=> $9::vector", strconv.Itoa(searchWindowCandidates)) + searchMeaningCommentJoinedProjection
 }
 
 // searchMeaningCommentJoinedProjection is the comment arm over the candidates of

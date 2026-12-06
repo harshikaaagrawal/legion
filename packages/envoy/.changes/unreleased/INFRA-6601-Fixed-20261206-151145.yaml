@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  Meaning search retains document and comment candidates when the shared vector-index walk
+  stops early. Both arms use the same exact-sort replacement as issues, asks and messages,
+  with the same project scope, filters and visibility checks. A complete walk keeps its
+  index result without running the replacement.
+time: 2026-12-06T15:11:45Z
+custom:
+    Issue: INFRA-6601
