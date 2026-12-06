@@ -17,15 +17,16 @@ import (
 // Counting candidates also catches a window arm that still reaches 100 items but loses most
 // of the 1,000 windows from which it chooses them.
 func TestPerKindMeaningWalksKeepExactSortReach(t *testing.T) {
+	t.Parallel()
 	testMeaningWalksKeepExactSortReach(t, false)
 }
 
 func TestSharedMeaningWalksKeepExactSortReach(t *testing.T) {
+	t.Parallel()
 	testMeaningWalksKeepExactSortReach(t, true)
 }
 
 func testMeaningWalksKeepExactSortReach(t *testing.T, shared bool) {
-	t.Parallel()
 	fixture := newSearchResultsFixture(t)
 	ctx := context.Background()
 	// A per-kind index must not lose to the shared index on this small fixture.

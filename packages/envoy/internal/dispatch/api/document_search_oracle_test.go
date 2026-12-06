@@ -698,15 +698,18 @@ const (
 	meaningDocumentArmEnd   = "\n),\nmeaning_document as ("
 )
 
-// meaningDocumentArmOf cuts statement into what opens it, everything before its first candidate
-// CTE, and its meaning_document_candidates CTE from its name to its closing parenthesis, which
-// is how search_oracle_test.go names main's arm apart.
+// meaningDocumentArmOf cuts statement into its opener and document candidates, including their
+// walk and exact-sort dependencies when present. The frozen main arm has no such dependencies,
+// so its extracted text remains the arm named apart in search_oracle_test.go.
 func meaningDocumentArmOf(t *testing.T, statement string) (opener, arm string) {
 	t.Helper()
 	arms := strings.Index(statement, meaningArmsStart)
 	start := strings.Index(statement, meaningDocumentArmStart)
 	if arms < 0 || start < arms {
 		t.Fatalf("the statement holds no %q after its opener:\n%s", meaningDocumentArmStart, statement)
+	}
+	if walk := strings.Index(statement, "meaning_document_walk as materialized ("); walk >= arms && walk < start {
+		start = walk
 	}
 	length := strings.Index(statement[start:], meaningDocumentArmEnd)
 	if length < 0 {
