@@ -76,7 +76,8 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   }
   for (const [key, r] of storedOpen) {
     const merged = fresh.merges?.find((m) => m.key === key)?.mergedAt;
-    if (!freshOpen.has(key)) differ(key, "the store holds an open pull request the fresh read lacks", r.read_at, fresh.at, merged, SHORT);
+    if (fresh.failedRepos.some((repo) => key.startsWith(`${repo}#`))) unknowable("repository listing failed");
+    else if (!freshOpen.has(key)) differ(key, "the store holds an open pull request the fresh read lacks", r.read_at, fresh.at, merged, SHORT);
   }
   summary.push(`membership: fresh ${fresh.roles.size} issues and ${freshOpen.size} open pull requests; store ${storedIssues.size} and ${storedOpen.size}`);
 
@@ -156,7 +157,8 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
     if (work === null || stored === null) unknowable("last work unknown");
     // Last work is as fresh as the oldest read behind it: the issue's and each of its PRs'.
     const behind = [read, ...[...storedPrs.values()].filter((r) => r.link === key).map((r) => r.read_at)].sort((a, b) => ms(a) - ms(b))[0];
-    if (work !== null && stored !== null && Date.parse(stored) < Date.parse(work)) differ(key, `last work is ${stored} in the store, ${work} at the source`, behind, seen, work, LONG);
+    const workSeen = [seen, ...fresh.prs.filter((p) => p.issue === key).map((p) => p.seenAt ?? seen)].sort((a, b) => ms(b) - ms(a))[0] ?? seen;
+    if (work !== null && stored !== null && Date.parse(stored) < Date.parse(work)) differ(key, `last work is ${stored} in the store, ${work} at the source`, behind, workSeen, work, LONG);
     const watched = (role.role !== "member" && issue.status !== "done") || (role.role !== "blocker" && AT_WORK.includes(issue.status));
     const since = later(work, stored);
     mustBeActive(key, "S7", watched && since !== null ? plus(since, 24) : null);
