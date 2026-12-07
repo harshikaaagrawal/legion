@@ -9,7 +9,7 @@ import { plus } from "./signals";
 import { DB_PATH, STATE_DIR, Store } from "./store";
 
 const AT_WORK = ["in_progress", "testing", "needs_review"];
-/** How many minutes the store may trail the source: event reads run each minute (SHORT); a check
+/** How many minutes the store may trail the source: event reads run every 90 s (SHORT); a check
  *  run sends no frame until it settles, and the hourly read covers it (LONG). */
 const SHORT = 10;
 const LONG = 70;

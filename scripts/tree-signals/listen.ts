@@ -212,7 +212,7 @@ await register();
 log(`envoy: registered ${sessionID} for ${topics.length} topics`);
 setInterval(heartbeat, 4 * MINUTE);
 
-// Reads: the frames' items each minute, every tree each hour, and the rules every 5 minutes.
+// Reads: the frames' items every 90 s, every tree each hour, and the rules every 5 minutes.
 const last = store.lastRead("all");
 const since = last ? Date.now() - Date.parse(last.at) : Infinity;
 if (last && since > HOUR + 5 * MINUTE) {
@@ -224,7 +224,7 @@ setTimeout(() => {
   hourly();
   setInterval(hourly, HOUR);
 }, Math.max(0, HOUR - since));
-// Event passes run each minute beside the full read, one at a time: the newest read of an item
+// Event passes run every 90 s beside the full read, one at a time: the newest read of an item
 // wins in the store, so a full read that started earlier cannot overwrite what a pass read.
 let passing = false;
 setInterval(() => {
@@ -235,5 +235,5 @@ setInterval(() => {
     .finally(() => {
       passing = false;
     });
-}, MINUTE);
+}, 90_000);
 setInterval(() => serial("rules", async () => void store.signals(new Date().toISOString(), config.roots)), 5 * MINUTE);

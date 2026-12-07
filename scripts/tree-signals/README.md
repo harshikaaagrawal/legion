@@ -33,7 +33,7 @@ systemd-run --user --unit=tree-signals --working-directory=$PWD --property=Resta
   $HOME/.mise/installs/bun/1.4.4/bin/bun scripts/tree-signals/listen.ts
 ```
 
-`AGENT_SHIM_AGENT` routes `gh` to the GitHub App (`sjawhar-agent[bot]`). Each minute an event pass
+`AGENT_SHIM_AGENT` routes `gh` to the GitHub App (`sjawhar-agent[bot]`). Every 90 s an event pass
 reads what frames named, and after a push to a default branch its approved pull requests' conflicts;
 each hour a full read reads every tree, and `hourly.log` gets `cli.ts --all`. GitHub reads stay
 within 300 points an hour. `journalctl --user -u tree-signals` has one line per read.
