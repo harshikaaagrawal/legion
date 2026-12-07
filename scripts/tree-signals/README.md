@@ -42,6 +42,19 @@ systemd-run --user --unit=tree-signals --working-directory=$PWD --property=Resta
 `AGENT_SHIM_AGENT` makes the `gh` shim route each read to the GitHub App (`sjawhar-agent[bot]`).
 The listener's journal (`journalctl --user -u tree-signals`) has one line per read: points, unknown
 facts, frames per repository, and any repository with no frame for 24 hours. `hourly.log` holds the
-output of `cli.ts --all` after each full read. The daily check, `check.ts`, runs from the transient
-timer `tree-signals-check` at 12:00Z and appends one line a day to `checks.log`; `bun test
-scripts/tree-signals` runs the rule tests.
+output of `cli.ts --all` after each full read. `bun test scripts/tree-signals` runs the rule tests.
+
+## The daily check
+
+`check.ts` reads the trees afresh and compares them with the store: membership both ways, then the
+facts and signal states of a random sample. It exits 1 on any mismatch, naming it, and appends one
+line to `checks.log`. A start the source does not date is reported as unknown, never as a pass.
+`--db <copy>` checks a copy and logs nothing, `--plant <item>` adds an item to the sample, and
+`--reuse-fresh` takes the last fresh read (`fresh.json`); the controls use all three. The timer
+runs it with `--daily` at 12:00Z, and the seventh daily line stops the timer:
+
+```sh
+systemd-run --user --on-calendar='*-*-* 12:00:00 UTC' --unit=tree-signals-check --working-directory=$PWD \
+  --setenv=PATH=... --setenv=AGENT_SHIM_AGENT=tree-signals --setenv=ENVOY_CONFIG_FILE=$HOME/.config/legion/envoy.json \
+  $HOME/.mise/installs/bun/1.4.4/bin/bun scripts/tree-signals/check.ts --daily
+```

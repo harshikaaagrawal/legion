@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 import { config, type Issue, lastWork, type PrRaw, readAll, type Snapshot, settings } from "./read";
 import { DB_PATH, STATE_DIR, Store } from "./store";
 
-const { values } = parseArgs({ args: Bun.argv.slice(2), options: { db: { type: "string" }, plant: { type: "string", multiple: true }, "reuse-fresh": { type: "boolean" } } });
+const flags = { db: { type: "string" }, plant: { type: "string", multiple: true }, "reuse-fresh": { type: "boolean" }, daily: { type: "boolean" } } as const;
+const { values } = parseArgs({ args: Bun.argv.slice(2), options: flags });
 const store = new Store(values.db ?? DB_PATH);
 const now = new Date().toISOString();
 const freshFile = join(STATE_DIR, "fresh.json");
@@ -134,12 +135,13 @@ for (const key of sample) {
 }
 
 const unknownText = [...unknown].map(([why, n]) => `${n} ${why}`).join("; ");
-const result = `${now} ${mismatches === 0 ? "PASS" : "FAIL"}: ${mismatches} mismatches, ${compared} comparisons; ${summary.join("; ")}; unknown: ${unknownText || "none"}`;
+const result = `${now} ${values.daily ? "daily " : ""}${mismatches === 0 ? "PASS" : "FAIL"}: ${mismatches} mismatches, ${compared} comparisons; ${summary.join("; ")}; unknown: ${unknownText || "none"}`;
 console.log([...summary, ...lines, `UNKNOWN (not a pass): ${unknownText || "none"}`, result].join("\n"));
 if (values.db === undefined) {
   appendFileSync(join(STATE_DIR, "checks.log"), `${result}\n`);
-  // The timer runs for 7 days: the seventh line stops it.
-  if (readFileSync(join(STATE_DIR, "checks.log"), "utf8").trim().split("\n").length >= 7) Bun.spawnSync(["systemctl", "--user", "stop", "tree-signals-check.timer"]);
+  // The timer runs it with --daily for 7 days: the seventh daily line stops the timer.
+  const daily = readFileSync(join(STATE_DIR, "checks.log"), "utf8").split("\n").filter((l) => l.includes(" daily "));
+  if (daily.length >= 7) Bun.spawnSync(["systemctl", "--user", "stop", "tree-signals-check.timer"]);
 }
 store.close();
 process.exit(mismatches === 0 ? 0 : 1);
