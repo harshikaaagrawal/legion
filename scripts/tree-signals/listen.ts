@@ -89,7 +89,7 @@ async function eventRead() {
   keepPending();
   const out = store.signals(new Date().toISOString(), config.roots);
   const unknowns = store.logRead(start, "one", spent, `${chosen.size} pull requests, ${issues.size} issues, ${joined} joined`);
-  const waits = inbox.prs.size + inbox.based.size > 0 ? `; ${inbox.prs.size + inbox.based.size} pull requests wait for points` : "";
+  const waits = prs.size > chosen.size ? `; ${prs.size - chosen.size} pull requests wait for points` : "";
   const base = pushes.size > 0 ? `, ${based.size} read for a push to ${[...pushes.keys()].join(" ")}` : "";
   log(`read events: ${chosen.size} pull requests${base}, ${issues.size} issues, ${joined} issues joined a tree, ${spent} points, ${unknowns} unknown (oldest frame read ${oldest} s${waits}); signals +${out.start.length} -${out.clear.length}`);
 }
