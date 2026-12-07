@@ -332,3 +332,12 @@ test("a push to the default branch re-reads an approved clean PR, and a conflict
 test("an event pass runs whenever the hour holds its cost, keeping the full read's cost only when it is due", () => {
   expect([passFits(200, 9, 300, 110, 30_000), passFits(200, 9, 300, 110, 600_000), passFits(295, 9, 300, 110, 600_000)]).toEqual([false, true, false]);
 });
+
+test("an older read does not overwrite a newer one, so event reads can run during a full read", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({ seenAt: at(2), inQueue: true })], [], at(2));
+  store.applyPrs([raw({ seenAt: at(1) })], [], at(1));
+  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done", seenAt: at(-1) })]]), new Map([["INFRA-7", member("T-1")]]), new Set(), at(-1));
+  expect([store.views().prs[0]?.inQueue, store.views().issues[0]?.status]).toEqual([true, "todo"]);
+  done();
+});

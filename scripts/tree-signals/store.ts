@@ -88,6 +88,8 @@ export class Store {
 
   private putIssue(key: string, role: Role, issue: Issue | null, at: string) {
     const prev = this.item(key);
+    // The newest read wins: an event read that ran during a full read is not overwritten by it.
+    if (issue?.seenAt && prev?.read_at && Date.parse(prev.read_at) > Date.parse(issue.seenAt)) return;
     const was = prev?.facts ? (JSON.parse(prev.facts) as Issue).status : null;
     if (issue !== null && was !== issue.status) this.transition(at, key, "status", issue.status);
     this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, issue?.seenAt ?? at);
@@ -97,8 +99,9 @@ export class Store {
   applyIssues(issues: Map<string, Issue>, roles: Map<string, Role>, failed: Set<string>, at: string) {
     this.db.transaction(() => {
       for (const [key, role] of roles) this.putIssue(key, role, issues.get(key) ?? null, at);
+      // Issues read since the walk began are the events', which the walk may not have reached.
       const unreached = failed.size === 0 ? "UPDATE items SET tree = NULL WHERE key = ?" : "UPDATE items SET facts = NULL WHERE key = ?";
-      for (const row of this.rows("issue")) if (!roles.has(row.key)) this.db.run(unreached, [row.key]);
+      for (const row of this.rows("issue")) if (!roles.has(row.key) && Date.parse(row.read_at ?? at) <= Date.parse(at)) this.db.run(unreached, [row.key]);
     })();
   }
   /** One issue an event named, null when its read failed. It keeps its place; one the store lacks
@@ -163,6 +166,7 @@ export class Store {
     this.db.transaction(() => {
       for (const pr of prs) {
         const prev = this.item(pr.key);
+        if (prev?.read_at && Date.parse(prev.read_at) > Date.parse(pr.seenAt ?? now)) continue;
         let where = pr.tree === undefined ? link(pr) : pr.tree === null ? null : { tree: pr.tree, issue: pr.issue ?? null };
         if (where === null && prev?.tree && (uncertain || !certain)) where = { tree: prev.tree, issue: prev.link };
         if (where === null && prev === null) continue;
@@ -197,7 +201,7 @@ export class Store {
         const { body: _body, issue: _issue, tree: _tree, seenAt: _seen, basePushAt: _push, ...facts } = pr;
         this.put({ key: pr.key, kind: "pr", tree, role: null, link: where?.issue ?? null, facts: JSON.stringify(facts), mem: JSON.stringify(mem) }, t);
       }
-      for (const key of unknown) this.db.run("UPDATE items SET facts = NULL, read_at = ? WHERE key = ?", [now, key]);
+      for (const key of unknown) this.db.run("UPDATE items SET facts = NULL, read_at = ? WHERE key = ? AND (read_at IS NULL OR read_at <= ?)", [now, key, now]);
     })();
   }
 

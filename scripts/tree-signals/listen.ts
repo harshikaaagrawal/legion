@@ -227,5 +227,16 @@ setTimeout(() => {
   hourly();
   setInterval(hourly, HOUR);
 }, Math.max(0, HOUR - since));
-setInterval(() => serial("event read", eventRead), MINUTE);
+// Event passes run each minute beside the full read, one at a time: the newest read of an item
+// wins in the store, so a full read that started earlier cannot overwrite what a pass read.
+let passing = false;
+setInterval(() => {
+  if (passing) return;
+  passing = true;
+  eventRead()
+    .catch((error) => log(`event read failed: ${error instanceof Error ? error.stack : error}`))
+    .finally(() => {
+      passing = false;
+    });
+}, MINUTE);
 setInterval(() => serial("rules", async () => void store.signals(new Date().toISOString(), config.roots)), 5 * MINUTE);
