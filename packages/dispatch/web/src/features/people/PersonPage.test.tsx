@@ -5,8 +5,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "../../api/client";
 import type { IssueReferenceSummary, PersonNode, PersonNodes } from "../../api/types";
+import { PERSON_PATH } from "../../app-route-paths";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
-import { PERSON_PATH } from "../refs/page-routes";
 import { ReferenceNamesProvider } from "../refs/reference-names";
 import { PersonPage } from "./PersonPage";
 

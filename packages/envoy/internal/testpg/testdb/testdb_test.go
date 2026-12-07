@@ -247,7 +247,7 @@ func TestOnlyExplicitAdminPoolCallsReuseConnections(t *testing.T) {
 			return
 		}
 		var pid int
-		statement := "drop database if exists " + name + " with (force)"
+		statement := dropStatement(name)
 		if err := observer.QueryRow(ctx, "select pid from pg_stat_activity where query = $1", statement).Scan(&pid); err != nil {
 			t.Fatalf("find the shared admin connection that dropped %s: %v", name, err)
 		}
@@ -313,6 +313,89 @@ func TestOnlyExplicitAdminPoolCallsReuseConnections(t *testing.T) {
 		last = fmt.Sprintf("%d connections", count)
 		return last, count == 0
 	})
+}
+
+// A prefix with a capital names one database from DatabaseOn's create to its cleanup's drop, made
+// directly or through an AdminPool: its URL connects, with jit = off from the database, and once
+// the test that made it has ended, neither its name nor that name in lowercase is on the server.
+// Control: write the name bare in the create and the alter, which Postgres folds to lowercase, and
+// the URL names no database and the drop of the quoted name leaves the lowercase one, which this
+// test reports and then drops.
+func TestADatabaseOnWithAMixedCasePrefixIsTheOneItsCleanupDrops(t *testing.T) {
+	t.Parallel()
+	admin := testServer(t)
+	ctx := testwait.Context(t)
+	observer, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		t.Fatalf("connect to the test server: %v", err)
+	}
+	t.Cleanup(func() { observer.Close(context.Background()) })
+	// The prefix is this run's own, so this cleanup drops each database the test made, under its
+	// name or that name in lowercase, and no other run's. It is registered before any database is
+	// made, so a DatabaseOn whose own cleanup misses its database still leaves none behind.
+	prefix, err := NewDatabaseName("testdb_MixedCase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		dropCtx, cancel := DropContext(t)
+		defer cancel()
+		var made []string
+		if err := observer.QueryRow(dropCtx, "select array_agg(datname::text) from pg_database where starts_with(lower(datname), lower($1))", prefix+"_").Scan(&made); err != nil {
+			t.Errorf("list the databases this test made: %v", err)
+			return
+		}
+		for _, name := range made {
+			if err := Drop(dropCtx, observer, name); err != nil {
+				t.Errorf("drop %s, which this test made: %v", name, err)
+			}
+		}
+	})
+	pool, err := OpenAdminPool(admin)
+	if err != nil {
+		t.Fatalf("open the test's admin pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	for _, row := range []struct {
+		name     string
+		database func(t *testing.T) string
+	}{
+		{"direct", func(t *testing.T) string { return DatabaseOn(t, admin, "", prefix) }},
+		{"admin pool", func(t *testing.T) string { return pool.DatabaseOn(t, "", prefix) }},
+	} {
+		// The row is a child that is not parallel, so t.Run returns once the child's cleanup,
+		// DatabaseOn's drop, has run.
+		var name string
+		t.Run(row.name, func(t *testing.T) {
+			database := row.database(t)
+			parsed, err := url.Parse(database)
+			if err != nil {
+				t.Fatal("the test database's URL does not parse")
+			}
+			name = strings.TrimPrefix(parsed.Path, "/")
+			if name == strings.ToLower(name) {
+				t.Fatalf("control: the database's name %s has no capital, so this row proves nothing", name)
+			}
+			conn, err := pgx.Connect(ctx, database)
+			if err != nil {
+				t.Fatalf("connect to the database %s: %v", name, err)
+			}
+			defer conn.Close(context.Background())
+			if setting, source := jitOn(t, conn); setting != "off" || source != "database" {
+				t.Errorf("the database %s runs with jit = %s, from the %s; want off, set on the database (WithoutJIT)", name, setting, source)
+			}
+		})
+		if name == "" {
+			continue
+		}
+		var left []string
+		if err := observer.QueryRow(ctx, "select array_agg(datname::text) from pg_database where datname = any($1)", []string{name, strings.ToLower(name)}).Scan(&left); err != nil {
+			t.Fatalf("read pg_database: %v", err)
+		}
+		if len(left) > 0 {
+			t.Errorf("%s: once the test that made %s ended, pg_database still holds %s", row.name, name, strings.Join(left, " and "))
+		}
+	}
 }
 
 func jitOn(t *testing.T, conn *pgx.Conn) (setting, source string) {

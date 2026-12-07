@@ -28,7 +28,7 @@
 # docs/site/src/content/docs/legion/running-legion.md
   waiting line: 2
     WIDGETS-14 1 of 2, returned: Its work came back at 2026-10-03T09:58:11Z. It waits at P1, its own priority. It is 1st of 1 issue at P1 whose work came back, and it takes the free slots before the issues at P1 that have not started.
-    WIDGETS-15 2 of 2, starting: It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, by its own Dispatch rank, and 1 issue at P1 whose work came back stands ahead of all of them.
+    WIDGETS-15 2 of 2, starting: It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, in Dispatch's delivery rank, and 1 issue at P1 whose work came back stands ahead of all of them.
 
 # docs/site/src/content/docs/legion/running-legion.md
   `waiting line: none` while nothing waits, and

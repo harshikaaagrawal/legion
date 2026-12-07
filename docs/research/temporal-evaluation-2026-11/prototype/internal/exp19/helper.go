@@ -24,7 +24,6 @@ const (
 	resultEnv = "EXP19_RESULT"
 	answerEnv = "EXP19_ANSWER_FILE"
 
-	// workerRole hosts the handout activity and is the process the driver kills.
 	workerRole = "worker"
 	// completerRole holds nothing but a task token: no worker, no registered
 	// activity, no workflow. It is the outside process of case B.

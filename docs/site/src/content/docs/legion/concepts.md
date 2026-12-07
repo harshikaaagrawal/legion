@@ -108,8 +108,9 @@ slot is never a reason for the controller to take an issue: it takes only what a
 and the clear defects Legion's agents report.
 
 No Legion agent files an issue for a problem it finds outside its own issue. The agent fixes a
-defect with a clear fix itself, in a separate pull request of its tree, from `main`, in
-whichever repository the defect is. When its token does not reach the repository, the controller
+defect with a clear fix itself, in a separate pull request of its tree, from the repository's
+default branch, in whichever repository the defect is.
+When its token does not reach the repository, the controller
 files the issue with the `legion` label, so Legion works it without
 asking you; the controller passes no message from one agent to another. A problem that needs a
 decision of yours goes into a Dispatch ask instead, naming the
@@ -348,11 +349,9 @@ can be claimed.
 A wait on another issue in a phase that keeps a slot is the exception: a started issue that Dispatch shows
 blocked by an issue that is not `done`, or whose own first phase waits on an open child under
 it, holds no admission slot.
-The daemon takes its slot back and stands it in the
-waiting line within its priority, among the issues whose work came back, oldest first.
-Once the daemon has seen the wait end, the issue takes a free slot by itself, after every issue
-of a higher priority and ahead of every issue of its own priority that has not started; under a
-full cap it waits for a free slot.
+The daemon takes its slot back and puts the issue in the waiting line within its band of Dispatch's delivery rank, among the issues whose work came back, oldest first.
+When the daemon sees the wait end, the issue can take a free slot again.
+It waits behind earlier bands and ahead of the new starts in its own band.
 The daemon sees a blocker in the same project close as a live event.
 It sees a blocker in another project close only at its periodic turn's re-read:
 the first turn comes about a minute after the daemon starts,
@@ -386,41 +385,31 @@ a start of `retro` or `merging` for an issue without a live binding does not wai
 never under `admission.active`, which is how you tell it from an issue a person parked, which is
 in none of the three.
 
-The line is ordered by Dispatch priority first, and `legion state` prints it in the order the
-daemon promotes it: P0, then P1, P2 and P3, and then issues with no priority.
-An issue waits at the priority Dispatch resolves for it (its own, or the nearest ancestor's on its
-Dispatch parent chain that has one), and after P3 when Dispatch resolves none.
-With an older Dispatch release that sends no `resolved_priority`, an issue waits at its own
-priority, else at its tree root's, for the order of the line alone, and that fallback never makes
-an issue P0.
-Within one priority, the line has two parts.
-First stand the issues whose work came back, oldest first by the moment it came back.
-Next stand the issues that have not started, ordered by the Dispatch rank of each issue's tree
-root and then its own.
-An issue whose work came back goes ahead of every issue of its priority that has not started, and
-never ahead of an issue of a higher priority.
-A re-rank on the board moves an issue inside its priority's second part, and never ahead of an
-issue of its priority whose work came back.
-A priority change in Dispatch moves the issue to its new priority at the next admission pass.
+Dispatch decides the order of the waiting line.
+Under priority first, the bands are P0, P1, P2, P3, then no priority.
+An issue begins with the priority Dispatch resolves for it.
+An unfinished start prerequisite can inherit a higher band from the rank of an issue it blocks.
+Under board rank alone, the line has one band.
+Within each band, the issues whose work came back stand first, oldest first.
+Dispatch orders the new starts in that band by delivery rank, not by the board rank of their tree roots.
+If the decision is not current, the daemon lists the waiting issues but starts none of them from the line.
 A P0 start needs no free regular slot.
-Priority takes no slot back from work that runs.
-An issue that still waits on another issue stands at its priority and is passed over while that
-wait lasts.
-An issue that already holds its slot stands at its priority and resumes whatever the cap says.
-The members of a re-admitted tree stay out of the line until their root's promotion, whatever
-their own priority.
+Delivery rank takes no slot back from work that runs.
+The daemon passes over an issue while it waits on another issue.
+An issue that already holds its slot needs no free slot.
+The members of a re-admitted tree stay out of the line until the daemon promotes its root.
 Every issue the workflow records carries `priority` in `legion state --json`, its own Dispatch
 priority (0 for P0 to 3 for P3, or null for none).
 It also carries `resolvedPriority` (the priority Dispatch resolves for it, 0 to 3 or null, absent
 when Dispatch sent none) and `priorityFrom` (the issue key it inherits from, absent when the
 priority is its own or none).
-Each waiting issue carries `waitingLine` there: its `place` and the line's `length`, its
-`priority` (the priority that placed it, 0 for P0 to 3 for P3, or null for an issue that waits
-after P3), its `part` (`returned` or `starting`) and `kind`, its `partPlace` and `partLength`
-within its priority and part, `holdsSlot` where it already holds its admission slot and so resumes
-whatever the cap says, the key that placed it within its part (`since` when work came back, or
-`rootRank`, `ownRank` and `rootKey` for an issue that has not started), and `reason`, the daemon's
-own sentence for that place.
+`admission.rank` shows the last decision's setting, ordered keys and read time, and why it is not current, if applicable.
+Each waiting issue carries `waitingLine`: `place`, `length`, `part` (`returned` or `starting`), and `kind`.
+When the decision is current, `partPlace` and `partLength` count within the same band and part.
+`priority` gives the band only under priority first (0 for P0 through 3 for P3, or null for none).
+`holdsSlot` says whether the issue already holds a slot.
+The entry also carries `since` for returned work, or `ownRank` and `rootKey` for a new start.
+`reason` explains the wait.
 Every issue that is not working now carries
 `why` beside that: a `state`, one of `claim_stopped` (a claim nothing will wake), `waiting`,
 `blocked` and `unlisted` (the record holds it in the workflow and no list places it), with a
@@ -460,16 +449,12 @@ resolution, or reply that hands an open ask back to the agent; so does your appr
 request of the root's spec, and so does the spec's design gate standing open. The wait also ends
 when nothing is asked of you any more: Dispatch retracts the question because its ask block
 left the spec, a session closes it, or a session hands it back to the agent's turn. The answered
-root goes into the waiting line within its priority, among the issues whose work came back, oldest
-first, and so behind every issue of a higher priority and every issue of its own priority whose
-work came back before it, a root's own first phase
-included, and its promotion there gives the same architect session a task naming what answered it
-and what is still with you. That promotion takes no further slot, since the root has held one all
-along, so it resumes however full the cap is, whether or not its design gate has opened. Until the
+root goes into the waiting line within its band of Dispatch's delivery rank, among the issues whose work came back, oldest first.
+When the daemon promotes the root, it gives the same architect session a task that says what answered it and what is still with you.
+The root needs no further slot, even when the cap is full or the design gate is closed. Until the
 pass that reads your answer resumes it, the root stands in the admission line as well, where
-`waitingLine` on the issue gives its place and its length, its `priority`, its `kind` `answered`,
-its `holdsSlot` true, and a `reason` that says a person answered it, when its work came back, the
-priority it waits at and that it holds its slot already. The daemon sends
+`waitingLine` on the issue gives its place and the line's length, `kind` `answered`, `holdsSlot` true, and a `reason` describing its wait.
+The daemon sends
 its architect nothing about that wait and resumes the root by itself on that pass,
 so neither the place nor the wait is anything for you to act on. An
 agent's answer or resolution of another ask answers nothing, and an act of yours from before the
@@ -614,12 +599,16 @@ Legion uses GitHub's own review mechanisms rather than labels:
   reads are the ones that decide anything. Two settlements of the same head that name the same
   checks tell nobody twice, and a lingering tree is told nothing at all.
 - **A head that conflicts with its base** moves no phase. GitHub computes no merge ref for such a
-  head and runs no check on it. The daemon reads the pull request's mergeability twice, at least a
-  minute apart, since a read made while GitHub is still computing can be stale. It acts only on a
-  conflict both reads report, and only when the next step needs a mergeable head. That is so in
-  four cases. The issue stands in `merging`. A check the base requires has no green result on the
-  head. The base requires a pull request to be current with it. The daemon could not read the
-  base's rules, which it reads (rulesets and branch protection) only on a conflicting read.
+  head and starts no `pull_request` run on it, but a run that started before the conflict goes on.
+  The daemon reads the pull request's mergeability twice, at least a minute apart, since a read
+  made while GitHub is still computing can be stale. It acts only on a conflict both reads report,
+  and only when the next step needs a mergeable head. That is so in four cases. The issue stands
+  in `merging`. A check the base requires has no green result on the head once the head's checks
+  end: while a check of the head still runs, the daemon waits, since a merge pushed then would
+  cancel that run, and the head's CI settlement has it read the head and decide again; its ask
+  names each required check with no pass. The base requires a pull request to be current with
+  it. The daemon could not read the base's rules, which it reads (rulesets and branch protection)
+  only on a conflicting read.
   None of the last three stops a testing or review round in progress: the daemon records the
   conflict, and the move into `testing` or `reviewing` withdraws a merge-forward request the
   implementer was sent before it. A reviewer that completes at the conflicting head with no
@@ -763,11 +752,14 @@ of any pull request. The repository's own required reviews and checks decide whe
 bypasses none of them and waits for a review only a person can give. The one check the merger reads
 before it merges or enqueues is Dispatch's merge window, `merge-window`: the newest run of the App
 the base's rules require for it, or of any App while the rules name no App for it. Only a success,
-or no run at the head, lets the merge go on. While that run holds the head, its title starting
-`Held by`, `Not judged:`, `Waiting for the queue cap:` or `Waiting for #` (a layer below it in its
-stack must enter the merge queue first), while it is any other run, or while the merger cannot
-read it, the merger merges nothing, sends nothing back and waits; the window's success reaches it
-as a CI settlement. A pull request already in the merge queue stays there. On
+or no run at the head, lets the merge go on. A success whose title starts
+`Could not judge, holds nothing:` is the window giving way: it has had no complete read of the
+repository for 15 minutes, holds no head meanwhile, and the merger merges on it. While that run
+holds the head, its title starting `Held by`, `Not judged:`, `Waiting for the queue cap:` or
+`Waiting for #` (a layer below it in its stack must enter the merge queue first), while it is any
+other run, or while the merger cannot read it, the merger merges nothing, sends nothing back and
+waits; the window's success reaches it as a CI settlement. A pull request already in the merge
+queue stays there. On
 an issue whose plan has no reviewer step and a base that requires an approving review, the merger
 also tells the architect which review is missing. Nothing holds the head that merges to the head a
 reviewer approved: a repository that wants its newest push reviewed says so in its own rulesets.
@@ -948,9 +940,14 @@ Only one that needs a decision is a Dispatch ask, so you decide whether it needs
 The record is those results and the pull request.
 Each look's report gives `check_opened_at`, the RFC 3339 opening time its task gives, with the stored microseconds unchanged, and `look_id`, the secret id of that look, which only its task gives.
 The daemon takes the report's look from that id, never from the turn the agent is in, and it refuses a report with no look id, or with an id that is not the current look's, and records nothing.
-`check_opened_at` alone selects a report on that check: without it, `handoff_complete` completes a step, never a look, whatever phase the issue is in.
+`check_opened_at` selects the production check report.
+Without it, `handoff_complete` is a step completion or a report of the retro the agent serves.
+The daemon refuses a step completion with `CHECK_LOOK_NOT_SERVED` in `done`, or in `verifying`
+while the agent's claim serves a look. A refusal records nothing.
 A look's task ends when its look ends, and the daemon sends no task of a look that has ended.
-A child set back to `todo` keeps its open check while it runs again, and the check closes as not run when a later merge's check replaces it or when the run leaves with no merge.
+A child set back to `todo` keeps its open checks while it runs again.
+The earlier run's checks close as not run when its new merge opens a check or when the run leaves with no merge.
+Checks of different merges in the same run stay open together; the close waits for each one.
 
 Nothing waits for the deploy, and the agent names its own next look. A `pending` on any look but
 the check's last carries `wake_at`, an RFC 3339 time: when the agent wants to look again. The
@@ -1052,6 +1049,31 @@ that runs out holds nothing: the architect above it is told and takes the child'
 the daemon starts the child's architect again, with fresh budgets, at the child's next phase
 start.
 [Troubleshooting](/legion/legion/troubleshooting/) shows how to see each of these.
+
+**A claim whose launches keep failing waits out the hour.** The daemon also keeps the moment of
+each launch failure it counts. A claim with `launch_failure_limit` failed launches within the last
+hour is not launched again until the oldest of them is an hour old, and it takes no turn of the
+wake pacing while it waits, so a role that cannot start takes no turns from the roles that can.
+The workflow's own retry of the failed claim, such as the one a start makes every minute while its
+task cannot be delivered, starts the launch budget over but launches nothing inside that hour. The
+claim waits `launching` with no process, and the daemon logs one WARN line, `supervise: this
+claim's launches failed launch_failure_limit times within the hour; …`, with `failedLaunches`,
+`limit`, `until` (the moment the claim is launched again) and the `cause` of the latest failure.
+`legion state --json` shows the claim's `wake` as `launch-held`, due at that moment, and does not
+list it under `wakesWaiting`, which holds only the wakes the pacing lets out in turn. Only the
+agent's ready, a retry by a person or the controller (`legion claims retry`, with or without
+`--fresh-session`, or the controller's retry or fresh session), or a person's re-admission of the
+issue (a move of it, or of its tree's root, back to `todo`, the controller's restart of a tree
+among them, but not an architect's `rerun_child`) clears the count: each launches the claim at
+once, a claim already held for the hour too, and a phase worker, whose retry starts its phase
+again. A re-admission clears each claim's count once, at the first of its starts to reach the
+claim, whatever the claim is doing then: a claim still running when the person moves the issue
+back takes it there. The daemon's next attempt of the same start, every later phase's start, and
+the daemon's own restart of a failed architect later in the same run leave the failures counted
+since. The project controller's own claim is held the same way: its keeper's retry launches
+nothing inside the hour, and the operator's `legion claims retry` of the controller, which the
+daemon otherwise leaves to the keeper, is taken while the controller is held and launches it at
+once.
 
 The daemon says why the claim failed rather than leaving that in its log alone. It keeps one word
 for it — the runtime refused the launch, the process died, the agent never registered, its plugin

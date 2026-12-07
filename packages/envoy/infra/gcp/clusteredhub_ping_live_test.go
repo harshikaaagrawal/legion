@@ -176,6 +176,7 @@ func pinnedRouteKept(d drained) error {
 // subscriber listens, it never crosses the route: no stale close comes either, and the row fails
 // on what crossed.
 func TestClusteredNatsHubRoutesKeepTheirPingBesideACallout(t *testing.T) {
+	// Not parallel: the control's routeStaleBound+500*time.Millisecond allows only 500 ms of scheduling delay.
 	keys := newLiveHubKeys(t)
 	args := withoutTailnet(liveHubArgs(keys))
 	args.Users = append(args.Users, authServiceUser())

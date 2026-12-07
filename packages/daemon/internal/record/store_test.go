@@ -1299,7 +1299,7 @@ func TestStoreRoundTripsProductionChecksAndListsTheOpenOnesByTree(t *testing.T) 
 	})
 	inTx(t, st, func(tx pgx.Tx) {
 		for _, want := range []ProductionCheck{fresh, woken, done} {
-			got, err := records.ProductionCheck(ctx, tx, want.Issue)
+			got, err := records.ProductionCheckAt(ctx, tx, want.Issue, want.OpenedAt)
 			must(t, err)
 			if !sameProductionCheck(got, want) {
 				t.Fatalf("production check of %s = %+v, want %+v", want.Issue, got, want)
@@ -1308,7 +1308,7 @@ func TestStoreRoundTripsProductionChecksAndListsTheOpenOnesByTree(t *testing.T) 
 		if !fresh.Open() || done.Open() {
 			t.Fatalf("Open = %v and %v for a check without and with a close, want true and false", fresh.Open(), done.Open())
 		}
-		none, err := records.ProductionCheck(ctx, tx, "LEGION-999")
+		none, err := records.ProductionCheckAt(ctx, tx, "LEGION-999", opened)
 		must(t, err)
 		if none != nil {
 			t.Fatalf("production check of an issue with none = %+v, want nil", none)
@@ -1344,7 +1344,7 @@ func sameProductionCheck(got *ProductionCheck, want ProductionCheck) bool {
 		sameInstant(got.WakeAt, want.WakeAt) && got.Last == want.Last &&
 		sameInstant(got.ClosedAt, want.ClosedAt) && got.Outcome == want.Outcome && got.FailedLooks == want.FailedLooks &&
 		got.LookID == want.LookID && got.LookIDLook == want.LookIDLook && got.LookIDOpenedAt.Equal(want.LookIDOpenedAt) &&
-		got.OpenedGeneration == want.OpenedGeneration && got.RelookSeq == want.RelookSeq && got.Generation == want.Generation
+		got.OpenedGeneration == want.OpenedGeneration && got.RelookSeq == want.RelookSeq && got.Generation == want.Generation && got.Task == want.Task
 }
 
 // sameInstant is whether two optional times are both absent or name the same instant.
@@ -2994,11 +2994,9 @@ func TestPendingStatusWritesListsEveryUnfinishedStatusEffect(t *testing.T) {
 	}
 }
 
-// The waiting line's second part is the slotless todo roots and orphans handed to Legion, in
-// rank order: a root in todo without the label waits for nothing, however high it ranks. A
-// root's own record says whether the generation it carries has already run, so each record here
-// carries the phase it stands at, as every record the store reads does.
-func TestWaitingIncludesOnlySlotlessHandedOverTodoRootsAndOrphansInRankOrder(t *testing.T) {
+// Waiting gathers the eligible todo roots and orphans. Their keys give a deterministic order
+// until Dispatch places them. A root in todo without the label waits for nothing.
+func TestWaitingIncludesOnlySlotlessHandedOverTodoRootsAndOrphansInKeyOrder(t *testing.T) {
 	issues := []Issue{
 		{Key: "LEGION-210", Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Tree: "LEGION-210", Phase: phase.Done, Status: "done", Rank: "00000", HandedOver: true},
 		{Key: "LEGION-211", Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Tree: "LEGION-211", Phase: phase.Admitted, Status: "backlog", Rank: "00001", HandedOver: true},
@@ -3009,7 +3007,7 @@ func TestWaitingIncludesOnlySlotlessHandedOverTodoRootsAndOrphansInRankOrder(t *
 	}
 	line, _ := Waiting(issues, nil, LineFacts{})
 	got := WaitingIssues(line)
-	want := []Issue{issues[3], issues[2]}
+	want := []Issue{issues[2], issues[3]}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Waiting = %#v, want %#v", got, want)
 	}
@@ -3074,15 +3072,15 @@ func TestRecordMigrationCreatesTheRequiredColumns(t *testing.T) {
 			"members_owed", "priority", "resolved_known", "resolved_priority", "priority_from",
 			"merge_number", "merge_head", "merge_sha", "merge_base", "merge_repo", "merged_at", "close_wait_since",
 			"close_wait", "closed_on_checks_at", "next_change", "next_change_follows", "branch_started_generation", "next_changes", "merger_completion_owed", "standing_told_at", "tree_generation",
-			"never_merged_confirmed", "claim_left", "observed_step_role",
+			"never_merged_confirmed", "claim_left", "observed_step_role", "readmitted_generation", "readmitted_seq", "children_wait_readmission",
 			"slot_binding_tree", "slot_binding_generation", "slot_binding_task", "slot_binding_pr", "slot_binding_entry",
 			"slot_binding_head", "slot_binding_at", "slot_binding_owed"},
 		"phases":            {"issue", "role", "claim", "handoff_commit", "pass", "rounds", "conflict_rounds", "backward_moves", "cap_told", "verdict", "summary", "last_handoff", "decision", "completed_at", "merge_note", "entry", "entry_task", "entry_awaiting", "entry_raised_at", "entry_moved_back", "entry_from", "entry_given_task", "entry_given_entry", "entry_given_generation", "handoff_record", "handoff_version", "reviewed_head", "step_task", "step_place"},
 		"pull_requests":     {"issue", "repo", "number", "branch", "base", "base_moved", "head_sha", "head_updated_at", "failing", "cancelled", "fix_attempts", "blocked_attempts", "check_runs", "generation", "snapshot", "statuses", "pushes", "head_moves", "head_counted", "head_run", "planned_red", "review_seen", "review_seen_at", "state", "checked_head", "required", "required_workflows", "required_workflows_head", "mergeability", "merge_state", "reviews_requested", "head_checks", "null_mergeable_reads", "null_mergeable_since", "evidence_read_at", "state_read_at", "conflicting_head", "merge_sha", "conflict_read", "merge_forward", "conflict_notice", "merged_at", "merged_into_issue_base", "stacked_check_base", "stacked_check_after"},
 		"issue_plans":       {"issue", "generation", "version", "source", "artifact_id", "given_by", "given_at", "earlier_givers"},
-		"plan_tasks":        {"issue", "generation", "task", "plan_version", "block_text", "needs", "part_of", "parent_ref", "owner_role", "merges", "steps_by_default", "state", "stopped_reason", "running_kind", "position", "pass", "rounds", "conflict_rounds", "backward_moves", "cap_told", "branch", "join_conflicts", "hold_reason", "children_wait_start", "children_wait_task", "children_wait_reason", "step_wait", "step_wait_since", "start_reason", "step_wait_from", "start_report", "start_task", "start_moved_back"},
+		"plan_tasks":        {"issue", "generation", "task", "plan_version", "block_text", "needs", "part_of", "parent_ref", "owner_role", "merges", "steps_by_default", "state", "stopped_reason", "running_kind", "position", "pass", "rounds", "conflict_rounds", "backward_moves", "cap_told", "branch", "join_conflicts", "hold_reason", "children_wait_start", "children_wait_task", "children_wait_reason", "step_wait", "step_wait_since", "start_reason", "step_wait_from", "start_report", "start_task", "start_moved_back", "children_wait_readmission", "start_readmission"},
 		"plan_steps":        {"issue", "generation", "task", "position", "role", "type", "agent_key", "agent"},
-		"production_checks": {"issue", "project", "tree", "repo", "pr_number", "merge_sha", "opened_at", "bound_at", "role", "looks", "look_open", "look_wake_at", "last_wake_kind", "last_wake_detail", "last_wake_at", "wake_at", "last", "closed_at", "outcome", "failed_looks", "look_id", "look_id_look", "look_id_opened_at", "opened_generation", "relook_seq", "generation"},
+		"production_checks": {"issue", "project", "tree", "repo", "pr_number", "merge_sha", "opened_at", "bound_at", "role", "looks", "look_open", "look_wake_at", "last_wake_kind", "last_wake_detail", "last_wake_at", "wake_at", "last", "closed_at", "outcome", "failed_looks", "look_id", "look_id_look", "look_id_opened_at", "opened_generation", "relook_seq", "generation", "task"},
 		"defects": {"id", "issue", "generation", "kind", "text", "role", "head", "check_block", "result_id", "reported_at", "carried_by", "merged_at",
 			"withdrawn_at", "withdraw_reason"},
 		"close_reads":  {"issue", "generation", "read_at", "failure", "answer", "recorded_at"},
@@ -3602,7 +3600,8 @@ func rowsText(t *testing.T, tx pgx.Tx, query string, args ...any) []string {
 }
 
 // The merge snapshot is the record of the issue's merge: PutMergeSnapshot writes it (save a
-// missing head, which FillMergeHead fills), and nothing else of the record moves it. It stands
+// missing head, which FillMergeHead fills, and the missing fields of an incomplete one, which
+// CompleteMergeSnapshot fills), and nothing else of the record moves it. It stands
 // after each clear of a generation — the issue's own and its
 // tree's — and after a whole new record of the issue, as a re-entry writes one. A snapshot of an
 // older merge changes nothing, and a later one replaces it.
@@ -3837,6 +3836,146 @@ func TestFillMergeHeadGuardsTheMergeSnapshot(t *testing.T) {
 	})
 	if got := readIssue(t, st, records, withSnapshot.Key).Merge; got != want {
 		t.Fatalf("the snapshot after a second FillMergeHead = %+v, want %+v", got, want)
+	}
+}
+
+// CompleteMergeSnapshot fills the fields an incomplete merge snapshot lacks with one pull request's
+// merge, and no other: into a snapshot that names no pull request it writes the whole merge, into
+// one that names the merge's number it writes each field that names nothing and keeps each that
+// names something, and it answers the snapshot as the record holds it after the write and whether
+// it wrote, keeping the issue among the transaction's writes (IssuesWritten) where it did. Where
+// every field the merge would fill is named already, where the snapshot names another pull
+// request, and for an issue with no record, it writes nothing, answers the zero Merge and false and
+// names no issue. A number below 1 is refused before anything is written. A write takes a standing
+// never-merged confirmation, as PutMergeSnapshot does, and a call that writes nothing leaves it
+// standing.
+func TestCompleteMergeSnapshotFillsOnlyTheEmptyFields(t *testing.T) {
+	ctx := context.Background()
+	st := migratedStore(t)
+	records := NewStore()
+	mergedAt := time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)
+	head, sha, otherSHA := strings.Repeat("a", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
+
+	// ACME-1 holds a snapshot for #41 with a merge commit, a base, a repository and a time and no
+	// head; ACME-2 and ACME-3 hold no snapshot at all.
+	partial, empty, confirmed := issueFixture("ACME-1"), issueFixture("ACME-2"), issueFixture("ACME-3")
+	partial.Parent, empty.Parent, confirmed.Parent = nil, nil, nil
+	seed := Merge{Number: 41, SHA: sha, Base: "main", Repo: partial.Repo, MergedAt: mergedAt}
+	inTx(t, st, func(tx pgx.Tx) {
+		for _, issue := range []Issue{partial, empty, confirmed} {
+			must(t, records.PutIssue(ctx, tx, issue))
+		}
+		written, err := records.PutMergeSnapshot(ctx, tx, partial.Key, seed)
+		if err != nil || !written {
+			t.Fatalf("seed the snapshot = %t, %v, want it written", written, err)
+		}
+	})
+	// complete runs CompleteMergeSnapshot of key with merge, and fails the test unless the snapshot
+	// it answers is the one the record holds after a write, and the zero Merge where nothing was
+	// written.
+	complete := func(t *testing.T, key string, merge Merge) (bool, []string, error) {
+		t.Helper()
+		var written bool
+		var kept []string
+		var err error
+		inTx(t, st, func(tx pgx.Tx) {
+			writes := WithIssueWrites(ctx)
+			var answered Merge
+			answered, written, err = records.CompleteMergeSnapshot(writes, tx, key, merge)
+			kept = IssuesWritten(writes)
+			var want Merge
+			if written {
+				stored, readErr := records.Issue(ctx, tx, key)
+				must(t, readErr)
+				want = stored.Merge
+			}
+			if answered != want {
+				t.Fatalf("CompleteMergeSnapshot of %s with %+v answered the snapshot %+v, want %+v: the stored snapshot on a write, the zero Merge on none",
+					key, merge, answered, want)
+			}
+		})
+		return written, kept, err
+	}
+	consume := func(t *testing.T, key string) bool {
+		t.Helper()
+		var taken bool
+		inTx(t, st, func(tx pgx.Tx) {
+			var err error
+			taken, err = records.ConsumeNeverMergedConfirmation(ctx, tx, key)
+			must(t, err)
+		})
+		return taken
+	}
+
+	// A number below 1 names no pull request: refused, and nothing is written.
+	for _, number := range []int{0, -1} {
+		written, kept, err := complete(t, partial.Key, Merge{Number: number, Head: head, SHA: otherSHA, Base: "main", Repo: partial.Repo, MergedAt: mergedAt})
+		if err == nil || written || len(kept) != 0 {
+			t.Fatalf("CompleteMergeSnapshot of #%d = %t, %v, kept writes %v, want an error, nothing written and no write kept", number, written, err, kept)
+		}
+	}
+	if got := readIssue(t, st, records, partial.Key).Merge; got != seed {
+		t.Fatalf("the snapshot after the refused numbers = %+v, want %+v", got, seed)
+	}
+
+	// An issue with no record writes nothing and answers false.
+	if written, kept, err := complete(t, "ACME-999", Merge{Number: 41, Head: head}); err != nil || written || len(kept) != 0 {
+		t.Fatalf("CompleteMergeSnapshot of an issue with no record = %t, %v, kept writes %v, want false, nil and none", written, err, kept)
+	}
+
+	// A snapshot of another pull request takes nothing of #42's merge.
+	other := Merge{Number: 42, Head: head, SHA: otherSHA, Base: "main", Repo: partial.Repo, MergedAt: mergedAt.Add(time.Hour)}
+	if written, kept, err := complete(t, partial.Key, other); err != nil || written || len(kept) != 0 {
+		t.Fatalf("CompleteMergeSnapshot of another number = %t, %v, kept writes %v, want false, nil and none", written, err, kept)
+	}
+	if got := readIssue(t, st, records, partial.Key).Merge; got != seed {
+		t.Fatalf("the snapshot after a merge of another number = %+v, want %+v", got, seed)
+	}
+
+	// The same pull request's merge fills the head alone: every other field it names differs from
+	// the snapshot's, which keeps its own.
+	same := Merge{Number: 41, Head: head, SHA: otherSHA, Base: "release/v7.1", Repo: "acme/renamed-widgets", MergedAt: mergedAt.Add(time.Hour)}
+	if written, kept, err := complete(t, partial.Key, same); err != nil || !written || len(kept) != 1 || kept[0] != partial.Key {
+		t.Fatalf("CompleteMergeSnapshot of #41 = %t, %v, kept writes %v, want true, nil and [%s]", written, err, kept, partial.Key)
+	}
+	want := seed
+	want.Head = head
+	if got := readIssue(t, st, records, partial.Key).Merge; got != want {
+		t.Fatalf("the snapshot after its completion = %+v, want %+v: only the missing head is filled", got, want)
+	}
+
+	// A merge that would change nothing writes nothing.
+	if written, kept, err := complete(t, partial.Key, same); err != nil || written || len(kept) != 0 {
+		t.Fatalf("CompleteMergeSnapshot of a complete snapshot = %t, %v, kept writes %v, want false, nil and none", written, err, kept)
+	}
+	if got := readIssue(t, st, records, partial.Key).Merge; got != want {
+		t.Fatalf("the snapshot after a completion that changed nothing = %+v, want %+v", got, want)
+	}
+
+	// A snapshot that names nothing takes the whole merge, its number included.
+	whole := Merge{Number: 7, Head: head, SHA: otherSHA, Base: "main", Repo: empty.Repo, MergedAt: mergedAt}
+	if written, kept, err := complete(t, empty.Key, whole); err != nil || !written || len(kept) != 1 || kept[0] != empty.Key {
+		t.Fatalf("CompleteMergeSnapshot of an empty snapshot = %t, %v, kept writes %v, want true, nil and [%s]", written, err, kept, empty.Key)
+	}
+	if got := readIssue(t, st, records, empty.Key).Merge; got != whole {
+		t.Fatalf("the empty snapshot after its completion = %+v, want %+v", got, whole)
+	}
+
+	// A completion that writes nothing leaves a standing confirmation that the work never merged,
+	// and one that writes takes it.
+	inTx(t, st, func(tx pgx.Tx) { must(t, records.ConfirmNeverMerged(ctx, tx, empty.Key)) })
+	if written, _, err := complete(t, empty.Key, whole); err != nil || written {
+		t.Fatalf("CompleteMergeSnapshot over the complete snapshot = %t, %v, want false, nil", written, err)
+	}
+	if !consume(t, empty.Key) {
+		t.Fatalf("the confirmation after a completion that wrote nothing was taken, want it standing")
+	}
+	inTx(t, st, func(tx pgx.Tx) { must(t, records.ConfirmNeverMerged(ctx, tx, confirmed.Key)) })
+	if written, _, err := complete(t, confirmed.Key, whole); err != nil || !written {
+		t.Fatalf("CompleteMergeSnapshot of %s's empty snapshot = %t, %v, want true, nil", confirmed.Key, written, err)
+	}
+	if consume(t, confirmed.Key) {
+		t.Fatalf("the confirmation after a completion that wrote stood, want it taken: a merge is positive evidence")
 	}
 }
 

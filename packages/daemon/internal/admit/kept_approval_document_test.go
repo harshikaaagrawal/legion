@@ -19,6 +19,7 @@ import (
 // document of the gate it was kept from. A keep that drops the document leaves the start asking of
 // whichever document the gate holds next, and no test of the start's text would see it.
 func TestAReadmissionKeepsTheDocumentOfTheApprovalItKeeps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories,

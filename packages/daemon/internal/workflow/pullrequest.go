@@ -580,7 +580,7 @@ func (e *Engine) merged(ctx context.Context, tx pgx.Tx, fact intake.PullRequestM
 	if err := e.tellBaseMerged(ctx, tx, *pr); err != nil {
 		return intake.Result{}, err
 	}
-	s, err := e.pullRequestScope(ctx, tx, *issue, *pr)
+	s, err := pullRequestScope(ctx, e.store, tx, *issue, *pr)
 	if err != nil {
 		return intake.Result{}, err
 	}
@@ -611,12 +611,12 @@ func (e *Engine) merged(ctx context.Context, tx pgx.Tx, fact intake.PullRequestM
 	// merge of one merged row it deletes (record's clearPullRequests): clearedMerge prefers the row
 	// of the task that merges among several, and takes a lone merged row of any task. Both save the
 	// merge of the task that merges only because plan.Supported refuses a plan of more than one
-	// task, so every merged row of an issue is that task's row. The boot's sweep (sweepMerged)
-	// writes the snapshot too, for an issue that awaits its merge and holds none, a merge a release
-	// before recorded on the pull request's row alone: it writes it from the merged row of the task
-	// that merges (record.Store.MergePullRequestRow), which is that task's merge by the read
-	// itself, and never from a row that merged into another issue's branch
-	// (record.PullRequest.MergedIntoIssueBase).
+	// task, so every merged row of an issue is that task's row. The take of a merge (closeMerged)
+	// fills the fields the snapshot lacks too, the whole merge where the issue holds none, for a
+	// merge a release before recorded on the pull request's row alone, which the move into merging
+	// and the boot's sweep (sweepMerged) take: it fills them from the merged row of the task that
+	// merges (completeSnapshotFromRow), and never from a row that merged into another issue's
+	// branch (record.PullRequest.MergedIntoIssueBase).
 	if s.walk.Merges {
 		merge := record.Merge{Number: pr.Number, Head: pr.HeadSHA, SHA: fact.MergeSHA, Base: pr.Base, Repo: fact.Repo, MergedAt: fact.MergedAt.UTC()}
 		written, err := e.store.PutMergeSnapshot(ctx, tx, pr.Issue, merge)
@@ -882,7 +882,8 @@ func stackedCheckClause(defaultBranch string, path stackedCheckPath) string {
 // tree (judgeClose). The boot's sweep takes a migrated issue's merge the same way (sweepMerged).
 // Its callers never pass a merge recorded as one into another issue's branch
 // (record.PullRequest.MergedIntoIssueBase): that merge is no merge of the issue, which stays where
-// it stands.
+// it stands. It first completes an incomplete merge snapshot from pr (completeSnapshotFromRow), so
+// every reading of the close at this merge reads the merge the close will read.
 func (e *Engine) closeMerged(ctx context.Context, tx pgx.Tx, s TaskScope, pr *record.PullRequest) error {
 	// An issue held from merging is awaiting its merge still (awaitsMerge, the one
 	// predicate written over that wait), and the move goes on from the phase itself, so every
@@ -893,6 +894,9 @@ func (e *Engine) closeMerged(ctx context.Context, tx pgx.Tx, s TaskScope, pr *re
 	// Only the copy in hand leaves the hold here: the task keeps its place, its merge, which a hold
 	// keeps too (moveTask), and the move below writes the move to verifying or done.
 	s.issue.Phase, s.issue.Hold = phase.Merging, nil
+	if err := e.completeSnapshotFromRow(ctx, tx, &s.issue, pr); err != nil {
+		return err
+	}
 	lingers, err := record.TreeLingers(ctx, e.store, tx, s.issue.Tree)
 	if err != nil {
 		return err

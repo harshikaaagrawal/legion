@@ -18,8 +18,8 @@ import (
 // pushOf is a repository whose base the destination holds on its main, the base writing the
 // files held, and head, the commit the push adds, on that base, which makes edit's change to the
 // working tree, where edit is not nil, and then writes the files added, each path to its content.
-// head has the one parent, base: a merge is read from its combined diff (diffTree) and is no
-// fixture of this file. It answers too the URL the push is made to, the destination's path
+// head has the one parent, base: a merge's fixtures are mergefiles_test.go's (mergePushOf,
+// octopusRepo). It answers too the URL the push is made to, the destination's path
 // (destinationAt).
 func pushOf(t *testing.T, held, added map[string]string, edit func(t *testing.T, repo string)) (repo, base, head, destination string) {
 	t.Helper()
@@ -246,10 +246,10 @@ func TestAFileIsBinaryByItsOwnContentAlone(t *testing.T) {
 // blobRecord is the PATH entry of a stand-in git that runs the real git for every call, and keeps
 // in the file record the objects each cat-file --batch is asked for, one a line, each kept before
 // git reads it, so that the asks of every batch are kept in the order they were made: what of a
-// commit's files the guard reads. No commit object is among them, since git show reads a commit's
-// identities and message (Guard.commitRecords), and the cat-file --batch-check that says what
-// the destination holds (Guard.advertised) is no batch of objects and is not kept. No batch, no
-// file.
+// commit the guard reads. Each commit's object comes first, asked by the push's own batch before
+// the commit's files are listed, for the headers git show does not format (Guard.commitRecords),
+// and the commit's files follow. The cat-file --batch-check that says what the destination holds
+// (Guard.advertised) is no batch of objects and is not kept. No batch, no file.
 func blobRecord(t *testing.T) (path, record string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -282,7 +282,7 @@ func asked(t *testing.T, record string) []string {
 // commit's own or the parent's file the commit's is compared with: a file passed over, or read in
 // part, would pass its lines unread. A rename or a mode change that leaves such a file as the
 // parent has it adds no line, and nothing of the file is read: no change of the commit has a blob
-// to read, so no batch starts and cat-file is asked for no object. A text file at the bound is
+// to read, so cat-file is asked for the commit's object alone. A text file at the bound is
 // read, a text file that replaces a binary one adds every line it has, and of a commit that
 // changes a binary file and a text file, the text file alone adds a line. A file with a zero byte
 // that a diff attribute makes text is bounded as any text file is. A text file above the bound
@@ -293,7 +293,7 @@ func TestACommitsFileAboveTheBoundRefusesThePush(t *testing.T) {
 	const named = "the runner answers at " + leakguardtest.RulesHost + "\n"
 	const line = "at " + leakguardtest.RulesHost
 	atBound := line + strings.Repeat(" ", 63-len(line)) + "\n"
-	const failed = "LEAK CHECK SETUP ERROR: the push to origin: the push's commits could not be read: "
+	const failed = "LEAK CHECK SETUP ERROR: the push to origin: what the push adds could not be read: "
 	over := func(path string, size int) string {
 		return fmt.Sprintf("'s file %s is %d bytes, more than the 64 bytes a commit's file is read up to", path, size)
 	}
@@ -312,8 +312,8 @@ func TestACommitsFileAboveTheBoundRefusesThePush(t *testing.T) {
 		failure func(commit string) string
 		// want is the report, and nil where the push passes or fails.
 		want []string
-		// readsNothing is whether the guard asks cat-file for no object at all.
-		readsNothing bool
+		// readsNoFile is whether the guard asks cat-file for no file of the commit, its object alone.
+		readsNoFile bool
 		// noNumstat is whether a stand-in git, first on PATH in place of blobRecord's, fails
 		// every git diff-tree --numstat with a fatal: line and exit 128 and runs the real git for
 		// every other call, so that the setup failure shows that no numstat was started.
@@ -332,7 +332,7 @@ func TestACommitsFileAboveTheBoundRefusesThePush(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			readsNothing: true,
+			readsNoFile: true,
 		},
 		{
 			name: "a text file above the bound whose mode the commit changes",
@@ -342,7 +342,7 @@ func TestACommitsFileAboveTheBoundRefusesThePush(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			readsNothing: true,
+			readsNoFile: true,
 		},
 		{
 			name:    "a text file above the bound",
@@ -405,8 +405,8 @@ exec `+shQuote(fixturegit.CompiledGit(t))+` "$@"
 			guard := guardWith(t, leakguardtest.Write(t, t.TempDir(), passes), Public, path)
 			guard.blobBound = 64
 			err := guard.Push(bound(t), mainPush(repo, base, head, "origin", destination))
-			if read := asked(t, record); tc.readsNothing && len(read) != 0 {
-				t.Errorf("the guard asked cat-file for %q, want no object asked for", read)
+			if read := asked(t, record); tc.readsNoFile && !slices.Equal(read, []string{head}) {
+				t.Errorf("the guard asked cat-file for %q, want the commit's object alone, %q", read, head)
 			}
 			if tc.failure != nil {
 				if got, want := setupFailure(t, err).Error(), tc.failure(head); got != want {
@@ -422,13 +422,14 @@ exec `+shQuote(fixturegit.CompiledGit(t))+` "$@"
 // A blob cat-file does not answer refuses the push as a setup failure that names the commit and
 // the file's path and quotes what cat-file answered: "<id> missing" for the parent's file of a
 // commit that adds a line to it, which the repository lacks, and git's own failure, its standard
-// error quoted, for a stand-in cat-file that writes a fatal: line and exits 128 without answering,
-// as a partial clone's failed fetch does. What cat-file wrote on its standard error follows its
-// own failure, named as its: a stand-in that writes an error: line and then runs the real
-// cat-file, which answers "<id> missing" for the blob the repository lacks.
+// error quoted, for a stand-in cat-file that, asked for a blob first, writes a fatal: line and
+// exits 128 without answering, as a partial clone's failed fetch does, and runs the real cat-file
+// for any other batch, the push's batch of commit objects among them. What cat-file wrote on its
+// standard error follows its own failure, named as its: a stand-in that writes an error: line and
+// then runs the real cat-file, which answers "<id> missing" for the blob the repository lacks.
 func TestABlobCatFileDoesNotAnswerRefusesNamingTheCommitAndThePath(t *testing.T) {
 	const named = "the runner answers at " + leakguardtest.RulesHost + "\n"
-	const failed = "LEAK CHECK SETUP ERROR: the push to origin: the push's commits could not be read: "
+	const failed = "LEAK CHECK SETUP ERROR: the push to origin: what the push adds could not be read: "
 	// read is the setup failure of the push of head onto base, under a guard whose environment
 	// holds extra too.
 	read := func(t *testing.T, repo, base, head, destination string, extra ...string) string {
@@ -450,10 +451,14 @@ func TestABlobCatFileDoesNotAnswerRefusesNamingTheCommitAndThePath(t *testing.T)
 	t.Run("a cat-file that fails without answering", func(t *testing.T) {
 		repo, base, head, destination := pushOf(t, nil, map[string]string{"notes.md": named}, nil)
 		bin := t.TempDir()
+		git := shQuote(fixturegit.CompiledGit(t))
 		writeProgram(t, bin, "git", `case " $* " in
-*" cat-file --batch "*) echo 'fatal: the stand-in cat-file failed' >&2; exit 128 ;;
+*" cat-file --batch "*)
+  IFS= read -r id || exit 0
+  if [ "$(`+git+` cat-file -t "$id")" = blob ]; then echo 'fatal: the stand-in cat-file failed' >&2; exit 128; fi
+  { printf '%s\n' "$id"; cat; } | exec `+git+` "$@" ;;
 esac
-exec `+shQuote(fixturegit.CompiledGit(t))+` "$@"
+exec `+git+` "$@"
 `)
 		want := failed + "commit " + short(head) + "'s file notes.md could not be read: git cat-file exited 128: fatal: the stand-in cat-file failed"
 		if got := read(t, repo, base, head, destination, pathWith(bin)); got != want {
@@ -485,7 +490,7 @@ exec `+shQuote(fixturegit.CompiledGit(t))+` "$@"
 // standard error quoted.
 func TestAFailedNumstatRefusesNamedByGitsCommand(t *testing.T) {
 	const named = "the runner answers at " + leakguardtest.RulesHost + "\n"
-	const failed = "LEAK CHECK SETUP ERROR: the push to origin: the push's commits could not be read: "
+	const failed = "LEAK CHECK SETUP ERROR: the push to origin: what the push adds could not be read: "
 	repo, base, head, destination := pushOf(t, nil,
 		map[string]string{".gitattributes": "notes.lock diff\n", "notes.lock": "\x00\n" + named}, nil)
 	bin := t.TempDir()
@@ -505,7 +510,8 @@ exec `+shQuote(fixturegit.CompiledGit(t))+` "$@"
 // partial clone, fetches it: the parent's file of a commit whose own file is binary. Such a file
 // the repository lacks refuses nothing, since no line of it would be read: the commit here is
 // pushed from a repository its parent's file has been removed from, and passes. The objects the
-// guard asks for are kept (blobRecord), and are the commit's own file alone.
+// guard asks for are kept (blobRecord), and are the commit's object, asked first, then the
+// commit's own file alone.
 func TestAFileNoLineCanBeTakenFromIsNotAskedFor(t *testing.T) {
 	const named = "the runner answers at " + leakguardtest.RulesHost + "\n"
 	repo, base, head, destination := pushOf(t,
@@ -517,23 +523,24 @@ func TestAFileNoLineCanBeTakenFromIsNotAskedFor(t *testing.T) {
 	if _, err := fixture.Try(repo, "git", "cat-file", "-e", lacked); err == nil {
 		t.Fatalf("the repository still has the parent's notes.lock, %s, so this test proves nothing", lacked)
 	}
-	want := []string{fixture.Run(repo, "git", "rev-parse", head+":notes.lock")}
+	want := []string{head, fixture.Run(repo, "git", "rev-parse", head+":notes.lock")}
 	path, record := blobRecord(t)
 	guard := guardWith(t, leakguardtest.Write(t, t.TempDir(), passes), Public, path)
 	if err := guard.Push(bound(t), mainPush(repo, base, head, "origin", destination)); err != nil {
 		t.Fatalf("the push = %v, want it passed", err)
 	}
 	if read := asked(t, record); !slices.Equal(read, want) {
-		t.Errorf("the guard asked cat-file for %q, want the commit's own notes.lock alone, %q", read, want)
+		t.Errorf("the guard asked cat-file for %q, want the commit's object, then its own notes.lock alone, %q", read, want)
 	}
 }
 
 // A record of a file names the file: a path's record carries the path as its Path, and a line's
 // record the path and the line of the commit's file it stands at, counted from 1, as its
-// FirstLine. The identities and the message come first, then the records of paths, then the
-// records of lines, each in path order and a file's lines in the file's order, and a blank line is
-// no record. Of a commit that changes a binary file beside a rename, the rename alone adds lines,
-// and a submodule adds its path alone: it has no blob of this repository's to read a line from.
+// FirstLine. The identities and the message come first, then each file's records in path order,
+// the record of its path, where it adds or renames the file, before its lines in the file's order,
+// and a blank line is no record. Of a commit that changes a binary file beside a rename, the rename
+// alone adds lines, and a submodule adds its path alone: it has no blob of this repository's to
+// read a line from.
 func TestAFilesRecordsCarryItsPath(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -588,9 +595,9 @@ func TestAFilesRecordsCarryItsPath(t *testing.T) {
 			name:   "a commit of one parent",
 			commit: edit,
 			want: []Record{
-				file("new.md"),
 				line("README.md", "the second", 2),
 				line("README.md", "five", 5),
+				file("new.md"),
 				line("new.md", "first", 1),
 				line("new.md", "third", 3),
 			},
@@ -607,12 +614,18 @@ func TestAFilesRecordsCarryItsPath(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx := bound(t)
+			started, err := guard.startGit(ctx, repo, "cat-file", "--batch")
+			if err != nil {
+				t.Fatal(err)
+			}
+			batch := &blobBatch{gitBatch: started}
 			var records []Record
-			err := guard.commitRecords(bound(t), repo, tc.commit, func(record Record) error {
+			err = guard.commitRecords(ctx, repo, tc.commit, batch, func(record Record) error {
 				records = append(records, record)
 				return nil
 			})
-			if err != nil {
+			if err := batch.close(err); err != nil {
 				t.Fatalf("read the commit: %v", err)
 			}
 			commit := "commit " + short(tc.commit)
@@ -722,9 +735,9 @@ const movedFiles = 12500
 // files it moves is read. A commit's lines are read from its blobs, so what the read costs grows
 // with the files it changes, and no git's command line grows with the files it moves. The commit
 // here moves movedFiles files from one directory to another and adds a line naming a host to a
-// text file beside them: it is refused for that line, and cat-file is asked for that file's two
-// blobs alone, the commit's and then its parent's. The trees are written with plumbing, one blob
-// for every moved file.
+// text file beside them: it is refused for that line, and cat-file is asked for the commit's
+// object first, then for that file's two blobs alone, the commit's and then its parent's. The
+// trees are written with plumbing, one blob for every moved file.
 func TestACommitThatMovesThousandsOfFilesIsReadForItsLine(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -769,7 +782,7 @@ func TestACommitThatMovesThousandsOfFilesIsReadForItsLine(t *testing.T) {
 	guard := guardWith(t, leakguardtest.Write(t, t.TempDir(), passes), Public, path)
 	err := guard.Push(bound(t), mainPush(repo, base, head, "origin", destination))
 	wantReport(t, err, "notes.md: "+leakguardtest.RulesHostClass)
-	if read, want := asked(t, record), []string{named, notes}; !slices.Equal(read, want) {
-		t.Errorf("the guard asked cat-file for %d objects, %.80q, want notes.md's two blobs, the commit's and then its parent's, %q", len(read), read, want)
+	if read, want := asked(t, record), []string{head, named, notes}; !slices.Equal(read, want) {
+		t.Errorf("the guard asked cat-file for %d objects, %.80q, want the commit's object, then notes.md's two blobs, the commit's and then its parent's, %q", len(read), read, want)
 	}
 }

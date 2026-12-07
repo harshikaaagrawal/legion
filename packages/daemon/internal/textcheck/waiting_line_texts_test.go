@@ -97,7 +97,7 @@ const (
 	// constant, holds the files of packages/daemon to it directly and holds every quotation of
 	// the copy to it too, so the rename fails there while the quotations here stay the texts'
 	// own words.
-	waitingLineBand = "within its priority, among the issues whose work came back, oldest first"
+	waitingLineBand = "within its band of Dispatch's delivery rank, among the issues whose work came back, oldest first"
 	// The one form word a section marker of the workflow package's copy carries, and the only
 	// one either reader of that copy knows: a body in that form is the quoted file's prose on
 	// one line. TestEveryWaitingLineWordsExtractSectionIsCollapsed below is what holds the copy
@@ -613,14 +613,14 @@ func TestAWaitingLineTextIsHeldWhereAReaderSeesIt(t *testing.T) {
 		err               error
 	}{
 		{"a quotation a reader sees", "guide.md",
-			"It stands within its priority,\namong the issues whose work came back,\noldest first, until it resumes.", quotation, nil},
+			"It stands within its band of Dispatch's delivery rank,\namong the issues whose work came back,\noldest first, until it resumes.", quotation, nil},
 		{"a quotation inside a comment", "guide.md",
-			"It stands <!--\nwithin its priority, among the issues whose work came back,\noldest first, --> until it resumes.", quotation,
+			"It stands <!--\nwithin its band of Dispatch's delivery rank, among the issues whose work came back,\noldest first, --> until it resumes.", quotation,
 			errCommented},
 		{"a comment inside a quotation", "guide.md",
-			"It stands within its priority, among the issues <!-- a note --> whose work came back, oldest first.", quotation, errCommented},
+			"It stands within its band of Dispatch's delivery rank, among the issues <!-- a note --> whose work came back, oldest first.", quotation, errCommented},
 		{"a quotation of TypeScript inside a \"<!--\"", "legion-api.ts",
-			"/** It stands <!-- within its priority, among the issues whose work came back, oldest first --> */", quotation, nil},
+			"/** It stands <!-- within its band of Dispatch's delivery rank, among the issues whose work came back, oldest first --> */", quotation, nil},
 		{"no quotation", "guide.md", "It stands among the issues, oldest first.", quotation, errPassageMissing},
 		{"a fenced sample a reader sees", "guide.md",
 			"- **What is it doing?**\n\n  ```text\n  legion WIDGETS\n" + sample + "\n  ```\n", fencedSample, nil},

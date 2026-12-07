@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,11 +15,15 @@ import (
 	"github.com/sjawhar/envoy/internal/logging"
 	"github.com/sjawhar/envoy/internal/session"
 	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 	"github.com/sjawhar/envoy/listenerwire"
 )
 
 // writeHandoverRecords writes a record on each of subjects through client, as the claim route
-// writes a fresh one (bus.Client.WriteTakeoverRecord).
+// writes a fresh one (bus.Client.WriteTakeoverRecord). Each row passes a client whose
+// acknowledgement clock is held to the give-up (bus.WithPublishAcknowledgementClock with
+// heldToTheGiveUp), so a write ends when the stream acknowledges it, not at the bus's own publish
+// bound.
 func writeHandoverRecords(t *testing.T, client *bus.Client, subjects ...string) {
 	t.Helper()
 	for _, subject := range subjects {
@@ -45,11 +50,7 @@ func readSuccessors(t *testing.T, handler http.Handler, session string) (listene
 func readSuccessorsAs(t *testing.T, handler http.Handler, session, identity string) (listenerwire.SessionSuccessors, *httptest.ResponseRecorder) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+session+"/successors", nil)
-	if identity != "" {
-		request = request.WithContext(withVerifiedPrincipal(request.Context(), identity))
-	}
-	handler.ServeHTTP(recorder, request)
+	handler.ServeHTTP(recorder, successorsRequest(context.Background(), session, identity))
 	var answer listenerwire.SessionSuccessors
 	if recorder.Code == http.StatusOK {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
@@ -59,17 +60,27 @@ func readSuccessorsAs(t *testing.T, handler http.Handler, session, identity stri
 	return answer, recorder
 }
 
+// successorsRequest is GET /v1/sessions/<session>/successors on ctx, from a caller whose identity
+// token proved identity (withVerifiedPrincipal), or on no credential for "".
+func successorsRequest(ctx context.Context, session, identity string) *http.Request {
+	if identity != "" {
+		ctx = withVerifiedPrincipal(ctx, identity)
+	}
+	return httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/sessions/"+session+"/successors", nil)
+}
+
 // registerAs records each of sessionIDs as having last registered as principal, none for "", as
 // the registration route records a session: admitted first, then written at the admission's
-// revision (session.KnownSessions.AdmitRegistration, RecordRegistrationWithin).
+// revision (session.KnownSessions.AdmitRegistration, RecordRegistrationWithin). This file's rows
+// open the store with the bucket handle's wait at the time left to the shared give-up.
 func registerAs(t *testing.T, known *session.KnownSessions, principal string, sessionIDs ...string) {
 	t.Helper()
 	for _, sessionID := range sessionIDs {
-		admission, err := known.AdmitRegistration(t.Context(), sessionID, principal)
+		admission, err := known.AdmitRegistration(testwait.Context(t), sessionID, principal)
 		if err != nil {
 			t.Fatalf("admit %s's registration as %q: %v", sessionID, principal, err)
 		}
-		if err := known.RecordRegistrationWithin(t.Context(), admission, session.KnownSession{SessionID: sessionID, Principal: principal}); err != nil {
+		if err := known.RecordRegistrationWithin(testwait.Context(t), admission, session.KnownSession{SessionID: sessionID, Principal: principal}); err != nil {
 			t.Fatalf("record %s's registration as %q: %v", sessionID, principal, err)
 		}
 	}
@@ -82,8 +93,11 @@ func registerAs(t *testing.T, known *session.KnownSessions, principal string, se
 // none, its records notwithstanding, since nothing says its successors are its principal's.
 func TestTheSuccessorsRouteNamesTheSessionsThatReplacedASession(t *testing.T) {
 	t.Parallel()
-	client := setupPublishTestClient(t)
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads end
+	// when the server answers them, not at the bus's RequestTimeout on the machine's clock.
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	const replaced, unrecorded = "ses_successors_route_replaced", "ses_successors_route_unrecorded"
 	registerAs(t, known, "", replaced, "ses_successors_route_a", "ses_successors_route_b")
 	writeHandoverRecords(t, client,
@@ -93,7 +107,7 @@ func TestTheSuccessorsRouteNamesTheSessionsThatReplacedASession(t *testing.T) {
 		bus.HandoverSubject("plain-role", unrecorded, "ses_successors_route_a"),
 	)
 	mux := http.NewServeMux()
-	registerV1Routes(mux, &listenerDeps{client: client, known: known}, "test-machine", logging.New("test"))
+	registerV1Routes(mux, &listenerDeps{client: client, known: known, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	answer, recorder := readSuccessors(t, mux, replaced)
 	requireStatus(t, recorder, http.StatusOK, "the successors of "+replaced)
@@ -122,8 +136,11 @@ func TestTheSuccessorsRouteNamesTheSessionsThatReplacedASession(t *testing.T) {
 // one beside no successor (beyond, whom nobody replaced).
 func TestTheSuccessorsRouteFollowsAChainOfOnePrincipal(t *testing.T) {
 	t.Parallel()
-	client := setupPublishTestClient(t)
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads end
+	// when the server answers them, not at the bus's RequestTimeout on the machine's clock.
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	const (
 		first, heir, spare, grandheir = "ses_chain_first", "ses_chain_heir", "ses_chain_spare", "ses_chain_grandheir"
 		stranger, beyond              = "ses_chain_stranger", "ses_chain_beyond"
@@ -139,7 +156,7 @@ func TestTheSuccessorsRouteFollowsAChainOfOnePrincipal(t *testing.T) {
 		bus.HandoverSubject("plain-role", stranger, beyond),
 	)
 	mux := http.NewServeMux()
-	registerV1Routes(mux, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal}, "test-machine", logging.New("test"))
+	registerV1Routes(mux, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	for session, want := range map[string][]string{
 		first: {grandheir, heir, spare},
@@ -163,8 +180,11 @@ func TestTheSuccessorsRouteFollowsAChainOfOnePrincipal(t *testing.T) {
 // reached as the whole list; the control is the session one before the end, which has one.
 func TestTheSuccessorsRouteFollowsAChainOfAnyLength(t *testing.T) {
 	t.Parallel()
-	client := setupPublishTestClient(t)
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads end
+	// when the server answers them, not at the bus's RequestTimeout on the machine's clock.
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	chain := make([]string, 11)
 	for i := range chain {
 		chain[i] = fmt.Sprintf("ses_long_chain_%02d", i)
@@ -176,7 +196,7 @@ func TestTheSuccessorsRouteFollowsAChainOfAnyLength(t *testing.T) {
 	}
 	writeHandoverRecords(t, client, subjects...)
 	mux := http.NewServeMux()
-	registerV1Routes(mux, &listenerDeps{client: client, known: known}, "test-machine", logging.New("test"))
+	registerV1Routes(mux, &listenerDeps{client: client, known: known, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	for _, c := range []struct {
 		name, session string
@@ -204,15 +224,18 @@ func TestTheSuccessorsRouteFollowsAChainOfAnyLength(t *testing.T) {
 // the control is Dispatch's read, which names it.
 func TestTheSuccessorsRouteNamesThePrincipalToDispatchAlone(t *testing.T) {
 	t.Parallel()
-	client := setupPublishTestClient(t)
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads end
+	// when the server answers them, not at the bus's RequestTimeout on the machine's clock.
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	const replaced, heir = "ses_successors_principal_replaced", "ses_successors_principal_heir"
 	registerAs(t, known, "person:ada@example.com", replaced, heir)
 	writeHandoverRecords(t, client, bus.HandoverSubject("plain-role", replaced, heir))
 	named := http.NewServeMux()
-	registerV1Routes(named, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal}, "test-machine", logging.New("test"))
+	registerV1Routes(named, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 	unnamed := http.NewServeMux()
-	registerV1Routes(unnamed, &listenerDeps{client: client, known: known}, "test-machine", logging.New("test"))
+	registerV1Routes(unnamed, &listenerDeps{client: client, known: known, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	for _, row := range []struct {
 		name      string
@@ -245,15 +268,18 @@ func TestTheSuccessorsRouteNamesThePrincipalToDispatchAlone(t *testing.T) {
 // open, which names the successor.
 func TestTheSuccessorsRouteNamesNoneWhileTheKnownSessionBucketIsNotOpen(t *testing.T) {
 	t.Parallel()
-	client := setupPublishTestClient(t)
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads end
+	// when the server answers them, not at the bus's RequestTimeout on the machine's clock.
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	const replaced, heir = "ses_successors_shut_replaced", "ses_successors_shut_heir"
 	registerAs(t, known, "example-fleet", replaced, heir)
 	writeHandoverRecords(t, client, bus.HandoverSubject("plain-role", replaced, heir))
 	shut := http.NewServeMux()
-	registerV1Routes(shut, &listenerDeps{client: client, known: &session.KnownSessions{}, dispatchPrincipal: testDispatchPrincipal}, "test-machine", logging.New("test"))
+	registerV1Routes(shut, &listenerDeps{client: client, known: &session.KnownSessions{}, dispatchPrincipal: testDispatchPrincipal, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 	open := http.NewServeMux()
-	registerV1Routes(open, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal}, "test-machine", logging.New("test"))
+	registerV1Routes(open, &listenerDeps{client: client, known: known, dispatchPrincipal: testDispatchPrincipal, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	t.Run("case: the store whose bucket is not open names no successor", func(t *testing.T) {
 		answer, recorder := readSuccessors(t, shut, replaced)
@@ -274,21 +300,28 @@ func TestTheSuccessorsRouteNamesNoneWhileTheKnownSessionBucketIsNotOpen(t *testi
 // A read of the records the bus does not answer is the bus-unavailable 503 with Retry-After: 1,
 // never a list: an empty one would read as a session nobody replaced. The bus here swallows the
 // stream read alone (the relay drops what follows the STREAM.INFO request), and the control is
-// the same read before that, which the same connection answers.
+// the same read before that, which the same connection answers. The read is ended once the relay
+// has swallowed the request, by the request's own end, which stands in for the route's budget.
 func TestTheSuccessorsRouteAnswersAnUnansweredReadWith503(t *testing.T) {
 	t.Parallel()
 	relay := startListenerRelay(t, testnats.URL(t))
-	client, err := bus.ConnectOwningStream([]string{relay.relayed}, bus.WithReplicas(1))
+	// The client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))), as its
+	// bound on an acknowledgement and the routes are, so the known-session store's open and reads and
+	// the control's read end when the server answers them, and the silent read below ends at the
+	// request's end alone. The relay holds what follows the request and cuts nothing, so the client
+	// never reconnects.
+	client, err := bus.ConnectOwningStream([]string{relay.relayed}, bus.WithReplicas(1), answeredRequests(t), startGuardAtGiveUp(t),
+		bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
 	if err != nil {
 		t.Fatalf("connect through the relay: %v", err)
 	}
 	t.Cleanup(client.Close)
 	const replaced = "ses_successors_silent_replaced"
-	known := openKnownSessionsOn(t, client.Conn, time.Now)
+	known := openKnownSessionsOn(t, client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	registerAs(t, known, "", replaced, "ses_successors_silent_b")
 	writeHandoverRecords(t, client, bus.HandoverSubject("plain-role", replaced, "ses_successors_silent_b"))
 	mux := http.NewServeMux()
-	registerV1Routes(mux, &listenerDeps{client: client, known: known}, "test-machine", logging.New("test"))
+	registerV1Routes(mux, &listenerDeps{client: client, known: known, clock: heldToTheGiveUp(t)}, "test-machine", logging.New("test"))
 
 	answer, recorder := readSuccessors(t, mux, replaced)
 	requireStatus(t, recorder, http.StatusOK, "control: the successors of "+replaced+" while the bus answers")
@@ -297,7 +330,13 @@ func TestTheSuccessorsRouteAnswersAnUnansweredReadWith503(t *testing.T) {
 	}
 
 	relay.arm("$JS.API.STREAM.INFO.", 1)
-	_, recorder = readSuccessors(t, mux, replaced)
+	// The request's end stands in for the route's budget, which runs on the routes' clock, here held
+	// to the give-up, so only the request's end ends the read: the same 503 wherever it lands.
+	ctx, end := endableRequest(t)
+	answered := serveInBackground(mux, successorsRequest(ctx, replaced, testDispatchPrincipal))
+	testwait.Receive(t, "the relay to swallow the STREAM.INFO request of the read", relay.swallowed)
+	end()
+	recorder = testwait.Receive(t, "the read of "+replaced+"'s successors to answer once its request ended", answered)
 	requireStatus(t, recorder, http.StatusServiceUnavailable, "the successors of "+replaced+" while the bus is silent")
 	if got := recorder.Header().Get("Retry-After"); got != "1" {
 		t.Errorf("Retry-After = %q, want 1", got)
@@ -313,19 +352,36 @@ func TestTheSuccessorsRouteAnswersAnUnansweredReadWith503(t *testing.T) {
 // control is the same read through the routes with no edge hold, which names both.
 func TestAnEdgeNamesOnlyTheSuccessorsOfTheTokensProjects(t *testing.T) {
 	t.Parallel()
-	rig := newEdgeRig(t)
+	// The listener client's own timers are held to the give-up (bus.WithClock(heldToTheGiveUp(t))),
+	// so no bucket call or leader read of the registrations and the reads ends at the bus's
+	// RequestTimeout on the machine's clock.
+	rig := newEdgeRigServingWith(t, edgeTestProjects(t), []bus.ConnectOption{startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t))})
+	// The routes are held to the give-up (heldToTheGiveUp), as the other rows' are, so neither the
+	// successors route's budget nor the principal reads inside it can end a read the row needs
+	// answered, and the two registrations' budgets and their consumer calls take the time left to
+	// the test binary's deadline (budgetsUntilTheDeadline). Both are set before the row's first
+	// request: no work of the rig's reads them before then.
+	rig.deps.clock = heldToTheGiveUp(t)
+	budgetsUntilTheDeadline(t, rig.deps)
 	const reader, priv, infra, replaced = "ses_edge_successors_reader", "ses_edge_successors_priv", "ses_edge_successors_infra", "ses_edge_successors_replaced"
 	token := rig.personToken(reader, "PRIV")
 	requireStatus(t, rig.subscribe(t, token, reader), http.StatusOK, "the reader's registration")
 	requireStatus(t, rig.subscribe(t, rig.namedToken(priv, "PRIV"), priv), http.StatusOK, "the PRIV successor's registration")
 	rig.placeElsewhere(t, infra, "INFRA")
-	writeHandoverRecords(t, rig.harness.client,
+	// The writer's own timers and its bound on an acknowledgement are held to the give-up
+	// (heldToTheGiveUp), so each record's write ends when the stream acknowledges it.
+	writer, err := bus.Connect([]string{rig.url}, answeredRequests(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	if err != nil {
+		t.Fatalf("connect the writer of the records to the rig's server: %v", err)
+	}
+	t.Cleanup(writer.Close)
+	writeHandoverRecords(t, writer,
 		bus.HandoverSubject("legion-priv-priv-2-tester", replaced, priv),
 		bus.HandoverSubject("legion-infra-infra-2-tester", replaced, infra),
 	)
 	// The three sessions last registered as one principal, as the claim route requires of a
 	// handover, recorded once the edge's own registration of the PRIV one has been.
-	rig.deps.known = openKnownSessionsOn(t, rig.harness.client.Conn, time.Now)
+	rig.deps.known = openKnownSessionsOn(t, rig.harness.client.Conn, time.Now, session.WithKnownSessionServeWait(untilGiveUp(t)))
 	registerAs(t, rig.deps.known, "example-fleet", replaced, priv, infra)
 
 	if control, recorder := readSuccessors(t, rig.mux, replaced); recorder.Code != http.StatusOK || !slices.Equal(control.Successors, []string{infra, priv}) {

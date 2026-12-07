@@ -1,0 +1,96 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":defs.bzl", "runfiles_link", "tree", "unresolved_link")
+load(":variant.bzl", "ARGS", "EMPTY_DIRECTORY", "EMPTY_FILE", "EXEC_PROPERTIES", "LINK_TARGET", "SYMLINK_TARGET", "TREE_FILES")
+
+# Passes.
+sh_test(
+    name = "pass_test",
+    srcs = ["pass_test.sh"],
+)
+
+# Fails.
+sh_test(
+    name = "fail_test",
+    srcs = ["fail_test.sh"],
+)
+
+# Sleeps past its timeout: the capture runs it with --test_timeout=3.
+sh_test(
+    name = "timeout_test",
+    srcs = ["timeout_test.sh"],
+)
+
+# Two shards, each passing.
+sh_test(
+    name = "sharded_test",
+    srcs = ["sharded_test.sh"],
+    shard_count = 2,
+)
+
+# Fails on its first try and passes on its second (--flaky_test_attempts=2): the first try
+# leaves a marker in $CAPTURE_MARKER_DIR, which the capture empties before the run.
+sh_test(
+    name = "flaky_test",
+    srcs = ["flaky_test.sh"],
+)
+
+# Writes its own test.xml and a custom report, playwright-report.json, into
+# $TEST_UNDECLARED_OUTPUTS_DIR, the path a browser target's Playwright JSON report takes.
+sh_test(
+    name = "reports_test",
+    srcs = ["reports_test.sh"],
+)
+
+# A browser-style target whose Playwright runner retried a row inside the one Bazel action: it
+# exits 0, so Bazel records a pass, and it writes the real Playwright JSON report of a row that
+# failed and passed on its retry (playwright-retry-report.json, a byte copy of
+# ../playwright/report.json) as $TEST_UNDECLARED_OUTPUTS_DIR/playwright-report.json.
+sh_test(
+    name = "browser_retry_test",
+    srcs = ["browser_retry_test.sh"],
+    data = ["playwright-retry-report.json"],
+)
+
+genrule(
+    name = "gen",
+    outs = ["gen.txt"],
+    cmd = "echo generated > $@",
+)
+
+# //:inputs_test holds each kind of typed input of a spawn: a source file, a data directory
+# (tree artifact), an unresolved symlink, a runfiles symlink, and optionally an empty directory
+# and an empty file, beside its arguments, environment (--test_env) and platform
+# (exec_properties). variant.bzl holds the values that bazel-capture's variants change.
+
+runfiles_link(
+    name = "link",
+    link = "mapped.txt",
+    target = LINK_TARGET,
+)
+
+unresolved_link(
+    name = "dangling",
+    target_path = SYMLINK_TARGET,
+)
+
+tree(
+    name = "datadir",
+    files = TREE_FILES,
+)
+
+tree(
+    name = "emptydir",
+    files = [],
+)
+
+sh_test(
+    name = "inputs_test",
+    srcs = ["inputs_test.sh"],
+    args = ARGS,
+    data = [
+        ":dangling",
+        ":datadir",
+        ":link",
+    ] + ([":emptydir"] if EMPTY_DIRECTORY else []) + (["empty.txt"] if EMPTY_FILE else []),
+    exec_properties = EXEC_PROPERTIES,
+)

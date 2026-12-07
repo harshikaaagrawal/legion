@@ -4,4 +4,6 @@
 # --require-hashes and wheels only. It is the output of this command, run in this directory with the uv the
 # image pins (ARG UV_VERSION), and a bump runs it again:
 #   uv pip compile requirements.in --python-version 3.13 --python-platform x86_64-manylinux_2_28 --only-binary :all: --generate-hashes -o requirements.txt
+# .github/scripts/check-azure-cli-lock.sh, which CI's lint job runs, holds the lock to this file's pins and
+# to the command above.
 azure-cli==2.93.0

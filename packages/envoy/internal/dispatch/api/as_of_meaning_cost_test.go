@@ -42,9 +42,9 @@ import (
 )
 
 // The environment of TestAsOfMeaningCostOnASyntheticCorpus: the database it builds the corpus in
-// and times it on, the factor of every count, the memory and the parallel workers of the build of
-// embeddings_cosine, and the one query and the one cut it times in place of every query and every
-// cut.
+// and times it on, the factor of every count, the memory and the parallel workers of the builds of
+// its HNSW indexes (asOfSyntheticVectorIndexes), and the one query and the one cut it times in
+// place of every query and every cut.
 const (
 	asOfSyntheticURLEnv     = "DISPATCH_ASOF_SYNTHETIC_URL"
 	asOfSyntheticScaleEnv   = "DISPATCH_ASOF_SYNTHETIC_SCALE"
@@ -213,7 +213,7 @@ var asOfSyntheticQueries = []string{"issue", "dispatch", "snapshot token", "wibb
 // many statements the last run sent and the longest of them, and the status each run answered,
 // including a 503 when a meaning timeout has no keyword fallback results. A successful
 // fallback appears as a 200 whose elapsed time includes the timeout. The report gives the sizes
-// of events, the keyword table, embeddings and embeddings_cosine, and the time of each build step.
+// of events, the keyword table, embeddings and each of its HNSW indexes, and the time of each build step.
 //
 // Why the data is synthetic: no text of production may leave production
 // (dispatch://INFRA-5539/spec#b-rd4-copy), and production's own embeddings cannot be copied, as
@@ -361,7 +361,8 @@ func TestAsOfMeaningCostOnASyntheticCorpus(t *testing.T) {
 		union all
 		select 'embeddings heap (pg_relation_size)', pg_relation_size('public.embeddings'), 1
 		union all
-		select 'index embeddings_cosine', pg_relation_size('public.embeddings_cosine'), 2
+		select 'index ' || n, pg_relation_size(to_regclass('public.' || n)), 2
+		  from unnest(array['`+strings.Join(asOfSyntheticVectorIndexes, "', '")+`']) n
 		order by 3, 1`))
 	t.Logf("steps: %s", strings.Join(steps, "; "))
 }
@@ -508,7 +509,7 @@ func asOfSyntheticUnit(random *rand.Rand, components []float64) {
 
 // buildAsOfSyntheticCorpus builds the corpus of counts in an empty, migrated database: it writes
 // the event log into corpus.events, derives the present tables from it, fills the keyword table to
-// its newest event, loads the embeddings and builds embeddings_cosine. It answers the time of each
+// its newest event, loads the embeddings and builds each of asOfSyntheticVectorIndexes. It answers the time of each
 // step.
 func buildAsOfSyntheticCorpus(t *testing.T, database *store.Store, counts asOfSyntheticCounts, memory string, workers int) []string {
 	t.Helper()

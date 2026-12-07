@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 
+import { INBOX_PATH } from "../../app-route-paths";
 import {
   addressPath,
   choiceParam,
@@ -198,7 +199,7 @@ export function buildInboxPath(route: InboxRoute = {}): string {
   for (const field of INBOX_FILTER_FIELDS) {
     TEXT.write(query, field, (route.filters?.[field] ?? []).join(","));
   }
-  return addressPath("/", query);
+  return addressPath(INBOX_PATH, query);
 }
 
 /**

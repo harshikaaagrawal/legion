@@ -63,7 +63,6 @@ const (
 	CreationQueueSuffix = "__internal_session_creation"
 )
 
-// Params configures one run of SessionWorkflow.
 type Params struct {
 	// TaskQueue is the base task queue the session workers poll. The session machinery
 	// derives its own two queues from it.
@@ -91,11 +90,9 @@ type Params struct {
 // Result is what the workflow saw, in the words the workflow saw it in. The driver
 // prints these, and the write-up quotes them: the error text is the evidence.
 type Result struct {
-	// SessionCreated reports whether CreateSession returned a session at all.
 	SessionCreated bool
 	// CreateError is CreateSession's error, when it returned one.
 	CreateError string
-	// SessionID and SessionHost identify the session and the worker that took it.
 	SessionID   string
 	SessionHost string
 
@@ -130,8 +127,6 @@ type Result struct {
 	ProbeErrorText       string
 	ProbeIsSessionFailed bool
 
-	// ReleasedBy names what ended the wait that held the workflow open after the
-	// probe: the driver's signal, or the workflow's own fallback timer.
 	ReleasedBy string
 	// ReleaseNote is what the driver's signal carried, which says what the driver had
 	// finished watching when it let the workflow end.
@@ -211,8 +206,6 @@ func SessionWorkflow(ctx workflow.Context, p Params) (*Result, error) {
 	return res, nil
 }
 
-// holdOpen blocks until the driver's release signal arrives or bound passes, and
-// reports which of the two it was, what the signal carried and how long the wait took.
 func holdOpen(ctx workflow.Context, bound time.Duration) (string, string, time.Duration) {
 	started := workflow.Now(ctx)
 	releasedBy := fmt.Sprintf("the %s signal", ReleaseSignalName)
@@ -262,13 +255,10 @@ func HoldSession(ctx context.Context, p Params) (string, error) {
 	}
 }
 
-// Probe is the short activity the workflow runs to ask whether its session still takes
-// work. It returns the process that ran it.
 func Probe(_ context.Context) (string, error) {
 	return Stamp(), nil
 }
 
-// Stamp names the process running an activity, so the output says which worker did what.
 func Stamp() string {
 	host, err := os.Hostname()
 	if err != nil {

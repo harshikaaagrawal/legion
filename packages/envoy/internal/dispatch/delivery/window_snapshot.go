@@ -96,9 +96,9 @@ func WindowSnapshotInput(read WindowRead, repo string) mergewindow.SnapshotInput
 
 // windowPullRequest is one pull request ReadWindow read, as the window judges it: its standing
 // approvals, each with the time it was given, its facts at the head they were read at (none, and
-// its state unread, where no facts row is), and its stack, known where it was read at its head and
-// base. Only the layer selected by ReadWindow keeps a HeadRef, so forks and alternate candidates
-// cannot define a second chain.
+// its state unread, where no facts row is), GitHub's conflict answer at its head and base, and its
+// stack, known where it was read at its head and base. Only the layer selected by ReadWindow keeps
+// a HeadRef, so forks and alternate candidates cannot define a second chain.
 func windowPullRequest(p WindowPullRequest) mergewindow.PullRequest {
 	pr := mergewindow.PullRequest{Number: p.Head.Number, Head: p.Head.HeadSHA, HeadRef: p.Head.HeadRef, BaseRef: p.Head.BaseRef}
 	if !p.SelectedLayer {
@@ -115,6 +115,7 @@ func windowPullRequest(p WindowPullRequest) mergewindow.PullRequest {
 		return pr
 	}
 	pr.FactsHead, pr.Queued, pr.QueueHead, pr.FailedChecks, pr.ChecksHead, pr.Unread = f.HeadSHA, f.Queued, f.QueueHead, f.FailedChecks, f.ChecksHead, f.Unread
+	pr.Conflicting = f.Conflicting
 	if f.Draft != nil {
 		pr.Draft = *f.Draft
 	}

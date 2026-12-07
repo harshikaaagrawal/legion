@@ -19,15 +19,31 @@ import (
 // empty where it names nobody. It reads `asks k`.
 const answerer = `coalesce(user_threads_login(k.answer->>'user'), '')`
 
+// authorNode is the far end of the authored_by tuple a row whose author is the jsonb actor states,
+// written kind:id: the node graphstore.AuthorOf reads off the actor the row stored (actorAuthor),
+// and null for an actor that names nobody, whose row states no authored_by at all.
+func authorNode(actor string) string {
+	return `array_to_string(` + actorAuthor(actor) + `, ':')`
+}
+
+// authoredLink is the authored_by link a row whose author is the jsonb actor states, as
+// statedLinks takes one: kind>to_kind:to_id, null for an actor naming nobody and for a session
+// past the store's bound, of whom the writer states nothing (graphstore.AuthorFacts).
+func authoredLink(actor string) string {
+	return `case when ` + actor + `->>'kind' <> '` + graphstore.KindSession + `'
+		           or octet_length(coalesce(` + actor + `->>'id', '')) <= ` + addressBound + `
+		      then '` + graphstore.TupleAuthoredBy + `>' || ` + authorNode(actor) + ` end`
+}
+
 // actorAuthor is the node graphstore.AuthorOf reads off a stored actor, the SQL expression actor,
 // as one value: an array of two, the node's kind and its id, or null for an actor that names
 // nobody. The login an actor of kind user carries is a person, and so is the owner a personal
 // token's actor carries, each canonicalised the way user_threads_login canonicalises a login
 // (migration 0095, which is model.CanonicalLogin in SQL); a session's id is the session. It is
-// spelled once here for the readings of who wrote a comment or an ask: the far end of the
-// authored_by a row states (commentAuthor), the people an actor names (actorPeople, read by
-// commentWriterPeople and commentPeople) and the person whose aliases the sizing counts
-// (sizingWritesWith).
+// spelled once here for every reading of who wrote a row: the far end of the authored_by a
+// comment's or a run's row states (authorNode, which authoredLink reads for the census and the
+// sizing alike), the people an actor names (actorPeople, read by commentWriterPeople and
+// commentPeople) and the person whose aliases the sizing counts (sizingWritesWith).
 func actorAuthor(actor string) string {
 	return `case
 			when ` + actor + `->>'kind' = 'user' and coalesce(` + actor + `->>'id', '') <> ''
@@ -42,7 +58,8 @@ func actorAuthor(actor string) string {
 // actorPeople is the people a stored actor, the SQL expression actor, names to the store, as a
 // lateral subquery of (login): the person graphstore.AuthorOf reads off it (actorAuthor), and the
 // owner of a session the server proved (provedSessionOwner). Spelled once here so
-// commentWriterPeople and the asks arm of commentPeople hold comments and asks to one rule.
+// commentWriterPeople and the asks and runs arms of commentPeople hold comments, asks and runs to
+// one rule.
 func actorPeople(actor string) string {
 	return `
 		select authored.node[2] from (select ` + actorAuthor(actor) + `) authored (node)
@@ -64,11 +81,6 @@ func provedSessionOwner(actor string) string {
 		  and ` + actor + `->'act'->>'session' = ` + actor + `->>'id'
 		  and octet_length(` + actor + `->>'id') <= ` + addressBound
 }
-
-// commentAuthor is the far end of the authored_by tuple a comment row states, written kind:id:
-// the node graphstore.AuthorOf reads off the actor the row stored (actorAuthor), and null for an
-// actor that names nobody, whose comment states no authored_by at all.
-var commentAuthor = `array_to_string(` + actorAuthor("c.author") + `, ':')`
 
 // commentWriters are the comments the store holds, each as the actor that wrote it and the time it
 // was written: every comments row the store holds (refs.CommentInTheStore). It is who wrote a
@@ -121,10 +133,15 @@ var commentWriterPeople = `
 // join, so the planner keys the index rather than reading the table whole.
 //
 // Who wrote each decision, reading and ask the store holds an authored_by or decided_by of names
-// people too, and so does every person an ask's answer ever named (storedAuthors, read as the
-// relation authors names: censusAuthors where the census binds what it read once, inlineAuthors
-// where a statement reads it itself), and so does the owner the server proved of each such writer
-// that is a session (storedOwners).
+// people too, and so does every person an ask's answer ever named, and every author of a lens, a
+// finding, a risk or a constraint and of a run whose row is gone (storedAuthors, read as
+// the relation authors names: censusAuthors where the census binds what it read once,
+// inlineAuthors where a statement reads it itself), and so does the owner the server proved of
+// each such writer that is a session (storedOwners).
+//
+// The authors of the runs going_requests holds are read off each row's author by the same two
+// rules as a comment's (actorPeople), since the run's writer (graphstore.InteractionFacts) states
+// its author through graphstore.AuthorFacts as the comment path does.
 func commentPeople(authors string) string {
 	return `
 	select distinct user_threads_login(author.login) as login
@@ -140,12 +157,38 @@ func commentPeople(authors string) string {
 		union all
 		select k.answer->>'user' from asks k where k.node_kind is not null and k.answer is not null
 		union all
+		select runner.login
+		from going_requests r
+		cross join lateral (` + actorPeople("r.author") + `
+		) runner (login)
+		union all
 		select stored.id from ` + authors + ` where stored.kind = '` + graphstore.KindPerson + `'
 		union all
 		select owner.login from (` + storedOwners(authors) + `) owner
 	) author (login)
 	where author.login is not null and user_threads_login(author.login) <> ''`
 }
+
+// reasoningAuthored is the author every lens, finding (graphstore.FindingIDSQL), risk and
+// constraint states now, as (kind, id, at) (storedAuthors): the far end of its current
+// authored_by into a person or a session. Their one writer (api's writeReasoningNodes)
+// states that tuple to the writer graphstore.AuthorOf names of the node's made_by, and that
+// writer's own node beside it (graphstore.AuthorFacts), whatever the credential proved (spec v46
+// R12), so the far end is a person or a session the store owes a node, and the owner the server
+// proved of a session is read off its alias_of (storedOwners). A node written on the shared
+// bearer, or by a pod on a session its body names, names that session, which is so on both sides;
+// a node whose made_by names only a workload states none, and that workload is on neither.
+var reasoningAuthored = currentAuthors(`(` + kindIn("held.kind", []string{graphstore.KindLens, graphstore.KindRisk, graphstore.KindConstraint}) +
+	` or (held.kind = '` + refs.BlockNodeKind + `' and ` + graphstore.FindingIDSQL("held.id") + `))`)
+
+// goneRunsAuthored is the author every run whose row is gone states now - one the sweep stated gone
+// and removed the rows of an hour after it was asked (api's sweepGoingRequests), or one a process
+// of the release before deleted an hour old during a roll, whose interaction the sweep or the
+// backfill stated gone (backfillGoneRuns) - in the shape of reasoningAuthored. The row that named
+// the author went with the run, so the store's own record of the writer stands on the row side, as
+// it does for a reasoning node: an author's node is history and stays, and without this a person
+// whose one write was such a run would read as a node no row projects.
+var goneRunsAuthored = currentAuthors(`held.kind = '` + graphstore.KindInteraction + `' and held.state = '` + graphstore.StateGone + `'`)
 
 // storedAuthors are who wrote the decisions and the readings of every document, and every ask the
 // store names an author of, as (kind, id, at): each a person or a session, whose node the writer
@@ -154,7 +197,7 @@ func commentPeople(authors string) string {
 // decided_by, which its block_refs row projects, and that row is what is read for it. A reading's
 // author is the far end
 // of its authored_by, which no table projects (the tuple table), so the
-// row read for it is the tuple itself, the authored_by each live reading's node states now, as
+// row read for it is the tuple itself, the authored_by each reading's node not gone states now, as
 // graph_edges' tuple arm would answer it. An ask's author is read the same way, off the
 // authored_by every ask node states now: an ask one of whose documents is past the store's bound
 // keeps a row that names no node (graphstore.AskPlaces.Fit), which the ask author arms of
@@ -177,6 +220,10 @@ func commentPeople(authors string) string {
 // of the person and session kinds (censusAuthors), so its two reads of the log cost one statement
 // a census whatever plan the planner takes for them; the backfill's session pass reads it inside
 // its own statement (inlineAuthors).
+//
+// The authors of the reasoning nodes and of the runs whose row is gone (reasoningAuthored,
+// goneRunsAuthored) are read here too, so the person and session row sides read them bound as
+// well and read the log for them no more than for the rest.
 var storedAuthors = `
 	select r.to_kind as kind, r.to_id as id, r.created_at as at
 	from block_refs r
@@ -186,6 +233,10 @@ var storedAuthors = `
 	` + currentAuthors(`held.kind = '`+refs.BlockNodeKind+`' and held.supertag = '`+refs.ReadingSupertag+`'`) + `
 	union all
 	` + currentAuthors(`held.kind = '`+graphstore.KindAsk+`'`) + `
+	union all
+	` + reasoningAuthored + `
+	union all
+	` + goneRunsAuthored + `
 	union all
 	` + writtenHistory + `
 	union all
@@ -297,6 +348,9 @@ func storedOwners(authors string) string {
 //
 // Only the comments the store holds name a session here (commentWriters), for the reason
 // commentWriterPeople binds the same: a comment left out of the store records no author at all.
+// The author of a run going_requests holds is a session here where the row's author is one, and
+// the author of a reasoning node, or of a run whose row is gone, where its authored_by names one
+// (storedAuthors).
 //
 // It is one definition read by two: the census's session row side and the backfill's session
 // pass (backfillSessions), so the sessions the backfill gives a node are exactly the sessions the
@@ -309,6 +363,9 @@ func recordedSessions(authors string) string {
 		select written.actor->>'id' as id, null::bigint as event, written.at
 		from (` + commentWriters + `) written
 		where written.actor->>'kind' = 'session' and coalesce(written.actor->>'id', '') <> ''
+		union all
+		select r.author->>'id', null, r.created_at from going_requests r
+		where r.author->>'kind' = 'session' and coalesce(r.author->>'id', '') <> ''
 		union all
 		select d.session_id, null, d.created_at from comment_deliveries d
 		where coalesce(d.session_id, '') <> '' and d.state in ` + model.DeliveryTakenStatesSQL + `

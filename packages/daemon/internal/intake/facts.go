@@ -38,7 +38,7 @@ type Fact interface{ namedIssue() (string, bool) }
 
 // DispatchIssue records Dispatch's complete issue observation. Rank is Dispatch's fractional key,
 // compared as bytes — the order rank.Between generates. HandedOver is resolved once at decode
-// (decodeDispatchFact), from the event's own raw labels, and every decision acts on this bool;
+// (decodeDispatchEvent), from the event's own raw labels, and every decision acts on this bool;
 // the raw list rides on the fact as well (Labels), for the copy of Dispatch's issues, which is
 // its one reader (blockers.Mirror).
 type DispatchIssue struct {
@@ -855,6 +855,7 @@ type DispatchResultChanged struct {
 	ResultID string
 	Check    string
 	Verdict  string
+	Commit   string `json:",omitempty"`
 }
 
 func (f DispatchResultChanged) namedIssue() (string, bool) { return f.Key, true }
@@ -1453,6 +1454,27 @@ type CloseChecksRead struct {
 
 func (f CloseChecksRead) namedIssue() (string, bool) { return f.Issue, true }
 
+// MergeSnapshotRead is the close read's read from GitHub of the pull request that Issue's
+// incomplete merge snapshot names (record.Merge.Complete), carried back as a fact before the read
+// of the checks: never decoded from an event (daemon's closeRead). Generation is the issue's
+// generation when the read began. Merged is whether GitHub shows that pull request merged, and
+// Branch the head branch GitHub answers it from. Merge is GitHub's answer in the snapshot's
+// fields: Number the snapshot's number, Head the final head, SHA the merge commit
+// (merge_commit_sha), Base the base branch, Repo the repository the read was made of and MergedAt
+// GitHub's merged_at, a field GitHub did not answer left zero. The workflow fills only the fields
+// the snapshot lacks with it (workflow's mergeSnapshotRead), and only where the snapshot still
+// names that pull request and GitHub answers it merged, from a branch of the issue, into no other
+// issue's branch.
+type MergeSnapshotRead struct {
+	Issue      string
+	Generation uint64
+	Merged     bool
+	Branch     string
+	Merge      record.Merge
+}
+
+func (f MergeSnapshotRead) namedIssue() (string, bool) { return f.Issue, true }
+
 // MergeRead is the outbox's read of an older issue's merge (record.MergeRead) finding it, carried
 // back as a fact: never decoded from an event. Issue and Generation are the pending row's. Merge is
 // the newest merged pull request that names the issue, as GitHub answered it, in the snapshot's
@@ -2011,6 +2033,9 @@ type ClaimFailed struct {
 	// fills them in where the fact is built (applyTerminal).
 	Budgets supervise.Budgets
 	Limits  supervise.Limits
+	// OpenedAt names a pending check look if there is one, otherwise the check the claim serves.
+	// A fact with no opening keeps the release-before reading.
+	OpenedAt time.Time `json:",omitzero"`
 }
 
 func (f ClaimFailed) namedIssue() (string, bool) { return f.Issue, true }
@@ -2023,10 +2048,18 @@ func (f ClaimFailed) namedIssue() (string, bool) { return f.Issue, true }
 // the role never chose — an eviction above all. It is the one builder of the fact from a claim:
 // the daemon's apply of a claim's failure and the boot's replay of it (the daemon's
 // applyTerminal).
+// A failure can prevent a pending look from starting its own turn. It counts against that
+// check, even if ServingCheck still points to a look the claim served before.
 func ClaimFailedOf(c supervise.Claim, limits supervise.Limits) ClaimFailed {
+	var openedAt time.Time
+	if pending := c.Pending; pending != nil && !pending.CheckLook.OpenedAt.IsZero() {
+		openedAt = pending.CheckLook.OpenedAt
+	} else {
+		openedAt = c.ServingCheck().OpenedAt
+	}
 	return ClaimFailed{Issue: c.Issue, Role: c.Role, Reason: c.Failure, PodEnd: c.PodEnd,
 		Death: c.LastDeathCause, StartFailure: c.LastStartFailure,
-		Cause: c.FailureCause, Budgets: c.Budgets, Limits: limits}
+		Cause: c.FailureCause, Budgets: c.Budgets, Limits: limits, OpenedAt: openedAt}
 }
 
 // SessionLost is a claim that forgot its recorded session: its worker now runs a fresh agent that
@@ -2281,16 +2314,14 @@ func (OwnersAcceptanceRepair) namedIssue() (string, bool) { return "", false }
 // agent asks for its next look, which a pending on a look that is not the check's last carries
 // and no other report does (the route holds it to that: CHECK_WAKE_REQUIRED,
 // CHECK_WAKE_UNEXPECTED); the engine clamps it and writes the check's one wake row for it.
-// OpenedAt is the check instance the report names (record.ProductionCheck.OpenedAt), the
-// report's checkOpenedAt that the route matched to the open check, so a report of a check that a
-// later merge of the same issue replaced before the fact applied is not recorded on the check
-// that replaced it. The route always sets it; a zero OpenedAt names only a check of generation 0,
-// one an older binary opened (record.ProductionCheck.NamedBy).
+// OpenedAt names the check the route read, so a report cannot count against another merge's check.
+// An older fact with no opening reads as the issue's newest check (workflow's checkNamedOrNewest),
+// as a bound's and a claim failure's do.
 type CheckReport struct {
 	Issue    string
 	Claim    claim.Token
 	Look     int
-	OpenedAt time.Time
+	OpenedAt time.Time `json:",omitzero"`
 	Verdict  string
 	Summary  string
 	WakeAt   *time.Time
@@ -2302,9 +2333,9 @@ func (f CheckReport) namedIssue() (string, bool) { return f.Issue, true }
 // ProductionCheck.WakeAt): the next look starts, woken by Reason — what the checking agent named
 // its own next look for on a pending report, or the retry of a look nobody reported. Look is the
 // look the check stood at when the wake was named, so a row of a look the check has since left
-// starts nothing, and OpenedAt the check instance it was named for, so a row of a check a later
-// merge of the same issue replaced — whose looks count from one again — starts nothing either; a
-// zero OpenedAt names none. WakeAt is the wake the row was queued for, so a row whose wake the
+// starts nothing. OpenedAt identifies the check the wake belongs to, since each check counts
+// its looks from one. A zero opening can identify only the newest check at generation zero.
+// WakeAt is the wake the row was queued for, so a row whose wake the
 // check no longer records — a failure between looks named the next look later — starts nothing;
 // a zero WakeAt, a row a release before the field queued, is not fenced.
 type CheckWakeDue struct {
@@ -2328,9 +2359,8 @@ func CheckWakeOf(issue string, wake record.CheckWakeDue) CheckWakeDue {
 // (a check start the outbox met a suspension of the check's role on, which holds against every
 // rule, named by whose it is) or `claim failed` (the implementer's claim
 // failed in the look). Look names the look, so a row of a look already ended changes nothing,
-// and OpenedAt the check instance (its OpenedAt), so a row of a check a later merge of the same
-// issue replaced — whose looks count from one again — changes nothing either; a zero OpenedAt
-// names none.
+// and OpenedAt names the check, since several checks can have the same look number.
+// A zero opening can identify only the newest check at generation zero.
 type CheckLookEnded struct {
 	Issue    string
 	Look     int
@@ -2344,6 +2374,9 @@ func (f CheckLookEnded) namedIssue() (string, bool) { return f.Issue, true }
 // row at its bound_at): the check's last look starts, or the bound defers while a look is open.
 type CheckBound struct {
 	Issue string
+	// OpenedAt identifies the check whose bound is due. An old fact with a zero opening
+	// reads as the issue's newest check.
+	OpenedAt time.Time `json:",omitzero"`
 }
 
 func (f CheckBound) namedIssue() (string, bool) { return f.Issue, true }
@@ -3097,9 +3130,18 @@ func PlanRatingUnexpected(what string) *Refusal {
 // LookIDRule is the rule each refusal of a report's look names: the look id, as the check's opening
 // time, comes from the task of the look the report is of, the one text that gives it (workflow's
 // checkTask). The completion route's refusals give it (api's checkReport and answerCompletion),
-// and so do the engine's refusals of a report that a later merge or a new look overtook
+// and so do the engine's refusals of a report whose check closed or whose look a new look overtook
 // (workflow's checkReported), so an agent reads the same words from either.
 const LookIDRule = "A report gives check_opened_at and look_id from the task of its look."
+
+// AnotherCheckOpen is the sentence a refusal of a report that finds no open check at the opening
+// it names (CHECK_NOT_OPEN) adds where another check of the issue is open: that check's current
+// look, and the rule its report follows (LookIDRule). The route's refusal (api's checkReport) and
+// the engine's (workflow's checkReported) build it here, so an agent reads the same words from
+// either.
+func AnotherCheckOpen(look int) string {
+	return fmt.Sprintf("Another production check is open at look %d. %s", look, LookIDRule)
+}
 
 // LookIDLineOpen and LookIDLineClose are the text of a look-id line (LookIDLine) right before and
 // right after the look's id. The operator claim view finds each such line by them and withholds

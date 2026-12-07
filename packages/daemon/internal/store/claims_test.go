@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -631,6 +632,50 @@ func TestAClaimsSessionAgentRoundTrips(t *testing.T) {
 		}
 		sameClaim(t, onlyClaim(t, store), want)
 	}
+}
+
+// The moments of a claim's failed launches within the hour (LaunchFailureTimes) are a column of
+// their own, and so are the re-admissions whose resets the claim took (Readmissions): a daemon
+// restarted while a claim waits out the hour of its failed launches reads them back, and with them
+// when the claim may launch again and whether a replayed start of a re-admission starts that hour
+// over. Two moments read back as the same instants in their order, the
+// re-admissions as the newest sequence taken of each issue, the child's and its root's, and a claim
+// that counts none and took none, which holds no slice and no map, is written as the empty array
+// and the empty object and reads back holding neither again.
+func TestAClaimsLaunchFailureTimesRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := migratedStore(t)
+	want := tmuxClaim("legion-LEGION-209-implementer")
+	want.State, want.Locator = supervise.StateLaunching, nil
+	want.LaunchFailureTimes = []time.Time{at(4), at(17)}
+	want.Readmissions = supervise.Readmissions{"LEGION-209": 12, "LEGION-208": 17}
+	if err := store.PutClaim(ctx, want); err != nil {
+		t.Fatalf("put claim: %v", err)
+	}
+	got := onlyClaim(t, store)
+	if !slices.EqualFunc(got.LaunchFailureTimes, want.LaunchFailureTimes, time.Time.Equal) {
+		t.Fatalf("the claim read back the failed launches %v, want %v", got.LaunchFailureTimes, want.LaunchFailureTimes)
+	}
+	if !maps.Equal(got.Readmissions, want.Readmissions) {
+		t.Fatalf("the claim read back the re-admissions %v, want %v", got.Readmissions, want.Readmissions)
+	}
+	got.LaunchFailureTimes, want.LaunchFailureTimes = nil, nil
+	sameClaim(t, got, want)
+
+	want.Readmissions = nil
+	if err := store.PutClaim(ctx, want); err != nil {
+		t.Fatalf("put claim with no failed launches: %v", err)
+	}
+	if stored := rowsAsText(t, store, `select concat(launch_failure_times::text, ' ', readmissions::text) from claims where token = $1`,
+		string(want.Token)); !slices.Equal(stored, []string{"{} {}"}) {
+		t.Fatalf("the columns hold %q for a claim that counts no failed launch and took no re-admission, want the empty array and the empty object", stored)
+	}
+	got = onlyClaim(t, store)
+	if got.LaunchFailureTimes != nil || got.Readmissions != nil {
+		t.Fatalf("a claim that counts no failed launch read back %#v and the re-admissions %#v, want no slice and no map", got.LaunchFailureTimes, got.Readmissions)
+	}
+	sameClaim(t, got, want)
 }
 
 // The head a reviewer's launch gave it (ReviewLaunchHead) and that launch's generation

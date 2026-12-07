@@ -63,6 +63,14 @@ func seedExec(t *testing.T, database *store.Store, what, query string, args ...a
 	}
 }
 
+// storeRankOrder stores setting as project's delivery-rank setting in its row of
+// project_rank_orders. No route writes the setting, so a test stores it in SQL.
+func storeRankOrder(t *testing.T, database *store.Store, project, setting string) {
+	t.Helper()
+	seedExec(t, database, project+"'s delivery-rank setting", `insert into project_rank_orders (project_key, rank_order) values ($1, $2)
+		on conflict (project_key) do update set rank_order = excluded.rank_order`, project, setting)
+}
+
 const idPrefixAuthor = `{"kind":"user","id":"alice"}`
 
 // seedAskOpenedEvent writes the ask.opened event every ask read looks the row up through

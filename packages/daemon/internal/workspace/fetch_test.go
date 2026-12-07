@@ -1426,6 +1426,130 @@ func TestFetchKeepsACacheAfterGitGC(t *testing.T) {
 	}
 }
 
+// A git killed while it wrote the cache's packed-refs leaves packed-refs.new at the top of the bare
+// repository, and a fetch's prune of a packed ref writes packed-refs. git only creates and renames
+// that file and reads nothing of it, so it is a lock: OwnCacheRepository keeps a cache holding one
+// as a file, removes the file with a stale lock's line, and keeps the ref refs/heads/packed-refs.new,
+// which is a ref; a Fetch takes such a cache and fills nothing afresh. A packed-refs.new that is a
+// directory or a symlink is no file git writes there, so the cache is removed as one Fetch did not
+// write, and what the symlink names is left as it was.
+func TestOwnCacheRepositoryKeepsACacheHoldingALeftPackedRefsNew(t *testing.T) {
+	t.Parallel()
+	filled := func(t *testing.T) (run *recordingRunner, req FetchRequest, cache string) {
+		t.Helper()
+		run, req = newLocalRunner(t), fetchRequest(t)
+		if err := Fetch(context.Background(), run, req); err != nil {
+			t.Fatalf("the first Fetch: %v", err)
+		}
+		return run, req, filepath.Join(req.Root, "acme", "widgets.git")
+	}
+	foreign := func(line string) bool { return strings.Contains(line, "is not one this fetch wrote") }
+
+	t.Run("a file at the top is a lock", func(t *testing.T) {
+		t.Parallel()
+		run, req, cache := filled(t)
+		main := strings.TrimSpace(runSetup(t, cache, "git", "--git-dir="+cache, "rev-parse", "refs/heads/main"))
+		runSetup(t, cache, "git", "--git-dir="+cache, "update-ref", "refs/heads/packed-refs.new", main)
+		left := filepath.Join(cache, "packed-refs.new")
+		leave := func() {
+			t.Helper()
+			if err := os.WriteFile(left, []byte("# pack-refs with: peeled fully-peeled sorted \n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		removed := func(line string) bool {
+			return strings.HasPrefix(line, "removed the stale git lock "+left+", last written ")
+		}
+
+		leave()
+		var logged []string
+		kept, err := OwnCacheRepository(cache, req.Repo, time.Now(), func(line string) { logged = append(logged, line) })
+		if err != nil || !kept {
+			t.Fatalf("OwnCacheRepository of a cache holding a left %s = %t, %v, want the cache kept; it logged %q", left, kept, err, logged)
+		}
+		if slices.ContainsFunc(logged, foreign) {
+			t.Errorf("OwnCacheRepository refused a cache holding a left packed-refs.new: %q", logged)
+		}
+		if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("OwnCacheRepository left %s (%v)", left, err)
+		}
+		if !slices.ContainsFunc(logged, removed) {
+			t.Errorf("OwnCacheRepository logged %q, want the removal line of %s", logged, left)
+		}
+		if at := strings.TrimSpace(runSetup(t, cache, "git", "--git-dir="+cache, "rev-parse", "--verify", "refs/heads/packed-refs.new")); at != main {
+			t.Errorf("after OwnCacheRepository the ref refs/heads/packed-refs.new stands at %q, want %s", at, main)
+		}
+
+		leave()
+		logged = nil
+		req.Log = func(line string) { logged = append(logged, line) }
+		before := len(run.Calls())
+		if err := Fetch(context.Background(), run, req); err != nil {
+			t.Fatalf("the Fetch into a cache holding a left packed-refs.new: %v", err)
+		}
+		if slices.ContainsFunc(logged, foreign) {
+			t.Errorf("Fetch refused a cache holding a left packed-refs.new: %q", logged)
+		}
+		for _, call := range run.Calls()[before:] {
+			if commandWith(call.Argv, "git", "init") {
+				t.Errorf("Fetch filled the cache afresh: %q", call.Argv)
+			}
+		}
+		if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) || !slices.ContainsFunc(logged, removed) {
+			t.Errorf("after Fetch %s is there (%v), and Fetch logged %q, want it removed with its line", left, err, logged)
+		}
+	})
+
+	t.Run("a directory is no file git writes", func(t *testing.T) {
+		t.Parallel()
+		_, req, cache := filled(t)
+		if err := os.Mkdir(filepath.Join(cache, "packed-refs.new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var logged []string
+		kept, err := OwnCacheRepository(cache, req.Repo, time.Now(), func(line string) { logged = append(logged, line) })
+		if err != nil || kept {
+			t.Fatalf("OwnCacheRepository of a cache holding a directory packed-refs.new = %t, %v, want the cache removed; it logged %q", kept, err, logged)
+		}
+		if !slices.ContainsFunc(logged, func(line string) bool {
+			return foreign(line) && strings.Contains(line, "(it holds packed-refs.new, a directory where git writes a file)")
+		}) {
+			t.Errorf("OwnCacheRepository logged %q, want the cache removed as one holding a directory where git writes a file", logged)
+		}
+		if _, err := os.Lstat(cache); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("OwnCacheRepository left the cache %s (%v)", cache, err)
+		}
+	})
+
+	t.Run("a symlink is no file git writes", func(t *testing.T) {
+		t.Parallel()
+		_, req, cache := filled(t)
+		target := filepath.Join(t.TempDir(), "packed-refs.new")
+		if err := os.WriteFile(target, []byte("kept\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(cache, "packed-refs.new")); err != nil {
+			t.Fatal(err)
+		}
+		var logged []string
+		kept, err := OwnCacheRepository(cache, req.Repo, time.Now(), func(line string) { logged = append(logged, line) })
+		if err != nil || kept {
+			t.Fatalf("OwnCacheRepository of a cache holding a symlink packed-refs.new = %t, %v, want the cache removed; it logged %q", kept, err, logged)
+		}
+		if !slices.ContainsFunc(logged, func(line string) bool {
+			return foreign(line) && strings.Contains(line, "(it holds packed-refs.new, a symlink)")
+		}) {
+			t.Errorf("OwnCacheRepository logged %q, want the cache removed as one holding a symlink", logged)
+		}
+		if _, err := os.Lstat(cache); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("OwnCacheRepository left the cache %s (%v)", cache, err)
+		}
+		if body, err := os.ReadFile(target); err != nil || string(body) != "kept\n" {
+			t.Errorf("what the symlink named, %s, after OwnCacheRepository holds %q (%v), want it left as it was", target, body, err)
+		}
+	})
+}
+
 // killGitGC runs a large, real repack and kills its process group once the repack is writing its
 // pack, a tmp_pack_* entry under objects/pack. The kill is deliberate: a process can end at this
 // point, leaving gc.pid and the partial pack. git gc writes gc.pid before it packs refs and expires

@@ -221,7 +221,7 @@ type constructionRow struct {
 // the class through a client package.
 var clientConstructions = []constructionRow{
 	{
-		file: "packages/envoy/cmd/dispatch/main.go", constructor: "ciphertoken.New",
+		file: "packages/envoy/cmd/dispatch/startup_auth.go", constructor: "ciphertoken.New",
 		tests: []namedTest{goTest("packages/envoy/internal/dispatch/api", "TestABrokerTokenTheBrokerCouldNotCheckIsAnswered503WithItsRetryAfter")},
 		why:   "Dispatch's introspection of a broker token",
 	},

@@ -148,8 +148,6 @@ def specialist(agent, phase, message, n):
     return out
 
 
-# one_subagent(phase, messages, n); the mode one-subagent: one subagent given every
-# specialist's message, whose result holds every reply; it returns the replies by specialist.
 def one_subagent(phase, messages, n):
     outs = {agent: reply(agent, phase, message) for agent, message in messages.items()}
     subagent(f"specialists{n}", "You are each of the specialists.", "\n\n".join(messages.values()),

@@ -103,7 +103,6 @@ trap 'echo "FAIL $check: line $LINENO exited $?: $BASH_COMMAND" >&2' ERR
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# ---- the rig ---------------------------------------------------------------------------------------
 check=build
 omp_home=$work/home
 make_omp_home "$omp_home"
@@ -144,7 +143,6 @@ envoy_up() {
     curl -fsS -H @- "http://127.0.0.1:$envoy_port/v1/sessions"
 }
 until_true 60 "the Envoy listener" envoy_up
-# The agents' model: accepts every request and never answers.
 start_process model bun -e \
   "const s = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, fetch: () => new Promise(() => {}) }); console.log('model listening port=' + s.port)"
 await_start model "$model_pid" 30 "the example model listener to report its port" report_port "$evidence/logs/model.log" 'model listening port='
@@ -208,9 +206,6 @@ nats_urls: [$nats_url]
 state_dir: ./controller-state
 EOF
 
-# The operator's shell: this checkout's `legion` first on PATH, the run's HOME and profile, the real
-# gh `legion controller start` runs (real_gh), and none of the running session's own Oh My Pi or
-# Envoy variables.
 shell_env=(env -i "PATH=$work/bin:$PATH" "HOME=$omp_home" "OMP_PROFILE=$profile" "TERM=xterm-256color"
   "LANG=C.UTF-8" "XDG_STATE_HOME=$work/xdg" "TMUX_TMPDIR=$work/tmux" "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"
   "MISE_DATA_DIR=$MISE_DATA_DIR" "JJ_CONFIG=$JJ_CONFIG" "LEGION_OMP_PATH=$work/bin/omp"
@@ -238,9 +233,7 @@ legion claims spawn --config legion.yaml --operator-token-file operator-token \
 until_true 240 "the SHOP-2 architect to be ready" sh -c \
   "cd '$operator' && '$work/bin/legion' claims list --json --config legion.yaml --operator-token-file operator-token | jq -e '.claims[] | select(.issue == \"SHOP-2\" and .state == \"ready\")'"
 
-# ---- recording -------------------------------------------------------------------------------------
 cast_tmux() { tmux -L cast -f /dev/null "$@"; }
-# type_keys PANE TEXT types TEXT into PANE a key at a time, at a steady typing pace, then Enter.
 type_keys() {
   local pane=$1 text=$2 i
   for ((i = 0; i < ${#text}; i++)); do
@@ -250,7 +243,6 @@ type_keys() {
   sleep 0.3
   cast_tmux send-keys -t "$pane" Enter
 }
-# settle PANE waits, bounded, until PANE shows its prompt again with nothing new for half a second.
 settle() {
   local pane=$1 before after
   for _ in $(seq 1 120); do

@@ -32,15 +32,6 @@ func holder(ctx context.Context, cfg harness.Config, role string) int {
 	return 0
 }
 
-// serveHolder is the process that stands for a Legion pod. It makes a working copy
-// and a credential of its own before anything reaches it, waits for a task token,
-// does the work only it could do, and answers the server with what that work
-// produced.
-//
-// The two modes differ in one thing only: who puts the task token in the file this
-// process watches. In out-of-band mode the driver writes it there, having read it
-// from the body that ran in another process entirely; in queue mode the body runs in
-// this process, on a task queue named for it, and writes the token itself.
 func serveHolder(ctx context.Context, cfg harness.Config) error {
 	dir := os.Getenv(dirEnv)
 	if dir == "" {
@@ -68,9 +59,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 
 	report := Report{PID: os.Getpid(), Host: host, Mode: mode, TokenReadFrom: tokenFile}
 
-	// 1. What this process holds that the engine does not, in place before anything
-	// is scheduled anywhere: a working copy of its own and a file standing in for a
-	// credential.
 	version, err := jjVersion(ctx)
 	if err != nil {
 		return err
@@ -89,9 +77,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 	report.CredentialBytes = credential.bytes
 	report.CredentialFirstLine = credential.firstLine
 
-	// 2. The client. A holder dials the server because client.CompleteActivity is a
-	// call on a client; in out-of-band mode that is the only thing it uses the
-	// connection for, and it polls no task queue at all.
 	c, err := harness.Dial(ctx, cfg, dialTimeout)
 	if err != nil {
 		return err
@@ -124,7 +109,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 		orNone(report.TaskQueue), orNone(report.Identity), report.RanWorker, repo != "", credential.path != "")
 	_ = os.Stdout.Sync()
 
-	// 5. The work reaching this process: one task token, in a file.
 	if _, err := exp19.WaitForLines(ctx, tokenFile, 1, tokenWait); err != nil {
 		return fmt.Errorf("no task token reached the holder within %s: %w", tokenWait, err)
 	}
@@ -134,7 +118,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 	}
 	report.TokenBytes = len(token)
 
-	// 6. The work only this process could do.
 	started := time.Now()
 	commit, err := commitWork(ctx, dir, repo, report, credential)
 	if err != nil {
@@ -145,7 +128,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 	report.CommitID = commit.id
 	report.CommitReadBack = commit.readBack
 
-	// 7. The outcome back, as the activity's result.
 	if err := c.CompleteActivity(ctx, token, commit.id, nil); err != nil {
 		report.ErrorType = fmt.Sprintf("%T", err)
 		report.ErrorMessage = err.Error()
@@ -156,8 +138,6 @@ func serveHolder(ctx context.Context, cfg harness.Config) error {
 	return writeReport(reportFile, report)
 }
 
-// credentialFile is the placeholder the holder writes for itself: where it is, how
-// big it is, and the line that says what it is.
 type credentialFile struct {
 	path      string
 	bytes     int
@@ -193,8 +173,6 @@ func initRepository(ctx context.Context, dir string) (string, error) {
 	return repo, nil
 }
 
-// commitMade is what the holder's work produced: the commit id, what the holder read
-// back out of its own repository for that id, and the work said in one clause.
 type commitMade struct {
 	id       string
 	readBack string
@@ -277,7 +255,6 @@ func jj(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// writeReport writes what the holder did where the driver reads it.
 func writeReport(path string, report Report) error {
 	data, err := json.Marshal(report)
 	if err != nil {

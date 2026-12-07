@@ -1,0 +1,29 @@
+kind: Changed
+body: |-
+  Worker images use Oh My Pi `v18.18.6-sami.20261206-172929` (`2f7b2b8f`) of cybermonklabs/oh-my-pi,
+  which `.omp-pin` names, in place of `v18.18.6-sami.20261205-220237`. The releases since the
+  previous pin carry these member changes:
+
+  - `20261206-053824`: adds the usage-admission member (`23243a34`), which carries the prompt-cache
+    member (`9c9325c3`). An Anthropic session keeps its cached prompt prefix where a request used
+    to differ from the one before it: a resumed session sends the failed turns the live requests
+    sent, a turn that takes no tool call sends no `tool_choice` unless the provider runs an
+    attached tool itself, and side turns, handoffs and compactions send the main loop's system
+    prompt and thinking settings. The usage check of a run that a prompt or a turn-triggering
+    custom message starts runs after the `before_agent_start` handlers, on the model of the run's
+    first request. A run that `agent.continue()` starts with no preparation of its own (a manual
+    retry or resume, an `ask` re-answer from `/tree`, a stream guard's direct recovery) now runs
+    the `before_agent_start` handlers with `reason: "wake"` and sends the base system prompt when
+    they return no `systemPrompt`; at the previous pin such a run ran no handler.
+  - `20261206-144246`: adds a member (`7e97ccff`) that changes test fixtures alone.
+  - `20261206-172929`: adds the session-stop member (`e909a0ce`). A `session_stop` pass that runs
+    after a newer turn started reads its own turn's messages and `turn_id`, and its continuation
+    never continues the newer turn; a prompt admitted while a `session_stop` handler runs drops
+    that handler's continuation. A compaction continuation that the cost cap refuses counts as
+    dropped, so its turn gets its `session_stop` pass and its terminal `agent_end`.
+
+  The SQL session store's files are unchanged from the previous pin, so a deployment already on
+  `18.18.6-sami.20261205-220237` needs no owner run before this one.
+time: 2026-12-06T20:09:41Z
+custom:
+  Issue: pr7609

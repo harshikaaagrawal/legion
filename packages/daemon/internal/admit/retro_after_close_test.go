@@ -165,6 +165,7 @@ func retroEnd(t *testing.T, pool *pgxpool.Pool, key string, generation uint64) (
 // root, so the end finds the tree running again and stops nothing of it: no suspend of the root
 // architect and no linger_close row for the hour after the end.
 func TestAReadmissionEndsAnOpenRetroAfterAClose(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	now := fixedNow
 	engine, admission := retroAdmission(&now)
@@ -219,6 +220,7 @@ func TestAReadmissionEndsAnOpenRetroAfterAClose(t *testing.T) {
 // the end), whose rows the workflow's TestEveryEndOfATreesLastRetroStopsWhatTheTreeKeptByItsState
 // asserts.
 func TestAChildsReadmissionPastItsTreesLingerQueuesTheClose(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	now := fixedNow
 	engine, admission := retroAdmission(&now)
@@ -237,13 +239,13 @@ func TestAChildsReadmissionPastItsTreesLingerQueuesTheClose(t *testing.T) {
 	if closed.Phase != phase.Done || !closed.Lingers() {
 		t.Fatalf("%s after a person's done = %s, lingering %t; want it done with its tree lingering", root, closed.Phase, closed.Lingers())
 	}
-	if _, err := intake.ApplyFact(context.Background(), pool, "api", "retro-after-close:LEGION-1:1", intake.RetroReport{Issue: root,
+	if _, err := applyRankedFact(t, context.Background(), pool, "api", "retro-after-close:LEGION-1:1", intake.RetroReport{Issue: root,
 		Claim: roleToken(t, root, claim.RoleImplementer), Generation: 1, PlanRating: record.PlanRating{Rating: 4, Reason: "The plan put the tests first."}},
 		engine, admission); err != nil {
 		t.Fatalf("the report of the root's retro: %v", err)
 	}
 	now = closed.LingerUntil.Add(time.Minute)
-	if _, err := intake.ApplyFact(context.Background(), pool, "outbox", workflow.LingerEventID(root, 1), intake.LingerExpired{Issue: root, Generation: 1},
+	if _, err := applyRankedFact(t, context.Background(), pool, "outbox", workflow.LingerEventID(root, 1), intake.LingerExpired{Issue: root, Generation: 1},
 		engine, admission); err != nil {
 		t.Fatalf("the linger's end with the child's retro open: %v", err)
 	}

@@ -71,6 +71,11 @@ func (c *paceClock) move(d time.Duration, late bool) {
 		}
 		if next == nil {
 			c.now = until
+			// The timers that have fired are dropped here, so the scan above stays the length of
+			// what still waits. A test that runs tens of thousands of turns over one clock — the
+			// estimate measure of TestEstimateCountsTheLimiterMeanSpacing — otherwise scans every
+			// timer it has ever armed at every step.
+			c.timers = slices.DeleteFunc(c.timers, func(t *paceTimer) bool { return t.fired })
 			c.mu.Unlock()
 			return
 		}
@@ -372,6 +377,80 @@ func TestLeaveGivesItsTurnToTheNextHead(t *testing.T) {
 		out("spent", Second, 0, 0), out("b", Second, 1, 1), out("d", Second, 2, 2),
 		out("f", Second, 3, 1), out("h", Second, 5, 1),
 	})
+}
+
+// A place that leaves counts the leave for every waiting place the share rule would have let out
+// after it, in either queue, and for none it would have let out before it: the turn it gives up
+// moves the places behind it whatever queue they wait in. Here the order
+// is a, b, c, s1, leaving, f5, s2. A pacer that counted a leave only for the places of the leaving
+// place's own queue counts nothing for s2 at the first leave and nothing for f5 at the second.
+func TestALeaveCountsForEveryPlaceTheShareLetsOutAfterIt(t *testing.T) {
+	p, _ := newPacer(rate, 1)
+	p.Join(Second)
+	s1 := p.Join(Second)
+	a, b, c := p.Join(First), p.Join(First), p.Join(First)
+	leaving := p.Join(First)
+	f5 := p.Join(First)
+	s2 := p.Join(Second)
+	wantLeft := func(t *testing.T, want map[string]int, places map[string]*Place) {
+		t.Helper()
+		for name, pl := range places {
+			if _, left := pl.Waited(); left != want[name] {
+				t.Errorf("%s counts %d leaves ahead of it, want %d", name, left, want[name])
+			}
+		}
+	}
+	places := map[string]*Place{"a": a, "b": b, "c": c, "s1": s1, "f5": f5, "s2": s2}
+
+	leaving.Leave()
+	wantLeft(t, map[string]int{"f5": 1, "s2": 1}, places)
+	s1.Leave()
+	delete(places, "s1")
+	wantLeft(t, map[string]int{"f5": 2, "s2": 2}, places)
+}
+
+// A join counts a pass for every waiting place the share rule now lets out after it, and for none
+// it still lets out before it. s1 and s2 wait in the second queue, and
+// f1, f2 and f3 join the first queue after them: each goes ahead of both, so each counts a pass
+// for both. The order is then f1, f2, f3, s1, s2, and a fourth message place f4 goes in after s1,
+// which the share rule's turn in four still lets out first, and before s2: f4 passes s2 alone. A
+// pacer that counted a first-queue join as passing every second-queue place counts 2 for f4 and a
+// fourth pass for s1, which no turn of s1's moved. A Mark counts the same way: m, marked from the
+// back of the second queue, now goes before s2 and was behind it, so it passes s2 alone.
+func TestAJoinCountsAPassOnlyForThePlacesItNowGoesAheadOf(t *testing.T) {
+	p, _ := newPacer(rate, 1)
+	p.Join(Second)
+	s1, s2 := p.Join(Second), p.Join(Second)
+	p.Join(First)
+	p.Join(First)
+	p.Join(First)
+	f4 := p.Join(First)
+	if got := f4.Passes(); got != 1 {
+		t.Errorf("f4 passes %d places, want 1: s1 still goes before it on the second queue's turn", got)
+	}
+	if passed, _ := s1.Waited(); passed != 3 {
+		t.Errorf("s1 counts %d wakes passing it, want 3, f1 to f3", passed)
+	}
+	if passed, _ := s2.Waited(); passed != 4 {
+		t.Errorf("s2 counts %d wakes passing it, want 4, f1 to f4", passed)
+	}
+
+	m := p.Join(Second)
+	if got := m.Passes(); got != 0 {
+		t.Errorf("m, joined at the back of the second queue after every message place, passes %d places, want 0", got)
+	}
+	if !m.Mark() {
+		t.Fatal("Mark of m, waiting in the second queue, = false")
+	}
+	if got := m.Passes(); got != 1 {
+		t.Errorf("m passes %d places after its mark, want 1, s2", got)
+	}
+	if passed, _ := s2.Waited(); passed != 5 {
+		t.Errorf("s2 counts %d wakes passing it, want 5, f1 to f4 and m", passed)
+	}
+	if passed, _ := s1.Waited(); passed != 3 {
+		t.Errorf("s1 counts %d wakes passing it, want 3: it is let out before m as before", passed)
+	}
 }
 
 // A mark moves a waiting other to the back of the message queue, behind the messages already
@@ -713,5 +792,54 @@ func TestConcurrentPlacesShareOneSchedule(t *testing.T) {
 		if !e.let.At.Equal(turnAt(k)) {
 			t.Fatalf("let-out %d: %s, want it at +%s", k, e, turnAt(k).Sub(origin))
 		}
+	}
+}
+
+// Joined is how a place stood as it joined, taken inside Join: a place the burst lets out at once
+// did not wait; a waiting place names the turns ahead of it and the due time they make; and a
+// place whose turn runs before Join returns — here the timer the Join arms runs on the joining
+// goroutine, late by half an interval, as a timer whose goroutine was held up runs — still
+// names the due time its join was given, where its estimate, read once it is let out, is the
+// let-out moment. A caller that read the estimate, or took a place let
+// out before it could bind it for one the burst let out at once, would log no due time for a wake
+// that waited a turn.
+func TestJoinedIsHowAPlaceStoodAtItsJoin(t *testing.T) {
+	const late = interval / 2
+	var now time.Time
+	inline := false
+	at := func(moment time.Time, f func()) {
+		if inline {
+			now = moment.Add(late)
+			f()
+		}
+	}
+	clock := func() time.Time { return now }
+	wantJoined := func(what string, got Joined, ahead int, due time.Time) {
+		t.Helper()
+		if !got.Waited || got.Ahead != ahead || !got.Due.Equal(due) {
+			t.Fatalf("%s joined as %+v, want it waiting %d turns ahead and due at %s", what, got, ahead, due)
+		}
+	}
+
+	now = origin
+	p := NewPacer(New(rate, 1, nil), clock, at)
+	if burst := p.Join(Second).Joined(); burst != (Joined{}) {
+		t.Fatalf("the place the burst let out at once joined as %+v, want it not waiting", burst)
+	}
+	head, behind := p.Join(Second), p.Join(Second)
+	wantJoined("the head of the queue", head.Joined(), 0, origin.Add(interval))
+	wantJoined("the place behind it", behind.Joined(), 1, origin.Add(2*interval))
+
+	now, inline = origin, true
+	p = NewPacer(New(rate, 1, nil), clock, at)
+	p.Join(Second)
+	early := p.Join(Second)
+	let, out := early.Let()
+	if !out || !let.At.Equal(origin.Add(interval+late)) || let.Turns != 1 {
+		t.Fatalf("the place whose turn ran inside its Join is let out %t at %+v, want it let out a turn after its join, at +%s", out, let, interval+late)
+	}
+	wantJoined("the place let out before its Join returned", early.Joined(), 0, origin.Add(interval))
+	if est := early.Estimate(); est.Equal(early.Joined().Due) {
+		t.Fatalf("the let-out place estimates %s, its join's due time: the case reads nothing a later Estimate would not", est)
 	}
 }

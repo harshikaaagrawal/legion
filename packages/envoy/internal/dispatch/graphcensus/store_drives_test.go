@@ -217,6 +217,131 @@ func graphstoreDrives(t *testing.T) []StoreDrive {
 	}}
 }
 
+// The drives of the lens catalogue's writer, of the backfill's passes over what a process of the
+// release before leaves of a run and of a prevented_by, and of the block-index tick's sweep of the
+// lenses such a process leaves stale when it removes a document, each a site no drive over the
+// seeded history or the API runs.
+const (
+	addLensKindDrive      = "graphstore/lens_catalogue.go#AddLensKind"
+	owedRunDrive          = "graphcensus/backfill.go#writeOwedRun"
+	runFramesDrive        = "graphcensus/backfill.go#writeRunFrames"
+	goneRunDrive          = "graphcensus/backfill.go#writeGoneRun"
+	endedPreventionsDrive = "graphcensus/backfill.go#writeEndedPreventions"
+	staleLensSweepDrive   = "graphcensus/orphans.go#StateStaleLensesGone"
+)
+
+// runAndCatalogueDrives are those drives, over a database of their own, one after another: a kind
+// added to the lens catalogue as `envoy-dispatch lens-kind-add` adds one, its lens_kind node and
+// the constraint node of its source, which the term lens_kind counts; then the backfill's passes
+// over the rows a process of the release before writes of a run during a roll (olderPodRun): the
+// node of a run it recorded with no node, written through graphstore.WriteRun with a frame value of
+// its one frame, which the terms interaction and frame count, and the node of its asker, the first
+// write of alice in this database, which the term person counts; the value of a frame it appended
+// to a run this build gave its node, which the term frame counts; and the gone state of a run whose
+// row it deleted, which the term interaction counts. Then the backfill's retraction of the
+// prevented_by at a check of a document that process retired and at a check its version dropped
+// (seedEndedPreventions), which the term risk counts. Last, the block-index tick's sweep of the
+// stale lenses (StateStaleLensesGone) over one lens on a document that process removed, stating
+// nothing (seedOrphan): the lens's gone state, which the term lens counts.
+func runAndCatalogueDrives(t *testing.T) []StoreDrive {
+	t.Helper()
+	database := storetest.Open(t)
+	ctx := context.Background()
+	alice := model.Actor{Kind: "user", ID: "alice"}
+	pass := func(backfill func(context.Context, *store.Store) (KindBackfill, error)) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Helper()
+			if done, err := backfill(ctx, database); err != nil {
+				t.Fatalf("backfill the %s kind: %v", done.Kind, err)
+			} else if done.Rows == 0 {
+				t.Fatalf("the backfill of the %s kind wrote nothing, where the drive readied a row it owes", done.Kind)
+			}
+		}
+	}
+	return []StoreDrive{{
+		Name: addLensKindDrive, Sites: []string{"graphstore/lens_catalogue.go#AddLensKind"},
+		Database: database,
+		Drive: func(t *testing.T) {
+			if err := pgx.BeginFunc(ctx, database.Pool, func(tx pgx.Tx) error {
+				_, err := graphstore.AddLensKind(ctx, tx, graphstore.LensKind{
+					ID: "sizing-kind", Words: "Weigh what the store holds against what it costs.",
+					Source: "The sizing of the store", Reference: "its tuples a day",
+				}, time.Now().UTC())
+				return err
+			}); err != nil {
+				t.Fatalf("add a kind to the lens catalogue: %v", err)
+			}
+		},
+		Counts: map[StoredKind][]string{
+			{graphstore.KindLensKind, graphstore.AttributeVisibility}:   {graphstore.KindLensKind},
+			{graphstore.KindLensKind, graphstore.AttributeState}:        {graphstore.KindLensKind},
+			{graphstore.KindLensKind, graphstore.AttributeWords}:        {graphstore.KindLensKind},
+			{graphstore.KindLensKind, graphstore.TupleConstrainedBy}:    {graphstore.KindLensKind},
+			{graphstore.KindConstraint, graphstore.AttributeVisibility}: {graphstore.KindLensKind},
+			{graphstore.KindConstraint, graphstore.AttributeState}:      {graphstore.KindLensKind},
+			{graphstore.KindConstraint, graphstore.AttributeStandard}:   {graphstore.KindLensKind},
+			{graphstore.KindConstraint, graphstore.AttributeReference}:  {graphstore.KindLensKind},
+		},
+	}, {
+		Name: owedRunDrive, Sites: []string{"graphcensus/backfill.go#writeOwedRun", "graphstore/interaction.go#WriteRun"},
+		Database: database,
+		Ready:    func(t *testing.T) { olderPodRun(t, database, alice, "CORE", "who answers this?", "Half an answer.") },
+		Drive:    pass(backfillRuns),
+		Counts: map[StoredKind][]string{
+			{graphstore.KindInteraction, graphstore.AttributeVisibility}: {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeState}:      {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeProject}:    {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeWords}:      {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeEndsAt}:     {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeSource}:     {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.TupleAuthoredBy}:     {graphstore.KindInteraction},
+			{graphstore.KindInteraction, graphstore.AttributeFrame}:      {graphstore.AttributeFrame},
+			{graphstore.KindPerson, graphstore.AttributeVisibility}:      {graphstore.KindPerson},
+			{graphstore.KindPerson, graphstore.AttributeState}:           {graphstore.KindPerson},
+		},
+	}, {
+		Name: runFramesDrive, Sites: []string{"graphcensus/backfill.go#writeRunFrames"},
+		Database: database,
+		Ready: func(t *testing.T) {
+			framed := olderPodRun(t, database, alice, "", "and this one?", "One ")
+			giveRunItsNode(t, database, framed)
+			appendOlderPodFrame(t, database, framed, 2, "two.")
+		},
+		Drive:  pass(backfillRunFrames),
+		Counts: map[StoredKind][]string{{graphstore.KindInteraction, graphstore.AttributeFrame}: {graphstore.AttributeFrame}},
+	}, {
+		Name: goneRunDrive, Sites: []string{"graphcensus/backfill.go#writeGoneRun"},
+		Database: database,
+		Ready: func(t *testing.T) {
+			deleted := olderPodRun(t, database, alice, "", "asked and deleted an hour on", "Gone ")
+			giveRunItsNode(t, database, deleted)
+			if _, err := database.Pool.Exec(ctx, `delete from going_requests where id = $1::uuid`, deleted); err != nil {
+				t.Fatalf("delete run %s as an older pod's sweep does: %v", deleted, err)
+			}
+		},
+		Drive:  pass(backfillGoneRuns),
+		Counts: map[StoredKind][]string{{graphstore.KindInteraction, graphstore.AttributeState}: {graphstore.KindInteraction}},
+	}, {
+		Name: endedPreventionsDrive, Sites: []string{"graphcensus/backfill.go#writeEndedPreventions"},
+		Database: database,
+		Ready:    func(t *testing.T) { seedEndedPreventions(t, database) },
+		Drive:    pass(backfillEndedPreventions),
+		Counts:   map[StoredKind][]string{{graphstore.KindRisk, graphstore.TuplePreventedBy}: {graphstore.KindRisk}},
+	}, {
+		Name: staleLensSweepDrive, Sites: []string{"graphcensus/orphans.go#StateStaleLensesGone", "graphstore/write.go#WriteState"},
+		Database: database,
+		Ready: func(t *testing.T) {
+			seedOrphan(t, database, "lensed-md", "00000000-0000-4000-8000-0000000005a1")
+		},
+		Drive: func(t *testing.T) {
+			if stated, err := StateStaleLensesGone(ctx, database); err != nil || stated != 1 {
+				t.Fatalf("the sweep of the stale lenses stated %d nodes gone (%v), want the one stale lens", stated, err)
+			}
+		},
+		Counts: map[StoredKind][]string{{graphstore.KindLens, graphstore.AttributeState}: {graphstore.KindLens}},
+	}}
+}
+
 // The drives of the boot step's ask passes (backfillAsks, backfillAskFollowers), each over the
 // rows a build before the store wrote.
 const (
@@ -329,16 +454,18 @@ var seedStatementSpace = regexp.MustCompile(`\s+`)
 // at seedScale with --no-migrate, storetest's database being migrated already.
 //
 // One run writes all three, in this order and each in transactions of its own: its documents
-// (writeDocument), then its asks with the session nodes of their followers (writeFollowerNodes),
-// then its comments (writeComments). Before the run starts the test holds the asks and the
-// comments tables in share mode, which no read and no row lock conflicts with and every insert
-// does, so the seed writes its documents and queues at its first insert into asks: what it
-// appended by then is writeDocument's. Let go, it writes its asks and their followers' nodes and
-// queues at its first insert into comments, whose batch's store write comes before that insert
-// and has not committed: what it appended by then is writeFollowerNodes'. Let go of that hold, it
-// writes its comments and the rest of its data set, which no other listed site writes, and exits:
-// what it appended since is writeComments'. A scale too small to reach one of the three would
-// leave that drive appending none of what its Counts say it does, and the test fails on it.
+// (writeDocument), then its asks, with what each states and the session nodes of their followers
+// (writeAsks, writeFollowerNodes), then its comments (writeComments). Before the run starts the
+// test holds the asks and the comments tables in share mode, which no read and no row lock
+// conflicts with and every insert does, so the seed writes its documents and queues at its first
+// insert into asks: what it appended by then is writeDocument's. Let go, it writes its asks and
+// their followers' nodes and queues at its first insert into comments, whose batch's store write
+// comes before that insert and has not committed: what it appended by then is writeAsks' and
+// writeFollowerNodes'. Let go of that hold, it writes its comments, its messages and the rest of
+// its data set, whose deliveries answer and decline asks through asks.Settle, and exits: what it
+// appended since is writeComments', writeMessages' and Settle's. A scale too small to reach one of
+// the three would leave that drive appending none of what its Counts say it does, and the test
+// fails on it.
 func seedRunDrives(t *testing.T) []StoreDrive {
 	t.Helper()
 	database := storetest.Open(t)
@@ -429,19 +556,37 @@ func seedRunDrives(t *testing.T) []StoreDrive {
 			}
 			queuedAt(t, comments, "comments", "insert into comments")
 		},
-		// The asks' nodes, which their batch writes before its rows, and the session nodes of
-		// their followers.
+		// The asks' nodes, which their batch writes before its rows, with what the server's create
+		// states of each - the documents it is anchored to, owned by and part of, and who asked it -
+		// and, for an ask the seed writes answered or resolved, its answer state, the answer or the
+		// resolution and the answerer, as asks.Settle states them; the node of the seed's one
+		// person, who asks and answers every seeded ask; and the session nodes of their followers,
+		// with each ask's followed_by to its follower.
 		Counts: map[StoredKind][]string{
 			{graphstore.KindAsk, graphstore.AttributeVisibility}:     {graphstore.KindAsk},
 			{graphstore.KindAsk, graphstore.AttributeState}:          {graphstore.KindAsk},
 			{graphstore.KindAsk, graphstore.AttributeProject}:        {graphstore.KindAsk},
+			{graphstore.KindAsk, graphstore.TupleAuthoredBy}:         {"ask_opened"},
+			{graphstore.KindAsk, graphstore.TupleAnchoredTo}:         {"ask_opened"},
+			{graphstore.KindAsk, graphstore.TupleOwnedBy}:            {"ask_opened"},
+			{graphstore.KindAsk, graphstore.TuplePartOf}:             {"ask_opened"},
+			{graphstore.KindAsk, graphstore.TupleAnswerState}:        {"answer", "ask_resolved"},
+			{graphstore.KindAsk, graphstore.TupleAnswer}:             {"answer"},
+			{graphstore.KindAsk, graphstore.TupleSelected}:           {"answer"},
+			{graphstore.KindAsk, graphstore.TupleAnsweredAt}:         {"answer"},
+			{graphstore.KindAsk, graphstore.TupleAnsweredBy}:         {"answer"},
+			{graphstore.KindAsk, graphstore.TupleDecidedBy}:          {"answer"},
+			{graphstore.KindAsk, graphstore.TupleResolution}:         {"ask_resolved"},
+			{graphstore.KindAsk, graphstore.TupleFollowedBy}:         {"ask_follower"},
+			{graphstore.KindPerson, graphstore.AttributeVisibility}:  {graphstore.KindPerson},
+			{graphstore.KindPerson, graphstore.AttributeState}:       {graphstore.KindPerson},
 			{graphstore.KindSession, graphstore.AttributeVisibility}: {graphstore.KindSession},
 			{graphstore.KindSession, graphstore.AttributeState}:      {graphstore.KindSession},
 		},
 	}, {
 		Name: seedCommentsDrive, Database: database,
 		Sites: []string{"cmd/dispatch-seed/write_items.go#writeComments", "cmd/dispatch-seed/write_items.go#writeMessages",
-			"graphstore/write.go#Write"},
+			"asks/settle.go#Queue", "graphstore/write.go#Write"},
 		Drive: func(t *testing.T) {
 			t.Helper()
 			if err := comments.Rollback(ctx); err != nil {
@@ -452,8 +597,10 @@ func seedRunDrives(t *testing.T) []StoreDrive {
 				t.Fatalf("the seed exited %d; it wrote:\n%s", code, process.Output.String())
 			}
 		},
-		// The comments, as the comment path states one, in their project, their one author's
-		// node, and the messages' nodes, which the seed writes after its comments.
+		// The comments, as the comment path states one, in their project, and the messages' nodes,
+		// which the seed writes after its comments; the person who wrote them is the seed's one
+		// person, whose node the asks already made. Then the deliveries' answers and declines of
+		// asks, which the one writer of an answer state states on each ask's node (asks.Settle).
 		Counts: map[StoredKind][]string{
 			{graphstore.KindComment, graphstore.AttributeVisibility}: {"comment"},
 			{graphstore.KindComment, graphstore.AttributeState}:      {"comment"},
@@ -464,8 +611,13 @@ func seedRunDrives(t *testing.T) []StoreDrive {
 			{graphstore.KindMessage, graphstore.AttributeVisibility}: {graphstore.KindMessage},
 			{graphstore.KindMessage, graphstore.AttributeState}:      {graphstore.KindMessage},
 			{graphstore.KindMessage, graphstore.AttributeProject}:    {graphstore.KindMessage},
-			{graphstore.KindPerson, graphstore.AttributeVisibility}:  {graphstore.KindPerson},
-			{graphstore.KindPerson, graphstore.AttributeState}:       {graphstore.KindPerson},
+			{graphstore.KindAsk, graphstore.TupleAnswerState}:        {"answer", "ask_resolved"},
+			{graphstore.KindAsk, graphstore.TupleAnswer}:             {"answer"},
+			{graphstore.KindAsk, graphstore.TupleSelected}:           {"answer"},
+			{graphstore.KindAsk, graphstore.TupleAnsweredAt}:         {"answer"},
+			{graphstore.KindAsk, graphstore.TupleAnsweredBy}:         {"answer"},
+			{graphstore.KindAsk, graphstore.TupleDecidedBy}:          {"answer"},
+			{graphstore.KindAsk, graphstore.TupleResolution}:         {"ask_resolved"},
 		},
 	}}
 }

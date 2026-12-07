@@ -24,7 +24,7 @@
 -- which release added a migration: this one ships with 20261204085751_cap_prompt, and migrations
 -- above it ship before it, such as 20261201223437_done_by_checks, 20261204000400_tree_run and
 -- 20261204000500_stacked_merge_snapshots, so a release that holds those need not hold this one.
--- Which ways back run depends on the release the rollback goes to: git ls-tree --name-only <tag>
+-- Which ways back run depends on the release the rollback goes to: git ls-tree -r --name-only <tag>
 -- packages/daemon/internal/store/migrations, with <tag> that release's tag, lists the migrations
 -- it holds, to compare with the versions the store recorded (select version from schema_version
 -- order by version desc). A rollback runs this one after the way back of each migration above it

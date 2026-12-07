@@ -27,13 +27,18 @@ skills/AGENTS.md
 # does not read .gitignore, would otherwise copy them into the worker image with packages/envoy.
 **/out
 
+# why: .github/ci-notes/ci-job-worker-image.md#why-the-filter-leaves-out-daemon-test-files-and-testdata
+**/testdata/**
+
+# why: .github/ci-notes/ci-job-worker-image.md#why-the-filter-leaves-out-daemon-test-files-and-testdata
+packages/daemon/**/*_test.go
 # Envoy: test files and deploy tooling not needed in the image.
 packages/envoy/**/*_test.go
 packages/envoy/internal/integration/
 packages/envoy/internal/smoke/
 packages/envoy/deploy/
 # The envoy-infra Pulumi plugin's module, which no image builds. Leaving it out of the context lets
-# ci.yaml's worker_image filter leave it out, so a pull request that touches only it builds no
+# ci.yaml's worker_image filter leave it out, so a merge group that touches only it builds no
 # worker image. On main, release.yaml's push paths still match it (packages/envoy/**), and every
 # release.yaml run on main builds the worker image.
 packages/envoy/infra/
@@ -43,6 +48,6 @@ packages/envoy/infra/
 # that first ships it renders it into its GitHub release notes. Each published plugin ships only
 # the paths its package.json "files" names, and packages/claude-envoy/scripts/build-inputs.txt
 # already calls these fragments non-inputs. Leaving them out of the context lets ci.yaml's
-# worker_image filter leave them out, so a pull request that only writes a changelog entry builds
-# no worker image.
+# worker_image filter leave them out, so a change that only writes a changelog entry builds no
+# worker image in its merge group.
 packages/*/.changes/

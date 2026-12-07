@@ -48,9 +48,10 @@ func slottedRoot(t *testing.T, pool *pgxpool.Pool, key string, stands phase.Phas
 
 // accepted applies fact through handlers and fails unless the daemon accepted it: an error and a
 // refusal both fail it, so a reading after it is a reading of what the fact did.
+// If the handlers include admission, its committed rank reads finish before the fixture reads it.
 func accepted(t *testing.T, pool *pgxpool.Pool, id string, fact intake.Fact, handlers ...intake.Handler) {
 	t.Helper()
-	result, err := intake.ApplyFact(context.Background(), pool, "dispatch", id, fact, handlers...)
+	result, err := applyRankedFact(t, context.Background(), pool, "dispatch", id, fact, handlers...)
 	if err != nil {
 		t.Fatalf("apply %s: %v", id, err)
 	}
@@ -120,6 +121,7 @@ func competing(t *testing.T, pool *pgxpool.Pool, competitor string) {
 // claimability are the outbox's own (record.Store.DueRows, through startsOf); nothing here launches
 // an agent.
 func TestSlotKeptFromApprovalToMerge(t *testing.T) {
+	t.Parallel()
 	const competitor = "LEGION-300"
 
 	t.Run("the approved issue keeps its slot through its acceptance, retro and merge", func(t *testing.T) {
@@ -318,6 +320,7 @@ func TestSlotKeptFromApprovalToMerge(t *testing.T) {
 // role, and both moves are allowed while the pull request remains open. The engine handles the
 // move alone so the start must be claimable before any pass can grant another slot.
 func TestASendBackFromRetroOrMergingKeepsItsSlot(t *testing.T) {
+	t.Parallel()
 	for _, from := range []phase.Phase{phase.Retro, phase.Merging} {
 		t.Run(string(from), func(t *testing.T) {
 			pool := migratedPool(t)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-// Writes <content dir>/dispatch/reference/configuration.md from Dispatch's settings table
-// (packages/envoy/cmd/dispatch/settings.go), read through `envoy-dispatch settings`, which prints
-// every Dispatch setting. Contract: scripts/generate.ts; lib/reference.ts runs the binary.
+// Writes <content dir>/dispatch/reference/configuration.md from Dispatch's settings table (the rows
+// each feature declares in packages/envoy/cmd/dispatch/settings_<feature>.go, ordered by
+// settings.go), read through `envoy-dispatch settings`, which prints every Dispatch setting.
+// Contract: scripts/generate.ts; lib/reference.ts runs the binary.
 import { inline, writePage } from "./lib/markdown.ts";
 import { capitalized, REQUIRED, readTable } from "./lib/reference.ts";
 
@@ -63,6 +64,6 @@ writePage({
   title: "Configuration",
   description:
     "Every Dispatch setting: what it does, whether it is required, and what it means when unset.",
-  sources: ["packages/envoy/cmd/dispatch/settings.go"],
+  sources: ["packages/envoy/cmd/dispatch"],
   body: () => render(readSettings()),
 });

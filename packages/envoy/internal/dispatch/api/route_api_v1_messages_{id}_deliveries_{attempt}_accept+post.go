@@ -17,6 +17,6 @@ var _ = declareRoute(routeDecl{
 	WriteClass: scopeSession,
 	ID:         &idRoute{Kind: "message", NotFound: apicode.MessageNotFound},
 	Shape: routeShape{
-		Status: http.StatusOK, Response: acceptedDelivery{}, Request: actorInput{},
+		Status: http.StatusOK, Response: acceptedDelivery{}, Request: acceptDeliveryInput{},
 	},
 })

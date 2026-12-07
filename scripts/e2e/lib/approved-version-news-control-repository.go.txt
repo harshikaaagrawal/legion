@@ -1,0 +1,16 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose Dispatch refuses an issue on a repository that no
+// mapping gives the issue's project (400 REPO_NOT_MAPPED), and points the copied boot at it just
+// before the boot's fixture creates the trees. It maps the boot's repository to the boot's
+// project, as Settings → Repositories → Projects does. The head's Dispatch takes any repository on
+// a root, so the head's driver maps none.
+package daemon
+
+import "net/http"
+
+func versionNewsMapRepository(r *versionNewsLive) {
+	r.dispatchAs(versionNewsPerson, http.MethodPut, "/api/v1/settings/repo-projects/"+r.repo,
+		map[string]string{"project": r.cfg.Project}, nil)
+}

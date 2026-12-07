@@ -33,8 +33,8 @@ import { WorkspaceLink } from "./WorkspaceLink";
  * `AgentName.tsx` - a person's name, an author's, the plain-text forms, the resolution lines and
  * the unresponsive note - so that a module that shows only a session can import this half alone.
  *
- * With `AgentName.tsx` and `routes.ts`, this is one of the modules the root `biome.json` lets
- * import the contracts naming functions and `AGENT_LIVE_PATH` (`AgentName.tsx` says why).
+ * The root `biome.json` permits the naming imports here and in `AgentName.tsx` and `routes.ts`.
+ * This module builds live links with `buildAgentLivePath` (`AgentName.tsx` explains the restriction).
  */
 
 type SessionActor = Actor & { kind: "session" };

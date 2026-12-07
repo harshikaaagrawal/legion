@@ -29,7 +29,7 @@ func ownersVersion(t *testing.T, key string, version int, text string) intake.Pl
 // (Admission.Apply) gives one.
 func applyOwnersCall(t *testing.T, pool *pgxpool.Pool, admission *Admission, id string, fact intake.Fact) {
 	t.Helper()
-	result, err := intake.ApplyFact(context.Background(), pool, "api", id, fact, admission.engine, admission)
+	result, err := applyRankedFact(t, context.Background(), pool, "api", id, fact, admission.engine, admission)
 	if err != nil || result.Refusal != nil || result.Unspent || result.Duplicate {
 		t.Fatalf("apply %s = %+v (%v), want it taken", id, result, err)
 	}
@@ -119,6 +119,7 @@ func assertStartsItsFirstStepOnce(t *testing.T, pool *pgxpool.Pool, key string) 
 // is stopped at its first step, and a later version that changes it starts it again there at once,
 // its pass raised, as a stopped task restarts.
 func TestATaskStoppedBeforeItsFirstStepWaitsForWhatStartsThatStep(t *testing.T) {
+	t.Parallel()
 	const blocker = "LEGION-BLOCKER"
 	openGate := intake.GateRegistered{Issue: pathsRoot, ArtifactID: "artifact-root", Version: 1, ApprovedVersion: 1,
 		ApprovedMark: record.EventMark{Seq: 9, At: reviewedAt}}

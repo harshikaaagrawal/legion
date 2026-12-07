@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sjawhar/envoy/internal/cipher/config"
 	"github.com/sjawhar/envoy/internal/cipher/oauthstore"
 	"github.com/sjawhar/envoy/internal/cipher/store/storetest"
 )
@@ -71,5 +72,28 @@ func TestOAuthProviderSecretUnderATwoPodBootIsFarInsideItsTimeout(t *testing.T) 
 	if margin := oauthSecretTimeout / 4; slower >= margin {
 		t.Fatalf("the slower of %d simultaneous boot reads of the OAuth provider secret took %s, which is no longer inside %s (a quarter of oauthSecretTimeout, %s); the bound is sized for single-digit milliseconds, so a call this close to it means the contention has changed rather than the runner being slow",
 			pods, slower, margin, oauthSecretTimeout)
+	}
+}
+
+// TestOAuthSecretReadTimeoutKeepsTenSecondsWhenUnset pins oauthSecretReadTimeout: unset it keeps
+// oauthSecretTimeout (10 s), at 50ms it returns 500ms (10 units), and at 1s it returns 10s.
+func TestOAuthSecretReadTimeoutKeepsTenSecondsWhenUnset(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		testSecond time.Duration
+		want       time.Duration
+	}{
+		{"unset keeps 10s", 0, 10 * time.Second},
+		{"50ms scales to 500ms", 50 * time.Millisecond, 500 * time.Millisecond},
+		{"1s keeps 10s", time.Second, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := oauthSecretReadTimeout(config.Config{TestSecond: tc.testSecond})
+			if got != tc.want {
+				t.Fatalf("oauthSecretReadTimeout(TestSecond=%s) = %s, want %s", tc.testSecond, got, tc.want)
+			}
+		})
 	}
 }

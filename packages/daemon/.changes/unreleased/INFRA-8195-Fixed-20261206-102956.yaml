@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  The daemon no longer asks to merge the base into a conflicting head for a required check with no pass while that head's checks run, since the merge's push would cancel them. It asks once they end if such a check still has no pass, and the ask names those checks.
+time: 2026-12-06T10:29:56Z
+custom:
+  Issue: INFRA-8195

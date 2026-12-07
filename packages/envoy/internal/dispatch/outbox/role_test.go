@@ -168,7 +168,7 @@ func (r *roleRig) deps() Deps {
 }
 
 // depsJudgedBy is deps whose role-route holders are judged by windows, as cmd/dispatch judges
-// them by the two the deployment gave its listeners (roleHolderWindows, cmd/dispatch/main.go).
+// them by the two the deployment gave its listeners (roleHolderWindows, cmd/dispatch/boot_config_core.go).
 func (r *roleRig) depsJudgedBy(windows roles.Windows) Deps {
 	if windows.Now == nil {
 		windows.Now = roleRigNow

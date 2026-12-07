@@ -65,6 +65,8 @@ test("the operator forms are offered as the words are typed, and each narrows th
   try {
     const page = await context.newPage();
     await page.goto("/");
+    // Wait for the authenticated Inbox title so the global `/` listener is attached.
+    await expect(page).toHaveTitle("Inbox · Dispatch");
     await openSearch(page);
     const dialog = page.getByRole("dialog", { name: "Search" });
     const search = page.getByRole("combobox", { name: "Search" });
@@ -146,6 +148,8 @@ test("each chip narrows the same list and reads back in the words the person cho
   try {
     const page = await context.newPage();
     await page.goto("/");
+    // Wait for the authenticated Inbox title so the global `/` listener is attached.
+    await expect(page).toHaveTitle("Inbox · Dispatch");
     await openSearch(page);
     const dialog = page.getByRole("dialog", { name: "Search" });
     const search = page.getByRole("combobox", { name: "Search" });

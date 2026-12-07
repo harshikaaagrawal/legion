@@ -328,7 +328,7 @@ func TestEveryEntryRaisesTheRowItsRoleIsReadAt(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleTester, false)
+				_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleTester, false, nil)
 				return err
 			})
 		})
@@ -393,7 +393,7 @@ func TestEveryEntryRaisesTheRowItsRoleIsReadAt(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleTester, false)
+				_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleTester, false, nil)
 				return err
 			})
 		})

@@ -141,7 +141,9 @@ export interface LayoutRoute {
   readonly name: string;
   readonly pattern: WalkRoutePath;
   readonly path: (seed: LayoutSeed) => string;
-  /** What has to be on the screen before the page has settled (`waitForRouteSettled`). */
+  /** What has to be on the screen before the page has settled (`waitForRouteSettled`, which waits
+   *  for no paint on a layout row's page, answered from routes): content alone, never a state that
+   *  is paint alone, which moves no box a reading measures. */
   readonly ready: (page: Page) => readonly Locator[];
   /** A choice the reader made in this browser that the page reads, set on the row's context
    *  before its first load. */
@@ -486,7 +488,7 @@ const reviewed: readonly LayoutRoute[] = reviewRoutes
  *  lists to the table. */
 export const layoutUnread: Readonly<Record<string, string>> = {
   credentials:
-    "It draws InboxPage, the same component as / (web/src/app.tsx), which the inbox route reads.",
+    "It draws InboxPage, the same component as / (the inbox entry of ROUTES, web/src/route-data.ts), which the inbox route reads.",
 };
 
 export const layoutRoutes: readonly LayoutRoute[] = [

@@ -20,8 +20,9 @@
  *  `./delivery-seed`. The image carries no `psql` binary. `e2e/visual-seed.ts` runs on the host
  *  before the container starts, writes the corpus and saves its ids as JSON, and
  *  `DISPATCH_E2E_VISUAL_SEED` names that file here. `./review-routes` imports Playwright's types
- *  and `./two-builds-routes`'s route paths, which is a module of data that imports nothing, and
- *  `./users` reaches no further than `./api` and the harness ports, so both are safe.
+ *  and `./two-builds-routes`'s route paths, from a module of data whose one import,
+ *  `web/src/route-data.ts`, imports nothing, and `./users` reaches no further than `./api` and the
+ *  harness ports, so both are safe.
  *
  *  ONE SEED FOR THE WHOLE FILE. No row resets the database or seeds it. Every row draws the
  *  corpus the host wrote once, so a write could change what later rows draw. Each row signs in

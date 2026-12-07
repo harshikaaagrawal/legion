@@ -22,6 +22,7 @@ import (
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/cipher/netaddr"
 	"github.com/sjawhar/envoy/internal/contracts"
+	"github.com/sjawhar/envoy/internal/dispatch/mergewindow/conflicts"
 	"github.com/sjawhar/envoy/internal/principal"
 	"github.com/sjawhar/envoy/internal/weborigin"
 )
@@ -316,7 +317,7 @@ type DispatchArgs struct {
 	// legion-status: a write of its status, the removal of its legion label, and a move that leaves
 	// it under no labelled issue, but for the status write of the architect of an issue above. Set
 	// it only once the four conditions of the setting's row hold
-	// (packages/envoy/cmd/dispatch/settings.go). Unset renders nothing, so a deployment that
+	// (packages/envoy/cmd/dispatch/settings_legion.go). Unset renders nothing, so a deployment that
 	// leaves it unset renders what it always rendered.
 	LegionStatusScope bool `pulumi:"legionStatusScope,optional"`
 	// PublicOrigin is Dispatch's canonical address where the deployment serves it from an entrance
@@ -462,6 +463,29 @@ type DispatchArgs struct {
 	// given, and only with the App above, whose key alone runs that pass; refused blank, and
 	// refused when it is not a GitHub App id (contracts.IsGithubAppID).
 	VerdictAppId *string `pulumi:"verdictAppId,optional"`
+	// MergeGroupCancels, cancelAppClientId, cancelAppId, cancelAppPrivateKeySecretName and
+	// cancelAppPrivateKeySecretKey turn on Dispatch's merge-group cancel. Each entry of
+	// MergeGroupCancels is <owner>/<repo>/<workflow file> (acme/widgets/ci.yaml), a workflow whose
+	// runs of a replaced or removed merge group Dispatch cancels from GitHub's merge_group
+	// webhook; the component joins the entries with commas, in order, as
+	// DISPATCH_MERGE_GROUP_CANCELS. The cancel runs under a GitHub App of its own, never the App
+	// above, whose four inputs are set all four or none: DISPATCH_CANCEL_APP_CLIENT_ID and
+	// DISPATCH_CANCEL_APP_ID as plain values, and DISPATCH_CANCEL_APP_PEM_B64 read from the key
+	// CancelAppPrivateKeySecretKey of the Kubernetes Secret CancelAppPrivateKeySecretName in the
+	// component's namespace. That Secret is created at run time (GKE SecretSync), never by this
+	// component, and the key never enters Pulumi config, an output or state: the component holds
+	// the Secret's name and key alone. A list needs the cancel App. The cancel App renders without
+	// a list too, and Dispatch builds no cancel from it, so unsetting the list alone turns the
+	// cancel off. Dispatch still parses the cancel App's key at boot, even while the list is unset.
+	// So the Secret CancelAppPrivateKeySecretName must still exist, and the cancel App's key in it
+	// must still parse, or Dispatch does not start. The list, whether the cancel App is
+	// set and its ID are held to the rules Dispatch's boot reads them by. Each input is refused with
+	// clusterOnly.
+	MergeGroupCancels             []string `pulumi:"mergeGroupCancels,optional"`
+	CancelAppClientId             string   `pulumi:"cancelAppClientId,optional"`
+	CancelAppId                   string   `pulumi:"cancelAppId,optional"`
+	CancelAppPrivateKeySecretName string   `pulumi:"cancelAppPrivateKeySecretName,optional"`
+	CancelAppPrivateKeySecretKey  string   `pulumi:"cancelAppPrivateKeySecretKey,optional"`
 
 	DatabaseVersion    *string `pulumi:"databaseVersion,optional"`
 	DatabaseTier       *string `pulumi:"databaseTier,optional"`
@@ -804,6 +828,10 @@ func dispatchSeededInput(args *DispatchArgs) (string, bool) {
 		{"appId", args.AppId},
 		{"appPrivateKeySecretName", args.AppPrivateKeySecretName},
 		{"appPrivateKeySecretKey", args.AppPrivateKeySecretKey},
+		{"cancelAppClientId", args.CancelAppClientId},
+		{"cancelAppId", args.CancelAppId},
+		{"cancelAppPrivateKeySecretName", args.CancelAppPrivateKeySecretName},
+		{"cancelAppPrivateKeySecretKey", args.CancelAppPrivateKeySecretKey},
 		{"apiV1End", args.ApiV1End},
 		{"consumerNames", args.ConsumerNames},
 	} {
@@ -830,6 +858,11 @@ func dispatchSeededInput(args *DispatchArgs) (string, bool) {
 	for repo := range args.MergeWindowQueueCaps {
 		if bus.HoldsSeed(repo) {
 			return "mergeWindowQueueCaps", true
+		}
+	}
+	for i, entry := range args.MergeGroupCancels {
+		if bus.HoldsSeed(entry) {
+			return fmt.Sprintf("mergeGroupCancels[%d]", i), true
 		}
 	}
 	for i, domain := range args.SignInWorkspaceDomains {
@@ -1039,6 +1072,7 @@ type dispatchSettings struct {
 	projectOwnerFallback                        string
 	appClientID, appID, verdictAppID            string
 	appKeySecretName, appKeySecretKey           string
+	mergeGroupCancel                            dispatchMergeGroupCancel
 	deletionProtection, existingNamespace       bool
 	replicas                                    int
 	frontDoorReplicas, listenerReplicas         int
@@ -1424,6 +1458,11 @@ func dispatchClusterOnlyRefusals(args *DispatchArgs) []dispatchInput {
 		{"appPrivateKeySecretName", args.AppPrivateKeySecretName != ""},
 		{"appPrivateKeySecretKey", args.AppPrivateKeySecretKey != ""},
 		{"verdictAppId", args.VerdictAppId != nil},
+		{"mergeGroupCancels", len(args.MergeGroupCancels) > 0},
+		{"cancelAppClientId", args.CancelAppClientId != ""},
+		{"cancelAppId", args.CancelAppId != ""},
+		{"cancelAppPrivateKeySecretName", args.CancelAppPrivateKeySecretName != ""},
+		{"cancelAppPrivateKeySecretKey", args.CancelAppPrivateKeySecretKey != ""},
 	}, dispatchDatabaseInputs(args), []dispatchInput{
 		{"namespace", args.Namespace != nil},
 		{"existingNamespace", args.ExistingNamespace != nil},
@@ -1699,13 +1738,13 @@ func newDispatchOriginList(input string, entries []string, googleSignIn bool, ta
 
 // refuseDispatchTrustedProxyRanges judges trustedProxyRanges, which every mode that runs the app
 // takes, whatever else is set, as Dispatch's own reading of DISPATCH_TRUSTED_PROXY_RANGES judges
-// each entry (parseTrustedProxyRanges in packages/envoy/cmd/dispatch/main.go), by the one check
-// both read, netaddr.TrustedRange, so no pod is rendered with a list its boot refuses: each entry
-// must be a CIDR netip.ParsePrefix takes, but no IPv4-mapped IPv6 prefix, which no peer's address
-// is ever inside, since Dispatch reads each peer's address as the IPv4 address it holds; written
-// as the network it names, so the setting trusts what it says; with a prefix longer than /0:
-// 0.0.0.0/0 or ::/0 would trust every peer's X-Forwarded-For, and any caller would pick the
-// address it is logged and rate limited by. Each refusal is a core.InputError naming the input,
+// each entry (parseTrustedProxyRanges in packages/envoy/cmd/dispatch/boot_config_features.go), by
+// the one check both read, netaddr.TrustedRange, so no pod is rendered with a list its boot
+// refuses: each entry must be a CIDR netip.ParsePrefix takes, but no IPv4-mapped IPv6 prefix, which
+// no peer's address is ever inside, since Dispatch reads each peer's address as the IPv4 address it
+// holds; written as the network it names, so the setting trusts what it says; with a prefix longer
+// than /0: 0.0.0.0/0 or ::/0 would trust every peer's X-Forwarded-For, and any caller would pick
+// the address it is logged and rate limited by. Each refusal is a core.InputError naming the input,
 // whose message names the entry by its index; dispatchSeededInput has refused a seed in any entry
 // already, so a refusal may quote one.
 func refuseDispatchTrustedProxyRanges(args *DispatchArgs) error {
@@ -2387,8 +2426,10 @@ func newDispatchSettings(args *DispatchArgs) (dispatchSettings, error) {
 			strings.Join(appMissing, ", "), appSet[0])
 	}
 	if len(appSet) > 0 {
-		if id, err := strconv.ParseUint(args.AppId, 10, 64); err != nil || id == 0 {
-			return dispatchSettings{}, core.InputErrorf("appId", "appId must be the GitHub App's numeric ID: digits only, not 0 (not echoed)")
+		// Dispatch reads DISPATCH_APP_ID as an int64 at boot (auth.LoadAppFromEnv) and does not start
+		// on a larger value; ParseUint also refuses a sign, which that read would take.
+		if id, err := strconv.ParseUint(args.AppId, 10, 64); err != nil || id == 0 || id > math.MaxInt64 {
+			return dispatchSettings{}, core.InputErrorf("appId", "appId must be the GitHub App's numeric ID: digits only, from 1 to 9223372036854775807 (not echoed)")
 		}
 		if !dnsSubdomain(args.AppPrivateKeySecretName) {
 			return dispatchSettings{}, core.InputErrorf("appPrivateKeySecretName", "appPrivateKeySecretName %q must be a DNS subdomain", args.AppPrivateKeySecretName)
@@ -2409,6 +2450,10 @@ func newDispatchSettings(args *DispatchArgs) (dispatchSettings, error) {
 		case !contracts.IsGithubAppID(*args.VerdictAppId):
 			return dispatchSettings{}, core.InputErrorf("verdictAppId", "verdictAppId %q is not a GitHub App id: a whole number above 0, with no leading zero", *args.VerdictAppId)
 		}
+	}
+	mergeGroupCancel, err := resolveDispatchMergeGroupCancel(args)
+	if err != nil {
+		return dispatchSettings{}, err
 	}
 	azure, err := newDispatchAzure(args)
 	if err != nil {
@@ -2476,6 +2521,7 @@ func newDispatchSettings(args *DispatchArgs) (dispatchSettings, error) {
 	if args.VerdictAppId != nil {
 		s.verdictAppID = *args.VerdictAppId
 	}
+	s.mergeGroupCancel = mergeGroupCancel
 	s.azure = azure
 	s.answerer = answerer
 	if args.DatabaseVersion != nil {
@@ -2577,6 +2623,88 @@ func newDispatchSettings(args *DispatchArgs) (dispatchSettings, error) {
 		return dispatchSettings{}, err
 	}
 	return s, nil
+}
+
+// dispatchMergeGroupCancel is the merge-group cancel as the resolver took it: the workflows whose
+// merge-group runs Dispatch cancels, as given and in order, and the cancel App's two ids and the
+// Secret name and key its private key is read from. The zero value renders nothing.
+type dispatchMergeGroupCancel struct {
+	workflows                   []string
+	appClientID, appID          string
+	keySecretName, keySecretKey string
+}
+
+// dispatchWorkflowFileRule is cmd/dispatch's workflowFile, the rule Dispatch's boot holds the
+// workflow file of a DISPATCH_MERGE_GROUP_CANCELS entry to: the two change together.
+var dispatchWorkflowFileRule = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,250}\.ya?ml$`)
+
+// dispatchWorkflowFileText says what dispatchWorkflowFileRule takes, for its refusal.
+const dispatchWorkflowFileText = `a file name ending in .yaml or .yml, of letters, digits, "_", "." and "-", starting with neither "." nor "-", with at most 251 characters before that ending`
+
+// resolveDispatchMergeGroupCancel holds the list, whether the cancel App is set and its ID to the
+// rules Dispatch's boot reads DISPATCH_MERGE_GROUP_CANCELS and DISPATCH_CANCEL_APP_* by
+// (cmd/dispatch's mergeGroupCancels and cancelApp), which trims each value and takes a repeated
+// entry once. The boot also parses the cancel App's key whenever the App is set, list or no list;
+// the component never sees the key. Two refusals of the list are the component's own: a lone
+// blank element, which the boot reads as no list, and an element holding a comma, which the boot
+// splits. A repository is checked lowercased, as GitHub names one without case.
+func resolveDispatchMergeGroupCancel(args *DispatchArgs) (dispatchMergeGroupCancel, error) {
+	for i, given := range args.MergeGroupCancels {
+		entry := strings.TrimSpace(given)
+		if entry == "" {
+			return dispatchMergeGroupCancel{}, core.InputErrorf("mergeGroupCancels", "mergeGroupCancels[%d] is blank: give <owner>/<repo>/<workflow file>, such as acme/widgets/ci.yaml, or leave the entry out", i)
+		}
+		if strings.Count(entry, "/") != 2 {
+			return dispatchMergeGroupCancel{}, core.InputErrorf("mergeGroupCancels", "mergeGroupCancels[%d] %q must be <owner>/<repo>/<workflow file>, such as acme/widgets/ci.yaml", i, given)
+		}
+		cut := strings.LastIndexByte(entry, '/')
+		repo, workflow := entry[:cut], entry[cut+1:]
+		if err := conflicts.CheckRepo(strings.ToLower(repo)); err != nil {
+			return dispatchMergeGroupCancel{}, core.InputErrorf("mergeGroupCancels", "mergeGroupCancels[%d] %q: repository %q %v", i, given, repo, err)
+		}
+		if !dispatchWorkflowFileRule.MatchString(workflow) {
+			return dispatchMergeGroupCancel{}, core.InputErrorf("mergeGroupCancels", "mergeGroupCancels[%d] %q: workflow %q must be %s", i, given, workflow, dispatchWorkflowFileText)
+		}
+	}
+	const cancelApp = "cancelAppClientId, cancelAppId, cancelAppPrivateKeySecretName and cancelAppPrivateKeySecretKey"
+	var set, missing []string
+	for _, in := range []struct{ input, value string }{
+		{"cancelAppClientId", args.CancelAppClientId},
+		{"cancelAppId", args.CancelAppId},
+		{"cancelAppPrivateKeySecretName", args.CancelAppPrivateKeySecretName},
+		{"cancelAppPrivateKeySecretKey", args.CancelAppPrivateKeySecretKey},
+	} {
+		if strings.TrimSpace(in.value) != "" {
+			set = append(set, in.input)
+		} else {
+			missing = append(missing, in.input)
+		}
+	}
+	switch {
+	case len(set) == 0 && len(args.MergeGroupCancels) > 0:
+		return dispatchMergeGroupCancel{}, core.InputErrorf("mergeGroupCancels", "mergeGroupCancels needs the cancel App, a GitHub App of its own whose key alone cancels the runs it names: set %s, or leave mergeGroupCancels out", cancelApp)
+	case len(set) == 0:
+		return dispatchMergeGroupCancel{}, nil
+	case len(missing) > 0:
+		return dispatchMergeGroupCancel{}, core.InputErrorf(missing[0], "%s required when %s is set: %s are set together or not at all",
+			strings.Join(missing, ", "), set[0], cancelApp)
+	}
+	if id, err := strconv.ParseInt(strings.TrimSpace(args.CancelAppId), 10, 64); err != nil || id <= 0 {
+		return dispatchMergeGroupCancel{}, core.InputErrorf("cancelAppId", "cancelAppId must be the cancel GitHub App's numeric ID: a decimal number from 1 to 9223372036854775807, as Dispatch reads DISPATCH_CANCEL_APP_ID (not echoed)")
+	}
+	if !dnsSubdomain(args.CancelAppPrivateKeySecretName) {
+		return dispatchMergeGroupCancel{}, core.InputErrorf("cancelAppPrivateKeySecretName", "cancelAppPrivateKeySecretName %q must be a DNS subdomain", args.CancelAppPrivateKeySecretName)
+	}
+	if !isSecretKey(args.CancelAppPrivateKeySecretKey) {
+		return dispatchMergeGroupCancel{}, core.InputErrorf("cancelAppPrivateKeySecretKey", "cancelAppPrivateKeySecretKey %q must match %s", args.CancelAppPrivateKeySecretKey, secretKeyRule)
+	}
+	return dispatchMergeGroupCancel{
+		workflows:     slices.Clone(args.MergeGroupCancels),
+		appClientID:   args.CancelAppClientId,
+		appID:         args.CancelAppId,
+		keySecretName: args.CancelAppPrivateKeySecretName,
+		keySecretKey:  args.CancelAppPrivateKeySecretKey,
+	}, nil
 }
 
 // dnsLabel reports whether value is a DNS-1123 label: namespaceRule's shape, at most 63 characters.

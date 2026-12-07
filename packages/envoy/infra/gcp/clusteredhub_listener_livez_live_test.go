@@ -23,6 +23,7 @@ import (
 // answer is counted, so a read that made no request fails here rather than passing on an empty
 // set.
 func TestClusteredNatsHubListenerAnswersLivez(t *testing.T) {
+	t.Parallel()
 	binary := buildLiveListener(t)
 	_, natsURL := testnats.Start(t)
 	process, port := startLiveListener(t, "the listener", binary, natsURL)

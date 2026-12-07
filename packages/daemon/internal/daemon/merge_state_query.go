@@ -61,8 +61,9 @@ func (w *workflowRuntime) chunkSize() int {
 // context itself and needs no page: GitHub counts every context of the commit; the rollup's own
 // state is not asked, since GitHub answers it FAILURE while other contexts still run. The REST
 // read asks the same query of the one pull request it read when that read answers `blocked` and
-// MERGEABLE (readWholeAnswer), and takes the verdict and the count of review requests from this
-// answer too, so all three are one response's.
+// MERGEABLE, or CONFLICTING at the head of a conflict whose decision reads the head's checks
+// (readWholeAnswer, applyMergeability), and takes the verdict and the count of review requests
+// from this answer too, so all three are one response's.
 const pullRequestFields = "number state headRefOid headRefName baseRefName baseRefOid mergeable mergeStateStatus " +
 	"reviewRequests { totalCount } commits(last: 1) { nodes { commit { oid statusCheckRollup { " +
 	"contexts(first: 0) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }"

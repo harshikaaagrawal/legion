@@ -84,7 +84,7 @@ func seedTextVersionsEvents(t *testing.T, ctx context.Context, store *Store, cou
 func TestTextVersionsUnwrittenQueryMatchesMain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	store := migratedEmptyStore(t)
+	store := openMigratedTestStore(t, latestVersion)
 
 	type unwrittenCase struct {
 		name   string
@@ -172,7 +172,7 @@ const textVersionsUnwrittenPlanEvents = 200000
 func TestTextVersionsUnwrittenQueryReadsEventsThroughItsPrimaryKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	store := migratedEmptyStore(t)
+	store := openMigratedTestStore(t, latestVersion)
 	seedCoreWithADefaultAssignee(t, store)
 	seedTextVersionsEvents(t, ctx, store, textVersionsUnwrittenPlanEvents,
 		`timestamptz '2026-11-01 00:00:00+00' + n * interval '1 second'`)

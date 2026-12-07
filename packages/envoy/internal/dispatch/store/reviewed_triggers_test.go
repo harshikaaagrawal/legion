@@ -75,7 +75,8 @@ var reviewedBumpSettings = []string{"enable_seqscan=off", "enable_bitmapscan=off
 const reviewedBlockSchemaChanged = "\nbegin\n  perform pg_notify('dispatch_block_schema', '');\n  return null;\nend "
 
 // reviewedQuestionRevisions is graph_nodes_question_revisions' source as
-// 20261203165018_question_map_revisions created it, the body the question map's three triggers run.
+// 20261203165018_question_map_revisions created it, the body the question map's three graph_nodes
+// triggers run, which 20261203165024_question_revisions_graph_nodes_triggers creates.
 // For each side of the written node (one, or two where an update of the primary key changes the
 // kind or the id) that is an artifact, ask, comment or message node it reads at most one row by a
 // unique key (artifacts_ref_key_key by ref_key, or asks_id_text, comments_id_text,
@@ -211,19 +212,17 @@ begin
 end `
 
 // The graph_nodes triggers on pgmigrate's reviewed list (the two of the block schema and the three
-// of the question map's revisions), over a store this tree's runner migrated, are the triggers the
-// list's entries reviewed: the list names exactly the enabled triggers graph_nodes holds, each
-// one's definition and function are the reviewed text, and that function and each function it
-// calls hold the reviewed arguments, source and settings, each the one function of its name. The
-// controls change a trigger, a function's body, a callee's body, a callee's settings and a
-// callee's name in the test's own database, as a later migration could, and the same comparison
+// of the question map's revisions, 20261203165024), over a store this tree's runner migrated, are
+// the triggers the list's entries reviewed: the list names exactly the enabled triggers graph_nodes
+// holds, each one's definition and function are the reviewed text, and that function and each
+// function it calls hold the reviewed arguments, source and settings, each the one function of its
+// name. The controls change a trigger, a function's body, a callee's body, a callee's settings and
+// a callee's name in the test's own database, as a later migration could, and the same comparison
 // must then name them.
 func TestTheReviewedTriggersAreTheOnesTheStoreHolds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	store := openEmptyTestStore(t)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := openMigratedTestStore(t, latestVersion)
 	reviewed := pgmigrate.ReviewedTriggerNames("graph_nodes")
 	if len(reviewed) == 0 {
 		t.Fatal("pgmigrate reviews no trigger of graph_nodes, so this test compares nothing")

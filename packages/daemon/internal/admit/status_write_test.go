@@ -46,6 +46,7 @@ const (
 // The tree's own architect is a session of the tree too. A root leaves the workflow only by the
 // architect's sign-off or close_root, so its done or backlog on its own root is set back as well.
 func TestWhoseStatusWriteTakesARunningRootOutOfTheWorkflow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		actor   string
@@ -142,6 +143,7 @@ func TestWhoseStatusWriteTakesARunningRootOutOfTheWorkflow(t *testing.T) {
 // person's on the same record: the issue, its root, the slots and every queued effect must come
 // out the same.
 func TestAnOutsideSessionsWriteWhereNoTreeRunsIsAPersonsMove(t *testing.T) {
+	t.Parallel()
 	until := fixedNow.Add(time.Hour)
 	parent := "LEGION-1"
 	for _, tc := range []struct {
@@ -262,6 +264,7 @@ func TestAnOutsideSessionsWriteWhereNoTreeRunsIsAPersonsMove(t *testing.T) {
 // write that does change the status is still one, whatever the daemon has queued: a person's park
 // after two outside writes were set back parks the tree, and neither set-back lands over it.
 func TestOnlyAChangeFromTheStatusDispatchLastShowedIsAStatusWrite(t *testing.T) {
+	t.Parallel()
 	type step struct{ actor, status, title string }
 	inFlightWrite := record.OrdinaryStatusWrite("testing", "in_progress", "")
 	inFlight := &inFlightWrite
@@ -375,6 +378,7 @@ func TestOnlyAChangeFromTheStatusDispatchLastShowedIsAStatusWrite(t *testing.T) 
 // redelivered after a nak. Either way it changes no status, so the tree runs on and the architect is
 // told of the one outside write once, whoever made the edit.
 func TestAnEditReachesTheSameOutcomeWhetherOrNotTheSetBackHasFinished(t *testing.T) {
+	t.Parallel()
 	for _, editor := range []struct{ name, actor string }{{"the outside session", "ses-outsider"}, {"a person", ""}} {
 		t.Run("edited by "+editor.name, func(t *testing.T) {
 			type outcome struct {
@@ -422,6 +426,7 @@ func TestAnEditReachesTheSameOutcomeWhetherOrNotTheSetBackHasFinished(t *testing
 // before it, so it re-admits the tree, and the promotion's write, queued over the todo Dispatch showed
 // then, does not land over the park.
 func TestAParkAndATodoWhileThePromotionsWriteIsOnItsWayRunTheTreeAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Clock: func() time.Time { return fixedNow }}, nil)

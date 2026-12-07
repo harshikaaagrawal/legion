@@ -24,17 +24,13 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// The registered names of this experiment's pieces.
 const (
 	WorkflowName           = "exp4DeliveryWorkflow"
 	DeliverActivityName    = "exp4Deliver"
 	DeadLetterActivityName = "exp4DeadLetter"
 )
 
-// Params is one run: two deliveries, one that crashes after its write and one that can
-// never succeed.
 type Params struct {
-	// Key and PoisonKey are the idempotency keys of the two deliveries.
 	Key       string
 	PoisonKey string
 	// Ledger is the file standing for the outside system's record: one line per
@@ -49,7 +45,6 @@ type Params struct {
 	AttemptWindow time.Duration
 }
 
-// Delivery is one call into the outside system.
 type Delivery struct {
 	Key    string
 	Ledger string
@@ -61,22 +56,15 @@ type Delivery struct {
 	AlwaysRefuse bool
 }
 
-// Receipt is what a delivery that got through reports.
 type Receipt struct {
-	// Outcome is "delivered" when this call wrote the record, "already-delivered" when
-	// it found the key already there.
 	Outcome string
-	// Attempt is the attempt number Temporal was on when the call succeeded.
 	Attempt int32
 }
 
-// Result is what the workflow saw.
 type Result struct {
-	// The idempotent delivery.
 	DeliveryOutcome string
 	DeliveryAttempt int32
 
-	// The delivery that can never succeed.
 	TerminalErrorType       string
 	TerminalErrorText       string
 	TerminalRetryState      string
@@ -85,14 +73,10 @@ type Result struct {
 	IsApplicationError      bool
 	IsTimeout               bool
 
-	// Routed reports that the workflow carried on after the terminal error and ran its
-	// handler, rather than standing still.
 	Routed     bool
 	DeadLetter string
 }
 
-// DeliveryWorkflow runs both deliveries: the one whose retry must not write twice, and
-// the one whose failure must end somewhere a person can act on.
 func DeliveryWorkflow(ctx workflow.Context, p Params) (*Result, error) {
 	res := &Result{}
 
@@ -160,9 +144,6 @@ func DeliveryWorkflow(ctx workflow.Context, p Params) (*Result, error) {
 	return res, nil
 }
 
-// Deliver is the call into the outside system. It records every call it is given, then
-// behaves as its Delivery asks: refuse for ever, or write the record once under its
-// idempotency key and crash before reporting that it did.
 func Deliver(ctx context.Context, d Delivery) (Receipt, error) {
 	attempt := activity.GetInfo(ctx).Attempt
 	if err := appendLine(d.Calls, fmt.Sprintf("key=%s attempt=%d at=%s", d.Key, attempt, time.Now().UTC().Format(time.RFC3339Nano))); err != nil {
@@ -191,33 +172,25 @@ func Deliver(ctx context.Context, d Delivery) (Receipt, error) {
 	return Receipt{Outcome: "delivered", Attempt: attempt}, nil
 }
 
-// DeadLetter is where a delivery that can never succeed ends: a record a person can
-// read, written once the workflow has given up on the delivery itself.
 func DeadLetter(ctx context.Context, key, reason string) (string, error) {
 	return fmt.Sprintf("dead-lettered key=%s attempt=%d reason=%s", key, activity.GetInfo(ctx).Attempt, reason), nil
 }
 
-// Register puts the workflow and its activities on a worker.
 func Register(w worker.Worker) {
 	w.RegisterWorkflowWithOptions(DeliveryWorkflow, workflow.RegisterOptions{Name: WorkflowName})
 	w.RegisterActivityWithOptions(Deliver, activity.RegisterOptions{Name: DeliverActivityName})
 	w.RegisterActivityWithOptions(DeadLetter, activity.RegisterOptions{Name: DeadLetterActivityName})
 }
 
-// HasRecord reports whether the ledger already holds a line for the key.
 func HasRecord(path, key string) (bool, error) {
 	count, err := CountRecords(path, key)
 	return count > 0, err
 }
 
-// CountRecords is how many lines of the ledger belong to the key. One is what the
-// experiment asserts after a retried delivery; two would be the duplicate an
-// idempotency key exists to prevent.
 func CountRecords(path, key string) (int, error) {
 	return countPrefixed(path, key+" ")
 }
 
-// CountCalls is how many calls the activity recorded for a key.
 func CountCalls(path, key string) (int, error) {
 	return countPrefixed(path, "key="+key+" ")
 }
@@ -247,7 +220,6 @@ func countPrefixed(path, prefix string) (int, error) {
 	return count, nil
 }
 
-// appendLine adds one line to a file, creating it if it is not there yet.
 func appendLine(path, line string) error {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {

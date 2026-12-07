@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Which scripts/e2e proofs one run of .github/workflows/e2e.yaml makes. The answer is the matrix
-# that workflow's proof job runs: `proofs` in $GITHUB_OUTPUT, one entry per proof. e2e.yaml's
-# select job runs this script, and e2e.yaml's header says what .github/e2e-scripts.json's two
-# lists hold and why a refused script is a failed job.
+# that workflow's proof job runs, `proofs` in $GITHUB_OUTPUT, one entry per proof, and
+# `head_worker_image` beside it, which says whether the run builds its head's worker image before
+# the proof starts. e2e.yaml's select job runs this script, and e2e.yaml's header says what
+# .github/e2e-scripts.json's two lists hold and why a refused script is a failed job.
 #
 # This script reads three variables: EVENT, the event that started the run; REQUESTED, the script
 # a `workflow_dispatch` asks for, with or without its `.sh`; and GITHUB_OUTPUT, the file the
@@ -10,9 +11,12 @@
 # selects every row of `hosted`, in name order, but a row carrying `"dispatch_only": true`: such
 # a proof runs on the commit its dispatch names alone (`gh workflow run e2e.yaml --ref <branch>`,
 # whose checkout is that branch's head), never on a label's merge commit or on the nightly's main,
-# because it runs the image of its checkout's own commit (shared-clone-kind.sh's worker image,
-# which worker-image.yaml publishes for a pull request's head, and for main's head only when
-# release.yaml's paths call it, so a nightly cannot rely on the tag existing yet).
+# because it runs the image of its checkout's own commit (shared-clone-kind.sh's worker image).
+# No run publishes an image of a pull request's merge commit, and release.yaml builds main's head
+# only when its paths call it, so a nightly cannot rely on the tag existing yet. A run that
+# selects a row carrying `"head_worker_image": true` writes head_worker_image=true, and every
+# other run writes head_worker_image=false.
+# why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
 #
 # Every refusal names the file, the row and the remedy, and no input reaches a traceback. The
 # script prints one `::error::` line per problem and exits 1 on:
@@ -23,8 +27,10 @@
 #   3. a hosted row that lacks a key the matrix carries, or that holds the wrong kind of value
 #      for one. MATRIX below is the one list of those keys and of the kind each one holds, so a
 #      key added there is a key the validation then demands of every hosted row;
-#   4. an `elsewhere` row with no `needs` text, which is the text a refusal of that script prints,
-#      or a hosted row whose `dispatch_only`, a key it may leave out, is not a boolean;
+#   4. an `elsewhere` row with no `needs` text, which is the text a refusal of that script prints;
+#      a hosted row whose `dispatch_only` or `head_worker_image`, keys it may leave out, is not a
+#      boolean; or a hosted row whose `head_worker_image` is true while its `dispatch_only` is
+#      not;
 #   5. a script under scripts/e2e/ that neither list names, or a row naming a script the tree
 #      does not hold;
 #   6. a `workflow_dispatch` for a script of the `elsewhere` list, with what that script's own
@@ -167,10 +173,20 @@ for script, row in rows["hosted"].items():
             problems.append(f"hosted row {script} has {key.name} {row[key.name]!r}, which is not "
                             f"{key.kind}. Write {key.name} as {key.kind}.")
 
+# dispatch_only and head_worker_image are keys a row may leave out, and the matrix carries neither:
+# head_worker_image is this run's own output, which e2e.yaml's head-worker-image job reads.
 for script, row in rows["hosted"].items():
     if "dispatch_only" in row and not a_boolean(row["dispatch_only"]):
         problems.append(f"hosted row {script} has dispatch_only {row['dispatch_only']!r}, which is not "
                         f"a boolean. Write dispatch_only as a boolean, or leave it out.")
+    if "head_worker_image" in row and not a_boolean(row["head_worker_image"]):
+        problems.append(f"hosted row {script} has head_worker_image {row['head_worker_image']!r}, which "
+                        f"is not a boolean. Write head_worker_image as a boolean, or leave it out.")
+    elif row.get("head_worker_image") is True and row.get("dispatch_only") is not True:
+        problems.append(f"hosted row {script} has head_worker_image true, and its dispatch_only is not "
+                        f"true: the image's build is dispatched on the run's branch, and a label's merge "
+                        f"commit and the nightly's main are no branch to dispatch it on. Set "
+                        f"dispatch_only to true, or leave head_worker_image out.")
 
 for script, row in rows["elsewhere"].items():
     if not isinstance(row.get("needs"), str) or not row["needs"].strip():
@@ -218,7 +234,10 @@ for row in chosen:
     entry["proof"] = entry["script"][: -len(".sh")]
     proofs.append(entry)
 
+head_worker_image = any(row.get("head_worker_image", False) for row in chosen)
+
 with open(output, "a", encoding="utf-8") as out:
     out.write(f"proofs={json.dumps(proofs)}\n")
+    out.write(f"head_worker_image={json.dumps(head_worker_image)}\n")
 print(f"{len(proofs)} proof(s): {', '.join(row['script'] for row in proofs)}")
 PY

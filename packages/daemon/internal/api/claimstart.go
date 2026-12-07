@@ -41,10 +41,28 @@ import (
 // A restart whose start waits for the issue's admission slot started nothing: started is false,
 // and the sentence names the wait (slotWait.stays), for a caller at claimStartContract or above
 // (waitNamed). Every other start that ran reports started.
+//
+// The phase's start reaches the claim as the workflow's own retry (supervise.RequestRetry), which
+// leaves the hour of the claim's failed launches as it stands (supervise.Claim.LaunchFailureTimes),
+// while this retry is the reset a person or the controller asks. So a
+// phase worker's window is emptied first (supervise's Machine.ForgetLaunchFailures), before the
+// restart writes the start that could reach the claim at once: a phase worker whose launches
+// failed launch_failure_limit times within the hour, retried here, launches at that start rather
+// than waiting out the hour. A retry that reaches the machine itself (machineRetry) is that reset
+// there (supervise.RequestAskedRetry).
 func (s *server) retryStart(w http.ResponseWriter, r *http.Request, m *supervise.Machine, token claim.Token, fresh bool,
 	forgot string, by supervise.SuspendSource) (status int, notRestarted string, started, ok bool) {
 	c := m.Claim()
 	if supervise.FailedOrRetired(c.State) {
+		if isPhaseWorker(c.Role) {
+			ctx, decided := s.decision(r, token)
+			err := m.ForgetLaunchFailures(ctx, by)
+			decided()
+			if err != nil {
+				s.operationFailure(w, r, by, "retry", token, failedAfterTheForget(err, token, forgot))
+				return 0, "", false, false
+			}
+		}
 		if status, refusal, waits, restarted := s.restartWorkedPhase(r, token, c, fresh); restarted {
 			switch {
 			case refusal != "" && status == http.StatusInternalServerError:

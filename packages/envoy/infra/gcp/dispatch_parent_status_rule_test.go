@@ -53,5 +53,6 @@ func requireSwitchInputRendersOn(t *testing.T, variable string, set func(*gcp.Di
 // after DISPATCH_SERVER_URL, in each mode that runs Dispatch, and unset renders the pod it always
 // had (requireSwitchInputRendersOn).
 func TestTheParentStatusRuleInputRendersTheSetting(t *testing.T) {
+	t.Parallel()
 	requireSwitchInputRendersOn(t, "DISPATCH_PARENT_STATUS_RULE", func(a *gcp.DispatchArgs) { a.ParentStatusRule = true })
 }

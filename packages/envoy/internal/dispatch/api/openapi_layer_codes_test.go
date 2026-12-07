@@ -122,6 +122,15 @@ func TestEachLayersRefusalIsAmongItsOperationsCodes(t *testing.T) {
 			},
 		},
 		{
+			layer: "the run layer, a run that does not exist", method: http.MethodPatch, pattern: "/issues/{key}",
+			code: "GOING_REQUEST_NOT_FOUND",
+			request: func(t *testing.T) *http.Request {
+				request := asPerson(jsonRequest(http.MethodPatch, "/api/v2/issues/"+tour.issue(t).Key, retitle))
+				request.Header.Set(contracts.GoingRunHeader, uuid.NewString())
+				return request
+			},
+		},
+		{
 			layer: "the sign-in check", method: http.MethodPatch, pattern: "/issues/{key}", code: contracts.DispatchSignInRequired,
 			request: func(t *testing.T) *http.Request {
 				caller, token := brokerToken(t, serviceOnlyToken)

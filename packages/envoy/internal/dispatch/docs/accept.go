@@ -12,10 +12,34 @@ import (
 
 // An accepted suggestion writes blocks, so what it stores is read back before it is written, and an
 // accept whose document would not read back as the live tree is refused, naming replace_with, with
-// nothing written and the suggestion left open. applySuggestion runs these in order: settleAccepted,
-// refuseCodePipeInTableCell, then outside an ask refuseUnreadableAccept and refuseReshapedAccept over
-// each document-level block the accept changed, the write's block-id check, refuseBrokenAsks, and
-// last refuseMisreadAccept over the whole document.
+// nothing written and the suggestion left open. applySuggestion runs refuseCutLink before it
+// splices, then these in order: settleAccepted, refuseCodePipeInTableCell, then outside an ask
+// refuseUnreadableAccept and refuseReshapedAccept over each document-level block the accept
+// changed, the write's block-id check, refuseBrokenAsks, and last refuseMisreadAccept over the
+// whole document.
+
+// refuseCutLink refuses an accepted suggestion over part of a link written as its own text - a
+// bare URL, an autolink, a www link or an email address - and not all of it, naming replace_with
+// and the whole link, with nothing written and the suggestion left open: the accepted text would
+// leave a link that shows one address and goes to another, the rest of the link keeping the
+// address its text no longer shows (pmdoc.TextblockAt.CutLinkWrittenAsItsText). A suggestion over
+// the whole link is taken, and its replacement decides the link: an address it writes is a link of
+// its own, and words are written with no link (pmdoc.WithoutWholeLinkWrittenAsItsText). The match
+// may run on into later textblocks, so the textblock it ends in is weighed too; one between them it
+// covers whole.
+func refuseCutLink(tree *pmdoc.Node, at pmdoc.TextblockAt, match pmdoc.Range, with string) error {
+	link, cut := at.CutLinkWrittenAsItsText(match)
+	if end, ok := pmdoc.ContainingTextblock(tree, match.To); !cut && ok && end.Node != at.Node {
+		link, cut = end.CutLinkWrittenAsItsText(match)
+	}
+	if !cut {
+		return nil
+	}
+	return &ErrInvalidOp{Field: "replace_with", Reason: fmt.Sprintf(
+		"replace_with %q replaces part of the link %q, which is written as its own text, so accepting it would leave a link that shows one address and goes to another; reject the suggestion, or reply asking for a suggestion over the whole link (%q)",
+		with, link.Text, link.Text,
+	)}
+}
 
 // settleAccepted makes what an accept wrote hold what its markdown reads back as where that is
 // unambiguous (pmdoc.AgreeWithReadBack): the empty halves a block replacement leaves of the
@@ -168,7 +192,8 @@ func padCutTables(after *pmdoc.Node, found matchBlocks, budget *pmdoc.WriteBudge
 // either. An accept that is not padded is judged as the splice left it, which refuses one that cut
 // a table.
 func padsLikeTheBrowser(tree *pmdoc.Node, match pmdoc.Range, at pmdoc.TextblockAt, inline bool) bool {
-	if joinsTwo(tree, match, "table") || joinsTwo(tree, match, "table_row") {
+	end, _ := pmdoc.ContainingTextblock(tree, match.To)
+	if joinsTwo(at, end, "table") || joinsTwo(at, end, "table_row") {
 		return false
 	}
 	if inline {
@@ -201,8 +226,7 @@ func acceptSpliceRefusal(err error) error {
 // why, and what the person accepting can do, since they cannot move the code as the edit route's
 // refusal (refuseCodeThatReshapesItsBlock) advises. The block named is the typed block holding
 // the code when the document-level block that reads back otherwise is the one holding the code,
-// and otherwise that block, such as the list of a task item that a suggestion running out of the
-// code empties ahead of the item's nested list.
+// and otherwise that block.
 func refuseAcceptedCodeThatReshapes(before pmdoc.ValidDocument, after *pmdoc.Node, found matchBlocks, at pmdoc.TextblockAt, with string, backs blockReadBacks) error {
 	broken, reshaped, err := replacementBroke(before.Node(), after, found, backs.shape)
 	if err != nil || reshaped == nil {

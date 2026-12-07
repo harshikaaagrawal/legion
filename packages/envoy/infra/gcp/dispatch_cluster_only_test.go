@@ -95,6 +95,7 @@ func dispatchGoldenWithout(t *testing.T, dropped ...dispatchResourceName) string
 // random provider is still required before anything registers
 // (TestDispatchRequiresGCPAndRandomProvidersBeforeRegistering).
 func TestDispatchClusterOnlyRegistersTheClusterAlone(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatchClusterOnly(t, dispatchClusterOnlyArgs())
 	require.NoError(t, err)
 	require.Equal(t, dispatchClusterOnlyGolden(t), dispatchRegistrations(m))
@@ -104,6 +105,7 @@ func TestDispatchClusterOnlyRegistersTheClusterAlone(t *testing.T) {
 // well as the database the mode does not build: it reaches the cluster's own deletionProtection
 // rather than being ignored, and is true when the consumer sets nothing.
 func TestDispatchClusterOnlyPassesDeletionProtectionToTheCluster(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name string
 		set  *bool
@@ -131,6 +133,7 @@ func TestDispatchClusterOnlyPassesDeletionProtectionToTheCluster(t *testing.T) {
 // leaving the cluster no subnetwork; and true, the value it has when unset, changes nothing: it
 // resolves, and the mode registers exactly the cluster-only declaration.
 func TestDispatchClusterOnlyTakesRegionalNetworkTrueAndRefusesFalse(t *testing.T) {
+	t.Parallel()
 	const refusal = "regionalNetwork false leaves the cluster clusterOnly builds no subnetwork: unset regionalNetwork"
 	args := dispatchClusterOnlyArgs()
 	args.RegionalNetwork = pulumi.BoolRef(false)
@@ -161,13 +164,13 @@ type dispatchInput struct {
 }
 
 // dispatchClusterOnlyRefusals is every input the cluster-only mode refuses, one row each, holding
-// a value a consumer would plausibly send. The rows of the tailnet and sign-in groups come
-// from the groups' own tables (dispatchSandboxTailnetGroup, dispatchSandboxSignInGroup).
-// The two tailnet credentials each have a row, since clusterOnly refuses both by name.
-// TestDispatchEveryInputIsLiveOrRefusedUnderClusterOnly holds the table complete against
-// DispatchArgs itself.
+// a value a consumer would plausibly send. The rows of the tailnet, sign-in and cancel App groups
+// come from the groups' own tables (dispatchSandboxTailnetGroup, dispatchSandboxSignInGroup,
+// dispatchCancelAppGroup). The two tailnet credentials each have a row, since clusterOnly refuses
+// both by name. TestDispatchEveryInputIsLiveOrRefusedUnderClusterOnly holds the table complete
+// against DispatchArgs itself.
 func dispatchClusterOnlyRefusals() []dispatchInput {
-	return slices.Concat(dispatchSandboxTailnetGroup, dispatchSandboxSignInGroup, []dispatchInput{
+	return slices.Concat(dispatchSandboxTailnetGroup, dispatchSandboxSignInGroup, dispatchCancelAppGroup, []dispatchInput{
 		{"outsideOrigin", func(a *gcp.DispatchArgs) { a.OutsideOrigin = dispatchOutsideOrigin }},
 		{"signInOutside", func(a *gcp.DispatchArgs) { a.SignInOutside = true }},
 		{"signInPasskey", func(a *gcp.DispatchArgs) { a.SignInPasskey = true }},
@@ -201,6 +204,7 @@ func dispatchClusterOnlyRefusals() []dispatchInput {
 		{"appPrivateKeySecretName", func(a *gcp.DispatchArgs) { a.AppPrivateKeySecretName = "example-app-key" }},
 		{"appPrivateKeySecretKey", func(a *gcp.DispatchArgs) { a.AppPrivateKeySecretKey = "private-key.b64" }},
 		{"verdictAppId", func(a *gcp.DispatchArgs) { a.VerdictAppId = pulumi.StringRef("5341240") }},
+		{"mergeGroupCancels", func(a *gcp.DispatchArgs) { a.MergeGroupCancels = []string{"acme/widgets/ci.yaml"} }},
 		{"databaseVersion", func(a *gcp.DispatchArgs) { a.DatabaseVersion = pulumi.StringRef("POSTGRES_18") }},
 		{"databaseTier", func(a *gcp.DispatchArgs) { a.DatabaseTier = pulumi.StringRef("db-custom-4-15360") }},
 		{"databaseAvailabilityType", func(a *gcp.DispatchArgs) { a.DatabaseAvailabilityType = pulumi.StringRef("REGIONAL") }},
@@ -264,6 +268,7 @@ func dispatchClusterOnlyRefusals() []dispatchInput {
 // turn the mode on: such a stack sets these inputs, and the update is refused before anything it
 // would no longer build is deleted. The resolver is what refuses, and it needs no engine.
 func TestDispatchClusterOnlyRefusesEveryDispatchInput(t *testing.T) {
+	t.Parallel()
 	for _, row := range dispatchClusterOnlyRefusals() {
 		t.Run(row.input, func(t *testing.T) {
 			args := dispatchClusterOnlyArgs()
@@ -285,6 +290,7 @@ func TestDispatchClusterOnlyRefusesEveryDispatchInput(t *testing.T) {
 // would otherwise reach a cluster-only component that builds nothing it configures. Shaped as
 // aws/seeds_test.go's TestEveryStringInputHasASeedRow, which holds the seed tables complete.
 func TestDispatchEveryInputIsLiveOrRefusedUnderClusterOnly(t *testing.T) {
+	t.Parallel()
 	args := reflect.TypeFor[gcp.DispatchArgs]()
 	inputs := make([]string, 0, args.NumField())
 	for i := range args.NumField() {

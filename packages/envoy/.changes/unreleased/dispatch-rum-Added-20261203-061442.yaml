@@ -1,0 +1,25 @@
+kind: Added
+body: |-
+  Dispatch can serve Datadog Browser Real User Monitoring settings in the dashboard shell at runtime.
+  Dispatch forwards signed-in browsers' batches to Datadog without their cookies, authorization or client address.
+  Once a request passes Dispatch's checks and Dispatch reads the full body within the size limit, a browser disconnect does not cancel forwarding.
+  Dispatch forwards the body unchanged without validating its contents.
+  The dashboard uses the slim RUM SDK, which keeps views, actions and vitals without session replay or profiling code.
+  The dashboard times opening an Inbox thread, answering an issue ask, posting an issue comment and sending in the agent live view.
+  It joins each result that waited for its own request to that request's log line.
+  An Inbox open served by a cached or already-running read has a draw time but no request of its own.
+  A live update can draw the result of a write before its HTTP response arrives.
+  The dashboard keeps that draw across navigation or tab hiding.
+  For a write, it reports the draw when the response confirms the result and supplies the exact request timing ID.
+  The report ranks press-to-draw time separately from the browser request and server handler.
+  First-screen timing prefers the browser's actual paint timestamp; the report keeps animation-frame bounds separate.
+  Only clicks on answer buttons use the fixed Issue answer RUM action name. Interaction to Next Paint (INP) is a view metric.
+  In the issue margin, an unanchored issue-level ask leaves Needs you when the answer goes out, before the response.
+  Original direct Send logs name the message ID and the first attempt's Envoy envelope ID when available.
+  Keyed replays return the original message but log neither ID.
+  Fresh accept logs name the message ID and both timing fields when the plugin supplies a valid pair.
+  `/metrics` times delivery acceptance and live frame relay without identity labels.
+  Older agent and browser builds remain compatible.
+time: 2026-12-03T06:14:42Z
+custom:
+  Issue: dispatch-rum

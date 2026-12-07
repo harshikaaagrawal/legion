@@ -720,6 +720,9 @@ span[data-proof="suggestion"][data-kind="replace"] {
   padding: 0;
   color: inherit;
 }
+.proof-code-token {
+  color: var(--code-dark);
+}
 .proof-code-block {
   margin-bottom: 1em;
 }
@@ -880,68 +883,6 @@ span[data-proof="suggestion"][data-kind="replace"] {
   border: none;
   border-top: 1px solid #ddd;
   margin: 2em 0;
-}
-
-/* Prism.js Syntax Highlighting */
-.milkdown pre code .token.comment,
-.milkdown pre code .token.prolog,
-.milkdown pre code .token.doctype,
-.milkdown pre code .token.cdata {
-  color: #8292a2;
-}
-.milkdown pre code .token.punctuation {
-  color: #f8f8f2;
-}
-.milkdown pre code .token.namespace {
-  opacity: 0.7;
-}
-.milkdown pre code .token.property,
-.milkdown pre code .token.tag,
-.milkdown pre code .token.constant,
-.milkdown pre code .token.symbol,
-.milkdown pre code .token.deleted {
-  color: #f92672;
-}
-.milkdown pre code .token.boolean,
-.milkdown pre code .token.number {
-  color: #ae81ff;
-}
-.milkdown pre code .token.selector,
-.milkdown pre code .token.attr-name,
-.milkdown pre code .token.string,
-.milkdown pre code .token.char,
-.milkdown pre code .token.builtin,
-.milkdown pre code .token.inserted {
-  color: #a6e22e;
-}
-.milkdown pre code .token.operator,
-.milkdown pre code .token.entity,
-.milkdown pre code .token.url,
-.milkdown pre code .token.variable {
-  color: #f8f8f2;
-}
-.milkdown pre code .token.atrule,
-.milkdown pre code .token.attr-value,
-.milkdown pre code .token.function,
-.milkdown pre code .token.class-name {
-  color: #e6db74;
-}
-.milkdown pre code .token.keyword {
-  color: #66d9ef;
-}
-.milkdown pre code .token.regex,
-.milkdown pre code .token.important {
-  color: #fd971f;
-}
-.milkdown pre code .token.important,
-.milkdown pre code .token.bold {
-  font-weight: bold;
-}
-.milkdown pre code .token.italic {
-  font-style: italic;
-}
-.milkdown pre code .token.entity {
-  cursor: help;
 }
 
 /*

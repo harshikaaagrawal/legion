@@ -27,6 +27,7 @@ func dispatchPasskeyArgs() *gcp.DispatchArgs {
 // moves: the listener's and the front door's pods, the front door's serve configuration and the
 // registration set are the defaults' own.
 func TestDispatchPodWithPasskeySignInRendersTheSetting(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchPasskeyArgs(), true)
 	require.NoError(t, err)
 
@@ -45,6 +46,7 @@ func TestDispatchPodWithPasskeySignInRendersTheSetting(t *testing.T) {
 // door and beside publicOrigin. Each renders the setting right after the second origin. Beside
 // signInOutside it is refused (TestDispatchRefusesASignInPasskeyItCannotServe).
 func TestDispatchSignInPasskeyRendersWhereverOutsideOriginIsTaken(t *testing.T) {
+	t.Parallel()
 	withPasskey := func(base func() *gcp.DispatchArgs) func() *gcp.DispatchArgs {
 		return func() *gcp.DispatchArgs {
 			args := base()
@@ -75,6 +77,7 @@ func TestDispatchSignInPasskeyRendersWhereverOutsideOriginIsTaken(t *testing.T) 
 // committed pod golden still renders byte for byte as committed is
 // TestDispatchPodWithoutOutsideInputsIsUnchanged's.
 func TestDispatchSignInPasskeyAbsentWhenUnset(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name string
 		args func() *gcp.DispatchArgs
@@ -104,6 +107,7 @@ func TestDispatchSignInPasskeyAbsentWhenUnset(t *testing.T) {
 // serves no https origin at all. clusterOnly refuses it as it refuses every input that configures
 // Dispatch (TestDispatchClusterOnlyRefusesEveryDispatchInput).
 func TestDispatchRefusesASignInPasskeyItCannotServe(t *testing.T) {
+	t.Parallel()
 	const (
 		needsOrigin = "signInPasskey needs outsideOrigin: Dispatch serves passkey sign-in at that origin alone, and a passkey is made for its host; " +
 			"set outsideOrigin, or unset signInPasskey"
@@ -167,6 +171,7 @@ func TestDispatchRefusesASignInPasskeyItCannotServe(t *testing.T) {
 // own Construct, in a preview: a plain boolean beside outsideOrigin's plain string, decoded and
 // rendered as the direct path renders it.
 func TestConstructRendersSignInPasskeyInAPreview(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["outsideOrigin"] = property.New(dispatchOutsideOrigin)
 	inputs["signInPasskey"] = property.New(true)

@@ -49,6 +49,7 @@ func previewDispatch(t *testing.T, m *pulumitest.Mocks, args *gcp.DispatchArgs) 
 // `pulumi up`, which previews first. The control: the same preview, with dry runs that answer a
 // uid, gives each grant its member by that uid, so the check can see a known member.
 func TestDispatchPreviewWithNoDryRunOfItsAccountsLeavesTheGrantsByUIDUnknown(t *testing.T) {
+	t.Parallel()
 	renamed := dispatchArgs()
 	renamed.Namespace = pulumi.StringRef("example-namespace")
 	for _, row := range []struct {
@@ -79,6 +80,7 @@ func TestDispatchPreviewWithNoDryRunOfItsAccountsLeavesTheGrantsByUIDUnknown(t *
 // what clusterOnly answers for "not applied". The control: a preview whose dry run answers a uid
 // answers that uid.
 func TestConstructPreviewWithNoDryRunLeavesServiceAccountUidUnknown(t *testing.T) {
+	t.Parallel()
 	noDryRun := withServiceAccountsAnsweringNoUID(newMocks())
 	noDryRun.Preview = true
 	response, err := constructDispatchOnMocks(t, noDryRun, dispatchConstructBaseInputs())
@@ -101,6 +103,7 @@ func TestConstructPreviewWithNoDryRunLeavesServiceAccountUidUnknown(t *testing.T
 // since neither a grant by uid nor the component's output of its uid can name it. Only the app's
 // account answers no uid here, so the refusal names it and not the listener's.
 func TestDispatchRefusesAnAccountWithNoUIDInAnUpdate(t *testing.T) {
+	t.Parallel()
 	m := withServiceAccountsAnsweringNoUID(newMocks(), "example-dispatch")
 	err := runDispatchOnMocks(t, m, "example-dispatch", dispatchArgs(), newGCPProvider, newRandomProvider, newTailscaleProvider)
 	require.ErrorContains(t, err, "envoy-infra:gcp:Dispatch example-dispatch: ServiceAccount example-dispatch has no uid, so neither a grant by uid nor the component's output of its uid can name it")

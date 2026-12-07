@@ -138,6 +138,38 @@ func statStateParentAndGroup(root string, pid int) (state string, ppid, pgid int
 	return fields[0], ppid, pgid, errParent == nil && errGroup == nil
 }
 
+// exitedState reports whether a /proc stat's state is a task that has exited: a zombie (Z), or
+// one being reaped (X).
+func exitedState(state string) bool { return state == "Z" || state == "X" }
+
+// liveTask is a task of the process at pid, in the /proc mounted at root, that has not exited, 0
+// when none has not: pid itself where its own stat's state, leader, says it runs, and else the
+// first other thread of its thread group whose /proc/<pid>/task/<tid>/stat says it runs. A
+// process lives while any of its threads does, and Linux shows its thread-group leader as a
+// zombie from the leader's own exit until its last thread's, so a leader's state alone would read
+// a process whose other threads still run as gone: a drain would end early, and a kill and a
+// sweep would pass it over.
+func liveTask(root string, pid int, leader string) int {
+	if !exitedState(leader) {
+		return pid
+	}
+	tasks := root + "/" + strconv.Itoa(pid) + "/task"
+	entries, err := os.ReadDir(tasks)
+	if err != nil {
+		return 0
+	}
+	for _, entry := range entries {
+		tid, err := strconv.Atoi(entry.Name())
+		if err != nil || tid == pid {
+			continue
+		}
+		if state, _, _, ok := statStateParentAndGroup(tasks, tid); ok && !exitedState(state) {
+			return tid
+		}
+	}
+	return 0
+}
+
 // pidGuard holds the pids of the launcher's own children that are no generation's, so a reap of
 // PID 1's leaves each exit to the wait that started it (pidGuard.reapOrphans: the orphan reaper's
 // passes, which skip them as they skip a manager's generation; pidGuard.reap: the controller pod's
@@ -145,8 +177,10 @@ func statStateParentAndGroup(root string, pid int) (state string, ppid, pgid int
 // pass, so no pass can read /proc between a child's start and its record. Every child the
 // launcher's process starts and waits for itself, but a generation, starts here: the test
 // database's script (runTestPG), the leak-check install's run of the check (checkInstall), each
-// cache trimmer sweep's deleter (startContainedRemover) and the curl of a TLS handshake timeout's
-// record (tlstimeout.Recorder.Start), the metadata endpoint's and the session proxy's.
+// cache trimmer sweep's deleter (startContainedRemover), the curl of a TLS handshake timeout's
+// record (tlstimeout.Recorder.Start), the metadata endpoint's and the session proxy's, the
+// workspace read (workspaceReadInNamespace) and each pack's init (gitLockSweep.pack, through
+// procgroup.Run).
 // TestEveryChildTheLaunchersProcessWaitsForStartsWhereNoReapTakesIt reads every start that process
 // reaches.
 type pidGuard struct {
@@ -178,9 +212,10 @@ func (g *pidGuard) done(pid int) {
 
 // starter is start and done as a procgroup.Starter, for the launcher's own children that run
 // through a package that takes one: the leak-check install's run of the check
-// (leakguard.InstallServed), and the curl of a TLS handshake timeout's record
-// (tlstimeout.Recorder.Start: newMetadataServer, sessionproxy.Config.StartCurl). Its start takes
-// the guard's lock alone, as start does.
+// (leakguard.InstallServed), the curl of a TLS handshake timeout's record
+// (tlstimeout.Recorder.Start: newMetadataServer, sessionproxy.Config.StartCurl), a single-role
+// launcher's workspace read (readWith) and each pack's init (gitLockSweep.pack, through
+// procgroup.Run). Its start takes the guard's lock alone, as start does.
 func (g *pidGuard) starter() procgroup.Starter {
 	return func(cmd *exec.Cmd) (func(), error) {
 		pid, err := g.start(cmd)

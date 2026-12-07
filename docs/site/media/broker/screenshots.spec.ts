@@ -1,11 +1,3 @@
-// docs/site/media/broker/screenshots.spec.ts
-//
-// The broker's screenshots: the Dispatch pages a person uses to log a machine in and find what an
-// agent asks the broker for, and the broker's own page where they approve it, taken against the
-// rig (docs/site/media/broker/rig.sh) and its example agent machine, along the flow flow.ts names.
-// Each shot is taken only once the state it shows is asserted, and the whole flow is checked end
-// to end: the machine login's command exits 0 once approved, and the approved request's command
-// runs with the secret.
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +22,6 @@ test("the pages a person approves broker requests on", async ({ browser }) => {
   await signIn(context, operator);
   const page = await context.newPage();
 
-  // The machine login: the code the machine printed, looked up and approved in Dispatch.
   const login = await startMachineLogin(rig.agentExec);
   await page.goto(machineLoginPath);
   await dispatch.codeField(page).fill(login.code);

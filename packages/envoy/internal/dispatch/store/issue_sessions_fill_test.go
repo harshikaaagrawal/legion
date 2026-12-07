@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/testwait"
 )
 
@@ -53,6 +55,35 @@ func ReadMainIssueSessionsForTest(t *testing.T, ctx context.Context, s *Store) m
 func RequireSameIssueSessionsForTest(t *testing.T, what string, got, want map[IssueSessionKey]time.Time) {
 	t.Helper()
 	requireSameIssueSessions(t, what, got, want)
+}
+
+// FakeClockForTest gives s a clocktest.Fake as the clock of the store's own timers (Store.clk,
+// s.locking.Clock), the fill's retry pause among them, and returns it: it moves only where the
+// test moves it. s must have migrated already, since the runner's pauses would run on it too.
+func FakeClockForTest(s *Store) *clocktest.Fake {
+	fake := clocktest.New(time.Unix(0, 0).UTC())
+	s.locking.Clock = fake
+	return fake
+}
+
+// FillRetryPauseForTest reads whether the fill has armed its retry pause on fake, a deadline at
+// issueSessionsFillLockRetry from the fake's moment, moves the fake to that deadline when move is
+// true, so the fill tries its batch again, and answers whether the pause was armed. The reading and
+// the move are one hold of the fake's lock (clocktest.Fake.SetWhen), so no timer is armed between
+// them, as theRunnersPause reads the runner's.
+//
+// The fill arms that pause only once a batch's nowait lock has failed with SQLSTATE 55P03 and
+// rolled back, holding nothing (fillIssueSessionsBatch), so the armed pause is the fact that the
+// fill tried a table lock and could not get it, and reading it is how a test learns of that
+// without reading a clock.
+func FillRetryPauseForTest(fake *clocktest.Fake, move bool) bool {
+	var armed bool
+	fake.SetWhen(func(now time.Time, deadlines []time.Time) (time.Time, bool) {
+		due := now.Add(issueSessionsFillLockRetry)
+		armed = slices.ContainsFunc(deadlines, due.Equal)
+		return due, armed && move
+	})
+	return armed
 }
 
 // readIssueSessions reads every row of issue_sessions into a map keyed by (issue_key, session_id).
@@ -299,17 +330,24 @@ func TestTheFillResumesAndFinishesOnce(t *testing.T) {
 }
 
 // TestAFinishedFillTakesNoLockOnIssueSessions holds a boot after the fill to taking no table
-// lock: on a database whose fill has ended, FillIssueSessions returns 0 and nil well inside a 2 s
-// deadline while a helper transaction holds issue_sessions in ACCESS EXCLUSIVE mode, because it
-// reads the committed absence of the progress row before it locks anything.
+// lock: on a database whose fill has ended, FillIssueSessions returns 0 and nil while a helper
+// transaction holds issue_sessions in ACCESS EXCLUSIVE mode, because it reads the committed
+// absence of the progress row before it locks anything.
+//
+// The call runs on a goroutine of its own, on a store whose own timers run on a fake clock that
+// nothing moves, and the test waits (testwait.Until) for the first of three facts: the call
+// returned; the fill armed its retry pause, which it does only once a batch's nowait lock failed
+// with 55P03 behind the helper (FillRetryPauseForTest); or a backend of the store waits on the
+// helper's backend (pg_blocking_pids), as a fill that took a table lock without nowait would. The
+// ended database must have returned (0, nil) with no pause armed and no backend waiting on the
+// helper; a fill that took either lock path fails the test naming it. No verdict reads a clock.
 //
 // Negative control: a database that still owes its fill (its progress row present), under the
-// same held lock, takes the locked path, retries on 55P03 past the deadline and returns context
-// deadline exceeded.
+// same held lock, takes a lock path (it arms its retry pause, or waits on the helper) and has not
+// returned; once the test cancels the call's context, the call returns context canceled.
 func TestAFinishedFillTakesNoLockOnIssueSessions(t *testing.T) {
 	t.Parallel()
 	ctx := testwait.Context(t)
-	const timeout = 2 * time.Second
 
 	// owing answers a database given one session event before the issue_sessions migrations and
 	// then migrated to head, so its progress row is present and its fill owed.
@@ -331,43 +369,103 @@ func TestAFinishedFillTakesNoLockOnIssueSessions(t *testing.T) {
 		return db
 	}
 
-	// fillUnderHeldLock holds issue_sessions in ACCESS EXCLUSIVE mode in a helper transaction
-	// and runs FillIssueSessions under the 2 s deadline, answering what it returned and when.
-	fillUnderHeldLock := func(t *testing.T, db *Store) (rows int64, elapsed time.Duration, err error) {
+	// fillResult is what one call of FillIssueSessions returned.
+	type fillResult struct {
+		rows int64
+		err  error
+	}
+
+	// heldFill is one reading of a FillIssueSessions beside the held lock: whether the call has
+	// returned, and what it returned; whether the fill has armed its retry pause; and the
+	// backends of the store that wait on the helper's backend.
+	type heldFill struct {
+		returned bool
+		result   fillResult
+		paused   bool
+		waiting  []int32
+	}
+
+	// fillBesideHeldLock holds issue_sessions in ACCESS EXCLUSIVE mode in a helper transaction
+	// until t ends, gives db a fake clock that nothing moves, starts FillIssueSessions on db on a
+	// goroutine of its own under a context the test cancels, and waits for the first reading in
+	// which the call returned, the fill armed its retry pause, or a backend of the store waits on
+	// the helper's backend. It answers that reading, the cancel of the call's context, and the
+	// channel the call's result comes on (empty where the reading took it).
+	fillBesideHeldLock := func(t *testing.T, db *Store) (heldFill, context.CancelFunc, <-chan fillResult) {
 		t.Helper()
 		holder, err := db.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatalf("begin the helper transaction: %v", err)
 		}
-		defer holder.Rollback(context.Background())
+		t.Cleanup(func() { _ = holder.Rollback(context.Background()) })
 		if _, err := holder.Exec(ctx, `lock table issue_sessions in access exclusive mode`); err != nil {
 			t.Fatalf("hold issue_sessions in access exclusive mode: %v", err)
 		}
-		started := time.Now()
-		fillCtx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		rows, err = db.FillIssueSessions(fillCtx)
-		return rows, time.Since(started), err
+		var holderPID int32
+		if err := holder.QueryRow(ctx, `select pg_backend_pid()`).Scan(&holderPID); err != nil {
+			t.Fatalf("read the helper's backend: %v", err)
+		}
+
+		fake := FakeClockForTest(db)
+		fillCtx, cancel := context.WithCancel(ctx)
+		done := make(chan fillResult, 1)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			rows, err := db.FillIssueSessions(fillCtx)
+			done <- fillResult{rows: rows, err: err}
+		})
+		// Registered after the helper's rollback, so it runs first: the call's context ends, the
+		// call returns, and only then does the helper let its lock go.
+		t.Cleanup(func() {
+			cancel()
+			wg.Wait()
+		})
+
+		reading := testwait.Until(t, "FillIssueSessions beside the held lock of issue_sessions to return, to arm its retry pause (a batch's nowait lock failed with 55P03), or to wait on the helper's backend", func() (heldFill, bool) {
+			var r heldFill
+			select {
+			case r.result = <-done:
+				r.returned = true
+			default:
+			}
+			r.paused = FillRetryPauseForTest(fake, false)
+			if err := db.Pool.QueryRow(ctx, `
+				select coalesce(array_agg(pid order by pid), '{}')
+				  from pg_stat_activity
+				 where datname = current_database() and $1 = any(pg_blocking_pids(pid))
+			`, holderPID).Scan(&r.waiting); err != nil {
+				t.Fatalf("read the backends that wait on the helper's backend %d: %v", holderPID, err)
+			}
+			return r, r.returned || r.paused || len(r.waiting) > 0
+		})
+		return reading, cancel, done
 	}
 
 	ended := owing(t)
 	if rows, err := ended.FillIssueSessions(ctx); err != nil || rows != 1 {
 		t.Fatalf("the fill to its end = (%d, %v), want (1, nil)", rows, err)
 	}
-	rows, elapsed, err := fillUnderHeldLock(t, ended)
-	if err != nil || rows != 0 {
-		t.Fatalf("FillIssueSessions after the fill ended, beside a held lock of issue_sessions = (%d, %v) after %s, want (0, nil)", rows, err, elapsed)
-	}
-	if elapsed >= timeout/2 {
-		t.Fatalf("FillIssueSessions after the fill ended returned after %s beside a held lock of issue_sessions, want well inside %s", elapsed, timeout)
+	reading, _, _ := fillBesideHeldLock(t, ended)
+	switch {
+	case reading.paused:
+		t.Fatalf("FillIssueSessions after the fill ended armed its retry pause beside a held lock of issue_sessions: a batch tried a table lock (nowait, 55P03) where the fill should lock nothing; reading %+v", reading)
+	case len(reading.waiting) > 0:
+		t.Fatalf("backends %v of the store wait on the helper that holds issue_sessions: FillIssueSessions after the fill ended waits for a table lock where it should lock nothing; reading %+v", reading.waiting, reading)
+	case !reading.returned || reading.result.err != nil || reading.result.rows != 0:
+		t.Fatalf("FillIssueSessions after the fill ended, beside a held lock of issue_sessions = %+v, want (0, nil)", reading)
 	}
 
 	// Negative control: the fill still owed takes the table lock it cannot get.
-	rows, elapsed, err = fillUnderHeldLock(t, owing(t))
-	if !errors.Is(err, context.DeadlineExceeded) || elapsed < timeout {
-		t.Fatalf("control: FillIssueSessions on a database that owes its fill, beside a held lock of issue_sessions = (%d, %v) after %s, want context deadline exceeded after at least %s", rows, err, elapsed, timeout)
+	reading, cancel, done := fillBesideHeldLock(t, owing(t))
+	if reading.returned || (!reading.paused && len(reading.waiting) == 0) {
+		t.Fatalf("control: FillIssueSessions on a database that owes its fill, beside a held lock of issue_sessions = %+v, want its retry pause armed or a backend waiting on the helper, and no return", reading)
 	}
-	t.Logf("negative control failed as required (the fill still owed): FillIssueSessions returned %v after %s", err, elapsed)
+	cancel()
+	result := testwait.Receive(t, "control: FillIssueSessions to return once its context is cancelled", done)
+	if !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("control: FillIssueSessions on a database that owes its fill, after its context was cancelled = (%d, %v), want context canceled", result.rows, result.err)
+	}
+	t.Logf("negative control failed as required (the fill still owed): it took a lock path (%+v) and returned %v once its context was cancelled", reading, result.err)
 }
 
 // TestTheFillAndAConcurrentEventUpdateKeepTheUpdatedFirstTime verifies both interleavings between
@@ -375,7 +473,10 @@ func TestAFinishedFillTakesNoLockOnIssueSessions(t *testing.T) {
 //
 //   - Order (i): the update (with events_issue_sessions_updated set immediate) holds its ROW
 //     EXCLUSIVE lock on issue_sessions while a fill batch's nowait fails with 55P03 and retries;
-//     once the update commits, the fill runs and leaves 10:00.
+//     once the update commits, the fill runs and leaves 10:00. The fill's retry pause runs on the
+//     store's fake clock: the armed pause is the fact that the fill has tried the lock and not
+//     finished while the update is open, and the test moves the clock past it once the update
+//     commits.
 //   - Order (ii): a fill batch stalls after its work and before its commit (a helper holds
 //     issue_sessions_fill for update) while the update's trigger waits for it; once the batch
 //     commits, the update's trigger recomputes 10:00.
@@ -439,28 +540,58 @@ func TestTheFillAndAConcurrentEventUpdateKeepTheUpdatedFirstTime(t *testing.T) {
 			t.Fatal("tryFillIssueSessionsBatch acquired table lock while updater held ROW EXCLUSIVE")
 		}
 
-		// Start the real FillIssueSessions in the background: it retries on 55P03 while updater
-		// holds the lock and runs once updater commits.
+		// Start the real FillIssueSessions in the background, its retry pause on the store's fake
+		// clock: it retries on 55P03 while updater holds the lock and runs once updater commits and
+		// the test moves the clock past its pause.
+		fake := FakeClockForTest(db)
+		fillCtx, cancelFill := context.WithCancel(ctx)
 		fillDone := make(chan error, 1)
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			_, err := db.FillIssueSessions(ctx)
+			_, err := db.FillIssueSessions(fillCtx)
 			fillDone <- err
 		})
 		defer wg.Wait()
+		// Deferred after wg.Wait, so it runs first: after a failure nothing moves the clock again,
+		// and the cancel ends the fill's pause.
+		defer cancelFill()
 
-		// Confirm FillIssueSessions has not finished while updater is still open.
-		select {
-		case err := <-fillDone:
-			t.Fatalf("FillIssueSessions finished before updater committed: err=%v", err)
-		case <-time.After(40 * time.Millisecond):
+		// Confirm FillIssueSessions has not finished while updater is still open: it tried the lock
+		// behind updater's ROW EXCLUSIVE, got 55P03 and armed its retry pause.
+		var fillErr error
+		finished := false
+		testwait.Until(t, "FillIssueSessions to arm its retry pause behind updater's ROW EXCLUSIVE (a batch's nowait failed with 55P03), or to return", func() (string, bool) {
+			select {
+			case fillErr = <-fillDone:
+				finished = true
+				return "FillIssueSessions returned", true
+			default:
+			}
+			if FillRetryPauseForTest(fake, false) {
+				return "the fill armed its retry pause", true
+			}
+			return "the fill has neither returned nor armed its retry pause", false
+		})
+		if finished {
+			t.Fatalf("FillIssueSessions finished before updater committed: err=%v", fillErr)
 		}
 
 		if err := updater.Commit(ctx); err != nil {
 			t.Fatalf("commit updater: %v", err)
 		}
-		if err := testwait.Receive(t, "FillIssueSessions after updater commit", fillDone); err != nil {
-			t.Fatalf("FillIssueSessions: %v", err)
+		testwait.Until(t, "FillIssueSessions after updater commit, the test moving the store's clock past the fill's armed retry pause at each poll", func() (string, bool) {
+			select {
+			case fillErr = <-fillDone:
+				return "FillIssueSessions returned", true
+			default:
+			}
+			if FillRetryPauseForTest(fake, true) {
+				return "moved the store's clock past the fill's retry pause; FillIssueSessions has not returned", false
+			}
+			return "FillIssueSessions has not returned, and the fill has armed no retry pause", false
+		})
+		if fillErr != nil {
+			t.Fatalf("FillIssueSessions: %v", fillErr)
 		}
 
 		got := readIssueSessions(t, ctx, db)

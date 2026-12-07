@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
@@ -11,7 +12,7 @@ import (
 // TestTheInFlightIndexHoldsTheStatusesInFlight holds issues_in_flight (migration 20261206010103) to
 // the conditions the priorities read writes for the open issues in flight: Postgres reads a
 // partial index only for a query whose conditions imply its predicate, so the conditions the read
-// writes from priorityInFlightStatuses (sqlStringList) must imply the index's. With sequential
+// writes from priorityInFlightStatuses (store.QuoteLiterals) must imply the index's. With sequential
 // scans off (explaintest.AnalyzedPlan), the plan of a read of those issues under those conditions
 // reads them through issues_in_flight; after a change to model.IssueStatusesInFlight that the
 // index's predicate does not follow, it does not, and the test names the plan.
@@ -20,7 +21,7 @@ func TestTheInFlightIndexHoldsTheStatusesInFlight(t *testing.T) {
 	ctx := context.Background()
 	database := storetest.Open(t)
 	plan, raw := explaintest.AnalyzedPlan(t, ctx, database.Pool, `select i.key from issues i
-		where i.closed_at is null and i.status in (`+sqlStringList(priorityInFlightStatuses)+`)`)
+		where i.closed_at is null and i.status in (`+store.QuoteLiterals(priorityInFlightStatuses)+`)`)
 	for _, scan := range explaintest.IndexScans(t, plan) {
 		if scan.Index == "issues_in_flight" {
 			return

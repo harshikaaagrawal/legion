@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,38 +20,12 @@ import (
 
 	"github.com/sjawhar/envoy/internal/cipher/config"
 	"github.com/sjawhar/envoy/internal/cipher/oauthwire"
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/logtest"
 	"github.com/sjawhar/envoy/internal/metrics"
 	"github.com/sjawhar/envoy/internal/testnats"
 	"github.com/sjawhar/envoy/internal/testwait"
 )
-
-// withDecisionSlots runs the rest of the test with concurrentDecisions set to n, so a test can make
-// requests queue for a slot without sending sixty-four of them.
-func withDecisionSlots(t *testing.T, n int) {
-	t.Helper()
-	was := concurrentDecisions
-	concurrentDecisions = n
-	t.Cleanup(func() { concurrentDecisions = was })
-}
-
-// withWaitingBound runs the rest of the test with maxWaiting set to n, so a test can fill the
-// bound with a handful of requests.
-func withWaitingBound(t *testing.T, n int) {
-	t.Helper()
-	was := maxWaiting
-	maxWaiting = n
-	t.Cleanup(func() { maxWaiting = was })
-}
-
-// withRefusingBound runs the rest of the test with maxRefusing set to n, so a test can make a
-// replica drop what it is sent.
-func withRefusingBound(t *testing.T, n int) {
-	t.Helper()
-	was := maxRefusing
-	maxRefusing = n
-	t.Cleanup(func() { maxRefusing = was })
-}
 
 // slowIntrospect answers each session's token after wait, giving up when ctx ends, as a broker
 // whose database is slow does.
@@ -98,168 +73,237 @@ func sessionsNamed(t *testing.T, prefix string, n int) []*session {
 	return sessions
 }
 
-// The budget counts from when the request arrives, not from when a decision slot frees up: a
-// request that waited for a slot gets what is left of its budget, and one already past it is
-// refused at once, so every client hears inside the budget, admitted or refused, and none waits
-// out the server's own timeout. With one slot and a 700 ms broker, the third request of three
-// waits 1.4 s for its slot: counted from its slot it would be answered at 2.1 s, after the server
-// had given up on it.
+// The budget starts at delivery, not when a decision slot opens, and the histogram includes
+// the wait. Two 710 ms introspections leave less than the minimum time to decide; two 700 ms
+// introspections would leave exactly the minimum.
 func TestTheBudgetCountsTheTimeARequestWaitsForASlot(t *testing.T) {
-	// Not parallel: withDecisionSlots writes concurrentDecisions, a package variable a replica reads
-	withDecisionSlots(t, 1)
+	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
 	url := testnats.StartWithCallout(t, keys)
 	sessions := sessionsNamed(t, "ses_queued", 3)
-	startService(t, url, keys, slowIntrospect(700*time.Millisecond, sessions...), Decide)
+	start := time.Now()
+	fake := clocktest.New(start)
+	const introspectionTime = 710 * time.Millisecond
+	registry := metrics.New()
+	introspect := introspector(sessions...)
+	var asked atomic.Int32
+	deps := Deps{
+		Clock:   fake,
+		Metrics: NewMetrics(registry),
+		Introspect: func(ctx context.Context, token string) (oauthwire.Introspection, error) {
+			asked.Add(1)
+			if err := fake.Sleep(ctx, introspectionTime); err != nil {
+				return oauthwire.Introspection{}, err
+			}
+			return introspect(ctx, token)
+		},
+	}
+	service := startTuned(t, url, keys, deps, Decide, replicaSlots(1))
+	// If an assertion fails, expire the requests before Close waits for their goroutines.
+	t.Cleanup(func() { fake.Advance(decideBudget) })
 
-	errs, took := connectAll(t, url, sessions)
-	admitted := 0
-	for index := range sessions {
-		require.Less(t, took[index], decideBudget+400*time.Millisecond,
-			"session %d heard after %s (err %v): its budget was counted from its slot, not from its arrival", index, took[index], errs[index])
-		if errs[index] == nil {
+	results := make(chan []error, 1)
+	go func() {
+		errs, _ := connectAll(t, url, sessions)
+		results <- errs
+	}()
+	fake.AwaitArmedAt(t, "first introspection", start.Add(introspectionTime))
+	testwait.Until(t, "two requests waiting for the slot", func() (int64, bool) {
+		n := service.waiting.Load()
+		return n, n == 2
+	})
+	fake.Advance(introspectionTime)
+	fake.AwaitArmedAt(t, "second introspection", start.Add(2*introspectionTime))
+	fake.Advance(introspectionTime)
+	refused := testwait.Until(t, "a budget refusal or a third introspection", func() (int, bool) {
+		n := refusedFor(t, registry, labelBudget)
+		return n, n > 0 || asked.Load() >= 3
+	})
+	require.Equal(t, 1, refused, "the third request started introspection instead of being refused under budget")
+
+	errs := testwait.Receive(t, "three client results", results)
+	admitted, denied := 0, 0
+	for _, err := range errs {
+		if err == nil {
 			admitted++
+		} else {
+			require.ErrorIs(t, err, nats.ErrAuthorization)
+			denied++
 		}
 	}
-	require.GreaterOrEqual(t, admitted, 2, "the requests that fit their budget were not admitted: %v", errs)
+	require.Equal(t, 2, admitted, "the requests that fit their budget were not admitted: %v", errs)
+	require.Equal(t, 1, denied, "the request that spent its budget waiting was not refused: %v", errs)
+
+	// The answer goes out before the histogram update. Close waits for all three updates.
+	service.Close()
+	text := scrape(t, registry)
+	for line := range strings.Lines(text) {
+		if value, ok := strings.CutPrefix(line, "broker_nats_callout_seconds_sum "); ok {
+			sum, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			require.NoError(t, err)
+			require.InDelta(t, 3.55, sum, 1e-9, "total decision time from delivery on the replica clock")
+			return
+		}
+	}
+	t.Fatalf("scrape did not contain broker_nats_callout_seconds_sum:\n%s", text)
 }
 
-// A request waiting for a decision slot is refused when its own budget is spent, whatever the
-// slot's holder is doing: one slot is held by a decision that ignores its context and runs three
-// seconds, as a broker call that does not honour cancellation would, and a request arriving behind
-// it is refused inside the budget instead of waiting for the slot. Without the wait's deadline it
-// would wait the three seconds, past the two its client's connect allows.
-func TestAWaitingRequestIsRefusedWhenItsBudgetIsSpent(t *testing.T) {
-	// Not parallel: withDecisionSlots writes concurrentDecisions, a package variable a replica reads
-	withDecisionSlots(t, 1)
-	keys := testnats.NewCalloutKeys(t)
-	url := testnats.StartWithCallout(t, keys)
-	stuck, waiting := newSession(t, "ses_stuck", 15*time.Minute), newSession(t, "ses_waiting", 15*time.Minute)
-	deps := Deps{Introspect: introspector(stuck, waiting)}
-	startService(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
-		if req.Token == stuck.token {
-			time.Sleep(3 * time.Second)
+// holdingDecision holds the decision for holder's token until release, even if its budget ends.
+func holdingDecision(holder *session) (decide decideFunc, entered <-chan struct{}, release func()) {
+	signal, gate := make(chan struct{}), make(chan struct{})
+	decide = func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
+		if req.Token == holder.token {
+			close(signal)
+			<-gate
 		}
 		return Decide(ctx, deps, services, req)
-	})
-
-	go func() { _, _ = connectSession(t, url, stuck, nil) }()
-	time.Sleep(200 * time.Millisecond)
-	began := time.Now()
-	_, err := connectSession(t, url, waiting, nil)
-	took := time.Since(began)
-	require.ErrorIs(t, err, nats.ErrAuthorization, "the request behind a stuck slot was not refused")
-	require.Less(t, took, decideBudget+400*time.Millisecond,
-		"the request behind a stuck slot was heard after %s: it waited for the slot past its own budget", took)
+	}
+	return decide, signal, sync.OnceFunc(func() { close(gate) })
 }
 
-// A request whose wait for a slot spent its budget is refused naming the wait, not the step its
-// decision would have reached. The one slot is held by a decision that waits until the waiter's
-// refusal is counted, so the request behind it spends its whole budget waiting for the slot.
-// Started, its 200 ms introspection would be cancelled and named; it is refused naming the wait
-// instead, and the broker is never asked about its token.
+// A waiting request is refused when its budget ends, even if the holder ignores cancellation.
+// The client error alone could be the hub's own timeout, so its log must show the replica's
+// budget refusal before the gate opens.
+func TestAWaitingRequestIsRefusedWhenItsBudgetIsSpent(t *testing.T) {
+	t.Parallel()
+	keys := testnats.NewCalloutKeys(t)
+	server, url := startDebugCalloutServer(t, keys)
+	holder, waiter := newSession(t, "ses_stuck", 15*time.Minute), newSession(t, "ses_waiting", 15*time.Minute)
+	start := time.Now()
+	fake := clocktest.New(start)
+	deps := Deps{Clock: fake, Introspect: introspector(holder, waiter)}
+	decide, entered, release := holdingDecision(holder)
+	service := startTuned(t, url, keys, deps, decide, replicaSlots(1))
+	t.Cleanup(release)
+
+	held := connectSessionInBackground(t, url, holder)
+	testwait.Receive(t, "holder entered the decision slot", entered)
+	waited := connectSessionInBackground(t, url, waiter)
+	testwait.Until(t, "one request waiting for the slot", func() (int64, bool) {
+		n := service.waiting.Load()
+		return n, n == 1
+	})
+	fake.AwaitArmedCountAt(t, "holder and waiter budgets", start.Add(decideBudget), 2)
+	fake.Advance(decideBudget)
+	require.ErrorIs(t, testwait.Receive(t, "waiter's client result", waited), nats.ErrAuthorization,
+		"the request behind a stuck slot was not refused")
+	reason := budgetRefusal("the wait for a decision slot").Reason
+	read := testwait.Until(t, "the hub reads the budget refusal or gives up", func() (int, bool) {
+		n := hubReadRefusals(server, reason)
+		return n, n > 0 || hubGaveUps(server) > 0
+	})
+	require.Equal(t, 1, read, "the hub gave up instead of reading the replica's budget refusal")
+	release()
+	testwait.Receive(t, "holder's client result after release", held)
+}
+
+// A request that spends its budget waiting for a slot is refused naming the wait, without
+// introspecting its token. Keep the holder blocked until that refusal is counted so the
+// waiter's reason is the first recorded; Close writes it if no tick did.
 func TestABudgetSpentWaitingForASlotNamesTheWait(t *testing.T) {
-	// Not parallel: withDecisionSlots writes concurrentDecisions, a package variable a replica reads
-	withDecisionSlots(t, 1)
+	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
 	url := testnats.StartWithCallout(t, keys)
 	holder, waiter := newSession(t, "ses_holder", 15*time.Minute), newSession(t, "ses_waiter", 15*time.Minute)
+	start := time.Now()
+	fake := clocktest.New(start)
 	var asked atomic.Int32
-	deps := slowIntrospect(200*time.Millisecond, holder, waiter)
-	introspect := deps.Introspect
-	deps.Introspect = func(ctx context.Context, token string) (oauthwire.Introspection, error) {
-		if token == waiter.token {
-			asked.Add(1)
-		}
-		return introspect(ctx, token)
-	}
+	introspect := introspector(holder, waiter)
 	log := &logtest.Buffer{}
-	deps.Log = slog.New(slog.NewTextHandler(log, nil))
 	registry := metrics.New()
-	deps.Metrics = NewMetrics(registry)
-	// The holder keeps the one slot until the waiter's refusal is counted, so the waiter's is the
-	// first refusal, whose detail the reporter's line carries (report).
-	release := make(chan struct{})
-	startService(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
-		if req.Token == holder.token {
-			<-release
-		}
-		return Decide(ctx, deps, services, req)
-	})
+	deps := Deps{
+		Clock:   fake,
+		Log:     slog.New(slog.NewTextHandler(log, nil)),
+		Metrics: NewMetrics(registry),
+		Introspect: func(ctx context.Context, token string) (oauthwire.Introspection, error) {
+			if token == waiter.token {
+				asked.Add(1)
+			}
+			return introspect(ctx, token)
+		},
+	}
+	decide, entered, release := holdingDecision(holder)
+	service := startTuned(t, url, keys, deps, decide, replicaSlots(1))
+	t.Cleanup(release)
 
-	go func() { _, _ = connectSession(t, url, holder, nil) }()
-	time.Sleep(30 * time.Millisecond)
-	_, err := connectSession(t, url, waiter, nil)
-	require.ErrorIs(t, err, nats.ErrAuthorization)
-	testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the waiter's refusal counted", func() bool {
-		return refusedFor(t, registry, labelBudget) == 1
+	held := connectSessionInBackground(t, url, holder)
+	testwait.Receive(t, "holder entered the decision slot", entered)
+	waited := connectSessionInBackground(t, url, waiter)
+	testwait.Until(t, "one request waiting for the slot", func() (int64, bool) {
+		n := service.waiting.Load()
+		return n, n == 1
 	})
-	close(release)
-	testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the refusal in the broker's log", func() bool {
-		return strings.Contains(log.String(), "budget=")
+	fake.AwaitArmedCountAt(t, "holder and waiter budgets", start.Add(decideBudget), 2)
+	fake.Advance(decideBudget)
+	require.ErrorIs(t, testwait.Receive(t, "waiter's client result", waited), nats.ErrAuthorization)
+	testwait.Until(t, "the waiter's refusal counted for metrics and reporting", func() (int, bool) {
+		n := refusedFor(t, registry, labelBudget)
+		// The metric updates first. Wait for the tally too, so the holder's later budget
+		// refusal cannot take the first detail in the report.
+		counted := service.answer.refusals.count(labelBudget)
+		return n, n == 1 && (counted == 1 || strings.Contains(log.String(), "budget="))
 	})
+	release()
+	testwait.Receive(t, "holder's client result after release", held)
+	service.Close()
+	require.Contains(t, log.String(), "budget=")
 	require.Contains(t, log.String(), "budget at the wait for a decision slot", "no refusal named the wait:\n%s", log.String())
 	require.Zero(t, asked.Load(), "the broker was asked about a token whose wait had spent its budget:\n%s", log.String())
 }
 
-// A replica holds at most maxWaiting requests waiting for a decision slot, and refuses the one past
-// the bound at once, naming the bound, while the ones it holds wait on and are decided. One slot is
-// held by a decision until that refusal is heard; two requests, the bound, wait behind it; a third
-// is refused within half a second rather than waiting, and the holder and the two held are then
-// admitted. With no bound the third waits behind the slot too, past half a second.
-//
-// The refusal's reason is read after Close, whose last report writes whatever is still counted
-// (report), so it is in the log whether a tick's line or that last one carried it, and the test
-// waits on no tick of the reporter.
+// A request past the waiting bound is refused within half a second, naming the bound.
+// The hub must read the replica's refusal while the slot and queue remain full; its own
+// timeout would not prove that the replica refused the request.
 func TestARequestPastTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
-	// Not parallel: withDecisionSlots writes concurrentDecisions; withWaitingBound writes maxWaiting, package variables a replica reads
-	withDecisionSlots(t, 1)
-	withWaitingBound(t, 2)
+	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
-	url := testnats.StartWithCallout(t, keys)
+	server, url := startDebugCalloutServer(t, keys)
 	holder, extra := newSession(t, "ses_holder", 15*time.Minute), newSession(t, "ses_extra", 15*time.Minute)
 	waiters := sessionsNamed(t, "ses_waiting", 2)
 	log := &logtest.Buffer{}
 	registry := metrics.New()
-	deps := Deps{Introspect: introspector(append([]*session{holder, extra}, waiters...)...), Log: slog.New(slog.NewTextHandler(log, nil)), Metrics: NewMetrics(registry)}
-	holding, release := make(chan struct{}), make(chan struct{})
-	service := startService(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
-		if req.Token == holder.token {
-			close(holding)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-		}
-		return Decide(ctx, deps, services, req)
-	})
+	start := time.Now()
+	deps := Deps{
+		Clock:      clocktest.New(start),
+		Introspect: introspector(append([]*session{holder, extra}, waiters...)...),
+		Log:        slog.New(slog.NewTextHandler(log, nil)),
+		Metrics:    NewMetrics(registry),
+	}
+	decide, entered, release := holdingDecision(holder)
+	service := startTuned(t, url, keys, deps, decide, replicaSlots(1), replicaWaitingBound(2))
+	t.Cleanup(release)
 
-	held := make(chan error, 1)
-	go func() {
-		nc, err := connectSession(t, url, holder, nil)
-		if err == nil {
-			nc.Close()
-		}
-		held <- err
-	}()
-	<-holding
+	held := connectSessionInBackground(t, url, holder)
+	testwait.Receive(t, "holder entered the decision slot", entered)
 	results := make(chan []error, 1)
 	go func() {
 		errs, _ := connectAll(t, url, waiters)
 		results <- errs
 	}()
-	testwait.WithinPolling(t, 5*time.Second, 5*time.Millisecond, "both waiters waiting for the slot", func() bool {
-		return service.waiting.Load() == int64(len(waiters))
+	testwait.Until(t, "both waiters waiting for the slot", func() (int64, bool) {
+		n := service.waiting.Load()
+		return n, n == int64(len(waiters))
 	})
 
-	began := time.Now()
-	_, err := connectSession(t, url, extra, nil)
-	took := time.Since(began)
-	close(release)
+	var err error
+	var took time.Duration
+	testwait.Returns(t, "extra client's refusal", func() {
+		began := time.Now()
+		_, err = connectSession(t, url, extra, nil)
+		took = time.Since(began)
+	})
 	require.ErrorIs(t, err, nats.ErrAuthorization, "the request past the waiting bound was admitted after %s", took)
 	require.Less(t, took, 500*time.Millisecond, "the request past the waiting bound was answered after %s: it waited rather than being refused at once", took)
-	require.NoError(t, <-held, "the slot's holder was refused")
-	for index, err := range <-results {
+	reason := waitingRefusal(2).Reason
+	read := testwait.Until(t, "the hub reads the waiting-bound refusal or gives up", func() (int, bool) {
+		n := hubReadRefusals(server, reason)
+		return n, n > 0 || hubGaveUps(server) > 0
+	})
+	require.Equal(t, 1, read, "the hub gave up instead of reading the replica's waiting-bound refusal")
+	require.EqualValues(t, len(waiters), service.waiting.Load(), "the queued requests stopped waiting before release")
+	release()
+	require.NoError(t, testwait.Receive(t, "holder's client result", held), "the slot's holder was refused")
+	for index, err := range testwait.Receive(t, "both waiters' client results", results) {
 		require.NoError(t, err, "waiter %d of the bound was refused", index)
 	}
 	service.Close()
@@ -268,20 +312,15 @@ func TestARequestPastTheWaitingBoundIsRefusedAtOnce(t *testing.T) {
 	require.Contains(t, log.String(), "2 requests already wait for a decision slot", "the refusal did not name the bound:\n%s", log.String())
 }
 
-// A request past both bounds, the requests waiting for a decision slot and the requests being
-// refused, is dropped unanswered, the hub refuses its client itself at its authorization timeout,
-// and the replica counts each drop under its reason and logs the first in a minute: not from the
-// delivery goroutine, which writes no log line (deliver), but at the reporter's next tick, so a
-// flood of drops is a counter and a line a minute rather than a line a request. Both bounds are
-// zero here, so the replica drops every request it is sent; of two, both are counted and the
-// first alone is logged.
+// A request past both bounds goes unanswered and is counted immediately, but logged at most
+// once a minute. The hub's give-up lines distinguish drops from replica refusals. The metric
+// and tally must count the second drop before the clock advances to test the log interval.
 func TestARequestPastBothBoundsIsDroppedCountedAndLoggedOnceAMinute(t *testing.T) {
-	// Not parallel: withLiveness writes livenessBound, livenessTick; withRefusingBound writes maxRefusing; withWaitingBound writes maxWaiting, package variables a replica reads
-	withWaitingBound(t, 0)
-	withRefusingBound(t, 0)
-	withLiveness(t, 20*time.Millisecond, 10*time.Second)
+	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
-	url := testnats.StartWithCallout(t, keys)
+	server, url := startQuickDebugCalloutServer(t, keys)
+	start := time.Now()
+	fake := clocktest.New(start)
 	dropped := newSession(t, "ses_dropped", 15*time.Minute)
 	var asked atomic.Int32
 	introspect := introspector(dropped)
@@ -293,298 +332,357 @@ func TestARequestPastBothBoundsIsDroppedCountedAndLoggedOnceAMinute(t *testing.T
 			return introspect(ctx, token)
 		},
 		Log:     slog.New(slog.NewTextHandler(log, nil)),
+		Clock:   fake,
 		Metrics: NewMetrics(registry),
 	}
-	service := startService(t, url, keys, deps, Decide)
+	service := startTuned(t, url, keys, deps, Decide, replicaWaitingBound(0), replicaRefusingBound(0), replicaLiveness(20*time.Millisecond, 10*time.Second))
 
-	for attempt := range 2 {
-		began := time.Now()
-		_, err := connectSession(t, url, dropped, nil)
-		took := time.Since(began)
-		require.ErrorIs(t, err, nats.ErrAuthorization, "the hub admitted a client whose request was dropped")
-		require.Greater(t, took, time.Second, "the client heard after %s: the replica answered a request past both bounds", took)
-		testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the drop counted under its reason", func() bool {
-			return strings.Contains(scrape(t, registry), fmt.Sprintf(`broker_nats_callout_dropped_total{reason="past_bounds"} %d`, attempt+1))
-		})
+	const dropLine = "dropped authorization requests"
+	countLines := func() int { return strings.Count(log.String(), dropLine) }
+	countHeld := func() int64 {
+		return service.answer.dropped.count(dropLabels[dropPastBounds])
 	}
-	require.Equal(t, 1, strings.Count(log.String(), "dropped authorization requests"), "the drops were not logged once in the minute:\n%s", log.String())
-	require.Contains(t, log.String(), "past_bounds=1")
+	first := connectSessionInBackground(t, url, dropped)
+	testwait.Until(t, "first drop counted and logged", func() ([2]int, bool) {
+		drops, lines := droppedFor(t, registry, dropPastBounds), countLines()
+		return [2]int{drops, lines}, drops == 1 && lines == 1
+	})
+	require.Contains(t, log.Lines(dropLine), "past_bounds=1")
+	second := connectSessionInBackground(t, url, dropped)
+	testwait.Until(t, "second drop counted and held for the next report", func() ([2]int64, bool) {
+		drops, held := droppedFor(t, registry, dropPastBounds), countHeld()
+		return [2]int64{int64(drops), held}, drops == 2 && held == 1
+	})
+	for _, result := range []<-chan error{first, second} {
+		require.ErrorIs(t, testwait.Receive(t, "dropped client's result", result), nats.ErrAuthorization,
+			"the hub admitted a client whose request was dropped")
+	}
+	gaveUp := testwait.Until(t, "the hub gives up on both drops", func() (int, bool) {
+		n := hubGaveUps(server)
+		return n, n >= 2
+	})
+	require.Equal(t, 2, gaveUp)
+
+	fake.Advance(59 * time.Second)
+	service.report(false)
+	require.Equal(t, 1, countLines(), "the reporter logged a second drop line before a minute passed:\n%s", log.String())
+	require.EqualValues(t, 1, countHeld(), "the second drop left the tally before a minute passed")
+	fake.Advance(2 * time.Second)
+	testwait.Until(t, "the second drop reported after a minute", func() (string, bool) {
+		lines := log.Lines(dropLine)
+		return lines, strings.Count(lines, dropLine) == 2 && strings.Count(lines, "past_bounds=1") == 2
+	})
 	require.Zero(t, asked.Load(), "the broker was asked about a dropped request")
 	require.Zero(t, service.waiting.Load(), "a dropped request is still counted waiting")
 	require.Zero(t, service.refusing.Load(), "a dropped request is still counted being refused")
 }
 
-// holdDeliveries blocks every delivery of a request to the replica target names, once it names
-// one, until the returned release runs, and reports on entered each delivery that reached the
-// hold. Other replicas' deliveries pass.
-func holdDeliveries(t *testing.T) (target *atomic.Pointer[Service], entered <-chan struct{}, release func()) {
+// connectSessionInBackground lets the test act on the request before the client gets its answer.
+func connectSessionInBackground(t *testing.T, url string, s *session) <-chan error {
 	t.Helper()
-	target = &atomic.Pointer[Service]{}
-	reached := make(chan struct{}, 64)
-	gate := make(chan struct{})
-	holdDelivery = func(s *Service) {
-		if target.Load() != s {
-			return
+	result := make(chan error, 1)
+	go func() {
+		nc, err := connectSession(t, url, s, nil)
+		if err == nil {
+			nc.Close()
 		}
-		reached <- struct{}{}
-		<-gate
-	}
-	var once sync.Once
-	release = func() { once.Do(func() { close(gate) }) }
-	// Registered before the service, so it runs after the service's own Close: no delivery is
-	// left to read the hook when it is cleared.
-	t.Cleanup(func() { release(); holdDelivery = nil })
-	return target, reached, release
+		result <- err
+	}()
+	return result
 }
 
-// A replica that stops answers every request the hub had already routed to it: it drains its
-// subscription rather than dropping what it holds. Delivery is held, so of three requests one is
-// at the hold and two wait in the subscription's own buffer when the replica is closed; the hold
-// is released only after Close has begun. A replica that unsubscribed instead would drop the two
-// buffered ones, whose clients would then wait out the hub's authorization timeout.
+// deliveryHold is one replica's delivery hold (replicaHoldDelivery): made before the replica and
+// handed to it, so a hold reaches no other replica. Until the test arms it every delivery passes;
+// once armed, each delivery of a request reports on entered and waits there, before the request's
+// budget starts, until release, which lets every held delivery and every later one through. A test
+// registers release with t.Cleanup after it starts the service, so the release runs before the
+// service's own Close, which waits for the held delivery, on every path, a failed assertion's
+// included.
+type deliveryHold struct {
+	armed   atomic.Bool
+	entered chan struct{}
+	gate    chan struct{}
+	once    sync.Once
+}
+
+func newDeliveryHold() *deliveryHold {
+	return &deliveryHold{entered: make(chan struct{}, 64), gate: make(chan struct{})}
+}
+
+func (h *deliveryHold) arm() { h.armed.Store(true) }
+
+// release lets every held delivery through, and every later one; a second call does nothing.
+func (h *deliveryHold) release() { h.once.Do(func() { close(h.gate) }) }
+
+// hold is the replica's hook (replicaSettings.holdDelivery), run at the start of each delivery.
+func (h *deliveryHold) hold() {
+	if !h.armed.Load() {
+		return
+	}
+	select {
+	case <-h.gate:
+		return
+	default:
+	}
+	select {
+	case <-h.gate:
+		return
+	case h.entered <- struct{}{}:
+	}
+	<-h.gate
+}
+
+// A connected replica drains its subscription so it can answer every request already routed
+// to it. Keep delivery held until the drain starts: unsubscribing instead would drop the two
+// buffered requests.
 func TestAClosingReplicaAnswersTheRequestsItHolds(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
 	url := testnats.StartWithCallout(t, keys)
 	sessions := sessionsNamed(t, "ses_held", 3)
-	service := startService(t, url, keys, Deps{Introspect: introspector(sessions...)}, Decide)
-	target.Store(service)
+	service := startTuned(t, url, keys, Deps{Introspect: introspector(sessions...)}, Decide, replicaHoldDelivery(hold))
+	t.Cleanup(hold.release)
+	hold.arm()
 
 	results := make(chan []error, 1)
 	go func() {
 		errs, _ := connectAll(t, url, sessions)
 		results <- errs
 	}()
-	<-entered
+	testwait.Receive(t, "first delivery held", hold.entered)
 	// Pending counts the request at the hold too: nats.go takes a message off the subscription's
 	// pending count only once its callback returns.
-	testwait.WithinPolling(t, 5*time.Second, 10*time.Millisecond, "all three requests held by the subscription", func() bool {
+	testwait.Until(t, "all three requests held by the subscription", func() (int, bool) {
 		pending, _, err := service.sub.Pending()
-		return err == nil && pending == len(sessions)
+		require.NoError(t, err)
+		return pending, pending == len(sessions)
 	})
 	closed := make(chan struct{})
 	go func() {
 		service.Close()
 		close(closed)
 	}()
-	time.Sleep(200 * time.Millisecond)
-	release()
-	<-closed
-	errs := <-results
+	testwait.Until(t, "the closing replica draining", func() (bool, bool) {
+		draining := service.sub.IsDraining()
+		return draining, draining
+	})
+	hold.release()
+	testwait.Receive(t, "the replica's Close to return", closed)
+	errs := testwait.Receive(t, "three client results", results)
 	for index, err := range errs {
 		require.NoError(t, err, "session %d was refused: the closing replica dropped the request it held", index)
 	}
 }
 
-// A replica closed while its connection is reconnecting does not come back into the queue group
-// when the connection does. The fault this closes needs the drain to outlast the reconnect, so the
-// closing replica holds a request when the hub stops, and that request's decision takes a second
-// once the hold is released after the hub returns. A replica that drained there would leave its
-// subscription among the connection's own, which nats.go sends again on the reconnect, and drop
-// it on the client's side only once the held request is delivered: for the second its decision
-// then takes, the hub routes requests to a replica with no subscriber. One that unsubscribes is
-// out of the group before the hub returns, so every connection after the release is admitted at
-// once by the other replica.
+// A replica closed while reconnecting must unsubscribe, not drain. A drain keeps the subscription
+// in the connection so nats.go sends it again on reconnect; when the drain ends, it removes the
+// subscription only on the client side. The hub would then route requests to a replica with no
+// subscriber while its decisions finish. Keep the first decision held while new clients connect
+// so they prove the closing replica left the group before its decisions finished.
 func TestAReplicaClosedWhileReconnectingStaysOutOfTheGroup(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
-	server, url := testnats.StartWithCalloutServer(t, keys)
+	server, url := startQuickCalloutServer(t, keys)
+	recorder := newRedialRecorder()
 	probes := sessionsNamed(t, "ses_probe", 20)
 	sessions := sessionsNamed(t, "ses_after", 20)
 	deps := Deps{Introspect: introspector(append(probes, sessions...)...)}
-	slow := func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
-		time.Sleep(time.Second)
+	deciding, gate := make(chan struct{}), make(chan struct{})
+	entered := sync.OnceFunc(func() { close(deciding) })
+	release := sync.OnceFunc(func() { close(gate) })
+	closing := startTuned(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
+		entered()
+		<-gate
 		return Decide(ctx, deps, services, req)
-	}
-	closing := startService(t, url, keys, deps, slow)
-	staying := startService(t, url, keys, deps, Decide)
-	target.Store(closing)
+	}, replicaHoldDelivery(hold), replicaRedialWait(recorder.take))
+	t.Cleanup(hold.release)
+	t.Cleanup(release)
+	hold.arm()
 
-	// Connect until the hub routes one request to the closing replica, which holds it.
-	for _, s := range probes {
-		go func() { _, _ = connectSession(t, url, s, nil) }()
-		select {
-		case <-entered:
-		case <-time.After(300 * time.Millisecond):
-			continue
-		}
-		break
-	}
-	pending, _, err := closing.sub.Pending()
-	require.NoError(t, err)
-	require.Positive(t, pending, "the closing replica was routed no request to hold")
+	staying := startTuned(t, url, keys, deps, Decide, replicaRedialWait(recorder.take))
+	holdOneProbe(t, url, probes, closing.sub, hold)
 
 	server.Stop(t)
-	testwait.WithinPolling(t, 10*time.Second, 10*time.Millisecond, "both replicas reconnecting", func() bool {
-		return !closing.conn.IsConnected() && !staying.conn.IsConnected()
-	})
+	awaitStatus(t, "both replicas reconnecting", nats.RECONNECTING, closing.conn, staying.conn)
 	closed := make(chan struct{})
 	go func() {
 		closing.Close()
 		close(closed)
 	}()
-	time.Sleep(100 * time.Millisecond)
+	valid := testwait.Until(t, "the closing replica unsubscribed or draining", func() (bool, bool) {
+		valid := closing.sub.IsValid()
+		return valid, !valid || closing.sub.IsDraining()
+	})
+	require.False(t, valid, "the closing replica drained its subscription while reconnecting instead of unsubscribing")
 	server.Start(t)
-	ready, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.NoError(t, staying.Ready(ready))
-	// The closing replica's own reconnect, which its backoff can put a second or more after
-	// staying's (bus.WithPromptReconnect), and then a round trip on its connection, so whatever
-	// nats.go sent again on the reconnect has reached the hub before the hold is released. Both
-	// come well inside drainBound: Close waits that long for the held delivery and then closes
-	// the connection, after which no reconnect can come.
-	testwait.WithinPolling(t, 4*time.Second, 5*time.Millisecond, "the closing replica's own reconnect", closing.conn.IsConnected)
-	require.NoError(t, closing.conn.FlushTimeout(time.Second))
-	// A Close that unsubscribed has ended the subscription already; one that drains instead still
-	// holds it here, and nats.go sent it again on that reconnect. The sessions below can miss that
-	// fault when the drain ends while they connect, so the subscription itself is read.
+	require.NoError(t, staying.Ready(testwait.Context(t)))
+	awaitStatus(t, "the closing replica reconnected", nats.CONNECTED, closing.conn)
+	require.NoError(t, closing.conn.FlushWithContext(testwait.Context(t)))
 	require.False(t, closing.sub.IsValid(), "the closing replica retained its authorization subscription across reconnect")
-	release()
+	hold.release()
+	testwait.Receive(t, "the released request entered its decision", deciding)
 
-	for _, s := range sessions {
-		began := time.Now()
-		_, err := connectSession(t, url, s, nil)
-		require.NoError(t, err, "%s was refused after the hub returned: the closing replica took its request", s.id)
-		require.Less(t, time.Since(began), time.Second, "%s waited %s to be admitted", s.id, time.Since(began))
-	}
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the closing replica's Close never returned")
-	}
+	requireEachAdmittedWithin(t, url, sessions, time.Second, "after the hub returned", "the closing replica took its request")
+	release()
+	testwait.Receive(t, "the closing replica's Close to return", closed)
 }
 
-// A replica whose connection drops and comes back while a connected Close drains it does not stay
-// in the queue group. The drain unsubscribes from the hub at once, but nats.go sends a draining
-// subscription again on a reconnect (nats.go v1.55.0:6179-6230, resendSubscriptions, which does
-// not check draining), so the hub puts the replica back in the group, and the drain's end then
-// removes the subscription on the client's side only (nats.go:5504-5554, checkDrained). A Close that then
-// waited out its decisions on that connection left the hub routing requests to a replica with no
-// subscriber for as long as the longest of them ran, and each of those clients waited out the
-// hub's whole authorization timeout. Here the closing replica holds a decision of five seconds,
-// started before anything else, and a request at the hold keeps its drain from ending until the
-// hub has restarted and the replica has reconnected; once the drain ends, every connection is
-// admitted at once by the other replica.
+// If a replica reconnects during a drain, nats.go sends the draining subscription again. When
+// the drain ends, nats.go removes it only on the client side. Close must close the connection
+// before waiting for decisions, or the hub keeps routing to a replica with no subscriber.
+// Keep delivery held until the reconnect and flush confirm the hub saw the subscription again.
+// New clients must be admitted while the first decision remains held.
 func TestAReplicaThatReconnectsWhileItDrainsLeavesTheGroup(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
-	server, url := testnats.StartWithCalloutServer(t, keys)
+	server, url := startQuickCalloutServer(t, keys)
+	recorder := newRedialRecorder()
 	long := newSession(t, "ses_long", 15*time.Minute)
 	probes := sessionsNamed(t, "ses_probe", 20)
 	sessions := sessionsNamed(t, "ses_after", 20)
 	deps := Deps{Introspect: introspector(append(append(probes, sessions...), long)...)}
-	deciding := make(chan struct{})
-	closing := startService(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
-		if req.Token == long.token {
-			close(deciding)
-			time.Sleep(5 * time.Second)
-		}
-		return Decide(ctx, deps, services, req)
-	})
+	decide, deciding, release := holdingDecision(long)
+	closing := startTuned(t, url, keys, deps, decide, replicaHoldDelivery(hold), replicaRedialWait(recorder.take))
+	t.Cleanup(hold.release)
+	t.Cleanup(release)
 	// The closing replica is the only one in the group yet, so it takes this request.
-	go func() { _, _ = connectSession(t, url, long, nil) }()
-	<-deciding
-	staying := startService(t, url, keys, deps, Decide)
-	target.Store(closing)
+	connectSessionInBackground(t, url, long)
+	testwait.Receive(t, "the closing replica entered the first decision", deciding)
+	staying := startTuned(t, url, keys, deps, Decide, replicaRedialWait(recorder.take))
+	hold.arm()
 
-	// Connect until the hub routes one request to the closing replica, which holds it.
-	for _, s := range probes {
-		go func() { _, _ = connectSession(t, url, s, nil) }()
-		select {
-		case <-entered:
-		case <-time.After(300 * time.Millisecond):
-			continue
-		}
-		break
-	}
-	pending, _, err := closing.sub.Pending()
-	require.NoError(t, err)
-	require.Positive(t, pending, "the closing replica was routed no request to hold")
+	holdOneProbe(t, url, probes, closing.sub, hold)
 
 	closed := make(chan struct{})
 	go func() {
 		closing.Close()
 		close(closed)
 	}()
-	testwait.WithinPolling(t, 5*time.Second, 5*time.Millisecond, "the closing replica draining", closing.sub.IsDraining)
-	server.Stop(t)
-	testwait.WithinPolling(t, 10*time.Second, 10*time.Millisecond, "both replicas reconnecting", func() bool {
-		return !closing.conn.IsConnected() && !staying.conn.IsConnected()
+	testwait.Until(t, "the closing replica draining", func() (bool, bool) {
+		draining := closing.sub.IsDraining()
+		return draining, draining
 	})
+	server.Stop(t)
+	awaitStatus(t, "both replicas reconnecting", nats.RECONNECTING, closing.conn, staying.conn)
 	server.Start(t)
-	ready, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.NoError(t, staying.Ready(ready))
-	testwait.WithinPolling(t, 10*time.Second, 10*time.Millisecond, "the closing replica reconnected", closing.conn.IsConnected)
-	// A round trip on the closing replica's connection, so the subscription nats.go sent again on
-	// the reconnect has reached the hub.
-	require.NoError(t, closing.conn.FlushTimeout(5*time.Second))
-	release()
-	testwait.WithinPolling(t, 5*time.Second, 5*time.Millisecond, "the closing replica's drain to end", func() bool {
-		return !closing.sub.IsValid()
+	require.NoError(t, staying.Ready(testwait.Context(t)))
+	awaitStatus(t, "the closing replica reconnected", nats.CONNECTED, closing.conn)
+	require.NoError(t, closing.conn.FlushWithContext(testwait.Context(t)))
+	hold.release()
+	testwait.Until(t, "the closing replica's drain to end", func() (bool, bool) {
+		valid := closing.sub.IsValid()
+		return valid, !valid
 	})
 
+	requireEachAdmittedWithin(t, url, sessions, time.Second, "after the drain ended", "the hub routed its request to the closing replica")
+	awaitStatus(t, "the closing connection to close while its first decision is held", nats.CLOSED, closing.conn)
+	release()
+	testwait.Receive(t, "the closing replica's Close to return", closed)
+}
+
+func awaitStatus(t *testing.T, what string, want nats.Status, conns ...*nats.Conn) {
+	t.Helper()
+	states := make([]nats.Status, len(conns))
+	testwait.Until(t, what, func() ([]nats.Status, bool) {
+		all := true
+		for i, conn := range conns {
+			states[i] = conn.Status()
+			all = all && states[i] == want
+		}
+		return states, all
+	})
+}
+
+func requireEachAdmittedWithin(t *testing.T, url string, sessions []*session, bound time.Duration, when, why string) {
+	t.Helper()
 	for _, s := range sessions {
-		began := time.Now()
-		_, err := connectSession(t, url, s, nil)
-		require.NoError(t, err, "%s was refused after the drain ended: the hub routed its request to the closing replica", s.id)
-		require.Less(t, time.Since(began), time.Second, "%s waited %s to be admitted", s.id, time.Since(began))
-	}
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the closing replica's Close never returned")
+		var err error
+		var took time.Duration
+		testwait.Returns(t, s.id+"'s admission "+when, func() {
+			began := time.Now()
+			_, err = connectSession(t, url, s, nil)
+			took = time.Since(began)
+		})
+		require.NoError(t, err, "%s was refused %s: %s", s.id, when, why)
+		require.Less(t, took, bound, "%s waited %s to be admitted", s.id, took)
 	}
 }
 
-// Close returns only once the request its subscription was delivering when it unsubscribed has
-// been decided. An unsubscribe, which Close makes on a connection that is reconnecting, ends the
-// subscription at once (nats.go v1.55.0 Unsubscribe, :5477-5495) while its callback may still be delivering a
-// request; a Close that went straight on to wait for the decisions started so far waited without
-// the one that callback was about to start, and returned with it still to run. Here delivery is
-// held with one request at the hold when the hub stops, the replica is closed while reconnecting,
-// and the hold is released a moment later: the request's decision, a second long, has ended by
-// the time Close returns. The hold spans the hub's stop, which can take seconds; the request is the
-// first this replica has from that hub, so it shows the replica none of that time (hubClock), and
-// it is decided rather than dropped as one the hub had given up on.
+// holdOneProbe connects one client at a time until the hub routes one to the closing replica,
+// whose hold reports it on entered before any decision can start. A probe whose connect ends
+// without reaching the hold went to the staying replica, and the loop goes on to the next one,
+// whether that replica admitted it or the hub refused it first: what the test needs here is one
+// request held, and the sessions after the hub returns are what it asserts admitted. Each reading
+// takes the hold's report first, since a held probe's client is refused by the hub's own timeout
+// once it has waited that long, and a reading that comes late can find both.
+func holdOneProbe(t *testing.T, url string, probes []*session, sub *nats.Subscription, hold *deliveryHold) {
+	t.Helper()
+	for _, probe := range probes {
+		result := connectSessionInBackground(t, url, probe)
+		held := testwait.Until(t, probe.id+" held by the closing replica or answered without it", func() (bool, bool) {
+			select {
+			case <-hold.entered:
+				return true, true
+			default:
+			}
+			select {
+			case <-result:
+				return false, true
+			default:
+				return false, false
+			}
+		})
+		if held {
+			break
+		}
+	}
+	pending, _, err := sub.Pending()
+	require.NoError(t, err)
+	require.Positive(t, pending, "the closing replica was routed no request to hold")
+}
+
+// Close must wait for the delivery callback to return before waiting for its decisions, or it
+// could miss the decision the callback is about to start. This is the replica's first request,
+// so no earlier hub clock reading can make it drop the request as late.
 func TestCloseWaitsForTheRequestItWasDeliveringWhenItUnsubscribed(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
-	server, url := testnats.StartWithCalloutServer(t, keys)
+	server, url := startQuickCalloutServer(t, keys)
 	held := newSession(t, "ses_held", 15*time.Minute)
 	var started, finished atomic.Int32
+	// No event shows Close waiting on its wait group. A Close that skips waiting for delivery
+	// can return before the test releases it; give the decision a second of its own latency so
+	// the decision still cannot finish first if Close returns just after release.
+	const closeWaitsMargin = time.Second
 	deps := Deps{Introspect: introspector(held)}
-	service := startService(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
+	service := startTuned(t, url, keys, deps, func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error) {
 		started.Add(1)
 		defer finished.Add(1)
-		time.Sleep(time.Second)
+		testwait.Pause(closeWaitsMargin)
 		return Decide(ctx, deps, services, req)
-	})
-	target.Store(service)
-	go func() { _, _ = connectSession(t, url, held, nil) }()
-	<-entered
+	}, replicaHoldDelivery(hold))
+	t.Cleanup(hold.release)
+	hold.arm()
+	connectSessionInBackground(t, url, held)
+	testwait.Receive(t, "the request held in delivery", hold.entered)
 
 	server.Stop(t)
-	testwait.WithinPolling(t, 10*time.Second, 10*time.Millisecond, "the replica reconnecting", func() bool {
-		return !service.conn.IsConnected()
-	})
-	closed := make(chan struct{})
+	awaitStatus(t, "the replica reconnecting", nats.RECONNECTING, service.conn)
+	closed := make(chan int32, 1)
 	go func() {
 		service.Close()
-		close(closed)
+		closed <- finished.Load()
 	}()
-	time.Sleep(200 * time.Millisecond)
-	release()
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close never returned")
-	}
-	require.EqualValues(t, 1, finished.Load(),
+	testwait.Until(t, "the closing replica unsubscribed", func() (bool, bool) {
+		valid := service.sub.IsValid()
+		return valid, !valid
+	})
+	hold.release()
+	require.EqualValues(t, 1, testwait.Receive(t, "Close to return", closed),
 		"Close returned before the decision of the request it was delivering ended (%d started)", started.Load())
 }
 
@@ -594,7 +692,12 @@ func TestCloseWaitsForTheRequestItWasDeliveringWhenItUnsubscribed(t *testing.T) 
 // row a live request is decided and admitted, and a request held past its lifetime is dropped. The
 // held one is held before it reaches the subscription, as a replica whose delivery goroutine fell
 // behind holds what it has not reached; an earlier request from the same hub shows the replica the
-// hub's clock, which is how it sees the hold. The drop is counted under its reason, and logged.
+// hub's clock, which is how it sees the hold. The replica times both requests on a fake clock that
+// reads the wall clock plus what the test adds (clocktest.Held), and Deps.Now reads that plus the
+// row's skew, so the hold's seven seconds pass on the replica's clock by an advance, not a sleep.
+// Each row's hub has the short authorization timeout (startQuickCalloutServer), since the late
+// client is refused by the hub's own timeout by design. The drop is counted under its reason, and
+// logged.
 //
 // Each row fails a drop that reads the broker's wall clock against the hub's expiry, each on one of
 // its two requests. Three seconds ahead, that drop reads the live request as given up on, refuses
@@ -607,15 +710,17 @@ func TestCloseWaitsForTheRequestItWasDeliveringWhenItUnsubscribed(t *testing.T) 
 // may be off this broker's clock (ciphertoken.ProofClockSkew), so the live request's proof is
 // accepted.
 func TestARequestTheHubHasGivenUpOnIsDroppedWhateverTheBrokersClockReads(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
+	t.Parallel()
 	for name, skew := range map[string]time.Duration{
 		"the broker 3 s ahead of the hub": 3 * time.Second,
 		"the broker 30 s behind the hub":  -30 * time.Second,
 	} {
 		t.Run(name, func(t *testing.T) {
-			target, entered, release := holdDeliveries(t)
+			t.Parallel()
+			hold := newDeliveryHold()
 			keys := testnats.NewCalloutKeys(t)
-			url := testnats.StartWithCallout(t, keys)
+			_, url := startQuickCalloutServer(t, keys)
+			fake := clocktest.Held()
 			live, late := newSession(t, "ses_live", 15*time.Minute), newSession(t, "ses_late", 15*time.Minute)
 			var asked atomic.Int32
 			introspect := introspector(live, late)
@@ -628,42 +733,31 @@ func TestARequestTheHubHasGivenUpOnIsDroppedWhateverTheBrokersClockReads(t *test
 				},
 				Log:     slog.New(slog.NewTextHandler(log, nil)),
 				Metrics: NewMetrics(registry),
-				Now:     func() time.Time { return time.Now().Add(skew) },
+				Clock:   fake,
+				Now:     func() time.Time { return fake.Now().Add(skew) },
 			}
-			service := startService(t, url, keys, deps, Decide)
+			service := startTuned(t, url, keys, deps, Decide, replicaHoldDelivery(hold))
+			t.Cleanup(hold.release)
 
-			nc, err := connectSession(t, url, live, nil)
-			require.NoError(t, err, "a live request was not admitted with the broker's clock %s off the hub's:\n%s", skew, log.String())
-			nc.Close()
+			admitted := connectSessionInBackground(t, url, live)
+			require.NoError(t, testwait.Receive(t, "the live client's admission", admitted),
+				"a live request was not admitted with the broker's clock %s off the hub's:\n%s", skew, log.String())
 			require.EqualValues(t, 1, asked.Load(), "the live request was not decided")
 
-			target.Store(service)
-			refused := make(chan error, 1)
-			go func() {
-				_, err := connectSession(t, url, late, nil)
-				refused <- err
-			}()
-			<-entered
-			// Past the request's two-second lifetime and the two seconds the drop allows for the
-			// hub writing whole seconds (hubClock.gaveUp), with a second to spare.
-			time.Sleep(7 * time.Second)
-			release()
-			// Close waits until the released request is answered or dropped, then moves what the
-			// replica counted into the metric and has the reporter write its last line, so the read
-			// below needs no time bound however late the replica's goroutines run. Close waits for
-			// that line for drainBound at most, so the read waits for the reporter to end, and fails
-			// rather than hangs if it never does.
-			service.Close()
-			select {
-			case <-service.reported:
-			case <-time.After(2 * drainBound):
-				t.Fatalf("the reporter had not ended %s after Close, which waits for it %s at most:\n%s", 2*drainBound, drainBound, log.String())
-			}
+			hold.arm()
+			refused := connectSessionInBackground(t, url, late)
+			testwait.Receive(t, "the late request held in delivery", hold.entered)
+			// Advance beyond the hub's authorization timeout and its whole-second allowance.
+			fake.Advance(7 * time.Second)
+			hold.release()
+			testwait.Returns(t, "the replica's Close to return", service.Close)
+			testwait.Receive(t, "the reporter to finish its final report", service.reported)
 			require.Contains(t, scrape(t, registry), `broker_nats_callout_dropped_total{reason="hub_gave_up"} 1`,
 				"the drop was not counted under its reason:\n%s", log.String())
 			require.Contains(t, log.String(), "hub_gave_up=1", "the drop was not logged")
 			require.EqualValues(t, 1, asked.Load(), "the broker was asked about a request the hub had given up on:\n%s", log.String())
-			require.ErrorIs(t, <-refused, nats.ErrAuthorization, "the hub admitted a client whose request it had given up on")
+			require.ErrorIs(t, testwait.Receive(t, "the late client's refusal", refused), nats.ErrAuthorization,
+				"the hub admitted a client whose request it had given up on")
 		})
 	}
 }
@@ -676,30 +770,28 @@ func scrape(t *testing.T, registry *metrics.Registry) string {
 	return recorder.Body.String()
 }
 
-// A request nats.go drops on arrival, past the subscription's pending limits (start), never reaches
-// deliver, and is counted all the same: the counter reads the subscription's own count of them
-// (Subscription.Dropped) into broker_nats_callout_dropped_total under pending_limit. Both bounds
-// are zero here, so the limit is one request; delivery of the first is held, and the two sent
-// behind it find the limit full.
+// nats.go drops requests past the pending limit before the replica can deliver them. The
+// pending_limit metric must count those drops while delivery is still held, proving the
+// running replica reads the subscription's own drop count.
 func TestARequestDroppedPastThePendingLimitIsCounted(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery; withLiveness writes livenessBound, livenessTick; withRefusingBound writes maxRefusing; withWaitingBound writes maxWaiting, package variables a replica reads
-	withWaitingBound(t, 0)
-	withRefusingBound(t, 0)
-	withLiveness(t, 20*time.Millisecond, 10*time.Second)
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
-	url := testnats.StartWithCallout(t, keys)
+	_, url := startQuickCalloutServer(t, keys)
 	registry := metrics.New()
-	service := startService(t, url, keys, Deps{Metrics: NewMetrics(registry)}, Decide)
-	target.Store(service)
+	startTuned(t, url, keys, Deps{Metrics: NewMetrics(registry)}, Decide,
+		replicaWaitingBound(0), replicaRefusingBound(0), replicaLiveness(20*time.Millisecond, 10*time.Second), replicaHoldDelivery(hold))
+	t.Cleanup(hold.release)
+	hold.arm()
 
 	connect := func() { _, _ = nats.Connect(url, nats.NoReconnect(), nats.Timeout(5*time.Second)) }
 	go connect()
-	<-entered
+	testwait.Receive(t, "the first delivery occupying the pending limit", hold.entered)
 	go connect()
 	go connect()
-	testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the requests past the pending limit counted", func() bool {
-		return strings.Contains(scrape(t, registry), `broker_nats_callout_dropped_total{reason="pending_limit"} 2`)
+	testwait.Until(t, "both requests past the pending limit counted", func() (int, bool) {
+		drops := droppedFor(t, registry, dropPendingLimit)
+		return drops, drops == 2
 	})
-	release()
+	hold.release()
 }

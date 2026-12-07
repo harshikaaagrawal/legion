@@ -1,75 +1,42 @@
 package record
 
 import (
-	"cmp"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/sjawhar/legion/daemon/internal/phase"
-	"github.com/sjawhar/legion/daemon/internal/treelifecycle"
 )
 
-// The holders below the first issue that waits for a slot are counted in the line's own order
-// (BelowFirstWaiting), which is Waiting's: the band of the priority that places each
-// comes first, and within one band the Dispatch rank of its tree root and then its own. Each row
-// is read over the line Waiting builds from the records.
-//
-// The two holders have no priority, of their own or from a tree root, so they stand in the band
-// after P3, behind a first waiting issue at P0 whatever their ranks: the count is both of them.
-// With no priority on either side there is one band, and the count falls to the rank.
-func TestTheHoldersBelowTheFirstWaitingIssueAreCountedByItsBandFirst(t *testing.T) {
-	admitted := time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC)
-	// root is a root of a tree of its own under the project ACME, with priority as its own.
-	root := func(key, status string, stands phase.Phase, rank string, priority Priority) Issue {
-		issue := withPriority(linePartIssue(key, key, status, stands, rank), priority)
-		issue.Project = "ACME"
-		return issue
+func TestTheSlotsReadingCountsOnlyHoldersBelowTheFirstWaiterInTheDecision(t *testing.T) {
+	holders := []SlotHolder{
+		{Issue: Issue{Key: "ACME-4"}, State: HolderWorking},
+		{Issue: Issue{Key: "ACME-5"}, State: HolderWorking},
+		{Issue: Issue{Key: "ACME-6"}, State: HolderWorking},
 	}
-	said := func(line []LineEntry) []string {
-		keys := make([]string, len(line))
-		for i, entry := range line {
-			keys[i] = entry.Issue.Key + " at " + cmp.Or(entry.Priority.String(), "no priority")
-		}
-		return keys
+	below := []RankHolder{
+		{Issue: "ACME-4", BelowFirst: true},
+		{Issue: "ACME-5"},
+		{Issue: "ACME-7", BelowFirst: true}, // No longer holds a slot.
 	}
 	for _, tc := range []struct {
-		name    string
-		waiting Priority
-		want    int
+		name string
+		d    *RankDecision
+		want *BelowFirstWaiting
+		said string
 	}{
-		{name: "a P0 first waiting issue ranked between two holders with no priority", waiting: P0, want: 2},
-		{name: "a first waiting issue with no priority, so one band on both sides", waiting: NoPriority, want: 1},
+		{"stored decision", &RankDecision{First: "ACME-2", Holders: below}, &BelowFirstWaiting{Count: 1, First: "ACME-2"},
+			"1 holder ranks below ACME-2, which waits for a slot."},
+		{"a decision with no first", &RankDecision{Holders: below}, &BelowFirstWaiting{}, "No issue waits for a slot."},
+		{"no current decision", nil, nil,
+			"The count of holders below the first waiting issue waits for Dispatch's delivery rank decision."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// A root that never ran, ranked in the middle of the board, waits for a slot, and
-			// two roots at work in trees of their own hold one each, one ranked above it and
-			// one below.
-			waiter := root("ACME-1", "todo", phase.Admitted, "m", tc.waiting)
-			above := root("ACME-2", "in_progress", phase.Implementing, "b", NoPriority)
-			below := root("ACME-3", "in_progress", phase.Implementing, "y", NoPriority)
-			issues := []Issue{waiter, above, below}
-			slots := []Slot{{Issue: above.Key, Index: 0, AdmittedAt: admitted}, {Issue: below.Key, Index: 1, AdmittedAt: admitted}}
-			facts := LineFacts{Rule: MainRule, Lifecycles: map[string]treelifecycle.Lifecycle{
-				above.Key: {Tree: above.Key, Authority: treelifecycle.AuthorityWorkflow},
-				below.Key: {Tree: below.Key, Authority: treelifecycle.AuthorityWorkflow},
-			}}
-
-			line, _ := Waiting(issues, slots, facts)
-			ranks := map[string]string{waiter.Key: waiter.Rank, above.Key: above.Rank, below.Key: below.Rank}
-			members := make([]SlotsLineMember, len(line))
-			for i, entry := range line {
-				members[i] = SlotsLineMember{Entry: entry, RootRank: ranks[entry.Issue.Tree]}
+			reading := SlotsReadingOf(4, holders, nil, nil, tc.d)
+			if !reflect.DeepEqual(reading.BelowFirstWaiting, tc.want) {
+				t.Errorf("belowFirstWaiting = %+v, want %+v", reading.BelowFirstWaiting, tc.want)
 			}
-			holders := []SlotHolder{
-				{Issue: above, RootRank: above.Rank, State: HolderWorking},
-				{Issue: below, RootRank: below.Rank, State: HolderWorking},
-			}
-			reading := SlotsReadingOf(4, holders, members, nil)
-			if want := (BelowFirstWaiting{Count: tc.want, First: waiter.Key}); reading.BelowFirstWaiting != want {
-				t.Errorf("belowFirstWaiting = %+v, want %+v (the line %v, the holders %s ranked %q and %s ranked %q)",
-					reading.BelowFirstWaiting, want, said(line), above.Key, above.Rank, below.Key, below.Rank)
+			if !strings.HasSuffix(reading.Line, ". "+tc.said) {
+				t.Errorf("the slots line is %q, want it to end %q", reading.Line, tc.said)
 			}
 		})
 	}
@@ -84,7 +51,7 @@ func TestTheHoldersBelowTheFirstWaitingIssueAreCountedByItsBandFirst(t *testing.
 func TestTheSlotsReadingCountsP0HoldersAsAdmissionP0HoldersDoes(t *testing.T) {
 	resolved := func(p Priority, from string) Resolved { return Resolved{Priority: p, From: from, Known: true} }
 	holder := func(key string, own Priority, dispatch Resolved) SlotHolder {
-		return SlotHolder{Issue: Issue{Key: key, Tree: key, Priority: own, Resolved: dispatch}, RootRank: key, State: HolderIdle}
+		return SlotHolder{Issue: Issue{Key: key, Tree: key, Priority: own, Resolved: dispatch}, State: HolderIdle}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -111,7 +78,7 @@ func TestTheSlotsReadingCountsP0HoldersAsAdmissionP0HoldersDoes(t *testing.T) {
 			for i, held := range tc.holders {
 				issues[i], slots[i] = held.Issue, Slot{Issue: held.Issue.Key, Index: i}
 			}
-			reading := SlotsReadingOf(tc.cap, tc.holders, nil, nil)
+			reading := SlotsReadingOf(tc.cap, tc.holders, nil, nil, nil)
 			held := HoldersOf(issues, slots)
 			if reading.P0 != tc.want || reading.P0 != held.P0 {
 				t.Errorf("the reading says %d P0 holders, HoldersOf %d, want %d", reading.P0, held.P0, tc.want)

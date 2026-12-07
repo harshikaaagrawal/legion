@@ -638,9 +638,9 @@ func latestArtifactEventID(t *testing.T, database *store.Store, issueKey, eventT
 
 // TestARebuiltMentionsSourceSeqIsTheOneColumnTheNextVersionWrites proves that a mention
 // rebuild-refs or a re-index inserts has no source_seq and that the next write of the document
-// stamps it once, as the last step of that mention's creation, the one write of another column R1
-// allows (dispatch://INFRA-7790/spec#b-re1-written-once), across all three paths that insert a
-// mention of a bare issue key created after the document:
+// stamps it once, as the last step of that mention's creation: the one write of another column
+// that a version may make to a mention row whose excerpt it leaves as it was. It does so across
+// all three paths that insert a mention of a bare issue key created after the document:
 //  1. refs.RebuildAll inserts the mention with no source_seq and null excerpt_version; excerpt
 //     reconciliation records its excerpt; the next rendered version upload that leaves its excerpt
 //     unchanged updates that row once, changing source_seq alone (and no other row), and a ?since=

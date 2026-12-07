@@ -192,24 +192,14 @@ func TestListenerProxyPortKeepsInheritedIPv6WildcardMode(t *testing.T) {
 			if !addr.IP.Equal(net.IPv6unspecified) || addr.Port == 0 || addr.Port == primary.Addr().(*net.TCPAddr).Port {
 				t.Fatalf("PROXY socket = %s, want a separate port on [::]", addr)
 			}
-			// Some build workers have no ::1 address. Test the IPv4 boundary without
-			// requiring IPv6 loopback, and compare with the actual primary socket.
-			acceptsIPv4 := func(port int) bool {
-				t.Helper()
-				addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-				conn, err := (&net.Dialer{}).DialContext(testwait.Context(t), "tcp4", addr)
-				if err == nil {
-					_ = conn.Close()
-					return true
-				}
-				if !errors.Is(err, syscall.ECONNREFUSED) {
-					t.Fatalf("IPv4 dial of %s: %v", addr, err)
-				}
-				return false
+			// [::] names both modes, and an IPv6-only socket does not hold the IPv4 port of its
+			// number: the kernel may give it a port an IPv4 listener already has, so a dial of
+			// 127.0.0.1 there can reach another program. Compare the actual socket options.
+			want := kernelIPv6Only(t, primary)
+			if got := kernelIPv6Only(t, listener.(*proxyHTTPListener).TCPListener); got != want {
+				t.Fatalf("PROXY socket IPV6_V6ONLY = %t, primary %s socket's = %t", got, network, want)
 			}
-			if got, want := acceptsIPv4(addr.Port), acceptsIPv4(primary.Addr().(*net.TCPAddr).Port); got != want {
-				t.Fatalf("PROXY port accepts IPv4 = %t, primary %s accepts IPv4 = %t", got, network, want)
-			}
+			t.Logf("primary %s socket and its PROXY socket: IPV6_V6ONLY = %t", network, want)
 		})
 	}
 }
@@ -394,4 +384,25 @@ func readProxyTestResponse(t *testing.T, conn net.Conn) (int, string) {
 		t.Fatal(err)
 	}
 	return response.StatusCode, string(body)
+}
+
+// kernelIPv6Only reads a listening socket's IPV6_V6ONLY from the kernel directly. It must not
+// use proxyPrimaryIPv6Only: the test checks the mode that reader chose, so a wrong answer of
+// that reader must fail the test, not stand on both sides of the comparison.
+func kernelIPv6Only(t *testing.T, ln *net.TCPListener) bool {
+	t.Helper()
+	raw, err := ln.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v6Only int
+	if controlErr := raw.Control(func(fd uintptr) {
+		v6Only, err = syscall.GetsockoptInt(int(fd), syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY)
+	}); controlErr != nil {
+		t.Fatal(controlErr)
+	}
+	if err != nil {
+		t.Fatalf("read IPV6_V6ONLY of %s: %v", ln.Addr(), err)
+	}
+	return v6Only != 0
 }

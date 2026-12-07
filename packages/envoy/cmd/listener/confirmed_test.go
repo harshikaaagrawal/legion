@@ -297,7 +297,7 @@ func exceptionProbe(t *testing.T, client *bus.Client) *natsgo.Subscription {
 		t.Fatalf("subscribe to the exception lanes: %v", err)
 	}
 	t.Cleanup(func() { _ = probe.Unsubscribe() })
-	if err := client.Conn.Flush(); err != nil {
+	if err := client.Conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the exception probe: %v", err)
 	}
 	return probe

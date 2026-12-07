@@ -1,0 +1,7 @@
+kind: Fixed
+body: |-
+    The retro-return integration test starts the merger before it resumes the implementer's retro.
+    The scenario no longer depends on which role receives its task first.
+time: 2026-12-07T02:56:59Z
+custom:
+    Issue: retro-return-order

@@ -44,8 +44,6 @@ const (
 	uncappedLabel = "uncapped"
 )
 
-// Run is experiment 5: a cap of four held by a gatekeeper workflow, measured by what the
-// work actually did, and the same work again with the cap taken away.
 func Run(ctx context.Context, cfg harness.Config) error {
 	c, err := harness.Dial(ctx, cfg, dialTimeout)
 	if err != nil {
@@ -74,7 +72,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("worker-max-concurrent-workflow-tasks", workerTaskSlots)
 	harness.Fact("why-not-worker-concurrency", "worker-side concurrency is explicitly not the mechanism: it caps one worker process rather than the deployment, so it would measure nothing about a limit across workflows")
 
-	// 1. The capped run.
 	gatekeeperID := fmt.Sprintf("exp5-gatekeeper-%d", stamp)
 	gatekeeper, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                  gatekeeperID,
@@ -163,7 +160,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("gatekeeper-terminated", true)
 
-	// 2. The negative control: the same work, no cap in front of it.
 	control := make([]client.WorkflowRun, 0, waveSize*waves)
 	for i := 1; i <= waveSize*waves; i++ {
 		issueID := fmt.Sprintf("EXP5-CONTROL-%d-%03d", stamp, i)
@@ -186,7 +182,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("control-max-concurrency-counted-live", uncappedPeak)
 	harness.Fact("control-max-concurrency-by-timestamps", uncappedOverlap)
 
-	// 3. What the mechanism cost.
 	file, lines, err := harness.FuncLines(Gatekeeper)
 	if err != nil {
 		return err
@@ -216,7 +211,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return nil
 }
 
-// awaitAll waits for every run to finish.
 func awaitAll(ctx context.Context, runs []client.WorkflowRun) error {
 	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
@@ -229,7 +223,6 @@ func awaitAll(ctx context.Context, runs []client.WorkflowRun) error {
 	return nil
 }
 
-// queryGate asks the gatekeeper for its state, counting the query.
 func queryGate(ctx context.Context, c client.Client, workflowID string, queries *int) (GateState, error) {
 	*queries++
 	encoded, err := c.QueryWorkflow(ctx, workflowID, "", StateQuery)
@@ -243,7 +236,6 @@ func queryGate(ctx context.Context, c client.Client, workflowID string, queries 
 	return s, nil
 }
 
-// awaitGate polls the gatekeeper's state until it satisfies want.
 func awaitGate(ctx context.Context, c client.Client, workflowID string, queries *int, want func(GateState) bool, timeout time.Duration) (GateState, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -265,8 +257,6 @@ func awaitGate(ctx context.Context, c client.Client, workflowID string, queries 
 	}
 }
 
-// walkGatekeeper follows the gatekeeper from its first run through every run it
-// continued as new into, counting the runs and the signals they received.
 func walkGatekeeper(ctx context.Context, c client.Client, workflowID, firstRunID string) (int, int, bool, error) {
 	runs, signals, continued := 0, 0, false
 	for runID := firstRunID; runID != ""; {
@@ -289,8 +279,6 @@ func walkGatekeeper(ctx context.Context, c client.Client, workflowID, firstRunID
 	return runs, signals, continued, nil
 }
 
-// walkIssues reads the capped run's issue workflows and counts what the admission cost
-// them: the grants they were signalled, and the timers their waits started.
 func walkIssues(ctx context.Context, c client.Client, stamp int64, count int) (int, int, error) {
 	grants, timers := 0, 0
 	for i := 1; i <= count; i++ {

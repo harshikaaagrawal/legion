@@ -13,14 +13,16 @@ import (
 	"github.com/sjawhar/envoy/httpoutage"
 )
 
-// Client is the Dispatch surface the workflow needs. It deliberately exposes only the reads and
-// writes the daemon owns; callers preserve the order ListIssues returns when deciding admission.
+// Client is the Dispatch surface the daemon needs. It exposes only reads and writes the daemon owns.
 type Client interface {
 	ListIssues(ctx context.Context, project string, statuses []string) ([]IssueSummary, error)
 	// ListChildren is every issue whose Dispatch parent is parent, in any project, as summaries in
 	// Dispatch's order: a parent's children are not all of its own project, and the project
 	// listing names none of another. A summary carries no project; its key names it.
 	ListChildren(ctx context.Context, parent string) ([]IssueSummary, error)
+	// DeliveryRank reads Dispatch's decision for exactly the given line, slot holders and keys of
+	// the line that wait for a slot.
+	DeliveryRank(ctx context.Context, project string, returned, starting, holding, waiting []string) (DeliveryRankAnswer, error)
 	// ParkedLabelled is the project's issues that carry LegionLabel and stand in one of
 	// ParkedStatuses, as Dispatch's listing answers them: the issues among which a person's approval
 	// can queue that person's handover, read with none of an issue's documents, asks or children.
@@ -826,6 +828,59 @@ const (
 	ChangeRemoved = "removed"
 	ChangeMoved   = "moved"
 )
+
+// DeliveryRankAnswer carries either a decision or Dispatch's reason it could not read one.
+type DeliveryRankAnswer struct {
+	Decision *RankDecision
+	Unread   *RankUnread
+}
+
+// RankDecision is Dispatch's ordering of the exact line and its comparison of the first key that
+// waits for a slot with each holder. First is "" where Dispatch answers null: no key waits.
+type RankDecision struct {
+	Project      string       `json:"project"`
+	Setting      string       `json:"rank_order"`
+	Bands        []RankBand   `json:"bands"`
+	First        string       `json:"first"`
+	Holders      []RankHolder `json:"holders"`
+	ReadSet      RankReadSet  `json:"read_set"`
+	HiddenInputs bool         `json:"hidden_inputs"`
+	ReadAt       time.Time    `json:"read_at"`
+}
+
+// RankBand carries the ordered returned and starting parts of a band.
+type RankBand struct {
+	Band     string   `json:"band"`
+	Returned []string `json:"returned"`
+	Starting []string `json:"starting"`
+}
+
+// RankHolder says whether the decision's first waiting key ranks above a holder.
+type RankHolder struct {
+	Issue      string `json:"issue"`
+	BelowFirst bool   `json:"below_first"`
+}
+
+// RankReadSet carries the sequences Dispatch read for visible inputs.
+type RankReadSet struct {
+	Issues   map[string]int64 `json:"issues"`
+	Projects map[string]int64 `json:"projects"`
+}
+
+// deliveryRankResponse decodes both top-level response shapes.
+type deliveryRankResponse struct {
+	RankDecision
+	Unread *RankUnread `json:"unread"`
+}
+
+// RankUnread is Dispatch's refusal to give a partial decision.
+type RankUnread struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// ErrNoDeliveryRankRoute wraps the router's 404 from a Dispatch without the delivery-rank route.
+var ErrNoDeliveryRankRoute = errors.New("dispatch has no delivery-rank route")
 
 // ErrNoChangesRoute is a Dispatch build that cannot say what changed between two versions: it
 // answered GET /api/v1/artifacts/{id}/changes with its router's 404 `no route for <METHOD> <path>`

@@ -26,6 +26,7 @@ var planLength = config.Experiment{
 // tree is read by. A root the daemon already holds a record of is never drawn again: the
 // observations that follow write what Dispatch says and no answer at all.
 func TestARootIsDrawnForTheIssueExperimentsWhenItIsFirstRecorded(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, source := quietDrawing(t, 1)
 	admission.UseExperiments(append(declaring(config.ExperimentOn), planLength))
@@ -74,6 +75,7 @@ func TestARootIsDrawnForTheIssueExperimentsWhenItIsFirstRecorded(t *testing.T) {
 // holds those arms. The fault caught is a second source of admission's own: the engine's is then
 // read by no draw of a root.
 func TestAdmissionDrawsWithItsEnginesSource(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, source := quietDrawing(t, 1)
 	admission.UseExperiments(declaring(config.ExperimentRandom))
@@ -114,6 +116,7 @@ func planningExperiment(mode config.ExperimentMode) config.Experiment {
 // and holds the plan `default`. At mode off the root is drawn into no arm and holds no plan. The
 // fault caught is a draw that drops the plan of its arm.
 func TestADrawRecordsThePlanOfItsArm(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode          config.ExperimentMode
 		variant, plan string

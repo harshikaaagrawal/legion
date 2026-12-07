@@ -1,0 +1,6 @@
+kind: Fixed
+body: |-
+  The merge window's conflict worker validates each repository with one regular expression over the whole owner/name value. It keeps the same accepted repository names and error messages. Git calls now separate revision, object and path arguments from options, including values read from earlier git commands. A regression test checks each call with option-like values and runs valid conflict and forward-merge requests against real git.
+time: 2026-12-05T19:26:58Z
+custom:
+    Issue: INFRA-8000

@@ -888,7 +888,8 @@ func TestGhOpenPrivateRefusesALinkItsOpenFollowed(t *testing.T) {
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			file, opened := ghOpenPrivate(tc.keep(t), "copy", os.Getuid())
+			file, _, err := ghOpenPrivate(tc.keep(t), "copy", os.Getuid())
+			opened := err == nil
 			if opened {
 				file.Close()
 			}

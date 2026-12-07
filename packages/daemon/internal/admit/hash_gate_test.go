@@ -32,6 +32,7 @@ import (
 // carriedGate gives the copy it writes onto a handed-over child the old root's verdict, the digest
 // of the approval and the standing last told, and marks it a copy (record.DesignGate.Carried).
 func TestHashGateReadmissionKeepsTheVerdict(t *testing.T) {
+	t.Parallel()
 	m10 := record.EventMark{Seq: 10, At: fixedNow.Add(-2 * time.Hour)}
 	m20 := record.EventMark{Seq: 20, At: fixedNow.Add(-time.Hour)}
 	verdict := func(version int, current bool) *record.GateVerdict {

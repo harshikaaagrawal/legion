@@ -295,6 +295,15 @@ export class Omp {
     process.kill(this.pid, name);
   }
 
+  /** Kills this host without clean deregistration, then waits for its actual process exit. */
+  async killAndWait(): Promise<number> {
+    if (this.#exited) fail(`Oh My Pi ${this.label} exited before SIGKILL`);
+    this.#proc.kill("SIGKILL");
+    const status = await this.#proc.exited;
+    this.#exited = true;
+    return status;
+  }
+
   /** Ends the process as a closed terminal ends it, and waits for it to go. */
   async stop(): Promise<void> {
     if (this.#exited) return;

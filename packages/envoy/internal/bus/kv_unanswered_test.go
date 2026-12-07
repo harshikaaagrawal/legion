@@ -351,7 +351,8 @@ func TestABucketLookupTheServerNeverAnswersEndsAtTheHangGuard(t *testing.T) {
 	start := time.Now()
 	fake := clocktest.New(start)
 	relay := testnats.StartUnansweredRelayOn(t, testnats.URL(t), openSubject(bucket))
-	conn, js := relayedJetStream(t, relay, fake)
+	// The row asserts the bus's own guard (startHangGuard), so it sets that over answered's.
+	conn, js := relayedJetStream(t, relay, fake, WithStartHangGuard(startHangGuard))
 	relay.Arm(1 << 30)
 
 	opened := runCall(func() (KeyValue, error) {
@@ -482,7 +483,8 @@ func TestARaiseTheServerNeverAnswersEndsAtTheHangGuardNamingNoSetting(t *testing
 	start := time.Now()
 	fake := clocktest.New(start)
 	relay := testnats.StartUnansweredRelayOn(t, testnats.URL(t), updateSubject(bucket))
-	conn, js := relayedJetStream(t, relay, fake)
+	// The row asserts the bus's own guard (startHangGuard), so it sets that over answered's.
+	conn, js := relayedJetStream(t, relay, fake, WithStartHangGuard(startHangGuard))
 	if _, err := js.CreateKeyValue(&nats.KeyValueConfig{Bucket: bucket, Storage: nats.MemoryStorage}); err != nil {
 		t.Fatalf("create the one-copy bucket the start raises: %v", err)
 	}

@@ -460,7 +460,7 @@ func (c *stubConn) Compact(context.Context, string, time.Duration) error {
 	return errors.New("the stream stub does not compact sessions")
 }
 
-func (c *stubConn) WorkspaceWork(context.Context, string, time.Duration) (runtime.WorkspaceWork, error) {
+func (c *stubConn) WorkspaceWork(context.Context, string, time.Duration, []string) (runtime.WorkspaceWork, error) {
 	return runtime.WorkspaceWork{}, errors.New("the stream stub reads no workspace")
 }
 

@@ -39,19 +39,22 @@ const defaultUnplaceableRetryWindow = 60 * time.Second
 // sum of three waits:
 //   - the window (none when it is at or below zero), the NAK delay the wait asks for: the stream
 //     redelivers no sooner;
-//   - consumerAckWait (durable.go, 60 s): finalizeAfter's NAK is fire-and-forget, and one lost on
-//     the wire leaves the message pending until the AckWait of the delivery that took the slot
-//     runs out, which began before the slot was taken, so it ends inside this term;
-//   - a margin of one more consumerAckWait for the redelivery to wait in this listener's client
-//     buffer behind the deliveries ahead of it before its handler runs the release. A handler that
-//     is further behind than that has let the stream redeliver the message again in the meantime.
+//   - listenerConsumerAckWait (durable.go; consumerAckWait, 60 s, in every build but a test's that
+//     sets consumerAckWaitBuild): finalizeAfter's NAK is fire-and-forget, and one lost on the wire
+//     leaves the message pending until the AckWait of the delivery that took the slot runs out,
+//     which began before the slot was taken, so it ends inside this term;
+//   - a margin of one more listenerConsumerAckWait for the redelivery to wait in this listener's
+//     client buffer behind the deliveries ahead of it before its handler runs the release. A
+//     handler that is further behind than that has let the stream redeliver the message again in
+//     the meantime.
 //
-// 180 s at the default window. A slot older than that belongs to a message that is not coming
-// back here - the stream dropped or purged it, or its redelivery reached another subscriber - and
-// take reclaims it. TestUnplaceableRetryWindowFitsTheBoundsItDependsOn pins that it exceeds the
-// first two terms, so a message that is still pending never has its slot reclaimed early.
+// 180 s at the default window and a 60 s ack wait. A slot older than that belongs to a message
+// that is not coming back here - the stream dropped or purged it, or its redelivery reached
+// another subscriber - and take reclaims it. TestUnplaceableRetryWindowFitsTheBoundsItDependsOn
+// pins that it exceeds the first two terms, so a message that is still pending never has its slot
+// reclaimed early.
 func unplaceableDeferralExpiry(window time.Duration) time.Duration {
-	return max(window, 0) + 2*consumerAckWait
+	return max(window, 0) + 2*listenerConsumerAckWait()
 }
 
 // unplaceableDeferrals is the set of agent messages this listener holds back for the agent wait

@@ -51,14 +51,17 @@ var hnswBuildSettings = []string{
 }
 
 // writeEmbeddings gives a vector to every row embeddedRows names: half the issues, and one window
-// of each of half the documents, asks, comments and messages. It drops the HNSW index first and
-// builds it again after: about 285,000 per-row insertions into an HNSW index at scale 1 would
-// dominate the run, where one build at the cluster's maintenance memory is a fraction of it (the
-// plan's Decision "The seed drops and rebuilds the HNSW index around its vector writes"). That
-// build is serial and bounded, for the reason hnswBuildSettings gives.
+// of each of half the documents, asks, comments and messages. It drops every HNSW index of
+// embeddings first (hnswIndexes) and builds each again after: about 285,000 per-row insertions
+// into an HNSW index at scale 1 would dominate the run, where one build at the cluster's
+// maintenance memory is a fraction of it (the plan's Decision "The seed drops and rebuilds the
+// HNSW index around its vector writes"). Each build is serial and bounded, for the reason
+// hnswBuildSettings gives.
 func (r *seedRun) writeEmbeddings(ctx context.Context) error {
-	if _, err := r.database.Pool.Exec(ctx, `drop index if exists embeddings_cosine`); err != nil {
-		return fmt.Errorf("drop the HNSW index: %w", err)
+	for _, index := range hnswIndexes {
+		if _, err := r.database.Pool.Exec(ctx, `drop index if exists `+index.name); err != nil {
+			return fmt.Errorf("drop the HNSW index %s: %w", index.name, err)
+		}
 	}
 	centres := newEmbeddingCentres()
 	kinds, ids, err := r.embeddedRows(ctx)
@@ -98,16 +101,30 @@ func (r *seedRun) writeEmbeddings(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `
-			create index embeddings_cosine on embeddings using hnsw (embedding vector_cosine_ops) where (embedding is not null)
-		`)
-		return err
+		for _, index := range hnswIndexes {
+			if _, err := tx.Exec(ctx, index.create); err != nil {
+				return fmt.Errorf("%s: %w", index.name, err)
+			}
+		}
+		return nil
 	}); err != nil {
-		return fmt.Errorf("build the HNSW index: %w", err)
+		return fmt.Errorf("build the HNSW indexes: %w", err)
 	}
 	r.subject.Model = embeddingModel
 	r.subject.QueryVectorRow = fmt.Sprintf("%s %s", kinds[0], ids[0])
 	return nil
+}
+
+// hnswIndexes is every HNSW index of embeddings, each as its migration builds it, without
+// CONCURRENTLY, which the seed's own transaction cannot run: embeddings_cosine (0072), which
+// holds every kind's vectors, and the index of each kind's vectors alone that search's issue, ask
+// and message arms walk (migrations 20261206023335 to 20261206023337). A vector written while an
+// index stands is one per-row insertion into it, so each is dropped before the writes.
+var hnswIndexes = []struct{ name, create string }{
+	{"embeddings_cosine", `create index embeddings_cosine on embeddings using hnsw (embedding vector_cosine_ops) where (embedding is not null)`},
+	{"embeddings_cosine_issue", `create index embeddings_cosine_issue on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'issue' and embedding is not null`},
+	{"embeddings_cosine_ask_part", `create index embeddings_cosine_ask_part on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'ask_part' and embedding is not null`},
+	{"embeddings_cosine_message_block", `create index embeddings_cosine_message_block on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'message_block' and embedding is not null`},
 }
 
 // windowedKinds is each kind of row meaning search embeds in windows of its blocks rather than

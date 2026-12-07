@@ -40,6 +40,7 @@ import (
 	"github.com/sjawhar/envoy/internal/ciphertoken"
 	"github.com/sjawhar/envoy/internal/ciphertoken/ciphertokentest"
 	"github.com/sjawhar/envoy/internal/oidc/oidctest"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 const (
@@ -673,6 +674,7 @@ func TestAPairedAccountsPodExchangesUnderTheNameItsPairHolds(t *testing.T) {
 	if takes := recordsWith(paired.Log(), exchangeTookName, nil); len(takes) != 1 {
 		t.Fatalf("the paired broker logged %d %q lines, want the one take: %v", len(takes), exchangeTookName, takes)
 	}
+	awaitLogCaughtUp(t, unpaired)
 	if takes := recordsWith(unpaired.Log(), exchangeTookName, nil); len(takes) != 0 {
 		t.Fatalf("the unpaired broker logged %v, want no take: its refusal took nothing", takes)
 	}
@@ -769,6 +771,7 @@ func TestAPairIsRefusedANameAnExchangeEntryFixesThatItsPairHolds(t *testing.T) {
 	if holder, fixed := sessionHolder(t, paired.db, readerSession); holder != held || fixed {
 		t.Fatalf("after the paired account's refusal the name %s is held by %q (the configuration's hold: %t), want %q still, an ordinary claim", readerSession, holder, fixed, held)
 	}
+	awaitLogCaughtUp(t, paired.broker)
 	if takes := recordsWith(paired.broker.Log(), enrollmentTookName, nil); len(takes) != 0 {
 		t.Fatalf("the broker logged %v, want no take: its refusal took nothing", takes)
 	}
@@ -1620,7 +1623,10 @@ func TestATradeNamesOnlyProjectsItsPersonSees(t *testing.T) {
 	github.PublishKey(t, "github-key")
 	apiToken := accountToken(t, cluster, clusterKey, apiAccount)
 	dispatch := projectAccessStandIn(t)
-	broker := startBroker(t, brokerOptions{Env: projectAccessEnv(t, databaseURL, cluster, github, dispatch)})
+	broker := startBroker(t, brokerOptions{
+		Binary: buildBrokerWithTestTimeUnit(t),
+		Env:    append(projectAccessEnv(t, databaseURL, cluster, github, dispatch), "BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL=50ms"),
+	})
 	broker.AwaitRecord(t, "project access check", map[string]any{"state": "on"})
 	trade := func(t *testing.T, who, host, session, projects string) (*liveBroker, int, map[string]any) {
 		t.Helper()
@@ -1673,47 +1679,39 @@ func TestATradeNamesOnlyProjectsItsPersonSees(t *testing.T) {
 	})
 	t.Run("the same trade while Dispatch cannot be reached is refused, for the client to trade again", func(t *testing.T) {
 		// The device-code grant of erin's machine login asks the hold gate about her. With Dispatch
-		// down it caches that failed person read for two seconds, which MemberKind now shares. An
-		// exchange inside that window is correctly refused from the failure but cannot prove an
+		// down it caches that failed person read for the broker's failure window (50 ms here via
+		// BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL; 2 s in production), which MemberKind now shares.
+		// An exchange inside that window is correctly refused from the failure but cannot prove an
 		// exchange read Dispatch. Keep Dispatch down and retry until the exchange itself reaches
 		// the stand-in; that attempt proves the outage refusal below.
 		dispatch.SetDown(true)
 		t.Cleanup(func() { dispatch.SetDown(false) })
 		live, access := devBoxSession(t, broker.Addr, apiToken, fullMember, "example-host-erin-1")
 		before := dispatch.Calls()
-		outageDeadline := time.Now().Add(10 * time.Second)
-		var status int
-		var body map[string]any
-		for {
-			status, body = live.exchange(t, machineTrade(access, "erin-box-1", ""))
-			if dispatch.Calls() > before {
-				break
-			}
-			if time.Now().After(outageDeadline) {
-				t.Fatalf("the trade asked the stand-in nothing while it was down, so this case proves nothing about an outage")
-			}
-			time.Sleep(250 * time.Millisecond)
+		type tradeAnswer struct {
+			status int
+			body   map[string]any
 		}
-		description, _ := body["error_description"].(string)
-		if status != http.StatusServiceUnavailable || body["error"] != "temporarily_unavailable" || body["access_token"] != nil ||
+		outage := testwait.Until(t, "the trade to ask the stand-in while Dispatch is down", func() (tradeAnswer, bool) {
+			status, body := live.exchange(t, machineTrade(access, "erin-box-1", ""))
+			return tradeAnswer{status, body}, dispatch.Calls() > before
+		})
+		description, _ := outage.body["error_description"].(string)
+		if outage.status != http.StatusServiceUnavailable || outage.body["error"] != "temporarily_unavailable" || outage.body["access_token"] != nil ||
 			!strings.Contains(description, "Dispatch could not be asked what kind of member") {
 			t.Fatalf("%s's trade naming no project while Dispatch was down = %d %v %q, want 503 temporarily_unavailable saying Dispatch could not be asked what kind of member the approver is",
-				fullMember, status, body["error"], description)
+				fullMember, outage.status, outage.body["error"], description)
 		}
 		dispatch.SetDown(false)
-		// The broker answers a person's member-kind read that failed from that failure for two
-		// seconds after it came back (projectaccess's failureTTL), so the client's next trade is
-		// answered 503 inside that window and minted after it. The broker is its own process, so
-		// the window is waited out, bounded at five times its length.
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			status, body = live.exchange(t, machineTrade(access, "erin-box-1", ""))
-			if status != http.StatusServiceUnavailable || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(250 * time.Millisecond)
-		}
-		if got := projectsOf(t, introspected(t, live, body, fullMember)); got != nil {
+		// The broker answers a person's member-kind read that failed from that failure for its
+		// failure window (50 ms here via BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL; 2 s in production)
+		// after it came back, so the client's next trade is answered 503 inside that window and
+		// minted once it passes.
+		recovered := testwait.Until(t, "the trade to stop being refused 503 once Dispatch answers", func() (tradeAnswer, bool) {
+			status, body := live.exchange(t, machineTrade(access, "erin-box-1", ""))
+			return tradeAnswer{status, body}, status != http.StatusServiceUnavailable && status != http.StatusTooManyRequests
+		})
+		if got := projectsOf(t, introspected(t, live, recovered.body, fullMember)); got != nil {
 			t.Fatalf("%s's token minted once Dispatch answers again names %v, want none", fullMember, got)
 		}
 	})

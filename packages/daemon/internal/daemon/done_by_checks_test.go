@@ -791,7 +791,7 @@ func TestAChildFiledAfterTheBootHoldsItsRootsClose(t *testing.T) {
 	architect := r.worker(claim.RoleArchitect)
 	child := r.fileChild(architect, "Bolts tighten after the merge")
 	passed := r.awaitResultFact(r.record("pass", doneByChecksMergeCommit))
-	r.awaitCloseRead(root, "the pass with the child filed", passed, func(read doneByChecksRead) error {
+	inBacklog := r.awaitCloseRead(root, "the pass with the child filed", passed, func(read doneByChecksRead) error {
 		block, held := read.check(doneByChecksCheck)
 		if !held || block.PassStands.Answer != dispatch.PassStandsYes {
 			return fmt.Errorf("%s answers %+v, want yes", doneByChecksCheck, block.PassStands)
@@ -811,9 +811,13 @@ func TestAChildFiledAfterTheBootHoldsItsRootsClose(t *testing.T) {
 		return nil
 	})
 	r.awaitCloseWaitDocument(root, "the child in backlog", child)
+	// The wait starts from the read that named the child in backlog, not from the write: a close
+	// read's read_at is when it began, before it read the children (outbox.closeRead), so the read
+	// that sees the move can begin before the write. Each read that read the children before the
+	// write names the child in backlog and does not hold, and close_reads keeps only the newest
+	// read, so the read that holds read the children after the move.
 	r.sessionStatus(child, architect, "icebox")
-	moved := time.Now()
-	r.awaitCloseRead(root, "the child's move to icebox", moved, func(read doneByChecksRead) error {
+	r.awaitCloseRead(root, "the child's move to icebox", inBacklog.readAt, func(read doneByChecksRead) error {
 		if filed, listed := read.child(child); listed && filed.Status != "icebox" {
 			return fmt.Errorf("the read's children name %s as %+v, want it in icebox", child, filed)
 		}

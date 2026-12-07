@@ -62,3 +62,16 @@ export const RoleUndeliveredEventPayloadSchema = z
   .readonly();
 
 export type RoleUndeliveredEventPayload = z.output<typeof RoleUndeliveredEventPayloadSchema>;
+
+/** Why Dispatch's HTTP stop route could not read an answer from the session. */
+export const AgentInterruptNoAnswerCauseSchema = z.enum(["no_responder", "timeout", "unreadable"]);
+export type AgentInterruptNoAnswerCause = z.output<typeof AgentInterruptNoAnswerCauseSchema>;
+
+/** A 409 from the HTTP stop route, not an answer on the session's NATS reply subject.
+ * Older Dispatch builds omit `cause`; a cause this reader does not know gives no certainty. */
+export const AgentInterruptNoAnswerResponseSchema = z.object({
+  code: z.literal("AGENT_NO_ANSWER"),
+  error: z.string(),
+  cause: AgentInterruptNoAnswerCauseSchema.optional(),
+});
+export type AgentInterruptNoAnswerResponse = z.output<typeof AgentInterruptNoAnswerResponseSchema>;

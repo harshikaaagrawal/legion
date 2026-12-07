@@ -1,0 +1,10 @@
+kind: Changed
+body: |-
+    The `legion` tool description for `fresh_session` and `compact` states that where the daemon's
+    read of a working claim finds its process running and leaves the claim no longer working, the
+    refusal still carries `CLAIM_IN_A_TURN` with a sentence saying so and naming the claim's new
+    state, and clarifies that `CLAIM_UNSETTLED` applies to a claim that moved out of working
+    before that read.
+time: 2026-12-04T05:52:41Z
+custom:
+    Issue: INFRA-7660

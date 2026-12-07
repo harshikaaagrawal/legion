@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import * as fs from "node:fs"
 import {
   chmodSync,
   existsSync,
@@ -10,28 +11,36 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import * as fsPromises from "node:fs/promises"
 import { readdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories"
+import type { Subprocess } from "bun"
 import {
+  acceptingCodexOwner,
   currentOwner,
+  hasSeparateStandby,
+  hasStandbyServer,
+  markCodexServerStopping,
   type ProcessProbe,
   registerServer,
   serverAlive,
   stillOwner,
   unregisterServer,
   waitForOwnership,
+  withSharedCodexMutation,
 } from "../src/codex/codex-owner"
 import {
   codexEndedFile,
   codexSessionRecordFile,
   markSessionEnded,
-  processStarted,
   sessionEnded,
   watchRecord,
   writeCodexSessionRecord,
 } from "../src/codex/codex-session-record"
+import { processStarted } from "../src/session-identity"
 import { waitFor } from "./channel-session-harness"
+import { NO_TRANSPILER_CACHE } from "./transpiler-cache"
 
 const ownerModule = resolve(import.meta.dir, "../src/codex/codex-owner.ts")
 
@@ -100,6 +109,17 @@ function rowBudget(): () => number {
 describe("the owner of a codex process's Envoy session", () => {
   const root = temporaryDirectory("codex-owner")
 
+  test("a departing owner keeps the election until it finishes but stops accepting records", async () => {
+    const owners = join(root, "departing")
+    const owner = await registerServer(owners, process.pid, processStarted(process.pid) ?? null)
+    expect(await acceptingCodexOwner(owners)).toEqual(owner)
+    await markCodexServerStopping(owners, owner)
+    expect(await currentOwner(owners)).toEqual(owner)
+    expect(await acceptingCodexOwner(owners)).toBeUndefined()
+    await unregisterServer(owners, owner)
+    expect(await readdir(owners)).toEqual([])
+  })
+
   test("is the live server that published first, whatever the clock says", async () => {
     const directory = join(root, "a")
     const first = await registerServer(directory, 101, "s101")
@@ -109,10 +129,56 @@ describe("the owner of a codex process's Envoy session", () => {
     expect((await currentOwner(directory, both))?.pid).toBe(101)
     expect(await stillOwner(directory, first, both)).toBe(true)
     expect(await stillOwner(directory, second, both)).toBe(false)
+    expect(await hasStandbyServer(directory, first, both)).toBe(true)
+    expect(await hasStandbyServer(directory, first, probeOf({ 101: "s101" }))).toBe(false)
+    expect(
+      await hasStandbyServer(directory, first, probeOf({ 101: "s101", 102: "reused-pid" })),
+    ).toBe(false)
     // The first is gone: the second owns. No server removes another's entry.
     expect((await currentOwner(directory, probeOf({ 102: "s102" })))?.pid).toBe(102)
     await unregisterServer(directory, second)
     expect(readdirSync(directory)).toEqual([`${first.seq}.json`])
+  })
+
+  test("counts as a separate standby only a live entry other than its own that a standby published", async () => {
+    const directory = join(root, "separate")
+    const owner = await registerServer(directory, 101, "s101")
+    const sibling = await registerServer(directory, 102, "s102")
+    const standby = await registerServer(directory, 103, "s103", undefined, undefined, true)
+    expect(sibling).toStrictEqual({ pid: 102, seq: sibling.seq, started: "s102" })
+    expect(standby).toStrictEqual({ pid: 103, seq: standby.seq, started: "s103", standby: true })
+    // A standby's entry alone carries the flag; every other entry holds only pid and started.
+    expect(readFileSync(join(directory, `${sibling.seq}.json`), "utf8")).toBe(
+      '{"pid":102,"started":"s102"}',
+    )
+    expect(readFileSync(join(directory, `${standby.seq}.json`), "utf8")).toBe(
+      '{"pid":103,"started":"s103","standby":true}',
+    )
+    expect(await currentOwner(directory, probeOf({ 102: "s102" }))).toStrictEqual(sibling)
+    expect(await currentOwner(directory, probeOf({ 103: "s103" }))).toStrictEqual(standby)
+
+    const all = probeOf({ 101: "s101", 102: "s102", 103: "s103" })
+    expect(await hasSeparateStandby(directory, owner, all)).toBe(true)
+    expect(await hasSeparateStandby(directory, sibling, all)).toBe(true)
+    // Its own entry is no standby beside it, and neither is a live sibling without the flag.
+    expect(await hasSeparateStandby(directory, standby, all)).toBe(false)
+    const siblingOnly = probeOf({ 101: "s101", 102: "s102" })
+    expect(await hasStandbyServer(directory, owner, siblingOnly)).toBe(true)
+    expect(await hasSeparateStandby(directory, owner, siblingOnly)).toBe(false)
+    expect(
+      await hasSeparateStandby(directory, owner, probeOf({ 101: "s101", 103: "reused-pid" })),
+    ).toBe(false)
+
+    // An older plugin's entry has no flag: a live server, but no separate standby.
+    const older = join(root, "separate-older")
+    const current = await registerServer(older, 101, "s101")
+    writeFileSync(
+      join(older, `${current.seq + 1}.json`),
+      JSON.stringify({ pid: 104, started: "s104" }),
+    )
+    const both = probeOf({ 101: "s101", 104: "s104" })
+    expect(await hasStandbyServer(older, current, both)).toBe(true)
+    expect(await hasSeparateStandby(older, current, both)).toBe(false)
   })
 
   test("is gone only on ESRCH or a readable start that differs", () => {
@@ -577,4 +643,392 @@ describe("watching the record", () => {
     },
     WAITING_ROW_TIMEOUT_MS,
   )
+})
+
+describe("the shared Codex mutation gate", () => {
+  const root = temporaryDirectory("codex-mutations")
+
+  test("same-process acquisitions serialize and a throwing mutation leaves no ticket", async () => {
+    const directory = join(root, "same-process")
+    let active = 0
+    let maximum = 0
+    await Promise.all(
+      Array.from({ length: 24 }, () =>
+        withSharedCodexMutation(directory, async () => {
+          active++
+          maximum = Math.max(maximum, active)
+          await Promise.resolve()
+          active--
+        }),
+      ),
+    )
+    expect(maximum).toBe(1)
+    expect(await readdir(directory)).toEqual([])
+    await expect(
+      withSharedCodexMutation(directory, async () => {
+        throw new Error("mutation failed")
+      }),
+    ).rejects.toThrow("mutation failed")
+    expect(await readdir(directory)).toEqual([])
+    expect(await withSharedCodexMutation(directory, async () => "next")).toBe("next")
+  })
+
+  for (const failureAt of ["read", "unlink"] as const) {
+    test(`a failed ticket ${failureAt} preserves the result and releases for another process without another acquisition`, async () => {
+      const directory = join(root, `release-${failureAt}`)
+      const ticket = join(directory, "1.json")
+      const failure = Object.assign(new Error(`ticket ${failureAt} failed`), { code: "EIO" })
+      let failing = false
+      let releaseFailures = 0
+      let warnings = 0
+      const realWrite = process.stderr.write.bind(process.stderr)
+      const diagnostics = spyOn(process.stderr, "write").mockImplementation((chunk, ...args) => {
+        if (String(chunk).includes("could not release the shared Codex mutation ticket")) {
+          warnings++
+          return true
+        }
+        return Reflect.apply(realWrite, process.stderr, [chunk, ...args])
+      })
+      const realReadFile = fsPromises.readFile
+      const reads = spyOn(fsPromises, "readFile").mockImplementation((async (
+        ...args: Parameters<typeof fsPromises.readFile>
+      ) => {
+        if (failing && failureAt === "read" && String(args[0]) === ticket) {
+          releaseFailures++
+          throw failure
+        }
+        return realReadFile(...args)
+      }) as typeof fsPromises.readFile)
+      const realRm = fsPromises.rm
+      const removals = spyOn(fsPromises, "rm").mockImplementation(async (path, options) => {
+        if (failing && failureAt === "unlink" && String(path) === ticket) {
+          releaseFailures++
+          throw failure
+        }
+        return realRm(path, options)
+      })
+      let successor: Subprocess<"ignore", "pipe", "pipe"> | undefined
+      try {
+        expect(
+          await withSharedCodexMutation(directory, async () => {
+            failing = true
+            return "recorded"
+          }),
+        ).toBe("recorded")
+        const abandoned = readFileSync(ticket, "utf8")
+        successor = Bun.spawn(
+          [
+            process.execPath,
+            "-e",
+            `
+              import { withSharedCodexMutation } from ${JSON.stringify(ownerModule)}
+              process.stdout.write(await withSharedCodexMutation(${JSON.stringify(directory)}, async () => "successor acquired"))
+            `,
+          ],
+          {
+            env: { ...process.env, ...NO_TRANSPILER_CACHE },
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        )
+        const left = rowBudget()
+        await waitFor(
+          async () =>
+            releaseFailures >= 3 &&
+            readdirSync(directory).filter((name) => /^\d+\.json$/.test(name)).length === 2,
+          "autonomous release retries while another process waits",
+          () => `release failures ${releaseFailures}, successor exit ${successor?.exitCode}`,
+          left(),
+        )
+        expect(warnings).toBe(1)
+        expect(readFileSync(ticket, "utf8")).toBe(abandoned)
+        expect(successor.exitCode).toBeNull()
+        failing = false
+        expect(await new Response(successor.stdout).text()).toBe("successor acquired")
+        expect(await successor.exited).toBe(0)
+        expect(await readdir(directory)).toEqual([])
+      } finally {
+        failing = false
+        reads.mockRestore()
+        removals.mockRestore()
+        diagnostics.mockRestore()
+        if (successor?.exitCode === null) successor.kill("SIGKILL")
+        await successor?.exited
+        await waitFor(
+          async () => !existsSync(ticket),
+          "the original ticket to be released",
+          () => `ticket exists ${existsSync(ticket)}`,
+          rowBudget()(),
+        )
+      }
+    })
+  }
+
+  test("cancellation behind failed cleanup settles without publication and preserves the mutation's own error", async () => {
+    const directory = join(root, "cancel-behind-cleanup")
+    const ticket = join(directory, "1.json")
+    const mutationFailure = new Error("the mutation itself failed")
+    let failing = true
+    const realRm = fsPromises.rm
+    const removals = spyOn(fsPromises, "rm").mockImplementation(async (path, options) => {
+      if (failing && String(path) === ticket)
+        throw Object.assign(new Error("ticket unlink failed"), { code: "EIO" })
+      return realRm(path, options)
+    })
+    let publications = 0
+    let mutated = false
+    try {
+      await expect(
+        withSharedCodexMutation(directory, async () => {
+          throw mutationFailure
+        }),
+      ).rejects.toBe(mutationFailure)
+      const abort = new AbortController()
+      const queued = withSharedCodexMutation(
+        directory,
+        async () => {
+          mutated = true
+        },
+        abort.signal,
+        async (path) => {
+          publications++
+          return readdir(path)
+        },
+      )
+      abort.abort()
+      await expect(queued).rejects.toMatchObject({ name: "AbortError" })
+      expect(publications).toBe(0)
+      expect(mutated).toBe(false)
+      expect(await readdir(directory)).toEqual(["1.json"])
+      failing = false
+      await withSharedCodexMutation(directory, async () => "after cleanup")
+      expect(publications).toBe(0)
+      expect(mutated).toBe(false)
+      expect(await readdir(directory)).toEqual([])
+    } finally {
+      failing = false
+      removals.mockRestore()
+      await waitFor(
+        async () => !existsSync(ticket),
+        "the failed cleanup to recover",
+        () => `ticket exists ${existsSync(ticket)}`,
+        rowBudget()(),
+      )
+    }
+  })
+
+  test("retrying a failed release leaves a reused ticket entry alone", async () => {
+    const directory = join(root, "release-reused")
+    const ticket = join(directory, "1.json")
+    let failing = false
+    const realReadFile = fsPromises.readFile
+    const reads = spyOn(fsPromises, "readFile").mockImplementation((async (
+      ...args: Parameters<typeof fsPromises.readFile>
+    ) => {
+      if (failing && String(args[0]) === ticket)
+        throw Object.assign(new Error("ticket read failed"), { code: "EIO" })
+      return realReadFile(...args)
+    }) as typeof fsPromises.readFile)
+    try {
+      expect(
+        await withSharedCodexMutation(directory, async () => {
+          failing = true
+          return "recorded"
+        }),
+      ).toBe("recorded")
+      // A reused pid with a different start belongs to another process, not this acquisition.
+      const replacement = JSON.stringify({ pid: process.pid, started: "another-process-start" })
+      writeFileSync(ticket, replacement)
+      failing = false
+      expect(
+        await withSharedCodexMutation(directory, async () => {
+          expect(readFileSync(ticket, "utf8")).toBe(replacement)
+          expect(readdirSync(directory).sort()).toEqual(["1.json", "2.json"])
+          return "recovered"
+        }),
+      ).toBe("recovered")
+      expect(await readdir(directory)).toEqual(["1.json"])
+      expect(readFileSync(ticket, "utf8")).toBe(replacement)
+    } finally {
+      reads.mockRestore()
+    }
+  })
+
+  test("cancellation settles a paused ticket publication and removes only that acquisition", async () => {
+    const directory = join(root, "cancel-publication")
+    const publishing = heldListing()
+    const abort = new AbortController()
+    let mutated = false
+    let settled = false
+    const operation = withSharedCodexMutation(
+      directory,
+      async () => {
+        mutated = true
+      },
+      abort.signal,
+      publishing.list,
+    )
+    void operation.then(
+      () => {
+        settled = true
+      },
+      () => {
+        settled = true
+      },
+    )
+    try {
+      await publishing.reached
+      abort.abort()
+      await Promise.resolve()
+      expect(settled).toBe(false)
+    } finally {
+      publishing.release()
+    }
+    await expect(operation).rejects.toMatchObject({ name: "AbortError" })
+    expect(mutated).toBe(false)
+    expect(await readdir(directory)).toEqual([])
+    await withSharedCodexMutation(directory, async () => {
+      mutated = true
+    })
+    expect(mutated).toBe(true)
+  })
+
+  test("a live paused publisher's incomplete ticket is not stolen by age", async () => {
+    const directory = join(root, "paused-partial")
+    const partial = await registerServer(directory, 401, "s401")
+    writeFileSync(join(directory, `${partial.seq}.json`), "{")
+    utimesSync(join(directory, `${partial.seq}.json`), new Date(0), new Date(0))
+    writeFileSync(join(directory, ".401.1.tmp"), JSON.stringify({ pid: 401, started: "s401" }))
+    const waiting = await registerServer(directory, 402, "s402")
+    expect(
+      await currentOwner(directory, probeOf({ 401: "s401", 402: "s402" }), true),
+    ).toBeUndefined()
+    // A killed partial publisher has no live temporary ticket and blocks no successor by age.
+    expect(await currentOwner(directory, probeOf({ 402: "s402" }), true)).toEqual(waiting)
+  })
+
+  for (const state of ["Z", "X"]) {
+    test.skipIf(process.platform !== "linux")(
+      `a ${state} process cannot retain a mutation ticket`,
+      async () => {
+        const directory = join(root, `exited-state-${state}`)
+        const pid = 42424242
+        const started = "123456"
+        const dead = await registerServer(directory, pid, started)
+        const realRead = fs.readFileSync
+        const reads = spyOn(fs, "readFileSync").mockImplementation(((
+          ...args: Parameters<typeof fs.readFileSync>
+        ) => {
+          if (String(args[0]) === `/proc/${pid}/stat`)
+            return `${pid} (exited (holder)) ${state} ${Array(18).fill("0").join(" ")} ${started}`
+          return realRead(...args)
+        }) as typeof fs.readFileSync)
+        const realKill = process.kill
+        const signals = spyOn(process, "kill").mockImplementation((target, signal) =>
+          target === pid ? true : realKill(target, signal),
+        )
+        try {
+          expect(
+            await withSharedCodexMutation(
+              directory,
+              async () => "acquired past the exited holder",
+              AbortSignal.timeout(3_000),
+            ),
+          ).toBe("acquired past the exited holder")
+          expect(await readdir(directory)).toEqual([`${dead.seq}.json`])
+        } finally {
+          reads.mockRestore()
+          signals.mockRestore()
+        }
+      },
+    )
+  }
+
+  test(
+    "a live mutation holder is not stolen and SIGKILL cannot block the next process",
+    async () => {
+      const directory = join(root, "killed-holder")
+      const entered = join(root, "holder-entered")
+      const source = `
+        import { writeFileSync } from "node:fs";
+        import { withSharedCodexMutation } from ${JSON.stringify(ownerModule)};
+        await withSharedCodexMutation(${JSON.stringify(directory)}, async () => {
+          writeFileSync(${JSON.stringify(entered)}, "entered");
+          await Bun.stdin.text();
+        });
+      `
+      const holder = Bun.spawn([process.execPath, "-e", source], {
+        env: { ...process.env, ...NO_TRANSPILER_CACHE },
+        stdin: "pipe",
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+      let next: Promise<string> | undefined
+      try {
+        const left = rowBudget()
+        await waitFor(
+          async () => existsSync(entered),
+          "the mutation holder's critical section",
+          () => `holder ${holder.pid}, exit ${holder.exitCode}`,
+          left(),
+        )
+        const ticket = (await readdir(directory)).find((name) => /^\d+\.json$/.test(name))
+        if (ticket === undefined) throw new Error("the holder published no numbered ticket")
+        utimesSync(join(directory, ticket), new Date(0), new Date(0))
+        expect((await currentOwner(directory, undefined, true))?.pid).toBe(holder.pid)
+        const publishing = heldListing()
+        next = withSharedCodexMutation(
+          directory,
+          async () => "acquired after death",
+          undefined,
+          publishing.list,
+        )
+        await publishing.reached
+        publishing.release()
+        await waitFor(
+          async () =>
+            (await readdir(directory)).filter((name) => /^\d+\.json$/.test(name)).length === 2,
+          "the successor's mutation ticket",
+          () => `holder ${holder.pid}, exit ${holder.exitCode}`,
+          left(),
+        )
+        expect((await currentOwner(directory, undefined, true))?.pid).toBe(holder.pid)
+        holder.kill("SIGKILL")
+        await holder.exited
+        expect(await next).toBe("acquired after death")
+        // The dead ticket remains; no stale-lock unlink can race a replacement acquisition.
+        expect(await readdir(directory)).toEqual([ticket])
+        expect(await withSharedCodexMutation(directory, async () => "again")).toBe("again")
+      } finally {
+        if (holder.exitCode === null) {
+          holder.stdin.end()
+          holder.kill("SIGKILL")
+        }
+        await holder.exited
+        await next?.catch(() => undefined)
+      }
+    },
+    WAITING_ROW_TIMEOUT_MS,
+  )
+})
+
+describe("failed shared Codex mutation publication", () => {
+  const root = temporaryDirectory("codex-mutation-publication")
+
+  test("a failed listing removes its live temporary ticket before a future hook acquires", async () => {
+    const directory = join(root, "failed-listing")
+    await expect(
+      withSharedCodexMutation(
+        directory,
+        async () => undefined,
+        undefined,
+        async () => {
+          throw Object.assign(new Error("listing failed"), { code: "EIO" })
+        },
+      ),
+    ).rejects.toThrow("listing failed")
+    expect(await readdir(directory)).toEqual([])
+    expect(await withSharedCodexMutation(directory, async () => "future hook")).toBe("future hook")
+  })
 })

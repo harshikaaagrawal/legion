@@ -46,6 +46,7 @@ type projectionStore struct {
 	lifecycles []string
 	gates      map[string]map[record.DesignStep]record.DesignGate
 	owed       []record.OwedStart
+	rank       record.RankState
 	// assignments is every experiment answer the store holds, by the key of the unit it covers,
 	// in experiment order, as record.Store.Assignments answers them.
 	assignments map[string][]record.Assignment
@@ -55,6 +56,10 @@ type projectionStore struct {
 	// branchRefusals is the refusal of each issue's branch row at the generation it stands in, as
 	// record.Store.BranchRefusals answers them.
 	branchRefusals []record.BranchRefusal
+}
+
+func (s projectionStore) RankState(context.Context, pgx.Tx, string) (record.RankState, error) {
+	return s.rank, nil
 }
 
 func (s projectionStore) PlanTasksOf(context.Context, pgx.Tx, string) ([]record.PlanTask, error) {
@@ -264,6 +269,12 @@ func TestProjectShowsOnlySlotlessTodoIssuesInDispatchRankOrder(t *testing.T) {
 			{Key: "LEGION-214", Project: "LEGION", Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Tree: "LEGION-214", Phase: phase.Admitted, Status: "todo", Rank: "00002", HandedOver: true},
 		},
 		slots: []record.Slot{{Issue: "LEGION-214", Index: 0, AdmittedAt: now}},
+		rank: record.RankState{Decision: &record.RankDecision{
+			Project: "LEGION", Setting: record.PriorityFirst, ReadAt: projectedAt,
+			Bands: []record.RankBand{{Band: "none", Starting: []string{"LEGION-213", "LEGION-212"}}},
+			First: "LEGION-213", Waiting: []string{"LEGION-212", "LEGION-213"},
+			Holders: []record.RankHolder{{Issue: "LEGION-214"}},
+		}},
 	}
 	got, err := Project(context.Background(), Inputs{Store: store, Project: "LEGION", Claims: []supervise.Claim{}, Now: projectedAt})
 	if err != nil {
@@ -446,6 +457,37 @@ func TestProjectNamesEachClaimsOwnWakeAndRoundState(t *testing.T) {
 	}
 }
 
+// A launch the daemon holds out of the pacing for its claim's failed launches is in the list of
+// every wake a claim waits on, and the state's `wakesWaiting` leaves it out: that list is every
+// wake the pacing holds, and the held launch takes no turn. The claim's own view names it, kind
+// `launch-held`, due at the moment the hold ends, beside a paced launch that both name.
+func TestProjectNamesALaunchHeldForItsFailedLaunchesOnItsClaimAlone(t *testing.T) {
+	const issue = "S2-4"
+	planner := claim.Token("legion-s2-4-planner")
+	reviewer := claim.Token("legion-s2-4-reviewer")
+	paced := api.WakeWaiting{Claim: planner, Issue: issue, Role: claim.RolePlanner, Kind: supervise.WakeLaunch, DueAt: projectedAt.Add(time.Minute)}
+	held := api.WakeWaiting{Claim: reviewer, Issue: issue, Role: claim.RoleReviewer, Kind: supervise.WakeLaunchHeld, DueAt: projectedAt.Add(40 * time.Minute)}
+
+	got, err := Project(context.Background(), Inputs{Store: projectionStore{}, Project: "LEGION", Claims: []supervise.Claim{
+		{Token: planner, Issue: issue, Role: claim.RolePlanner, State: supervise.StateQueued},
+		{Token: reviewer, Issue: issue, Role: claim.RoleReviewer, State: supervise.StateLaunching},
+	}, Wakes: []api.WakeWaiting{paced, held}, Now: projectedAt})
+	if err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+
+	if want := []api.WakeWaiting{paced}; !reflect.DeepEqual(got.WakesWaiting, want) {
+		t.Fatalf("wakesWaiting = %#v, want the paced launch alone, %#v", got.WakesWaiting, want)
+	}
+	view := got.Issues[issue]
+	if want := (&api.WakeView{Kind: supervise.WakeLaunch, DueAt: paced.DueAt}); !reflect.DeepEqual(view.Workers[claim.RolePlanner].Claim.Wake, want) {
+		t.Errorf("the planner's wake = %#v, want %#v", view.Workers[claim.RolePlanner].Claim.Wake, want)
+	}
+	if want := (&api.WakeView{Kind: supervise.WakeLaunchHeld, DueAt: held.DueAt}); !reflect.DeepEqual(view.Workers[claim.RoleReviewer].Claim.Wake, want) {
+		t.Errorf("the reviewer's wake = %#v, want its held launch due at the hold's end, %#v", view.Workers[claim.RoleReviewer].Claim.Wake, want)
+	}
+}
+
 func TestProjectShowsLaunchUncertainClaimsWithoutALocator(t *testing.T) {
 	token := claim.Token("legion-208-architect")
 	store := projectionStore{
@@ -531,6 +573,29 @@ func TestProjectShowsTheReviewRoundsDecisionOnThePullRequest(t *testing.T) {
 	}
 	if pr := got.Issues["LEGION-209"].PullRequest; pr == nil || pr.ReviewDecision != "" {
 		t.Fatalf("LEGION-209's pull request = %+v, want no decision before one is made", pr)
+	}
+}
+
+func TestTheStateServesEachOpenCheckOfAnIssue(t *testing.T) {
+	first, second := projectedAt.Add(-2*time.Hour), projectedAt.Add(-time.Hour)
+	const key = "LEGION-208"
+	store := projectionStore{
+		issues: []record.Issue{{Key: key, Tree: key, Project: "LEGION", Phase: phase.Done, Status: "done"}},
+		checks: []record.ProductionCheck{
+			{Issue: key, OpenedAt: first, BoundAt: projectedAt, Number: 42, Role: claim.RoleTester},
+			{Issue: key, OpenedAt: second, BoundAt: projectedAt, Number: 43, Role: claim.RoleTester},
+		},
+	}
+	state, err := Project(t.Context(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := state.Issues[key]
+	if len(got.ProductionChecks) != 2 || got.ProductionChecks[0].PullRequest != 42 || got.ProductionChecks[1].PullRequest != 43 {
+		t.Fatalf("productionChecks = %+v, want checks #42 then #43", got.ProductionChecks)
+	}
+	if got.Check == nil || !reflect.DeepEqual(*got.Check, got.ProductionChecks[1]) {
+		t.Fatalf("check = %+v, want the newest open check (#43)", got.Check)
 	}
 }
 
@@ -773,6 +838,13 @@ func TestProjectShowsTheWaitingLineInTheLinesOwnOrder(t *testing.T) {
 			"LEGION-50": {record.DesignStepSpec: {Issue: "LEGION-50", Step: record.DesignStepSpec, LatestVersion: 1, ApprovedVersion: &approved, ApprovedMark: record.EventMark{Seq: 8, At: opened}, EverOpened: true}},
 		},
 		owed: []record.OwedStart{{Issue: "LEGION-12", ID: 42, CreatedAt: projectedAt.Add(-time.Hour)}},
+		rank: record.RankState{Decision: &record.RankDecision{
+			Project: "LEGION", Setting: record.PriorityFirst, ReadAt: projectedAt,
+			Bands: []record.RankBand{{Band: "none", Returned: []string{"LEGION-10", "LEGION-12"},
+				Starting: []string{"LEGION-20", "LEGION-11", "LEGION-30"}}},
+			First: "LEGION-10", Waiting: []string{"LEGION-10", "LEGION-11", "LEGION-12", "LEGION-20", "LEGION-30"},
+			Returned: []string{"LEGION-10", "LEGION-12"},
+		}},
 	}
 	got, err := Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
 	if err != nil {
@@ -786,12 +858,32 @@ func TestProjectShowsTheWaitingLineInTheLinesOwnOrder(t *testing.T) {
 
 	// The gate opened before the child's start came back, so the root goes first; an approval
 	// that lands after it puts the root behind the child, which is the one axis the two share.
+	// No key joins or leaves the line, but its returned keys swap their order, which the decision
+	// was not read for: it no longer orders the line, which keeps its own order until Dispatch
+	// is read again.
 	gate := store.gates["LEGION-10"][record.DesignStepSpec]
 	gate.ApprovedMark.At = projectedAt
 	store.gates["LEGION-10"] = map[record.DesignStep]record.DesignGate{record.DesignStepSpec: gate}
 	got, err = Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
 	if err != nil {
 		t.Fatalf("Project with the gate opened last: %v", err)
+	}
+	if rank := got.Admission.Rank; rank == nil || rank.Unread == nil || rank.Unread.Reason != record.RankReasonLineChanged {
+		t.Fatalf("admission.rank with the returned keys swapped = %+v, want the decision not current: %q", rank, record.RankReasonLineChanged)
+	}
+	if want := []string{"LEGION-12", "LEGION-10", "LEGION-11", "LEGION-20", "LEGION-30"}; !reflect.DeepEqual(got.Admission.Waiting, want) {
+		t.Fatalf("admission.waiting with the gate opened last and no current decision = %#v, want the line's own order %#v", got.Admission.Waiting, want)
+	}
+	if slots := got.Admission.Slots; slots == nil || slots.BelowFirstWaiting != nil {
+		t.Fatalf("admission.slots with no current decision = %+v, want no belowFirstWaiting", slots)
+	}
+
+	// The decision read for the new order orders the line again.
+	store.rank.Decision.Bands[0].Returned = []string{"LEGION-12", "LEGION-10"}
+	store.rank.Decision.First, store.rank.Decision.Returned = "LEGION-12", []string{"LEGION-12", "LEGION-10"}
+	got, err = Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
+	if err != nil {
+		t.Fatalf("Project with the decision read for the new order: %v", err)
 	}
 	if want := []string{"LEGION-12", "LEGION-10", "LEGION-20", "LEGION-11", "LEGION-30"}; !reflect.DeepEqual(got.Admission.Waiting, want) {
 		t.Fatalf("admission.waiting with the gate opened last = %#v, want %#v", got.Admission.Waiting, want)

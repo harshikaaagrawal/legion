@@ -1,4 +1,10 @@
-import { type Query, type QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
+import {
+  type Query,
+  type QueryClient,
+  queryOptions,
+  type UseQueryResult,
+  useQuery,
+} from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import type { CredentialPendingResponse, CredentialPendingRow } from "../../api/types";
@@ -62,7 +68,17 @@ export interface CredentialRequests {
  *  request another does not show; and a list still `loading` or `failed` is counted by none of
  *  them, which draw no number until it is `listed`. */
 export function useCredentialRequests(): CredentialRequests {
-  const pending = useQuery(credentialPendingQuery());
+  return credentialRequestsOf(useQuery(credentialPendingQuery()));
+}
+
+/** `useCredentialRequests`'s reading of a read of `credentialPendingQuery` a caller already holds,
+ *  so a caller that reads more of that read than the list opens no second observer of it. */
+export function credentialRequestsOf(
+  pending: Pick<
+    UseQueryResult<CredentialPendingResponse | null>,
+    "data" | "isLoadingError" | "isPending"
+  >
+): CredentialRequests {
   if (pending.isPending) return { requests: [], status: "loading" };
   if (pending.isLoadingError) return { requests: [], status: "failed" };
   return { requests: pending.data?.pending ?? [], status: "listed" };

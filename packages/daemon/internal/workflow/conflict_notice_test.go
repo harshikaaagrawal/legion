@@ -84,7 +84,7 @@ func TestConfirmedConflictTellsTheCurrentRoleOncePerHead(t *testing.T) {
 	t.Run("a merge request already covers the conflict", func(t *testing.T) {
 		pool := seedConflictIssue(t, phase.Implementing, "in_progress", record.PullRequest{})
 		confirmsConflict(t, pool, &record.BaseRules{Required: []string{"ci"}})
-		askedOnce(t, pool, phase.Implementing, "in_progress", record.ConflictCheckNotGreen, "")
+		askedOnce(t, pool, phase.Implementing, "in_progress", record.ConflictCheckNotGreen, "", "ci")
 		assertRoleMessages(t, pool, key, nil)
 	})
 	t.Run("a held tester is told on the tester topic", func(t *testing.T) {

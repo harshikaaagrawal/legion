@@ -306,7 +306,8 @@ var _ runtime.PodWorkspaceReader = (*Runtime)(nil)
 
 // PodWorkspaceWork has the launcher of issue's pod read whether the issue workspace holds work that
 // no branch or tag on origin holds, where no role process runs to read through
-// (runtime.PodWorkspaceReader, R6 of #5285). The pod is the one the runtime holds
+// (runtime.PodWorkspaceReader), leaving out mergedHeads and their ancestors. The pod is the one the
+// runtime holds
 // for the issue now (IssuePod); the launcher is a connected one of that pod whose hello said it
 // reads a workspace (launchers.workspaceReader). The read is bounded by Options.SlowCommandTimeout
 // and one API call's time for the frame each way. The answer names the pod read
@@ -314,7 +315,7 @@ var _ runtime.PodWorkspaceReader = (*Runtime)(nil)
 // the pod. A pod the runtime cannot name or holds none of, a pod with no such launcher, a
 // connection that closes before the answer and a launcher that refuses are each an error, which
 // the caller reads as a read that could not be made, never as no work.
-func (r *Runtime) PodWorkspaceWork(ctx context.Context, issue string, allHeads bool) (runtime.WorkspaceWork, error) {
+func (r *Runtime) PodWorkspaceWork(ctx context.Context, issue string, allHeads bool, mergedHeads []string) (runtime.WorkspaceWork, error) {
 	pod, read := r.IssuePod(issue)
 	switch {
 	case !read:
@@ -322,19 +323,22 @@ func (r *Runtime) PodWorkspaceWork(ctx context.Context, issue string, allHeads b
 	case pod == "":
 		return runtime.WorkspaceWork{}, fmt.Errorf("read %s's workspace: the runtime holds no pod of the issue", issue)
 	}
-	return r.launcherWorkspaceWork(ctx, issue, pod, allHeads)
+	return r.launcherWorkspaceWork(ctx, issue, pod, allHeads, mergedHeads)
 }
 
 // launcherWorkspaceWork is PodWorkspaceWork's read of pod, the issue's pod the caller chose: every
-// answer, an error's included, names pod.
-func (r *Runtime) launcherWorkspaceWork(ctx context.Context, issue, pod string, allHeads bool) (runtime.WorkspaceWork, error) {
+// answer, an error's included, names pod. Its frame carries mergedHeads
+// (shimwire.WorkspaceWork.MergedHeads), which the launcher's read leaves out with their ancestors.
+// A frame the wire refuses, more heads than shimwire.MaxWorkspaceWorkMergedHeads or a head that is
+// not a commit id among them, is the read's error and is not sent.
+func (r *Runtime) launcherWorkspaceWork(ctx context.Context, issue, pod string, allHeads bool, mergedHeads []string) (runtime.WorkspaceWork, error) {
 	none := runtime.WorkspaceWork{PodUID: pod}
 	session := r.launchers.workspaceReader(issue, pod)
 	if session == nil {
 		return none, fmt.Errorf("read %s's workspace: no launcher of pod %s that reads a workspace is connected", issue, pod)
 	}
 	id := rand.Text()
-	frame := shimwire.WorkspaceWork{ID: id, Issue: issue, TimeoutMs: int(r.slowCommandTimeout.Milliseconds()), AllHeads: allHeads}
+	frame := shimwire.WorkspaceWork{ID: id, Issue: issue, TimeoutMs: int(r.slowCommandTimeout.Milliseconds()), AllHeads: allHeads, MergedHeads: mergedHeads}
 	if err := frame.Validate(); err != nil {
 		return none, fmt.Errorf("read %s's workspace: %w", issue, err)
 	}

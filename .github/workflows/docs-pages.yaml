@@ -238,6 +238,7 @@ on:
       - 'packages/envoy/internal/dispatch/dashboard/**'
       - 'packages/envoy/internal/dispatch/decisionread/**'
       - 'packages/envoy/internal/dispatch/deliveryaudit/*'
+      - 'packages/envoy/internal/dispatch/deliveryrank/**'
       - 'packages/envoy/internal/dispatch/docs/*'
       - 'packages/envoy/internal/dispatch/duty/**'
       - 'packages/envoy/internal/dispatch/embed/*'
@@ -365,8 +366,10 @@ permissions:
   contents: read
 
 jobs:
-  # The shared build, plus the two steps only main needs: the Pages artifact the deploy job
-  # below publishes, and the save of the go-docs cache entry.
+  # The shared build, plus the three steps only main needs. `upload-pages-artifact` adds two: the
+  # docs-site-dist artifact, which the site_names job below downloads and scans with the
+  # deployment's term list, and the Pages artifact the deploy job below publishes. `save-cache`
+  # adds the save of the go-docs cache entry.
   #
   # No timeout-minutes: GitHub's keywords for a job that calls a reusable workflow leave it out.
   # docs-site.yaml's own job carries the limit.
@@ -402,10 +405,11 @@ jobs:
           echo "main=$main" >> "$GITHUB_OUTPUT"
 
   # The built site, checked for the deployment's own term list before it deploys. docs-site.yaml's
-  # private-names job runs for pull requests too, whose own workflow files can change it, so it
-  # holds no secret and checks the rules the script spells alone. This job runs on main alone, from
-  # main's workflow file, reads the list from the private-names Environment, which admits main
-  # alone, and runs main's script over the site the build job uploaded, with no dependency code.
+  # build job checks the site public-only for pull requests too, whose own workflow files can
+  # change it, so it holds no secret and checks the rules the script spells alone. This job runs on
+  # main alone, from main's workflow file, reads the list from the private-names Environment, which
+  # admits main alone, and runs main's script over the site the build job uploaded, with no
+  # dependency code.
   site_names:
     needs: [build, ref]
     if: needs.ref.outputs.main == 'true'

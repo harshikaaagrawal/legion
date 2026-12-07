@@ -1,0 +1,44 @@
+{
+  "answers": [
+    {
+      "answer": "issue-record",
+      "removeKeyPaths": [
+        "waitingLine.rootRank"
+      ]
+    },
+    {
+      "answer": "state",
+      "addKeyPaths": [
+        "admission.rank",
+        "admission.rank.order",
+        "admission.rank.order.*",
+        "admission.rank.readAt",
+        "admission.rank.setting",
+        "admission.rank.unread",
+        "admission.rank.unread.reason",
+        "admission.rank.unread.since"
+      ],
+      "removeKeyPaths": [
+        "issues.*.waitingLine.rootRank"
+      ],
+      "addValues": {
+        "admission.rank.setting": [
+          "board_rank_alone",
+          "priority_first"
+        ]
+      }
+    }
+  ],
+  "routes": [],
+  "answerRows": [],
+  "enumeratedRows": [
+    {
+      "answer": "state",
+      "keyPath": "admission.rank.setting",
+      "values": [
+        "board_rank_alone",
+        "priority_first"
+      ]
+    }
+  ]
+}

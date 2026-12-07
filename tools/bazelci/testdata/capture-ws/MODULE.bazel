@@ -1,0 +1,10 @@
+# The capture workspace of tools/bazelci/cmd/bazel-capture: test data, not a part of the
+# repository's own Bazel build. tools/bazelci/testdata/README.md has every command that runs it.
+module(name = "capture_ws")
+
+bazel_dep(name = "rules_shell", version = "0.10.0")
+bazel_dep(name = "ext")
+local_path_override(
+    module_name = "ext",
+    path = "../capture-ext",
+)

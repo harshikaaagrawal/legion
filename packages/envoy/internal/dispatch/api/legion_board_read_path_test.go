@@ -9,7 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/parser"
+	"go/token"
 	"maps"
 	"math"
 	"net/http"
@@ -779,6 +782,11 @@ func TestNoCodeOnTheBoardsReadPathComputesAFact(t *testing.T) {
 
 	// 3. A cached population: a field of the server, which is what lives between requests.
 	fields := serverFields(t)
+	if !slices.ContainsFunc(fields, func(field sourceHit) bool {
+		return strings.Contains(field.text, "searchPipeline")
+	}) {
+		t.Fatal("serverFields did not read searchPipeline from serverSearchState")
+	}
 	if len(fields) == 0 {
 		t.Fatal("no field of type server was read, so search 3 counts nothing")
 	}
@@ -808,31 +816,86 @@ func TestNoCodeOnTheBoardsReadPathComputesAFact(t *testing.T) {
 	t.Logf("search 3's control read %d lines and matched %d", controlLines, len(control))
 }
 
-// serverFields is every line of `type server struct` that declares a field: what this process
-// keeps between requests. The block runs from its opening line to the first line that closes it.
+// serverFields is every named field server holds between requests, including fields promoted
+// through the state structs it embeds. An embedded state struct the package cannot read fails the
+// search rather than leaving a future cached fact unseen.
 func serverFields(t *testing.T) []sourceHit {
 	t.Helper()
-	body, err := os.ReadFile("server.go")
-	if err != nil {
-		t.Fatalf("read server.go: %v", err)
+	type structDecl struct {
+		file   string
+		body   []byte
+		fields *ast.FieldList
 	}
-	lines := strings.Split(string(body), "\n")
-	start := slices.Index(lines, "type server struct {")
-	if start < 0 {
-		t.Fatal("server.go holds no `type server struct {` line, so the search cannot read the server's fields")
+
+	fset := token.NewFileSet()
+	structs := map[string]structDecl{}
+	for _, path := range packageGoFiles(t, ".") {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		parsed, err := parser.ParseFile(fset, path, body, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, declaration := range parsed.Decls {
+			general, ok := declaration.(*ast.GenDecl)
+			if !ok || general.Tok != token.TYPE {
+				continue
+			}
+			for _, specification := range general.Specs {
+				typeSpec, ok := specification.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				structType, ok := typeSpec.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+				structs[typeSpec.Name.Name] = structDecl{
+					file: filepath.Base(path), body: body, fields: structType.Fields,
+				}
+			}
+		}
 	}
+
 	fields := []sourceHit{}
-	for index := start + 1; index < len(lines); index++ {
-		line := lines[index]
-		if line == "}" {
-			return fields
+	visited := map[string]bool{}
+	var addFields func(string)
+	addFields = func(name string) {
+		if visited[name] {
+			return
 		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
-			continue
+		visited[name] = true
+		declaration, ok := structs[name]
+		if !ok {
+			t.Fatalf("server field state %s has no struct declaration in this package", name)
 		}
-		fields = append(fields, sourceHit{file: "server.go", line: index + 1, text: line})
+		lines := strings.Split(string(declaration.body), "\n")
+		for _, field := range declaration.fields.List {
+			if len(field.Names) == 0 {
+				embedded, ok := field.Type.(*ast.Ident)
+				if !ok {
+					t.Fatalf("server field state %s embeds a non-local type", name)
+				}
+				addFields(embedded.Name)
+				continue
+			}
+			start := fset.Position(field.Pos()).Line
+			end := fset.Position(field.End()).Line
+			if start < 1 || end < start || end > len(lines) {
+				t.Fatalf("server field %s has unreadable source position", field.Names[0].Name)
+			}
+			for line := start; line <= end; line++ {
+				text := lines[line-1]
+				trimmed := strings.TrimSpace(text)
+				if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+					continue
+				}
+				fields = append(fields, sourceHit{file: declaration.file, line: line, text: text})
+			}
+		}
 	}
-	t.Fatal("server.go's `type server struct` block has no closing line")
-	return nil
+	addFields("server")
+	return fields
 }

@@ -1,0 +1,13 @@
+kind: Changed
+body: |-
+  The daemon's live-proof rig builds and runs the listener production now runs,
+  `legion-envoy-v35.131.0` at `4803fa099a4d9cf439f8814daa4d8f76bdf4ff65` (image
+  `ghcr.io/cybermonklabs/legion/envoy@sha256:743cf2bcf68436a817be9ad29523b93b522e0111d1b2f73cde7ffcb03f90e98e`),
+  in place of `legion-envoy-v34.21.0`. Its nats-server gives its users the grants of
+  `envoy-infra-v10.130.0` at `0fb5a4e54f900ac50764bae4c96562f185fb394c`, in place of
+  `envoy-infra-v10.129.0`. Both pins are in `internal/testenvoy/pinned.go`. The rig starts the
+  listener with production's session age, 2 hours in place of 5 minutes (`rigSessionAge`), and the
+  smoke's first step reads `session_max_age` `2h0m0s` on its `/healthz`.
+time: 2026-12-06T14:52:51Z
+custom:
+  Issue: pr7542

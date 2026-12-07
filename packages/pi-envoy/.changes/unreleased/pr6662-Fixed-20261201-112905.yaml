@@ -1,0 +1,5 @@
+kind: Fixed
+body: 'On a model whose session keeps every earlier input item (an `openai-responses` model whose thinking binds its prompt prefix and that sends the system role as `developer`: GPT-6.2 at Oh My Pi `18.18.6-sami.20261204-164134`), a card keeps the text its first request gave it: a clock difference measured after the card''s time was fixed no longer changes its age line, which would change an item an earlier request sent. Every other model keeps today''s text.'
+time: 2026-12-01T11:29:05.041768415Z
+custom:
+    Issue: pr6662

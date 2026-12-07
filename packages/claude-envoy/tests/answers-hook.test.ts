@@ -609,7 +609,7 @@ function allowedOutcome(
   items: readonly SessionAnswer[],
   reason: RegExp,
 ): "fresh" | "cached" | "failure" {
-  const fresh = renderSessionAnswers(items, { now: Date.now(), total: items.length }) as string
+  const fresh = renderSessionAnswers(items, { now: Date.now(), total: items.length }).text as string
   if (context === fresh) return "fresh"
   const lines = context.split("\n")
   const header = /^As read at \S+; this read failed: (.*?)\.?$/.exec(lines[1] ?? "")
@@ -676,7 +676,7 @@ test("puts the list into context at every SessionStart source and at SubagentSta
     DISPATCH_URL: dispatch.base,
     DISPATCH_TOKEN,
   }
-  const expected = renderSessionAnswers(items, { now: Date.now(), total: items.length })
+  const expected = renderSessionAnswers(items, { now: Date.now(), total: items.length }).text
   expect(expected?.startsWith(SESSION_ANSWERS_MARKER)).toBe(true)
 
   // Each hook carries the list Dispatch holds, or, when its start-up left the read only 150 ms
@@ -735,7 +735,7 @@ test("with Dispatch hanging, answers by the hook's deadline with the list a hook
       now: Date.now(),
       total: 1,
       cached: { readAt: cache.read_at, reason: `Dispatch did not answer within ${waited?.[1]} ms` },
-    }) as string,
+    }).text as string,
   )
   expect(context).toContain("Read before Dispatch hung.")
   expectWithinDeadline(run)
@@ -1191,7 +1191,7 @@ test("a refresher started after one read the Dispatch envoy.json named before re
   await refresherOutcome(
     state,
     before.base,
-    renderSessionAnswers(beforeItems, { now: Date.now(), total: 1 }) as string,
+    renderSessionAnswers(beforeItems, { now: Date.now(), total: 1 }).text as string,
   )
   // The command waits until the test opens the gate, so the refresher the hook below starts
   // writes no outcome over the planted one before the hook has looked.
@@ -1314,7 +1314,7 @@ test("with envoy.json unreadable, a list read from another Dispatch never stands
   await refresherOutcome(
     state,
     other.base,
-    renderSessionAnswers(items, { now: Date.now(), total: 1 }) as string,
+    renderSessionAnswers(items, { now: Date.now(), total: 1 }).text as string,
   )
 
   // envoy.json caught mid-edit: no URL can be read from it.

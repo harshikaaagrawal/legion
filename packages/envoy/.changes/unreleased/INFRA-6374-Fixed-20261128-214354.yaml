@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  A stored publish that NATS denies under the connection's own grant now fails with the
+  denial as soon as the server reports it, not when its acknowledgement wait runs out.
+  So a listener whose grant leaves out the wake subject sends an agent message back
+  for its next delivery at once, rather than after the 2 s wake report attempt.
+time: 2026-11-28T21:43:54Z
+custom:
+    Issue: INFRA-6374

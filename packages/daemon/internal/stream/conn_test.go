@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -1130,12 +1131,12 @@ func TestWorkspaceWorkOfAnOlderShimIsARefusal(t *testing.T) {
 	p := h.connect(testToken)
 	const budget = 5 * time.Minute
 	result := async(func() error {
-		_, err := h.conn().WorkspaceWork(context.Background(), "INFRA-945", budget)
+		_, err := h.conn().WorkspaceWork(context.Background(), "INFRA-945", budget, nil)
 		return err
 	})
 	request := p.expect(shimwire.TypeWorkspaceWork).(shimwire.WorkspaceWork)
-	if request.ID == "" || request.Issue != "INFRA-945" || request.TimeoutMs != int(budget.Milliseconds()) {
-		t.Fatalf("the shim received %+v, want the issue and the read's budget", request)
+	if request.ID == "" || request.Issue != "INFRA-945" || request.TimeoutMs != int(budget.Milliseconds()) || request.MergedHeads != nil {
+		t.Fatalf("the shim received %+v, want the issue and the read's budget, and no merged head", request)
 	}
 	p.send(shimwire.Response{ID: request.ID, Command: shimwire.TypeWorkspaceWork, Success: false, Error: "Unknown command: workspace-work"})
 	err := awaitResult(t, result)
@@ -1148,6 +1149,44 @@ func TestWorkspaceWorkOfAnOlderShimIsARefusal(t *testing.T) {
 	}
 	if errors.Is(err, runtime.ErrPromptRefused) {
 		t.Fatal("a refused workspace read reads as a refused prompt")
+	}
+}
+
+// The workspace read carries the merged heads the daemon gives it in its frame
+// (shimwire.WorkspaceWork.MergedHeads), in their order, so the shim leaves each and its ancestors
+// out of the work it counts. More heads than the frame's bound is the read's error, the frame's
+// own refusal, and nothing reaches the shim: the next read the shim receives is the one after it.
+// Dropping the heads from the frame, or sending a frame over the bound, fails this test.
+func TestWorkspaceWorkSendsTheMergedHeads(t *testing.T) {
+	h := startListener(t, harnessOptions{})
+	p := h.connect(testToken)
+	const budget = 5 * time.Minute
+	heads := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
+
+	over := make([]string, shimwire.MaxWorkspaceWorkMergedHeads+1)
+	for i := range over {
+		over[i] = fmt.Sprintf("%040x", i+1)
+	}
+	if _, err := h.conn().WorkspaceWork(context.Background(), "INFRA-945", budget, over); !errors.Is(err, shimwire.ErrMalformedFrame) {
+		t.Fatalf("a read with %d merged heads = %v, want the frame's own refusal (bound %d)", len(over), err, shimwire.MaxWorkspaceWorkMergedHeads)
+	}
+
+	var work runtime.WorkspaceWork
+	result := async(func() (err error) {
+		work, err = h.conn().WorkspaceWork(context.Background(), "INFRA-945", budget, heads)
+		return err
+	})
+	request := p.expect(shimwire.TypeWorkspaceWork).(shimwire.WorkspaceWork)
+	if !slices.Equal(request.MergedHeads, heads) {
+		t.Fatalf("the shim received merged heads %q, want %q: the frame over the bound reached it, or the heads were dropped", request.MergedHeads, heads)
+	}
+	commit := strings.Repeat("c", 40)
+	p.send(shimwire.WorkspaceWorkResult{ID: request.ID, OK: true, Head: commit, Commits: []string{commit}, Count: 1})
+	if err := awaitResult(t, result); err != nil {
+		t.Fatal(err)
+	}
+	if work.Count != 1 || work.Head != commit {
+		t.Fatalf("the read answered %+v, want the shim's one commit", work)
 	}
 }
 

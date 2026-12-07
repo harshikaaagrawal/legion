@@ -40,16 +40,27 @@ func TestAReturnWhileTheRetroRunsStopsItAndRefusesItsLateReport(t *testing.T) {
 	}
 	r.finish(implementer, "implement", api.HandoffCompleteRequest{Summary: "implemented", Commit: stepRecordsHead}, phase.Accepting)
 
+	// Keep the retro unsent until the merger takes its phase task. Otherwise the retro can
+	// reach the live implementer first and hold the merger's working-copy adoption.
+	// The resumed implementer has sent no report for its new launch, so the merger's adoption
+	// waits for its last turn's report until that turn's grace ends. Only a timer ends that
+	// hold, so the daemon booted by the release runs on the real clock.
+	r.clock = supervise.RealClock{}
+	r.releaseIdlePod(implementer)
+
 	if into := r.signOff(r.key); into != phase.Merging {
 		t.Fatalf("the owner's sign-off of %s moved it into %s, want merging", r.key, into)
 	}
 
-	// The merger takes its phase task first (phase tasks wait for other roles' turns before
-	// adopting the shared working copy), and the implementer takes the retro task beside it (no
-	// phase, so it runs alongside the merger's turn). Before the return, the retro posts its
-	// learnings comment and message on Dispatch.
+	// The merger takes its phase task while the implementer waits for ready after release.
+	// Reattach the implementer only then, so the retro runs beside the merger's turn.
 	merger := r.worker(claim.RoleMerger)
 	takeText(merger)
+	r.awaitLaunch(implementer.token)
+	if held := r.heldRetroTask(implementer); held.Phase != "" || held.DeliveredAt != nil || held.ConfirmedAt != nil {
+		t.Fatalf("the retro before the implementer is ready = %+v, want an unsent task of no phase", held)
+	}
+	r.reattach(implementer)
 	retroTask := takeText(implementer)
 	retroTaskOfTheMerge(t, "retro", retroTask)
 	implementer.waitState(supervise.StateWorking)

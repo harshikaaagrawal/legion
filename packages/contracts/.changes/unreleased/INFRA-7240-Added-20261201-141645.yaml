@@ -1,0 +1,16 @@
+kind: Added
+body: |-
+  The Dispatch contracts describe `rank_order` in project responses and `project.updated` events.
+  An unset project reports `priority_first`. A project set to use only board rank reports
+  `board_rank_alone`. No route writes the setting in this release.
+
+  The Dispatch contracts describe both answers of the delivery rank route and the latest Legion
+  admission blocks, including the optional rank a daemon reports.
+  The delivery rank request takes `waiting`, and its answer names `first` and each holder's `below_first`.
+
+  The Legion state schema reads `admission.rank`, including an unread decision, and reads
+  `admission.slots.belowFirstWaiting` as absent while the count waits for Dispatch's decision.
+  Waiting line entries still accept `rootRank` from older daemons.
+time: 2026-12-01T14:16:45Z
+custom:
+    Issue: INFRA-7240

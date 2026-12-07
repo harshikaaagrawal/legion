@@ -21,9 +21,9 @@ const anyRoleHoldersVersion = 20261124122030
 // still refuses the controller, a name with a capital and a name of 33 characters. The check is
 // added not valid, so the migration reads no stored row: the catalog records it unvalidated.
 func TestTheAnyRoleMigrationKeepsTheStoredHoldersAndTakesTheRoleGrammar(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	store := openEmptyTestStore(t)
-	migrateThrough(t, store, anyRoleHoldersVersion-1)
+	store := openMigratedTestStore(t, anyRoleHoldersVersion-1)
 	for _, statement := range []string{
 		`insert into projects (key, name, default_assignee) values ('INFRA', 'Infra', 'alice@d.example')`,
 		`insert into issues (key, project_key, number, title, created_by, rank) values ('INFRA-1', 'INFRA', 1, 'One', '{"kind":"user","id":"alice"}', 'U')`,
@@ -43,7 +43,7 @@ func TestTheAnyRoleMigrationKeepsTheStoredHoldersAndTakesTheRoleGrammar(t *testi
 		t.Fatalf("before the migration the table answered the role checker with %v, want its check refusing it (23514)", err)
 	}
 
-	migrateThrough(t, store, anyRoleHoldersVersion)
+	migrateAbove(t, store, anyRoleHoldersVersion-1, anyRoleHoldersVersion)
 
 	var stored string
 	if err := store.Pool.QueryRow(ctx, `select string_agg(role || '=' || session, ',' order by role) from issue_role_holders`).Scan(&stored); err != nil {
@@ -79,8 +79,8 @@ func TestTheAnyRoleMigrationKeepsTheStoredHoldersAndTakesTheRoleGrammar(t *testi
 // size, and whose own census answers 0. The limit is one byte, so a migration the census did not
 // exempt would be refused on issue_role_holders, which holds its two indexes' pages even empty.
 func TestCensusExemptsTheAnyRoleMigrationAtAnyTableSize(t *testing.T) {
-	store := openEmptyTestStore(t)
-	migrateThrough(t, store, anyRoleHoldersVersion-1)
+	t.Parallel()
+	store := openMigratedTestStore(t, anyRoleHoldersVersion-1)
 	report, err := census(context.Background(), store.Pool.Config().ConnString(), migrationsThrough(t, anyRoleHoldersVersion),
 		pgmigrate.CensusOptions{TableLimit: 1})
 	if err != nil {

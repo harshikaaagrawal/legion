@@ -599,7 +599,9 @@ func TestAnOperatorForgetBeforeTheFreshAgentIsReadyClearsTheForgetsCause(t *test
 // recording no session, and a retry in a new session — the controller's fresh_session, or
 // `legion claims retry --fresh-session` — drops nothing: the session the claim abandoned is still
 // the one the cause is about. So the spawn of that retry is built with the cause, and the agent it
-// starts is told in its own prompt that it does not continue that session.
+// starts is told in its own prompt that it does not continue that session. That retry is a
+// person's (RequestAskedRetry), which starts the hour of the claim's failed launches over, so it
+// launches the claim at once.
 func TestAFreshSessionRetryBeforeTheFreshAgentRegistersKeepsTheForgetsCause(t *testing.T) {
 	r := newByIDRig(t, byIDClaim(StateRetired, 3), nil)
 	r.rt.ScriptResume(fake.SpawnResult{Err: noSuchSession()})
@@ -614,7 +616,7 @@ func TestAFreshSessionRetryBeforeTheFreshAgentRegistersKeepsTheForgetsCause(t *t
 	}
 	from := len(r.rt.Calls())
 
-	r.must(RequestRetry{Claim: testToken, FreshSession: true})
+	r.must(RequestAskedRetry{Claim: testToken, FreshSession: true, By: SuspendedByOperator})
 
 	starts := r.starts(from)
 	if len(starts) != 1 || starts[0].Method != "Spawn" {

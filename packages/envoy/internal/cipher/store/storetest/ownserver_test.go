@@ -35,9 +35,9 @@ const ownServerPort = 5432
 // The data directory, data under t.TempDir(), is a copy of the test binary's one untouched data
 // directory, which TestMain has initdb make before any test runs (main_test.go), with trust
 // authentication, UTF8 and the C locale whatever the machine's is, syncing nothing to disk
-// (--no-sync). The copy is there because the two tests that call ownServer run in parallel from
-// the binary's start, so an initdb of each one's own, or a lazy one the first of them ran for
-// both, would be paid inside a test: in an issue pod initdb took about 0.8 s, the copy about
+// (--no-sync). The copy is there because the tests that call ownServer run in parallel from
+// the binary's start, so an initdb of each one's own, or a lazy one run by the first test to ask,
+// would be paid inside a test: in an issue pod initdb took about 0.8 s, the copy about
 // 0.15 s. An initdb that failed fails t with what initdb wrote. postgres runs as a child of the
 // test process with fsync off, listening on no TCP address (listen_addresses is empty) and on one
 // unix socket, in a directory from testtmp, since a socket under t.TempDir() can pass the 107

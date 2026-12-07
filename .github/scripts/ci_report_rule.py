@@ -25,11 +25,17 @@ def runs_results_action(steps) -> bool:
 # -json runs the test binary with -test.v=test2json, whose frame lines carry a mark. A -v or
 # -test.v of any other value replaces it, so a test could print a line that reads as its own pass.
 # No line here passes one, and each value bash fills in stands in double quotes after the flag
-# that takes it (-C "$dir", -run "^($names)\$"), so it is never a flag. A job that needs another
-# command adds its line here, with a row of its own in check-ci-filters.test.sh.
+# that takes it (-C "$dir", -run "^($names)\$"), so it is never a flag. The second line runs the
+# models command (tools/models/cmd/models), which writes the report's go test -json events itself:
+# a package models:<id> with a test per property, whose frame lines it marks, and the events of the
+# go test it runs for a model's Go comparison, which it starts with -json and no -v. Its `--` ends
+# its flags, so a model id a spec file names, each word of "${models[@]}", is never a flag. A job
+# that needs another command adds its line here, with a row of its own in check-ci-filters.test.sh.
 REPORT_FORMS = (
     'go -C "$dir" test -json -count=1 -run "^($names)\\$" . | tee -a "$RUNNER_TEMP/spec-report/report.jsonl" '
     '| jq -rj \'select(.Action=="output") | .Output\' || status=1',
+    '"$RUNNER_TEMP/models" run --depth "$MODELS_DEPTH" --enforce-limit --report "$RUNNER_TEMP/spec-report/report.jsonl" '
+    '--summary "$GITHUB_STEP_SUMMARY" -- "${models[@]}" || status=$?',
 )
 # REPORT_FORMS as the refusals of rules 26 and 27 show it: each line in backticks, joined by "; ".
 REPORT_FORMS_SHOWN = "; ".join(f"`{form}`" for form in REPORT_FORMS)

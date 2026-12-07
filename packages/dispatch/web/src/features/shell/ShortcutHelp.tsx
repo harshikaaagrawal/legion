@@ -77,11 +77,42 @@ export const SCOPE_ORDER: readonly KeymapScope[] = [
   "dialog",
 ];
 
+/** A line of `?`: what it does, the keys that do it, and whether they apply right now. */
+type ShortcutRow = Pick<KeyBindingDescription, "enabled" | "id" | "keys" | "label">;
+
 /**
- * Every registered shortcut, grouped by scope and live-filtered. `snapshot` is the registry as
- * it stood when `?` was pressed — with focus still on the row the user was on, so per-row
- * bindings report the right availability — and `null` while closed. Inactive rows are greyed.
- * A route change closes it, like the search palette.
+ * The list keys that writing boxes and editors take for themselves, which `?` lists after the
+ * scopes, under "Writing". They are no keymap bindings, since a binding would take `Tab` from the
+ * box, so the registry never describes them and they always apply. `Control` is written out
+ * because the exit is the Control key on a Mac too, where `$mod` shows as Command. Each direction
+ * of the exit has a row of its own: both on one row are wider than a phone's screen.
+ */
+const WRITING_KEYS: readonly ShortcutRow[] = [
+  { enabled: true, id: "indent", keys: ["Tab"], label: "Indent a list item" },
+  { enabled: true, id: "outdent", keys: ["Shift+Tab"], label: "Outdent a list item" },
+  {
+    enabled: true,
+    id: "leave-forward",
+    keys: ["Control+M Tab"],
+    label: "Leave a list to the next control",
+  },
+  {
+    enabled: true,
+    id: "leave-back",
+    keys: ["Control+M Shift+Tab"],
+    label: "Leave a list to the previous control",
+  },
+];
+
+/** The heading of `WRITING_KEYS` in `?`, and the scope word the filter matches them by. */
+const WRITING_LABEL = "Writing";
+
+/**
+ * Every registered shortcut, grouped by scope, then the list keys of writing boxes and editors
+ * (`WRITING_KEYS`), all live-filtered. `snapshot` is the registry as it stood when `?` was
+ * pressed — with focus still on the row the user was on, so per-row bindings report the right
+ * availability — and `null` while closed. Inactive rows are greyed. A route change closes it,
+ * like the search palette.
  */
 export function ShortcutHelp({
   onClose,
@@ -101,15 +132,14 @@ export function ShortcutHelp({
   }
 
   const needle = filter.trim().toLowerCase();
+  const matches = (entry: ShortcutRow, scope: string) =>
+    `${entry.label} ${entry.keys.join(" ")} ${scope}`.toLowerCase().includes(needle);
   // A palette-only action has no keys; `?` is the list of keys, so it has nothing to show here.
   const keyed = snapshot.filter((entry) => entry.keys.length > 0);
-  const shown =
-    needle === ""
-      ? keyed
-      : keyed.filter((entry) =>
-          `${entry.label} ${entry.keys.join(" ")} ${entry.scope}`.toLowerCase().includes(needle)
-        );
+  const shown = needle === "" ? keyed : keyed.filter((entry) => matches(entry, entry.scope));
   const scopes = SCOPE_ORDER.filter((scope) => shown.some((entry) => entry.scope === scope));
+  const writing =
+    needle === "" ? WRITING_KEYS : WRITING_KEYS.filter((entry) => matches(entry, WRITING_LABEL));
 
   return (
     <>
@@ -143,41 +173,59 @@ export function ShortcutHelp({
             </button>
           </div>
           <div className="overflow-y-auto p-3">
-            {shown.length === 0 ? (
+            {shown.length === 0 && writing.length === 0 ? (
               <p className={`px-2 py-3 text-sm ${textMutedOnSurface}`}>No shortcuts match</p>
             ) : (
-              scopes.map((scope) => (
-                <section aria-label={SCOPE_LABELS[scope]} className="mb-4 last:mb-0" key={scope}>
-                  <h3
-                    className={`mb-1 px-2 text-xs font-semibold tracking-wide uppercase ${textMutedOnSurface}`}
-                  >
-                    {SCOPE_LABELS[scope]}
-                  </h3>
-                  <ul>
-                    {shown
-                      .filter((entry) => entry.scope === scope)
-                      .map((entry) => (
-                        <li
-                          className={`flex min-h-11 items-center justify-between gap-4 rounded-lg px-2 py-1.5 text-sm ${
-                            entry.enabled
-                              ? textPrimaryOnSurface
-                              : `opacity-50 ${textMutedOnSurface}`
-                          }`}
-                          data-enabled={entry.enabled}
-                          key={`${entry.scope}-${entry.id}`}
-                        >
-                          <span>{entry.label}</span>
-                          <KeyHints keys={entry.keys} />
-                        </li>
-                      ))}
-                  </ul>
-                </section>
-              ))
+              <>
+                {scopes.map((scope) => (
+                  <ShortcutSection
+                    key={scope}
+                    label={SCOPE_LABELS[scope]}
+                    rows={shown.filter((entry) => entry.scope === scope)}
+                  />
+                ))}
+                {writing.length === 0 ? null : (
+                  <ShortcutSection label={WRITING_LABEL} rows={writing} />
+                )}
+              </>
             )}
           </div>
         </div>
       </div>
     </>
+  );
+}
+
+/** One heading of `?` and its lines. */
+function ShortcutSection({
+  label,
+  rows,
+}: {
+  label: string;
+  rows: readonly ShortcutRow[];
+}): ReactNode {
+  return (
+    <section aria-label={label} className="mb-4 last:mb-0">
+      <h3
+        className={`mb-1 px-2 text-xs font-semibold tracking-wide uppercase ${textMutedOnSurface}`}
+      >
+        {label}
+      </h3>
+      <ul>
+        {rows.map((entry) => (
+          <li
+            className={`flex min-h-11 items-center justify-between gap-4 rounded-lg px-2 py-1.5 text-sm ${
+              entry.enabled ? textPrimaryOnSurface : `opacity-50 ${textMutedOnSurface}`
+            }`}
+            data-enabled={entry.enabled}
+            key={entry.id}
+          >
+            <span>{entry.label}</span>
+            <KeyHints keys={entry.keys} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

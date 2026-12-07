@@ -1,6 +1,9 @@
 package mergewindow
 
-import "math"
+import (
+	"cmp"
+	"math"
+)
 
 // Order is how one delivery rank stands against another.
 type Order int
@@ -41,6 +44,30 @@ func CompareRank(a, b DeliveryRank) Order {
 		return Above
 	}
 	return Below
+}
+
+// postOrder orders a before b (-1), after it (1) or with it (0), as the evaluator posts
+// verdicts (installationOrder): a rank read before one not read, then CompareRank's order, and two
+// ranks CompareRank leaves equal, two projects at one priority, by board rank and then project.
+// It keeps every order CompareRank gives and makes the rest total, so a sort by it is the same
+// at every pass whatever order the ranks came in.
+func postOrder(a, b DeliveryRank) int {
+	switch {
+	case a.Known != b.Known:
+		if a.Known {
+			return -1
+		}
+		return 1
+	case !a.Known:
+		return 0
+	}
+	switch CompareRank(a, b) {
+	case Above:
+		return -1
+	case Below:
+		return 1
+	}
+	return cmp.Or(cmp.Compare(a.BoardRank, b.BoardRank), cmp.Compare(a.Project, b.Project))
 }
 
 // noPriority is where an issue with no priority sorts: after every priority Dispatch assigns.

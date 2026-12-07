@@ -52,7 +52,7 @@ func TestValidationPathsCoverThePathsValidateChecks(t *testing.T) {
 	}
 	var declared []readPath
 	for _, item := range m.models {
-		paths, err := validationPaths(t.Context(), item.(object), f.root)
+		paths, err := validationPaths(t.Context(), item.(object), f.root, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,6 +152,31 @@ func TestMissingReplacementTargetIsReadAtItsNearestDirectory(t *testing.T) {
 	reads := readGlobs(t, f.root)
 	if !slices.Contains(reads, validationRead{"packages/targets/**", "fixture", "Go replacement target"}) {
 		t.Errorf("reads %v lack packages/targets/**, where the walk found gone missing", reads)
+	}
+}
+
+func TestDerivedReadsListAbsentWorkspacePins(t *testing.T) {
+	f := newFixture(t)
+	test := f.addGo(f.model, "replay")
+	test["module"], test["package"] = "packages/example", "."
+	addComparison(f.model, "goAgrees", "replay")
+	f.write("go.work", "go 1.23\nuse (\n\t./packages/example\n\t./packages/member\n)\nreplace example.com/target => ./packages/target\n")
+	f.write("packages/example/go.mod", "module example.com/example\ngo 1.23\n")
+	f.write("packages/example/go.sum", "")
+	f.write("packages/example/example_test.go", "package example\n")
+	f.write("packages/member/go.mod", "module example.com/member\ngo 1.23\n")
+	f.write("packages/target/README.md", "")
+	f.save()
+
+	got, err := DerivedReads(t.Context(), f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globs := strings.Split(got, "\n")
+	for _, want := range []string{"packages/member/go.sum", "packages/target/go.mod"} {
+		if !slices.Contains(globs, want) {
+			t.Errorf("derived reads lack absent pin %s:\n%s", want, got)
+		}
 	}
 }
 
@@ -338,5 +363,16 @@ func TestRepositoryReadsAreCurrent(t *testing.T) {
 	}
 	if string(have) != want {
 		t.Fatalf("%s is stale; from the repository root run: go -C tools run ./models/cmd/models reads > %s", readsPath, readsPath)
+	}
+	globs := strings.Split(want, "\n")
+	for _, path := range []string{"go.work", "go.work.sum", "packages/daemon/go.mod", "packages/daemon/go.sum", "packages/envoy/go.mod", "packages/envoy/go.sum"} {
+		if !slices.Contains(globs, path) {
+			t.Errorf("repository reads lack workspace pin %s", path)
+		}
+	}
+	for _, path := range []string{"packages/daemon", "packages/daemon/**", "packages/envoy", "packages/envoy/**"} {
+		if slices.Contains(globs, path) {
+			t.Errorf("repository reads include whole module %s", path)
+		}
 	}
 }

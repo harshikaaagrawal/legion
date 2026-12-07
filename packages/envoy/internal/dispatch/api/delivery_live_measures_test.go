@@ -35,13 +35,13 @@ func TestAMeasuresViewIsMarkedByAMergeBeforeItsWindow(t *testing.T) {
 	}
 }
 
-// TestAMeasuresViewIsMarkedByEveryDeployRunChange: a measures view's deploys_with_prs counts a
-// deploy of its window by the pull requests it ships first, which the deploy runs created before
-// the window decide as well (pop.windowShipped reads the runs created from the window's start, and
-// delivery.Deploys.ShippedBy the rows before it): a run created before the window whose production
-// job lands late can ship a pull request a deploy of the window shipped until then. So a change of
-// a deploy run or of one of its jobs marks every measures view, whenever the run was created, as it
-// marks every timeline view. A pipeline view, which reads the deploy runs started in its shown days
+// TestAMeasuresViewIsMarkedByEveryDeployRunChange: a change of a deploy run or of one of its jobs
+// can move the deploy recorded of the run, whose ship time every pull request attributed to it
+// reads, and no change of the deploy's own tells a view (touchedByDeliveryRow says why): a run
+// started before the window is the deploy of a pull request merged in it where GitHub created the
+// run before it recorded the merge, which nothing Dispatch reads rules out. So a change of a deploy
+// run or of one of its jobs marks every measures view, whenever the run was created, as it marks
+// every timeline view. A pipeline view, which reads the deploy runs started in its shown days
 // alone, is not marked by a run created before them. A pipeline view names no window, only an at,
 // and shows the seven UTC days ending on at's day; the one here is at the window's last second, so
 // its seven days are the window's and the run created inside the window falls in them.

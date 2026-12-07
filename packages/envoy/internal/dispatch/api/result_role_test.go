@@ -17,7 +17,7 @@ import (
 )
 
 // The tests of this file hold the rule of dispatch://INFRA-3994: a result's stored role is the
-// role its session holds on the recording issue (issue_role_holders, which the Legion daemon
+// role its session holds on the recording issue (issue_role_session_holders, which the Legion daemon
 // publishes), never the role the request names, and the empty string for a session or a person
 // that holds none.
 

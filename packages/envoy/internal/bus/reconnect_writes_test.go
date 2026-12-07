@@ -27,7 +27,7 @@ import (
 // key and the same publish, sent again, are read by the row's observer, so the observer would read
 // either write had it reached the server.
 //
-// A KV write whose caller holds a deadline waits for the connection within it (bus.Bounded); the
+// A KV write whose caller holds a deadline waits for the connection within it (bus.BoundedOn); the
 // listener's TestAWriteThroughANATSReconnectWaitsOrFailsByName drives that through its routes.
 func TestAWriteThroughANATSReconnectWaitsOrFailsByName(t *testing.T) {
 	// Not parallel: the KV write's failure has a wall-clock bound of 1 s.

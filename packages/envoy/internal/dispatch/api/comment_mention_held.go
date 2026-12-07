@@ -1,7 +1,6 @@
 package api
 
 import (
-	"log/slog"
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
@@ -18,8 +17,8 @@ type heldWait struct {
 // warnHeld logs the one WARN of send, held behind wait since send.heldSince, as of now: its owner,
 // the earlier event it waits behind and that event's last publish error, beside the ERROR the
 // outbox writes for that event's own failed publish, which is the cause.
-func warnHeld(send mentionSend, wait heldWait, now time.Time) {
-	slog.Warn("dispatch: a comment mention's send waits behind an earlier event of its owner",
+func (m *mentionSender) warnHeld(send mentionSend, wait heldWait, now time.Time) {
+	m.log().Warn("dispatch: a comment mention's send waits behind an earlier event of its owner",
 		"owner", send.owner(), "comment", send.comment.ID, "target", send.mention.Target, "session", wait.session,
 		"event_id", wait.by.EventID, "publish_error", deref(wait.by.PublishError),
 		"held_for", now.Sub(send.heldSince).Round(time.Second))
@@ -39,7 +38,7 @@ func (m *mentionSender) reportLate(lane laneKey, item mentionSend) {
 	m.mu.Lock()
 	wait := m.reportedWaitLocked(lane, item)
 	m.mu.Unlock()
-	warnHeld(item, wait, now)
+	m.warnHeld(item, wait, now)
 }
 
 // reportedWaitLocked is what a late WARN of item, leaving lane, names (reportLate): what the lane

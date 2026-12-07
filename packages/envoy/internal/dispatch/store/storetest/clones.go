@@ -9,7 +9,9 @@ import (
 )
 
 // cloneTiming covers the per-test database alone, from its first admin Acquire through
-// store.Open (or through the JIT statement for Empty, which opens no pool).
+// store.Open (or through the JIT statement for Empty, which opens no pool). Where Open's template
+// was resolved again, its interval starts at the first admin Acquire after that, so the rebuild
+// stays out (createTestDatabase); its wait and create still count every admin statement it ran.
 type cloneTiming struct {
 	start, end         time.Time
 	wait, create, open time.Duration

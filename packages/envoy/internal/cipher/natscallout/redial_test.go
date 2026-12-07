@@ -3,15 +3,16 @@
 package natscallout
 
 import (
-	"context"
-	"log/slog"
 	"net/http"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/testnats"
 	"github.com/sjawhar/envoy/internal/testwait"
 )
@@ -27,109 +28,204 @@ func hubConnects(t *testing.T, server *testnats.Server) int64 {
 	return *varz.TotalConnections
 }
 
+// testRedialWait is the wait a replica given a redialRecorder takes in place of each one its
+// schedule draws, so no test waits the schedule out. No verdict reads it: a test reads the drawn
+// waits the recorder was handed.
+const testRedialWait = 10 * time.Millisecond
+
+// redialPass is one wait the redial schedule drew (bus.WithRedialWait), with the pass it was for.
+type redialPass struct {
+	pass int
+	wait time.Duration
+}
+
+// redialRecorder keeps the waits the schedule drew, in the order it handed them to take, and has
+// the replica wait testRedialWait in place of each (replicaRedialWait).
+type redialRecorder struct {
+	mu     sync.Mutex
+	passes []redialPass
+}
+
+func newRedialRecorder() *redialRecorder { return &redialRecorder{} }
+
+func (r *redialRecorder) take(pass int, wait time.Duration) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.passes = append(r.passes, redialPass{pass: pass, wait: wait})
+	return testRedialWait
+}
+
+func (r *redialRecorder) mark() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.passes)
+}
+
+func (r *redialRecorder) recorded() []redialPass { return r.since(0) }
+
+func (r *redialRecorder) since(mark int) []redialPass {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.passes[mark:])
+}
+
 // startRefused starts the auth service against the server at url with keys' seeds, stopped when
 // the test ends, without waiting for it to connect: here the hub refuses it.
-func startRefused(t *testing.T, url string, keys testnats.CalloutKeys) *Service {
+func startRefused(t *testing.T, url string, keys testnats.CalloutKeys, deps Deps, options ...replicaOption) *Service {
 	t.Helper()
-	service, err := Start(t.Context(), serviceSettings(t, url, keys), Deps{Log: slog.New(slog.DiscardHandler)})
+	service, err := Start(t.Context(), serviceSettings(t, url, keys).withReplica(options...), deps)
 	require.NoError(t, err)
 	t.Cleanup(service.Close)
 	return service
 }
 
-// redialWindow is how long TestAReplicaTheHubRefusesRedialsOnABackoffAndStaysLive counts the
-// replica's connects, and redialsInWindow and redialsAtLeast the most and the least its backoff can
-// make in that time (bus.WithPromptReconnect). The most holds for any window short of
-// redialWindowBound: the first connect, the first redial at once, and redials after waits of at
-// least 125 ms, 250 ms, 500 ms, then 1 s each at the 2 s cap, so the seventh wait ends at 4.875 s
-// at the earliest and the eighth at 5.875 s, nine connects. The least sums the waits at their
-// longest, under 50 ms, 250 ms, 500 ms and 1 s: the fourth redial starts by 1.8 s, so five connects
-// are made with more than 3 s of the window left for their dials. A window that overran its bound,
-// as a stalled runner can make it, fails as that rather than as a backoff that redialled too
-// often. Without the backoff the replica redialled every 25 ms on average, 35 connects a second
-// (1,055 in 30 s, measured before it), so about 175 here.
-const (
-	redialWindow      = 5 * time.Second
-	redialWindowBound = 5875 * time.Millisecond
-	redialsInWindow   = 9
-	redialsAtLeast    = 5
-)
-
-// A replica whose hub refuses its own user, as a hub does whose auth_callout does not list that
-// user yet, redials on a backoff (bus.WithPromptReconnect) and never gives up on the hub,
-// and its /livez stays 200 throughout: a hub that refuses the replica is not a replica that
-// stalled, and a probe that killed it would only start the next replica refused the same way.
-//
-// The hub counts each connect it accepts, the refused ones included (hubConnects). The test first
-// makes one refused connect of its own and reads the count move by one, so the count cannot read
-// low for a hub that does not count a refused connect; and the replica must be counted at least
-// redialsAtLeast times, so it cannot pass with a replica that stopped dialling.
+// A refused replica must keep redialling on a backoff and stay live: restarting it would only
+// start another replica the hub refuses. Recorded passes must correspond to real refused dials.
+// The next heartbeat tick proves the previous beat finished before the clock advances.
+// Past the staleness bound, only a replica that can take a decision slot should report live.
 func TestAReplicaTheHubRefusesRedialsOnABackoffAndStaysLive(t *testing.T) {
-	// Not parallel: withLiveness writes livenessBound, livenessTick, package variables a replica reads
-	withLiveness(t, 20*time.Millisecond, 500*time.Millisecond)
-	keys := testnats.NewCalloutKeys(t)
-	_, other := testnats.User(t)
-	server, url := testnats.StartNkeyAuthorizedServer(t, other)
+	t.Parallel()
+	const (
+		tick  = 20 * time.Millisecond
+		bound = 200 * time.Millisecond
+	)
+	for _, row := range []struct {
+		name string
+		live bool
+	}{
+		{"the replica", true},
+		{"control: no decision slots", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			keys := testnats.NewCalloutKeys(t)
+			_, other := testnats.User(t)
+			server, url := testnats.StartNkeyAuthorizedServer(t, other)
 
-	before := hubConnects(t, server)
-	_, err := testnats.ConnectSeed(t, url, keys.ServiceSeed)
-	require.ErrorIs(t, err, nats.ErrAuthorization, "the hub admitted the service's user, so nothing here is refused")
-	require.Equal(t, before+1, hubConnects(t, server), "the hub's count missed a refused connect")
+			before := hubConnects(t, server)
+			_, err := testnats.ConnectSeed(t, url, keys.ServiceSeed)
+			require.ErrorIs(t, err, nats.ErrAuthorization, "the hub admitted the service's user, so nothing here is refused")
+			baseline := hubConnects(t, server)
+			require.Equal(t, before+1, baseline, "the hub's count missed a refused connect")
 
-	start := hubConnects(t, server)
-	refusing := time.Now()
-	service := startRefused(t, url, keys)
-	for time.Since(refusing) < redialWindow {
-		require.Equal(t, http.StatusOK, livenessStatus(service), "/livez failed while the hub refused the replica")
-		require.False(t, service.conn.IsClosed(), "the replica gave up on the hub")
-		time.Sleep(50 * time.Millisecond)
+			start := time.Now()
+			fake := clocktest.New(start)
+			recorder := newRedialRecorder()
+			options := []replicaOption{replicaLiveness(tick, bound), replicaRedialWait(recorder.take)}
+			if !row.live {
+				options = append(options, replicaSlots(0))
+			}
+			service := startRefused(t, url, keys, Deps{Clock: fake}, options...)
+			requireRefused := func() {
+				require.False(t, service.conn.IsClosed(), "the replica gave up on the hub")
+				require.False(t, service.conn.IsConnected(), "the hub admitted the replica, so nothing here was refused")
+			}
+			if row.live {
+				waits := [...]struct{ low, top time.Duration }{
+					{0, 50 * time.Millisecond},
+					{125 * time.Millisecond, 250 * time.Millisecond},
+					{250 * time.Millisecond, 500 * time.Millisecond},
+					{500 * time.Millisecond, time.Second},
+					{time.Second, 2 * time.Second},
+					{time.Second, 2 * time.Second},
+					{time.Second, 2 * time.Second},
+				}
+				checked := 0
+				testwait.Until(t, "seven draws of the refused replica's backoff", func() (int, bool) {
+					requireRefused()
+					passes := recorder.since(checked)
+					for _, pass := range passes[:min(len(passes), len(waits)-checked)] {
+						want := waits[checked]
+						checked++
+						require.Equal(t, checked, pass.pass, "redial pass out of order")
+						require.True(t, pass.wait >= want.low && pass.wait < want.top,
+							"redial pass %d drew %s, want [%s, %s)", pass.pass, pass.wait, want.low, want.top)
+						// nats.go v1.55.0's connect makes the first dial before doReconnect.
+						// With one server, doReconnect draws pass 1 before redialling, then
+						// one pass after each refusal. At pass n, /varz must therefore count
+						// at least n dials: the initial one and n-1 redials.
+						require.GreaterOrEqual(t, hubConnects(t, server)-baseline, int64(pass.pass),
+							"the hub missed a refused dial by redial pass %d", pass.pass)
+					}
+					return checked, checked == len(waits)
+				})
+			}
+
+			fake.AwaitArmedAt(t, "the first heartbeat tick", start.Add(tick))
+			for k := range 11 {
+				fake.Advance(tick)
+				if row.live {
+					fake.AwaitArmedAt(t, "the next heartbeat tick", start.Add(time.Duration(k+2)*tick))
+				}
+			}
+			requireRefused()
+			want := http.StatusOK
+			if !row.live {
+				want = http.StatusServiceUnavailable
+			}
+			require.Equal(t, want, livenessStatus(service), "/livez after eleven ticks while the hub refused the replica")
+		})
 	}
-	connects := hubConnects(t, server) - start
-	elapsed := time.Since(refusing)
-	require.False(t, service.conn.IsConnected(), "the hub admitted the replica, so nothing here was refused")
-	t.Logf("the replica connected %d times in %s", connects, elapsed.Round(time.Millisecond))
-	require.Less(t, elapsed, redialWindowBound,
-		"the counted window ran %s, past the %s the schedule's bound holds for", elapsed.Round(time.Millisecond), redialWindowBound)
-	require.LessOrEqual(t, connects, int64(redialsInWindow),
-		"the replica connected %d times in %s to a hub that refuses it", connects, elapsed.Round(time.Millisecond))
-	require.GreaterOrEqual(t, connects, int64(redialsAtLeast),
-		"the replica connected only %d times in %s: it stopped redialling the hub", connects, elapsed.Round(time.Millisecond))
 }
 
-// The backoff starts over at each connect. A replica the hub refused until its waits reached
-// seconds, and then admitted, redials at once when that connection drops, as it must when a hub
-// restart drops it, since every other client of the hub waits on it (bus.WithPromptReconnect).
-// Here the hub refuses the replica for six connects, after which each of its waits is at least
-// 1 s, and is then restarted with the auth_callout that lists it. The replica's link to the hub is
-// then cut and restored at once: it is back within half a second (tens of milliseconds in
-// practice), where a replica that kept its place in the backoff waits about 1 s or more before it
-// even dials, so the bound stays clear of both.
+// A replica must restart its backoff at pass 1 when an admitted connection drops: every other
+// client waits on it. Admission follows waits of at least a second, so keeping the previous
+// backoff position cannot pass.
 func TestAReplicaRedialsAtOnceWhenItsAdmittedConnectionDrops(t *testing.T) {
-	// Not parallel: it requires the replica back within 500 ms of wall-clock time after its link is restored, which parallel load breaks
+	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
 	_, other := testnats.User(t)
 	server, url := testnats.StartNkeyAuthorizedServer(t, other)
 	link := testnats.StartProxy(t, url)
 
-	start := hubConnects(t, server)
-	service := startRefused(t, link.URL(), keys)
-	testwait.WithinPolling(t, 30*time.Second, 10*time.Millisecond, "six refused connects", func() bool {
-		return hubConnects(t, server)-start >= 6
-	})
+	recorder := newRedialRecorder()
+	service := startRefused(t, link.URL(), keys, Deps{}, replicaRedialWait(recorder.take))
+	deep := testwait.Until(t, "six draws of the refused replica's backoff", func() ([]redialPass, bool) {
+		passes := recorder.recorded()
+		return passes, len(passes) >= 6
+	})[5]
+	require.Equal(t, 6, deep.pass, "the replica never reached pass 6 before admission")
+	require.True(t, deep.wait >= time.Second && deep.wait < 2*time.Second,
+		"redial pass 6 drew %s before admission, want [1s, 2s)", deep.wait)
 	require.False(t, service.conn.IsConnected(), "the hub admitted the replica, so nothing here was refused")
 	server.Restart(t, testnats.CalloutConfig(keys))
-	ready, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.NoError(t, service.Ready(ready), "the hub that lists the replica never admitted it")
+	require.NoError(t, service.Ready(testwait.Context(t)), "the hub that lists the replica never admitted it")
 
+	mark := recorder.mark()
 	link.Cut()
-	testwait.WithinPolling(t, 10*time.Second, time.Millisecond, "the replica's connection dropping", func() bool {
-		return !service.conn.IsConnected()
+	testwait.Until(t, "the replica's connection dropping", func() (nats.Status, bool) {
+		status := service.conn.Status()
+		return status, status != nats.CONNECTED
 	})
 	link.Restore()
-	restored := time.Now()
-	testwait.WithinPolling(t, 30*time.Second, 5*time.Millisecond, "the replica back", service.conn.IsConnected)
-	back := time.Since(restored)
-	t.Logf("the replica was back %s after its link was restored", back.Round(time.Millisecond))
-	require.Less(t, back, 500*time.Millisecond, "the replica took %s to redial: it kept its place in the backoff", back.Round(time.Millisecond))
+	awaitStatus(t, "the replica reconnecting after its link was restored", nats.CONNECTED, service.conn)
+	passes := recorder.since(mark)
+	require.NotEmpty(t, passes, "no backoff wait was recorded for the new outage")
+	first := passes[0]
+	require.True(t, first.pass == 1 && first.wait >= 0 && first.wait < 50*time.Millisecond,
+		"the new outage started at redial pass %d with a wait of %s, want pass 1 in [0s, 50ms)", first.pass, first.wait)
+}
+
+// A replica with no test settings must wait each redial its schedule draws
+// (bus.WithPromptReconnect). The recorder-backed tests replace those waits with testRedialWait,
+// so they cannot detect a connection that waits something other than the drawn backoff.
+func TestAReplicaWithNoTestSettingsWaitsTheBackoffItDraws(t *testing.T) {
+	t.Parallel()
+	keys := testnats.NewCalloutKeys(t)
+	_, other := testnats.User(t)
+	_, url := testnats.StartNkeyAuthorizedServer(t, other)
+	service, err := Start(t.Context(), serviceSettings(t, url, keys), Deps{})
+	require.NoError(t, err)
+	t.Cleanup(service.Close)
+	delay := service.conn.Opts.CustomReconnectDelayCB
+	require.NotNil(t, delay, "the replica's connection redials on nats.go's fixed wait, not the prompt backoff")
+	for pass := 1; pass <= 12; pass++ {
+		low, top := time.Duration(0), 50*time.Millisecond
+		if pass > 1 {
+			top = min(250*time.Millisecond<<(pass-2), 2*time.Second)
+			low = top / 2
+		}
+		wait := delay(pass)
+		require.True(t, wait >= low && wait < top, "redial pass %d waits %s, want [%s, %s)", pass, wait, low, top)
+	}
 }

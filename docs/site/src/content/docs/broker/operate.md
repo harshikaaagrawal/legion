@@ -2189,8 +2189,8 @@ reread the broker refused. The CLI signs that reread only with a broker identity
 already holds: a key directory holding its key and enrollment, a person's sign-in, a helper that
 answers, or the machine's cached session. It waits on no launcher still enrolling and on no
 machine registration in progress, and trades no machine identity. A person's sign-in is the one
-that registers again: nothing renews its lease, so after `BROKER_LEASE_SECONDS` (900 by default)
-the broker answers its proof `401` "not live", and the CLI registers the sign-in's session again
+that registers again. When its lease has lapsed because no renewer ran or the renewer stopped,
+the broker answers its proof `401` "not live". The CLI registers the sign-in's session again
 once, under the same box key — one trade of that person's sign-in, with the machine's identity as
 its actor, and one enrollment — and sends the reread again, signed, at a second token of both
 reread limits. Signed, the reread is answered with the type the broker serves, and a form exits 1
@@ -2515,7 +2515,7 @@ alert reads a metric where one holds the condition ([What to alert on](#what-to-
 | `broker: pod enrollment renewed without its projected token enrollment=… pod_uid=… slot=…` | At WARN: a pod enrollment renewed without its token, and no enrollment naming its pod UID has ever renewed with one, so the broker accepted it; for that pod a token copied out of it still keeps an enrollment alive. It is expected from a pod on a worker image whose `agent-secrets renew` predates `--pod-token-file`. A pod on the current image sends its token from its first renewal, so a line naming such a pod means a holder of an enrollment key for it is renewing outside the cluster before the pod's own first token renewal. List pod images below and replace an older-image pod. If its pod UID is absent or every image is current, end the login that made the line's enrollment, which ends every enrollment it made, once its `subject` shows whether it is a Legion daemon's ([the renew token check](#the-renew-token-check) gives the query and both ways to end it); never pick a machine-login row by its machine name. |
 | `broker: pod enrollment renewal refused: projected token required enrollment=…` | At WARN: a pod enrollment renewed without its token after an enrollment naming the same pod UID, this one or another, had renewed with one, and was refused. One cause is someone holding its key, possibly enrolled under another machine login with a token copied out of the pod, renewing outside the cluster. The other is an old-image pod refused because someone else marked its UID first: whoever holds an unexpired copy of an old-image pod's token and a launcher credential that enrolls pods can enroll a key of their own on that UID and renew it with the copy, which marks the UID, and from then on the real old-image pod, whose renewer sends no token, is refused here until its lease lapses. That is weaker than what the copy already allowed, which was to enroll and renew as the pod. The refused enrollment's pod UID names the pod: list pod images (below). If that pod runs an older image, the copy's rows are the marked rows of that pod UID: end each one's login once its `subject` shows whether it is a Legion daemon's ([the renew token check](#the-renew-token-check)), never picking a machine-login row by its machine name, and replace the pod with a current image. Otherwise the copy is the line's own enrollment, as that section says. A current-image renewer that cannot read its token file sends nothing at all, so the broker logs nothing for it; `agent-secrets renew` prints `ERROR: enrollment <id> cannot read its pod token` instead, which the worker shim relays into the pod's log. Its lease and grants end one `BROKER_LEASE_SECONDS` after its last valid renewal. |
 | `broker: machine session renewal refused: its machine login has ended enrollment=…` | At WARN: a machine's own session asked to renew while the launcher credential its Google identity token minted was no longer live — revoked, past the hour's expiry that token gave it, or its account no longer listed for its service in `BROKER_VM_SERVICES`. The renewal is answered `401 ENROLLMENT_NOT_LIVE` and the session lapses within one `BROKER_LEASE_SECONDS`. It is expected after a fleet is taken out of the settings and after a machine stops trading. A line for a machine that is still running and still listed means something holding that session's key is renewing after its box's login has ended, which is what this refusal is for: see [a copied machine token](#a-copied-machine-token). |
-| `broker: sign-in session renewal refused: its sign-in credential has ended enrollment=…` | At WARN: a session enrolled under a person's sign-in on a machine asked to renew while the launcher credential that sign-in holds there was no longer live — revoked, past the expiry the person's last traded Google identity token gave it, or the machine's account no longer listed for its service in `BROKER_VM_SERVICES`. The renewal is answered `401 ENROLLMENT_NOT_LIVE` ("the sign-in that enrolled this session has ended") and the session lapses within one `BROKER_LEASE_SECONDS`. It is expected for a person who can no longer be traded (a suspended or deleted Google account, a grant revoked at Google), after a fleet is taken out of the settings, and on a machine whose sign-in client is not set. For a person still employed on a machine still listed, it means that machine stopped trading the sign-in: an `agent-secrets-helper` from before this rule, which trades only when it enrols, or a client that cannot reach the broker or Google ([Holding a sign-in's sessions to its credential](#holding-a-sign-ins-sessions-to-its-credential)). |
+| `broker: sign-in session renewal refused: its sign-in credential has ended enrollment=…` | At WARN: a session enrolled under a person's sign-in on a machine asked to renew while the launcher credential that sign-in holds there was no longer live — revoked, past the expiry the person's last traded Google identity token gave it, or the machine's account no longer listed for its service in `BROKER_VM_SERVICES`. The renewal is answered `401 ENROLLMENT_NOT_LIVE` ("the sign-in that enrolled this session has ended") and the session lapses within one `BROKER_LEASE_SECONDS`. It is expected for a person who can no longer be traded (a suspended or deleted Google account, a grant revoked at Google), after a fleet is taken out of the settings, and on a machine whose sign-in client is not set. For a person still employed on a machine still listed, it means that machine stopped trading the sign-in. An `agent-secrets-helper` from before this rule trades only when it enrols. A plain `agent-secrets renew` (without `--sign-in` or `--pod-token-file`) renews the enrollment and never trades when the sign-in is the first source of its chain, in every release before the first one that holds its refusal; from that release on, it refuses the sign-in. A client that cannot reach the broker or Google also cannot trade ([Holding a sign-in's sessions to its credential](#holding-a-sign-ins-sessions-to-its-credential)). |
 | `broker draining drain=<drain>` | SIGTERM or SIGINT: from here on `GET /healthz` answers `503 SHUTTING_DOWN` while every other route is served and the listener stays open, for `BROKER_DRAIN_SECONDS`. A second signal ends the wait at once, logged as `broker: a second signal ended the drain early`. |
 | `broker shutting down` | The drain is over: the broker stops accepting, and the requests still in flight get 60 seconds to finish. That is the server's own `WriteTimeout` — the 45-second request deadline plus the 15 seconds a handler needs to write its answer — because it is the longest exchange the broker allows a request past its headers: one admitted in the drain's last instant still gets its whole deadline. Shutdown closes idle connections at once, and one that has gone five seconds without sending its headers counts as idle, so the budget covers the requests in flight rather than every connection open. |
 | `broker: listening for the other pods' secret rereads channel=…` | The reread fan-out's receiving half has its `LISTEN` connection. The boot waits up to five seconds for this line before it binds, so on a healthy pod it comes just before `broker listening`; after that it reappears on every redial. |
@@ -3356,6 +3356,11 @@ needs: the pod-UID lookup in `Renew` (`podTokenRatcheted`) and its partial index
 
 ## Holding a sign-in's sessions to its credential
 
+The rule and the clients that keep it came in `legion-envoy-v35.33.1`. In this section, "this
+release" is that release and every later one, and "from before" is a release before it. The
+refusal of a plain `agent-secrets renew` under a sign-in came later, in the first release that
+holds it.
+
 A broker of this release renews a session enrolled under a person's sign-in on a machine only
 while the launcher credential that sign-in holds there is live: not revoked, not past the expiry
 the person's last traded Google identity token gave it, about an hour after the trade, and the
@@ -3369,8 +3374,8 @@ before it expires; the clients from before do not:
 
 | Client | What it does under this broker |
 | --- | --- |
-| `agent-secrets` of this release | Its renewer trades the sign-in again each time a third of the credential's life has passed, so its enrollment renews on. Refused, it exits 76, and the next command registers a new enrollment. |
-| `agent-secrets` from before | It renews no sign-in enrollment, which lapses one `BROKER_LEASE_SECONDS` after the command, as before. The rule changes nothing for it. |
+| `agent-secrets` of this release | The person's own commands start `agent-secrets renew --sign-in`. It trades for the same credential each time a third of the credential's life has passed, so the enrollment renews on. If the broker refuses the renewal for good, the renewer exits 76. The next command registers a new enrollment. A plain `agent-secrets renew` (without `--sign-in` or `--pod-token-file`) where the sign-in is the first source of its chain renews the sign-in's enrollment and never trades, as the `renew` of the row below does, up to the first release that holds its refusal. From that release on, it sends no renewal, exits 1 and writes one line to stderr naming `agent-secrets renew --sign-in`. |
+| `agent-secrets` from before | Its commands other than `agent-secrets renew` renew no sign-in enrollment. As before, that enrollment lapses one `BROKER_LEASE_SECONDS` after the command. Its `agent-secrets renew`, run by hand where the sign-in is the first source of its chain, renews the sign-in's enrollment. It never trades the person's identity. This broker refuses that renewal about an hour after the last trade. `renew` exits 76. The enrollment's grants and requests waiting for a person end one `BROKER_LEASE_SECONDS` after the last renewal. To keep the enrollment, stop that process, or a plain `renew` of this release that renews a sign-in, by its pid. At once run one command of this release on that machine, such as `agent-secrets self`. Its renewer takes the same enrollment and trades. |
 | `agent-secrets-helper` of this release | It trades the sign-in while a session or box it enrolled under it may need it, and keeps the boxes in a record beside its session records. A helper that finds no record it can read, as at its first start after a helper from before, which kept none, cannot tell which boxes stand under the sign-in on the machine: it trades that sign-in until it leaves the machine, and logs a WARN naming the person. So a box the helper from before enrolled renews on. A helper on a new machine, whose identity key it made at its start, holds nothing. Refused, it enrols the session again. |
 | `agent-secrets-helper` from before | It trades the sign-in only when it enrols a session. Once it has enrolled nothing for the credential's hour, every session it holds under the sign-in is refused its next renewal; it enrols each again, trading then. A session that names itself takes its grants and pending requests with it to the new enrollment; one that names none loses them. A box it enrolled under the sign-in (`agent-secrets enroll --helper`) renews with its own `agent-secrets renew`, which exits 76 when refused, and the box is enrolled again only by running that command again. |
 | Pods, machines' own sessions, machine logins a person approved | Not sign-in sessions: the rule changes nothing for them. |
@@ -3415,11 +3420,25 @@ not listed: check any such machine a person may come back to the same way.
 journalctl --user -u agent-secrets-helper.service -g 'agent-secrets-helper listening' -n 1 -o cat
 ```
 
-A machine it lists where no helper runs (`pgrep -u "$USER" -f agent-secrets-helper` prints nothing)
-trades the sign-in through the command-line `agent-secrets` alone, which writes no start line, so
-this check is not for it: the rule changes nothing for that command from before, and the command of
-this release keeps its own sign-in traded (the table above). Check 2 lists each of its sessions
-that nothing trades for.
+On every machine the query lists, even if no helper runs, list renewers with
+`pgrep -u "$USER" -af 'agent-secrets renew'`. A pid with `--sign-in` is this release's sign-in
+renewer. For each pid without it, of any release, run `agent-secrets identity --source` as the same
+user with the process's `AGENT_SECRETS_KEY_DIR`, `AGENT_SECRETS_PERSON`, `AGENT_SECRETS_SIGNIN_DIR`,
+`XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `HOME`: where the first and the third are unset, the key
+directory and the sign-in store are found from the last three. Read only those settings from the
+process's environment:
+
+```sh
+tr '\0' '\n' < /proc/<pid>/environ | grep -E '^(AGENT_SECRETS_(KEY_DIR|PERSON|SIGNIN_DIR)|XDG_RUNTIME_DIR|XDG_STATE_HOME|HOME)='
+```
+
+Leave each setting unset if the process does not set it. A first line starting with `key-dir:`
+means the renewer renews the box's own enrollment. Leave it running. A first line starting with
+`sign-in:` names a person's sign-in that the renewer renews with no trade, whatever its release:
+a plain `renew` that holds the refusal exits at its start when a sign-in is the first source of
+its chain, so one that still runs does not hold it. Use the remedy in the `agent-secrets` from
+before row for that renewer. A command of this release keeps its own sign-in traded (the table
+above). Check 2 lists each session that nothing trades for.
 
 **2. No session is at risk now.** This query lists each live sign-in session whose credential is
 revoked, has lapsed, or lapses within five minutes, with the person, the machine and its account:
@@ -3447,19 +3466,26 @@ minutes, and the broker refuses a proof from a clock more than 60 seconds off an
 Run it twice, an hour apart. Some rows are sessions the rule is meant to end: a person who has
 left or can no longer be traded, an account `BROKER_VM_SERVICES` no longer lists, and a machine
 told of no sign-in client, whose command-line sign-in cannot trade at all. Deploy the broker once
-every row of both runs is one of those. Each other row is a session nothing trades for. On a
-machine whose helper is from before, the first check failed: start the new helper. On a machine
-whose helper is of this release, the row is a box enrolled under a sign-in that has left that
-machine, or one a helper from before enrolled after the new helper had started its record (a
-helper rolled back and then upgraded again): enrol it again through the running helper. After the
-deploy, the WARN line above names each enrollment the rule refused; the second query's
-`enrollment_id` finds its person and machine.
+every row of both runs is one of those. Each other row is a session nothing trades for. If a plain
+`agent-secrets renew` renews that sign-in's enrollment (check 1 finds it), stop it by its pid and
+at once run one command of this release, as the `agent-secrets` from before row says. Do this
+whether or not a helper from before runs on the machine. For a session a helper from before holds,
+the first check failed: start the new helper. On a machine whose helper is of this release, enrol
+a box again through the running helper if the sign-in it enrolled under has left. Do the same for
+a box a helper from before enrolled after the new helper had started its record (a helper rolled
+back and then upgraded again). After the deploy, the WARN line above names each enrollment the rule
+refused. The second query's `enrollment_id` finds its person and machine.
 
 To roll back:
 
-1. Move the broker's pin back to the release before. That broker renews every sign-in session
-   again whatever its credential. The release changes no schema, so nothing in the database is
-   undone, and the release before starts on the same database. A session the rule already ended
+1. Move the broker's pin back to `legion-envoy-v35.33.0`, the release before the rule. That broker
+   renews every sign-in session again whatever its credential. From `legion-envoy-v35.33.1` that is
+   all: it adds no migration, so nothing in the database is undone, and v35.33.0 starts on the same
+   database. A broker at a later release has applied migrations that v35.33.0 does not hold (`0052`
+   to `0054` by `legion-envoy-v35.75.1`, more since), and v35.33.0's runner leaves each version it
+   has no file for as it is, so it would run on a schema those migrations changed. Move such a
+   broker back only after reading what each of them changes for v35.33.0; otherwise take the rule
+   back with a fix in a new release, since no setting turns it off. A session the rule already ended
    stays ended: a helper enrols its sessions again itself, a command-line sign-in registers a new
    enrollment at its next command, and a box enrolled with `agent-secrets enroll --helper` is
    enrolled again by running that command.
@@ -3529,7 +3555,7 @@ the release before ignores them.
 The refusal names the version, what the database records and what the image's file is:
 
 ```text
-migrations refused, none applied: version 32 is recorded as 0032_another_branch.up.sql sha256:<recorded>, and this build's file of version 32 is 0032_oauth_pod_sessions_binding.up.sql sha256:<file>: if this database ran another branch's or an earlier commit's migration, reset it (drop it, create it empty and let the server migrate it); if the edit is intended, add this line to 0032_oauth_pod_sessions_binding.up.sql, after the replaces lines it has (its first replaces line names the identity version 32 first shipped with): -- replaces: 0032_another_branch.up.sql sha256:<recorded>
+migrations refused, none applied: version 32 is recorded as 0032_another_branch.up.sql sha256:<recorded>, and this build's file of version 32 is 0032_oauth_pod_sessions_binding.up.sql sha256:<file>: if this database ran another branch's or an earlier commit's migration, or an edited schema migration, reset it (drop it, create it empty and let the server migrate it); if the edit is intended (a replaces line accepts this database as it is, so it is safe only when the edit changes no schema (a comment, say) or every later release supports both schema histories, as the edited file's header says and its tests show; otherwise a database that ran an edited schema migration is reset instead), add this line to 0032_oauth_pod_sessions_binding.up.sql, after the replaces lines it has (its first replaces line names the identity version 32 first shipped with): -- replaces: 0032_another_branch.up.sql sha256:<recorded>
 ```
 
 A refusal of the applied text says so instead (`the text applied under it has sha256 …`), and

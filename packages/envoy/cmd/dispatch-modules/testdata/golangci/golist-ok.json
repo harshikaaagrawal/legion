@@ -1,0 +1,46 @@
+{
+	"Dir": "/work/fix/other",
+	"ImportPath": "example.com/fix/other",
+	"Name": "other",
+	"Root": "/work/fix",
+	"Module": {
+		"Path": "example.com/fix",
+		"Main": true,
+		"Dir": "/work/fix",
+		"GoMod": "/work/fix/go.mod",
+		"GoVersion": "1.27.3"
+	},
+	"DepOnly": true,
+	"Stale": true,
+	"StaleReason": "build ID mismatch",
+	"GoFiles": [
+		"o.go"
+	]
+}
+{
+	"Dir": "/work/fix/allowed",
+	"ImportPath": "example.com/fix/allowed",
+	"Name": "allowed",
+	"Root": "/work/fix",
+	"Module": {
+		"Path": "example.com/fix",
+		"Main": true,
+		"Dir": "/work/fix",
+		"GoMod": "/work/fix/go.mod",
+		"GoVersion": "1.27.3"
+	},
+	"Match": [
+		"./allowed/..."
+	],
+	"Stale": true,
+	"StaleReason": "stale dependency: example.com/fix/other",
+	"GoFiles": [
+		"a.go"
+	],
+	"Imports": [
+		"example.com/fix/other"
+	],
+	"Deps": [
+		"example.com/fix/other"
+	]
+}

@@ -1,0 +1,13 @@
+kind: Fixed
+body: |-
+  `delivery.ReadWindow` now keeps a pull request in the window with its reviews unread while an
+  event's approval awaits confirmation. `mergewindow.Evaluate` reports `Not judged` instead of a
+  new success for its shared head or a lower-ranked conflicting pull request. An event can
+  replace a previously confirmed approval with an unconfirmed one. The unread mark also
+  survives a replacement between the head and review queries. A recorded writers-only read
+  ends the state whether it returns or omits the approval. Queue stays, stale-read rules and
+  the conflict refusal are unchanged: outside the queue, a pull request that GitHub answers
+  `CONFLICTING` at its head and base is refused before its reviews are read, and holds nothing.
+time: 2026-12-06T02:34:49Z
+custom:
+  Issue: pr7496

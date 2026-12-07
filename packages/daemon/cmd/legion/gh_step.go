@@ -57,7 +57,7 @@ func openGhSteps(path string, started time.Time) *ghSteps {
 	if err != nil {
 		return nil
 	}
-	if !ghOpenedAs(f, dir, fs.ModeDir, os.Getuid()) {
+	if _, err := ghOpenedAs(f, dir, fs.ModeDir, os.Getuid()); err != nil {
 		f.Close()
 		return nil
 	}

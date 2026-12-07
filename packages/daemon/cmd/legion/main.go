@@ -639,9 +639,8 @@ func newStopCommand(stdout, stderr io.Writer) *cobra.Command {
 
 // stopLegion is `legion stop`: it stops the daemon registered for configPath's project.
 func stopLegion(configPath string, stdout, stderr io.Writer) int {
-	// The file names the team and nothing else here, so its App key commands do not run. A refusal
-	// is printed as `legion start`'s is (printRefusal), with URL userinfo cut from it.
-	cfg, err := config.LoadForValidation(configPath, nil)
+	// Stop only needs the project. Print refusals as `legion start` does, with URL userinfo cut.
+	cfg, err := config.LoadForLookup(configPath, nil)
 	if err != nil {
 		printRefusal(stderr, "legion stop", err)
 		return 1
@@ -742,6 +741,9 @@ func runState(ctx context.Context, c *operatorCall, asJSON bool, stdout, stderr 
 	// (the P0 start's contract entry); a state served below that entry carries neither, and says nothing of them.
 	if line := p0AdmissionLine(state.Admission); line != "" {
 		fmt.Fprintln(stdout, line)
+	}
+	if state.Admission.Rank != nil {
+		fmt.Fprintln(stdout, admissionRankLine(*state.Admission.Rank))
 	}
 	// The project's pause: a paused line while it stands, a last-pause line while the project runs
 	// after one has ended, and neither before any pause, as the state carries one key at most.
@@ -850,12 +852,27 @@ func heldAdmissionSummary(held []api.HeldIssue) string {
 	return fmt.Sprintf("admission.held: %d %s — %s", len(held), noun, strings.Join(words, ", "))
 }
 
+// admissionRankLine reports an unread decision before any details of the last successful read.
+func admissionRankLine(rank api.AdmissionRankView) string {
+	if rank.ReadAt == nil {
+		if rank.Unread != nil {
+			return "rank: not read yet: " + rank.Unread.Reason
+		}
+		return "rank: not read yet"
+	}
+	if rank.Unread != nil {
+		return "rank: not read: " + rank.Unread.Reason
+	}
+	return fmt.Sprintf("rank: %s, read %s", strings.ReplaceAll(string(rank.Setting), "_", " "),
+		rank.ReadAt.UTC().Format(time.RFC3339Nano))
+}
+
 // waitingLineLines are the lines an operator reads for the issues waiting for an admission slot
 // (api.State.Admission.Waiting), under the counts the `admission:` line gives: a header with how
 // many wait, then one line per issue — its key, its place in the line, the part of the line it
 // waits in and the daemon's own rendered sentence for why it waits there
-// (api.WaitingLineView.Reason) — in the order `waiting` publishes them, which is the order
-// admission promotes them in.
+// (api.WaitingLineView.Reason) — in the order `waiting` publishes them. The reasons say when
+// the daemon has no current order and cannot start an issue from the line.
 //
 // It names waitingLineNamedCap issues and then how many more there are, the shape every capped
 // list of these commands prints (claims.go's issuesOrNone): the line on a live deployment runs to
@@ -1048,7 +1065,8 @@ func experimentLine(name string, counts map[armDraw]int) string {
 // what act it was answered.
 //
 // The second count reads the published line rather than judging the wait a second time. An
-// answered root stands in that line, within its priority, among the issues whose work came back, oldest first
+// answered root stands in that line, within its band of Dispatch's delivery rank, among the issues
+// whose work came back, oldest first
 // (record.Waiting carries every answered root there, whatever its design gate
 // says), until the pass that resumes it. Two answered roots are in no line this summary reads:
 // one of another Dispatch project, whose line this daemon does not build, and every one of them
@@ -1116,8 +1134,11 @@ type issueCheck struct {
 func openChecks(issues map[string]api.Issue) []issueCheck {
 	var checks []issueCheck
 	for key, issue := range issues {
-		if issue.Check != nil {
+		if len(issue.ProductionChecks) == 0 && issue.Check != nil {
 			checks = append(checks, issueCheck{issue: key, check: *issue.Check})
+		}
+		for _, check := range issue.ProductionChecks {
+			checks = append(checks, issueCheck{issue: key, check: check})
 		}
 	}
 	slices.SortFunc(checks, func(a, b issueCheck) int {
@@ -1737,8 +1758,7 @@ func terminalText(text string) string {
 // the port. --port on its own reads a daemon on this box without a configuration to load, which
 // is how a proof script reads a legion whose file it did not write. A wildcard bind is dialled
 // the same way `legion status` dials it — one rule for both commands that read a configured
-// bind. The file is read by the validating loader: finding an address is no reason to run both
-// GitHub Apps' private_key_command, which config.Load does on every read.
+// bind. Looking up the address does not read prompt files or obtain GitHub App credentials.
 func stateAddress(configPath string, port int) (string, error) {
 	if configPath == "" && port != 0 {
 		return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil
@@ -1746,7 +1766,7 @@ func stateAddress(configPath string, port int) (string, error) {
 	if configPath == "" {
 		configPath = defaultConfigPath
 	}
-	cfg, err := config.LoadForValidation(configPath, nil)
+	cfg, err := config.LoadForLookup(configPath, nil)
 	if err != nil {
 		return "", err
 	}

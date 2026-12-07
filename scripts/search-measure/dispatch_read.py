@@ -97,17 +97,6 @@ class ReadOnlyDispatch:
                 last, status = repr(error), None
         raise DispatchUnanswered(path, status, last)
 
-    def paged(self, path, key, limit=200):
-        rows, offset = [], 0
-        joiner = "&" if "?" in path else "?"
-        while True:
-            page = self.get(f"{path}{joiner}limit={limit}&offset={offset}")
-            batch = page[key]
-            rows.extend(batch)
-            offset += len(batch)
-            if not batch or offset >= page.get("total", 0):
-                return rows
-
 
 class DispatchRefused(Exception):
 

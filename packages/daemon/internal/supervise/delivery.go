@@ -22,7 +22,7 @@ import (
 // CheckLook names one look of one production check: the look's number and the check instance the
 // look belongs to (record.ProductionCheck.OpenedAt, its id), as the start row that opens the look
 // carries them (record.SuperviseRequest.CheckLook and CheckOpenedAt). The two travel together
-// because a later merge of the same issue replaces the check and counts its looks from one again,
+// because each merge's check counts its own looks from one,
 // so a look number alone names no look. It is comparable, so the one rule that picks what a claim
 // is serving reads it as it reads the run and the entry (serving). The zero value is a task,
 // or a claim, that is no look's: every phase task, an operator's own, a resume.
@@ -1863,6 +1863,7 @@ var ErrTaskSending = wait.New("the task is on its way to the agent")
 func (m *Machine) RetireStoppedTask(ctx context.Context, p phase.Phase, generation uint64, entry int64) (bool, error) {
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "RetireStoppedTask"
 	if err := m.rereadWait(); err != nil {
 		return false, err
 	}
@@ -1901,6 +1902,7 @@ func (m *Machine) RetireStoppedTask(ctx context.Context, p phase.Phase, generati
 func (m *Machine) RetireLookTask(ctx context.Context, look CheckLook, reported bool) (bool, error) {
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "RetireLookTask"
 
 	retire := false
 	if d := m.claim.Pending; d != nil && d.CheckLook.same(look) && d.ConfirmedAt.IsZero() {

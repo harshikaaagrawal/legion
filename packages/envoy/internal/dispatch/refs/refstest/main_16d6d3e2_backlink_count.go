@@ -80,12 +80,25 @@ func WithBlockTupleArmTwice(statement string) (string, bool) {
 	return countHead + strings.Join(arms, " union all ") + countTail, true
 }
 
+// mainCredential is the acting credential, bound as $3, as main's statements at 16d6d3e2 read it:
+// main bound the author the credential proved, its kind and id, as the whole argument. This build
+// binds the credential with that author beside it, under "author" (graphstore.ActingCredential),
+// and compares that author (graphstore.AuthorIsSQL), so provedAuthor is the same author read off
+// this build's argument.
+const (
+	mainCredential = `($3::jsonb)`
+	provedAuthor   = `($3::jsonb -> 'author')`
+)
+
 // Main16d6d3e2Statement is the rewrite of a count's statement (refs.CountStatement) that sends
 // main's statement at 16d6d3e2 (Main16d6d3e2BacklinkCountSQL) in its place: the oracle the count's
-// statement is held to. It is a plain func type, which refs.WithCountStatement takes as a
-// refs.CountStatement, since this package imports nothing of refs. A count main's statements at
-// 16d6d3e2 do not hold fails t and sends the statement it was given, so the read still runs a
-// statement and answers.
+// statement is held to. Each read of the acting credential in main's text becomes a read of the
+// author this build binds beside it (mainCredential, provedAuthor), so the oracle compares the
+// author main's compared; the files stay as main wrote them, which the refs cases plan as their
+// control. It is a plain func type, which refs.WithCountStatement takes as a refs.CountStatement,
+// since this package imports nothing of refs. A count main's statements at 16d6d3e2 do not hold,
+// and a statement of main's that reads no credential to rewrite, fails t and sends the statement
+// it was given, so the read still runs a statement and answers.
 func Main16d6d3e2Statement(t testing.TB) func(statement, toKind string, excludeKinds []string, one bool) string {
 	return func(statement, toKind string, excludeKinds []string, one bool) string {
 		atMain, ok := Main16d6d3e2BacklinkCountSQL(toKind, excludeKinds, one)
@@ -93,7 +106,12 @@ func Main16d6d3e2Statement(t testing.TB) func(statement, toKind string, excludeK
 			t.Errorf("no statement of main's at 16d6d3e2 for a %s count excluding %v; the count's own is sent", toKind, excludeKinds)
 			return statement
 		}
-		return atMain
+		if !strings.Contains(atMain, mainCredential) {
+			t.Errorf("main's statement at 16d6d3e2 for a %s count excluding %v reads no %s to rewrite to %s; the count's own is sent",
+				toKind, excludeKinds, mainCredential, provedAuthor)
+			return statement
+		}
+		return strings.ReplaceAll(atMain, mainCredential, provedAuthor)
 	}
 }
 

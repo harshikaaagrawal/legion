@@ -91,7 +91,7 @@ const (
 // claim is a failure here rather than a slow route.
 //
 // The counters are the only state a call writes and they are guarded, because the calls run on
-// the goroutines bus.Bounded makes while the test reads the counts on its own, which -race would
+// the goroutines bus.BoundedOn makes while the test reads the counts on its own, which -race would
 // otherwise report.
 type sweepRouteRoleKV struct {
 	natsgo.KeyValue

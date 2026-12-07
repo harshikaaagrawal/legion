@@ -32,6 +32,7 @@ const (
 // one judgement of the pass (blockers.ChildRows), so what the controller is told and what
 // `legion state` shows agree. A child already done is no part of the row.
 func TestTheTickNamesAWaitingParentBlockedByItsOpenChildren(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	spWaiting(t, pool, spParent, phase.Implementing, acHeldTask, acHeldReason, nil)
@@ -64,6 +65,7 @@ func TestTheTickNamesAWaitingParentBlockedByItsOpenChildren(t *testing.T) {
 // entry its phases row names. The control is the same record in implementing, whose implementer
 // the sweep sends that entry's work.
 func TestTheEntrySweepStartsNoRoleOfAWaitingParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		at     phase.Phase
@@ -131,6 +133,7 @@ func awaitingRun(t *testing.T) (*pgxpool.Pool, *Admission) {
 // The case of a line that moves, because a claim of another tree is at work, is a subtest of
 // TestParentWaitsHoldsNoSlotAndComesBack, over the same seed.
 func TestTheMeasureReadsAWaitingParentAsAFirstPhaseChildrenWait(t *testing.T) {
+	t.Parallel()
 	const (
 		root  = "LEGION-950"
 		child = "LEGION-951"
@@ -175,6 +178,7 @@ func TestTheMeasureReadsAWaitingParentAsAFirstPhaseChildrenWait(t *testing.T) {
 // first phase waits on its still open child under the children-first rule, as any re-admitted
 // root's does.
 func TestARootReadmittedFromTheBacklogHoldsNoStart(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories,
@@ -209,6 +213,7 @@ func TestARootReadmittedFromTheBacklogHoldsNoStart(t *testing.T) {
 // it, and with the child still open the root starts no phase, gives the slot back and stands in
 // admission.blocked with its child.
 func TestARootSetBackToTodoFromTheBacklogWaitsInTheLineAndHoldsItsSlotUntilItsGateOpens(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories,
@@ -265,6 +270,7 @@ func TestARootSetBackToTodoFromTheBacklogWaitsInTheLineAndHoldsItsSlotUntilItsGa
 // held start with it — starts its new generation at admitted with nothing held, rather than
 // failing the record's shape, which refuses a held start beside any other phase.
 func TestAReadmissionClearsTheHeldStart(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	until := fixedNow.Add(time.Hour)
@@ -288,6 +294,7 @@ func TestAReadmissionClearsTheHeldStart(t *testing.T) {
 // database, as a restart builds them, read the parent back exactly as the move wrote it, and the
 // first pass after the child is done takes it back to the start it held with the task it held.
 func TestARestartBetweenTheMoveAndTheReturnChangesNothing(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	given := "Continue LEGION-300. Issue: LEGION-300. Phase: implementing. Reason: a review asked for changes."
 	spSeedParent(t, pool, spParent, phase.Implementing, true, nil)

@@ -11,6 +11,7 @@ import (
 // owner's acceptance step and a role with a "-" in it among them. A name outside the grammar is no
 // role, and so is no Legion session's title.
 func TestASessionTitleNamesARoleAndItsIssue(t *testing.T) {
+	t.Parallel()
 	for _, one := range []struct {
 		title string
 		want  SessionTitle
@@ -47,6 +48,7 @@ func TestASessionTitleNamesARoleAndItsIssue(t *testing.T) {
 // deployment defines or a root architect of that very issue, never a controller, and never a role
 // working another issue.
 func TestRoleSessionWorksIsTheTitleHalfOfPhaseWork(t *testing.T) {
+	t.Parallel()
 	for _, one := range []struct {
 		title, issue string
 		want         bool
@@ -71,6 +73,7 @@ func TestRoleSessionWorksIsTheTitleHalfOfPhaseWork(t *testing.T) {
 // which both reads of the phase-work fact ask (PhaseWorkKeys for the metrics, PhaseWorkOf for the
 // board), and the metrics' own window read (metrics.readRoleEvents).
 func TestWorkerTitleIsTheOneStatementOfTheWorkerRule(t *testing.T) {
+	t.Parallel()
 	for _, one := range []struct {
 		title string
 		want  SessionTitle

@@ -99,6 +99,10 @@ func TestADeployRouteRefusesBadFieldsBeforeWriting(t *testing.T) {
 		{field: "repo", value: "not-a-repository"}, {field: "program", value: "legion-ACME"}, {field: "program", value: ""},
 		{field: "program", value: strings.Repeat("a", 65)}, {field: "commit", value: "not-a-commit"},
 		{field: "commit", value: strings.Repeat("A", 40)},
+		{field: "generation", value: 0}, {field: "generation", value: -1},
+		{name: "image_digest of upper-case hexadecimal", field: "image_digest", value: "sha256:" + strings.Repeat("AB", 32)},
+		{field: "image_digest", value: "sha512:abc"}, {field: "config_fingerprint", value: ""},
+		{name: "config_fingerprint of 129 characters", field: "config_fingerprint", value: strings.Repeat("f", 129)},
 		// The route judges deployed_at against its own clock plus five minutes
 		// (results_deploys.go); this value is a microsecond past that on the fake the server runs
 		// on.

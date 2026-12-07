@@ -181,7 +181,7 @@ func TestAFollowedWakeTheStreamDidNotStoreSendsTheMessageBack(t *testing.T) {
 				}
 				handler(msg)
 				seen <- meta
-			}, sessionID, item, 0)
+			}, sessionID, item)
 			first := testwait.Receive(t, "the handler to settle its first delivery", seen)
 			if got := storedWakeCount(t, client); got != 0 {
 				t.Errorf("the stream holds %d wake reports under the denied grant, want none", got)

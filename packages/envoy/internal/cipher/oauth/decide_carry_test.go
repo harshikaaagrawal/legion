@@ -21,6 +21,7 @@ import (
 //
 // Control: each delete removed in turn; its claim is left for every kind.
 func TestDecideDropsTheAccountAndTimeASessionCarries(t *testing.T) {
+	t.Parallel()
 	provider, subjects := claimsDecider(t)
 	for _, subject := range subjects {
 		session := oauthstore.NewExchangeSession()

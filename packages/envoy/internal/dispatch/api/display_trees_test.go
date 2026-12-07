@@ -683,12 +683,14 @@ func TestASearchHitCarriesTheTreeOfItsSnippet(t *testing.T) {
 	}
 }
 
-// snippetNode is a display tree as a test reads it: enough of a ProseMirror node to walk its text.
+// snippetNode is a display tree as a test reads it: enough of a ProseMirror node to walk its text,
+// and the attrs an HTML node keeps its markup in.
 type snippetNode struct {
-	Type    string        `json:"type"`
-	Text    string        `json:"text"`
-	Marks   []snippetMark `json:"marks"`
-	Content []snippetNode `json:"content"`
+	Type    string         `json:"type"`
+	Text    string         `json:"text"`
+	Attrs   map[string]any `json:"attrs"`
+	Marks   []snippetMark  `json:"marks"`
+	Content []snippetNode  `json:"content"`
 }
 
 type snippetMark struct {

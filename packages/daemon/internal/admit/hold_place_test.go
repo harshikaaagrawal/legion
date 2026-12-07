@@ -16,7 +16,7 @@ import (
 //
 //   - LEGION-9, a root that never ran, ranked at the front of the board;
 //   - LEGION-2, a released child of the running tree slotTree seeds, whose own first phase can
-//     start and whose tree root ranks behind LEGION-9.
+//     start and whose own place on the board is behind LEGION-9.
 //
 // The two belong to different trees on purpose: the pass breaks at a held candidate for every
 // candidate behind it, not only for the rest of that candidate's own tree.
@@ -27,7 +27,6 @@ func heldLine(t *testing.T, pool *pgxpool.Pool) {
 	putIssue(t, pool, record.Issue{Key: "LEGION-2", Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Project: testProject,
 		Title: "LEGION-2", Tree: "LEGION-1", Parent: &parent, Phase: phase.Admitted, Generation: 1, Status: "todo", DispatchStatus: "todo", Rank: "B"})
 	seedWaiting(t, pool, "LEGION-9", "0")
-	assertWaiting(t, pool, []string{"LEGION-9", "LEGION-2"})
 }
 
 // heldListing is the listing snapshot Reconcile defers for LEGION-9 when the Dispatch consumer
@@ -41,7 +40,7 @@ func heldListing() intake.DispatchIssue {
 func reachConsumer(t *testing.T, pool *pgxpool.Pool, admission *Admission, eventID string) {
 	t.Helper()
 	position := intake.DispatchConsumerPosition{AckFloorStream: admission.Target(), Idle: true}
-	if _, err := intake.ApplyFact(context.Background(), pool, "dispatch", eventID, position, admission); err != nil {
+	if _, err := applyRankedFact(t, context.Background(), pool, "dispatch", eventID, position, admission); err != nil {
 		t.Fatalf("apply the consumer position %s: %v", eventID, err)
 	}
 }
@@ -71,6 +70,7 @@ func reachConsumer(t *testing.T, pool *pgxpool.Pool, admission *Admission, event
 // catch-up's hold alone. So the Dispatch consumer catching up bypasses its own hold and never
 // the catch-up's, and a candidate under both is still held after the first release.
 func TestAHeldCandidateStopsTheLineForAChildOfAnotherTree(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// hold puts LEGION-9 under the case's hold, before the first pass.

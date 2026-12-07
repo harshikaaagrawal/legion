@@ -1,0 +1,31 @@
+kind: Added
+body: |-
+  `envoy-infra:gcp:Dispatch` takes `mergeGroupCancels`, `cancelAppClientId`, `cancelAppId`,
+  `cancelAppPrivateKeySecretName` and `cancelAppPrivateKeySecretKey`, which turn on Dispatch's
+  merge-group cancel. Each entry of `mergeGroupCancels` is
+  `<owner>/<repo>/<workflow file>`, such as `acme/widgets/ci.yaml`, rendered in order and joined
+  with commas as `DISPATCH_MERGE_GROUP_CANCELS`. The cancel runs under a GitHub App of its own,
+  never the App of `appClientId`: `DISPATCH_CANCEL_APP_CLIENT_ID` and `DISPATCH_CANCEL_APP_ID` are
+  plain values, and `DISPATCH_CANCEL_APP_PEM_B64` is a `secretKeyRef` to the key
+  `cancelAppPrivateKeySecretKey` of the existing Kubernetes Secret
+  `cancelAppPrivateKeySecretName`, so the key never enters Pulumi config, an output or the state.
+  The variables follow the App's on the app's `envoy-dispatch` container alone, and render only
+  when the inputs are set: a stack that sets none renders what it rendered before. The cancel
+  App's three render without a list too, and Dispatch builds no cancel from them, so unsetting the
+  list alone turns the cancel off; Dispatch still parses the cancel App's key at boot whenever its
+  three variables are set, so the Secret must still exist and its key must still parse. The
+  cancel runs only where the Dispatch process also has its primary GitHub App, whose delivery
+  intake records the events it acts on. The component holds the list, whether the cancel App is
+  set and its ID to the rules Dispatch's boot reads them by, each value trimmed, and refuses,
+  naming the input, an entry that is not `<owner>/<repo>/<workflow file>`, whose repository
+  `mergeWindowRepos` would refuse, or whose workflow is no file name ending in `.yaml` or `.yml`
+  with at most 251 characters before that ending; a list without the cancel App; a cancel App
+  set in part, a blank value counting as unset; and a `cancelAppId` that is not a decimal number
+  from 1 to 9223372036854775807. It never sees the cancel App's key. Two refusals of the list are
+  its own: a lone blank element, which the boot reads as no list, and an element holding a
+  comma, which the boot splits. It also refuses a `cancelAppPrivateKeySecretName` or
+  `cancelAppPrivateKeySecretKey` that breaks the rule the App's own input keeps; an nkey seed in
+  any of the five; and each of the five with `clusterOnly`.
+time: 2026-12-06T04:11:09Z
+custom:
+  Issue: INFRA-7879

@@ -85,9 +85,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return state.verdict()
 }
 
-// run is one execution of the experiment: the two cases share the server, the
-// workflow task queue and the scratch directory, and each records what it measured
-// for the reasoning and the verdict.
 type run struct {
 	cfg           harness.Config
 	client        client.Client
@@ -99,16 +96,9 @@ type run struct {
 	b reading
 }
 
-// reading is what one case measured: enough to say whether the work reached the
-// holder, whether its outcome came back, and whether the case took its readings at
-// all.
 type reading struct {
-	// queue is the task queue the handout was dispatched to, and holderDir the
-	// directory the holder held its working copy and its credential in.
 	queue     string
 	holderDir string
-	// holderPID is the process the work was meant to reach; bodyPID is the process
-	// the activity's body says it ran in.
 	holderPID int
 	bodyPID   int
 	// report is what the holder did, in its own words.
@@ -131,10 +121,6 @@ type reading struct {
 	finalEvent string
 }
 
-// caseA reaches the holder out of band. The activity's body runs on experiment 19's
-// worker process, which holds nothing of the holder's; the holder runs no Temporal
-// worker and registers no activity, and the only thing that crosses to it is its
-// task token, in a file in its own work directory.
 func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("case-a", "out of band: the activity's body hands its task token out from a worker process that is not the holder, the token reaches the holder as a file in the holder's own work directory, and the holder -- which runs no Temporal worker and registers no activity -- does its work and calls client.CompleteActivity with the commit id")
 
@@ -150,8 +136,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("a-holder-credential-file", credentialPath(dir))
 	harness.Fact("a-holder-token-file", handedToken)
 
-	// 1. The holder, which holds its working copy and its credential before
-	// anything at all is scheduled, and which polls nothing.
 	held, err := startHolder(ctx, r.cfg, "holder-a", r.workDir, dir, outOfBandMode, handedToken, r.file("a-holder-report.json"), holderStartWait)
 	if err != nil {
 		return err
@@ -165,8 +149,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("a-holder-task-queue", orNone(held.Queue))
 	harness.Fact("a-holder-held-its-working-copy-before-the-workflow-started", true)
 
-	// 2. The process that runs the activity's body: experiment 19's worker, which
-	// is not the holder and holds nothing the holder holds.
 	dispatcher, err := exp19.StartWorkerChild(ctx, r.cfg, "dispatch-worker", r.workDir, queue, workerStartWait)
 	if err != nil {
 		return err
@@ -175,7 +157,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("a-dispatch-worker-pid", dispatcher.PID)
 	harness.Fact("a-dispatch-worker-is-the-holder", dispatcher.PID == held.PID)
 
-	// 3. The workflow, whose one activity is dispatched to that worker's queue.
 	params := exp19.Params{
 		TaskQueue:    queue,
 		EffectFile:   r.file("a-handout-effects"),
@@ -229,7 +210,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("a-dispatch-worker-stopped-before-the-handover", true)
 	harness.Fact("a-dispatch-worker-alive-after-it-was-stopped", dispatcher.Alive())
 
-	// 5. The handover: one file, in the holder's own work directory.
 	token, err := exp19.TokenForAttempt(params.TokenFile, 1)
 	if err != nil {
 		return err
@@ -248,7 +228,6 @@ func (r *run) caseA(ctx context.Context) error {
 	r.a.pollers = pollers
 	pollers.report("a-activity-task-queue", "after the dispatch worker was stopped")
 
-	// 6. What the holder did with it.
 	report, err := held.Wait(ctx, holderWorkWait)
 	if err != nil {
 		return err
@@ -260,20 +239,13 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("a-completion-caller-is-the-holder", report.PID == held.PID)
 	harness.Fact("timed: a-handout-stayed-open-from-the-body-running-until-the-holder-had-answered", r.a.openFor.Round(time.Millisecond))
 
-	// 7. What the workflow received.
 	return r.readWorkflow(ctx, "a", handout, params, &r.a)
 }
 
-// caseB reaches the holder through a task queue the holder named for itself. The
-// same handout activity is scheduled on that queue, its body runs inside the holder,
-// and the holder completes it by token from its own process.
 func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("case-b", "a queue named for the holder: the holder registers a worker on a task queue it names for itself, in the <resourceID>@<hostname> shape experiment 3 saw Temporal's session framework use, the workflow schedules the same handout activity on that queue, the body runs inside the holder, and the holder completes it by token from its own process")
 
 	dir := filepath.Join(r.workDir, fmt.Sprintf("exp21-holder-b-%d", r.stamp))
-	// The body runs inside the holder, so the file it writes its task token to is
-	// inside the holder's own work directory: the token this case completes with
-	// never leaves the process that was handed the work.
 	tokenFile := filepath.Join(dir, "own-task-token")
 	r.b.holderDir = dir
 
@@ -282,8 +254,6 @@ func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("b-holder-credential-file", credentialPath(dir))
 	harness.Fact("b-holder-token-file", tokenFile)
 
-	// 1. The holder, with a worker of its own on a queue it names for itself. The
-	// driver learns that name here, from the holder, and from nowhere else.
 	held, err := startHolder(ctx, r.cfg, "holder-b", r.workDir, dir, queueMode, tokenFile, r.file("b-holder-report.json"), holderStartWait)
 	if err != nil {
 		return err
@@ -300,7 +270,6 @@ func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("b-task-queue-shape", fmt.Sprintf("<resourceID>@<hostname>, the shape experiment 3 read out of the history for the queue a Temporal session's own worker process made: here the resource is the holder, and the hostname is %s", held.Host))
 	harness.Fact("b-holder-worker-identity", held.Identity)
 
-	// 2. The workflow, whose one activity is dispatched to the holder's own queue.
 	params := exp19.Params{
 		TaskQueue:    held.Queue,
 		EffectFile:   r.file("b-handout-effects"),
@@ -355,7 +324,6 @@ func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("b-handout-last-worker-identity-is-the-holders", identity == held.Identity)
 	harness.Fact("b-handout-workflow-status-while-the-holder-works", status)
 
-	// 3. Who else could have taken it: what the server says is polling that queue.
 	pollers, err := describePollers(ctx, r.client, held.Queue, scheduledAt)
 	if err != nil {
 		return err
@@ -366,7 +334,6 @@ func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("b-processes-this-run-started-that-registered-the-handout-activity-on-this-queue",
 		fmt.Sprintf("1, the holder in pid %d: the driver registered the workflow and no activity, and case A's dispatch worker registered the activity on %s, another queue, and was stopped before this case began", held.PID, r.a.queue))
 
-	// 4. What the holder did, in the same process the body ran in.
 	report, err := held.Wait(ctx, holderWorkWait)
 	if err != nil {
 		return err
@@ -378,12 +345,9 @@ func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("b-completion-caller-is-the-process-the-body-ran-in", report.PID == r.b.bodyPID)
 	harness.Fact("timed: b-handout-stayed-open-from-the-body-running-until-the-holder-had-answered", r.b.openFor.Round(time.Millisecond))
 
-	// 5. What the workflow received.
 	return r.readWorkflow(ctx, "b", handout, params, &r.b)
 }
 
-// readWorkflow reads what one case's workflow ended with and what the server's own
-// history says about its activity, and records it for the reasoning and the verdict.
 func (r *run) readWorkflow(ctx context.Context, prefix string, handout client.WorkflowRun, params exp19.Params, into *reading) error {
 	res, returned, waitErr := r.wait(ctx, handout, workflowWait)
 	into.returned = returned
@@ -426,10 +390,6 @@ func (r *run) readWorkflow(ctx context.Context, prefix string, handout client.Wo
 	return nil
 }
 
-// reasoning says, for each case, what the readings above amount to: how the work
-// reached the holder, whether the outcome came back, what the engine had to be told
-// for the work to reach that process at all, and what the four hours above are and
-// are not.
 func (r *run) reasoning() {
 	harness.Fact("reasoned: a-did-the-work-reach-the-holder",
 		fmt.Sprintf("%s, carried by a file and nothing else: the body ran once in pid %d, a worker process that is not the holder, and the driver copied the %d-byte task token into the holder's own work directory; the holder, pid %d, ran no Temporal worker, registered no activity and polled no task queue, and it already held the working copy %s and the placeholder credential %s before the workflow was started",
@@ -489,7 +449,6 @@ func (r *run) verdict() error {
 	return nil
 }
 
-// reportFacts prints what one holder did, under its own case's prefix.
 func reportFacts(prefix string, report Report) {
 	harness.Fact(prefix+"-holder-jj-version", report.JJVersion)
 	harness.Fact(prefix+"-holder-repository-made-by-the-holder", report.RepoPath)
@@ -509,8 +468,6 @@ func reportFacts(prefix string, report Report) {
 	harness.Fact(prefix+"-completion-error-message", orNone(report.ErrorMessage))
 }
 
-// reached says whether the work reached the holder at all, in the word the reasoned
-// line opens with.
 func reached(c reading) string {
 	if c.report.TokenBytes > 0 && c.report.CommitID != "" {
 		return "yes"
@@ -518,8 +475,6 @@ func reached(c reading) string {
 	return "no"
 }
 
-// outcomeSentence says whether the outcome of the work done inside the holder came
-// back to the workflow, by value and in the words the readings support.
 func outcomeSentence(c reading, by string) string {
 	accepted := "refused"
 	if c.report.Accepted {
@@ -537,10 +492,6 @@ func outcomeSentence(c reading, by string) string {
 		c.report.CommitID, by, accepted, orNone(c.received), orNone(c.errText))
 }
 
-// boundSentence is what the four hours above are and are not. A run of minutes must
-// never read as a claim about hours, so the sentence says which number the server
-// was given and which number this run observed, and names the longest hold anything
-// in this directory has watched.
 func boundSentence(c reading) string {
 	return fmt.Sprintf("the %s start-to-close timeout is a bound this run gave the server, not a duration it observed: what was observed is %s, the time from the body running to the holder's answer. The longest anything in this directory has watched a handout stay open is experiment 20's five-minute hold with no worker alive; neither that run nor this one observed hours, so nothing here supports a claim about a handout of hours beyond saying that the bound the server enforces is the one it is given",
 		handoutWindow, c.openFor.Round(time.Millisecond))
@@ -551,7 +502,6 @@ func (r *run) file(name string) string {
 	return filepath.Join(r.workDir, fmt.Sprintf("exp21-%s-%d", name, r.stamp))
 }
 
-// start runs one handout workflow, which is experiment 19's.
 func (r *run) start(ctx context.Context, name string, p exp19.Params) (client.WorkflowRun, error) {
 	run, err := r.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       fmt.Sprintf("exp21-%s-%d", name, r.stamp),
@@ -577,8 +527,6 @@ func (r *run) wait(ctx context.Context, handout client.WorkflowRun, timeout time
 	return res, true, nil
 }
 
-// lastWorkerIdentity is the identity the server has recorded for the worker that
-// took the handout activity: the server's own answer to which process is holding it.
 func lastWorkerIdentity(ctx context.Context, c client.Client, handout client.WorkflowRun) (string, error) {
 	desc, err := c.DescribeWorkflowExecution(ctx, handout.GetID(), handout.GetRunID())
 	if err != nil {
@@ -617,14 +565,11 @@ type queuePollers struct {
 	// count is every poller the server has heard from lately, which includes a
 	// worker that has since been stopped: the server keeps one it saw for minutes.
 	count int
-	// since is how many of them polled after the moment the case cares about.
 	since int
 	// identities is what each of them calls itself, with when it last polled.
 	identities []string
 }
 
-// describePollers asks the server who is polling a task queue for activities, and
-// when each of them last did.
 func describePollers(ctx context.Context, c client.Client, queue string, since time.Time) (queuePollers, error) {
 	found := queuePollers{queue: queue}
 	desc, err := c.DescribeTaskQueue(ctx, queue, enumspb.TASK_QUEUE_TYPE_ACTIVITY)
@@ -643,15 +588,12 @@ func describePollers(ctx context.Context, c client.Client, queue string, since t
 	return found, nil
 }
 
-// report prints one reading of a queue's pollers, under what moment the second count
-// is taken from.
 func (q queuePollers) report(prefix, sinceWhat string) {
 	harness.Fact(prefix+"-pollers", q.count)
 	harness.Fact(prefix+"-pollers-that-polled-"+strings.ReplaceAll(sinceWhat, " ", "-"), q.since)
 	harness.Fact(prefix+"-poller-identities", q.joined())
 }
 
-// joined is every poller on one line, as the transcript prints them.
 func (q queuePollers) joined() string {
 	if len(q.identities) == 0 {
 		return "none"

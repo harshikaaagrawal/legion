@@ -175,6 +175,9 @@ var markVersionedDocuments = `
 // A Horizon proves an observation only by a later one, so an event is read by the second tick
 // after it commits, or later while an event write of this database stays open across those ticks.
 //
+// Reset detection and recovery use the persisted cursor evidence, including across processes and
+// restarts (startAgainIfTheEventLogWasReset).
+//
 // The tick reads everything first and writes after, in one batch back to back before its commit
 // (queueWrites), so its transaction holds a transaction id for those statements alone: the safe
 // horizon, the cursor and the page of events (readEventPage), which keeps, read with no lock, only
@@ -218,10 +221,16 @@ var markVersionedDocuments = `
 // may have removed or made a document after it and stopped before that tick, and no event that
 // tick reads names it.
 func (s *Service) readEventsAfterCursor(ctx context.Context, tick *BlockIndexTick) (full bool, debt objectPassDebt, err error) {
-	safe, err := s.blockIndexHorizon().Safe(ctx)
-	if err != nil {
+	if err := s.startAgainIfTheEventLogWasReset(ctx); err != nil {
+		return false, objectPassDebt{}, err
+	}
+	// Observe through the horizon's own connection before the transaction locks events. Use the
+	// coherent proven pair as the tick's limit; the transaction validates it against the locked log.
+	horizon := s.blockIndexHorizon()
+	if _, err := horizon.Safe(ctx); err != nil {
 		return false, objectPassDebt{}, fmt.Errorf("read the event log's safe horizon: %w", err)
 	}
+	safe, safeAt := horizon.ProvenEvent()
 	live, err := processes.Live(ctx, s.store.Pool)
 	if err != nil {
 		return false, objectPassDebt{}, err
@@ -235,11 +244,35 @@ func (s *Service) readEventsAfterCursor(ctx context.Context, tick *BlockIndexTic
 	}
 	defer tx.Rollback(ctx)
 	queued, ledger := queueWrites(ctx, tx)
+	// Every statement from here to the commit runs in tx. The cursor and proof checks take the
+	// log's ACCESS SHARE lock, which tx holds to its end (startAgainIfTheEventLogWasReset).
+	evidence, err := s.checkTheEventLogUnderTheCursor(queued, tx)
+	if err != nil {
+		return false, objectPassDebt{}, fmt.Errorf("recheck the event log inside the block-index tick: %w", err)
+	}
+	if evidence.reset {
+		if err := tx.Rollback(ctx); err != nil {
+			return false, objectPassDebt{}, err
+		}
+		return false, objectPassDebt{}, s.startAgainFromTheFirstEvent(ctx, evidence)
+	}
+	newest, atSafe, err := events.EventCursorCheck(queued, tx, safe)
+	if err != nil {
+		return false, objectPassDebt{}, fmt.Errorf("check the block-index horizon against the event log: %w", err)
+	}
+	if events.EventLogWasReset(safe, safeAt, newest, atSafe) {
+		horizon.Reset()
+		if err := tx.Rollback(ctx); err != nil {
+			return false, objectPassDebt{}, err
+		}
+		return false, objectPassDebt{}, nil
+	}
 	// A build's cursor is its own row, else where its first tick starts it: at the newest event_id
 	// a row of its own marking rule holds, else at the horizon the newest backfill of its own rule
 	// recorded, else at the tick's horizon. A safe of 0 is a horizon that has proven nothing yet,
 	// as a process's first observation never does on its own, or an empty log: until a tick reads
-	// one, nothing is read, and a build's cursor never starts at the beginning of the log.
+	// one, nothing is read, and a build's cursor never starts at the beginning of the log, save a
+	// row the reset check moved back to 0 on a log since reset (startAgainIfTheEventLogWasReset).
 	var cursor *int64
 	var seen bool
 	if err := tx.QueryRow(queued, `
@@ -293,21 +326,29 @@ func (s *Service) readEventsAfterCursor(ctx context.Context, tick *BlockIndexTic
 			}
 		}
 	}
+	// Capture the timestamp in the read phase, under the transaction's events lock. This also
+	// bootstraps a nullable cursor left by a build that did not record timestamps.
+	var nextAt *time.Time
+	if err := tx.QueryRow(queued, `select (select created_at from events where id = $1)`, next).Scan(&nextAt); err != nil {
+		return false, objectPassDebt{}, fmt.Errorf("read the event at the cursor's next position: %w", err)
+	}
 	// The write phase, in the store's lock order: the cursor, the documents' marks, the comments.
 	// The cursor row records the build's marking rule beside where it has read to, and whether
 	// this build owes the object pass.
 	var recorded *time.Time
 	if err := write(queued, tx, func(b *store.WriteBatch) error {
 		b.Queue("move this build's block-index event cursor", `
-			insert into block_index_event_cursors (build_commit, event_id, marking_rule, another_build_seen, object_nodes_owed_at)
-			values ($1, $2, $5, $4, case when $3 then clock_timestamp() end)
+			insert into block_index_event_cursors (build_commit, event_id, event_at, marking_rule, another_build_seen, object_nodes_owed_at)
+			values ($1, $2, $6, $5, $4, case when $3 then clock_timestamp() end)
 			on conflict (build_commit) do update
 			set event_id = greatest(block_index_event_cursors.event_id, excluded.event_id),
+			    event_at = case when block_index_event_cursors.event_id <= excluded.event_id
+			                    then excluded.event_at else block_index_event_cursors.event_at end,
 			    marking_rule = excluded.marking_rule,
 			    another_build_seen = excluded.another_build_seen,
 			    object_nodes_owed_at = coalesce(excluded.object_nodes_owed_at, block_index_event_cursors.object_nodes_owed_at)
 			returning object_nodes_owed_at
-		`, s.buildCommit, next, owes, tick.AnotherBuild, s.markingRule).QueryRow(func(row pgx.Row) error {
+		`, s.buildCommit, next, owes, tick.AnotherBuild, s.markingRule, nextAt).QueryRow(func(row pgx.Row) error {
 			return row.Scan(&recorded)
 		})
 		return nil
@@ -344,6 +385,93 @@ func (s *Service) readEventsAfterCursor(ctx context.Context, tick *BlockIndexTic
 	return full, objectPassDebt{owed: recorded != nil, recorded: recorded}, nil
 }
 
+// blockIndexResetMessage is the line a block-index tick logs where it finds the event log reset
+// under its build's cursor (startAgainIfTheEventLogWasReset), as the keyword fill logs its own
+// (textversions' resetMessage).
+const blockIndexResetMessage = "dispatch: the event log was reset under the block index's event cursor; the tick forgot its horizon and reads the log again from its first event"
+
+// startAgainIfTheEventLogWasReset checks the log against this build's persisted (event_id,
+// event_at) before each block-index tick. The browser harness empties events and restarts their
+// ids between scenarios. A cursor and Horizon left at the old top would skip the new log's lower
+// ids. EventCursorCheck and EventLogWasReset detect a lower top, a missing cursor event or a
+// changed created_at even after refill past the cursor. Storing that timestamp beside the id
+// lets any process of the build, including a restarted one, recover.
+//
+// Existing rows have a null event_at. They check only for a lower top until the next tick captures
+// their event's timestamp under its transaction's events lock and writes the pair atomically.
+// Null alone is not evidence of a reset; a reset already refilled past an unstamped cursor cannot
+// be distinguished during this bootstrap. Production never deletes an event.
+//
+// Recovery clears the id and timestamp only while both still match the evidence checked, so it
+// cannot rewind a row another process has already recovered and advanced. The separate update
+// runs outside the tick's transaction, preserving its read-before-write and owner-lock/XID order.
+// Then Horizon.Reset discards the old log's proof, even if another process moved the row first.
+//
+// The tick reads Safe and ProvenEvent before Begin: Safe observes through another connection.
+// It rechecks the cursor evidence and the proven pair inside its transaction. Those reads hold
+// ACCESS SHARE on events until timestamp capture and all queued writes commit. The tick must not
+// read events through another connection while it holds that lock. A queued ACCESS EXCLUSIVE
+// request would wait for the tick while blocking that second connection, which the tick awaits in Go.
+// A reset between the pool check and the transaction's recheck ends that tick without processing
+// events and recovers outside the transaction. A stale proof resets the Horizon, rolls back and
+// returns, so the next tick observes again. A peer may have repaired the shared cursor while this
+// process still held an old proof or pending observation.
+func (s *Service) startAgainIfTheEventLogWasReset(ctx context.Context) error {
+	evidence, err := s.checkTheEventLogUnderTheCursor(ctx, s.store.Pool)
+	if err != nil {
+		return err
+	}
+	if !evidence.reset {
+		return nil
+	}
+	return s.startAgainFromTheFirstEvent(ctx, evidence)
+}
+
+// blockIndexCursorEvidence records the pair checked, the log's top and whether they prove a reset.
+type blockIndexCursorEvidence struct {
+	cursor, newest int64
+	cursorAt       *time.Time
+	reset          bool
+}
+
+// checkTheEventLogUnderTheCursor reads and judges this build's cursor evidence through the pool
+// before a tick and through its transaction under the event log's lock before processing events.
+func (s *Service) checkTheEventLogUnderTheCursor(ctx context.Context, q Queryer) (blockIndexCursorEvidence, error) {
+	var evidence blockIndexCursorEvidence
+	switch err := q.QueryRow(ctx, `
+		select event_id, event_at from block_index_event_cursors where build_commit = $1
+	`, s.buildCommit).Scan(&evidence.cursor, &evidence.cursorAt); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return evidence, nil
+	case err != nil:
+		return evidence, fmt.Errorf("read this build's block-index event cursor to check the event log against it: %w", err)
+	}
+	newest, atCursor, err := events.EventCursorCheck(ctx, q, evidence.cursor)
+	if err != nil {
+		return evidence, fmt.Errorf("check the event log against this build's block-index event cursor: %w", err)
+	}
+	evidence.newest = newest
+	evidence.reset = newest < evidence.cursor
+	if evidence.cursorAt != nil {
+		evidence.reset = events.EventLogWasReset(evidence.cursor, *evidence.cursorAt, newest, atCursor)
+	}
+	return evidence, nil
+}
+
+// startAgainFromTheFirstEvent recovers outside the tick's transaction, using the checked pair so
+// a cursor another process has repaired or advanced stays intact.
+func (s *Service) startAgainFromTheFirstEvent(ctx context.Context, evidence blockIndexCursorEvidence) error {
+	if _, err := s.store.Pool.Exec(ctx, `
+		update block_index_event_cursors set event_id = 0, event_at = null
+		where build_commit = $1 and event_id = $2 and event_at is not distinct from $3::timestamptz
+	`, s.buildCommit, evidence.cursor, evidence.cursorAt); err != nil {
+		return fmt.Errorf("move this build's block-index event cursor back to the start of the reset event log: %w", err)
+	}
+	s.blockIndexHorizon().Reset()
+	s.log().Warn(blockIndexResetMessage, "cursor", evidence.cursor, "newest", evidence.newest)
+	return nil
+}
+
 // objectPassBatches bounds the batches one tick's object pass writes across the four kinds, so a
 // first deploy's whole backlog never holds the block-index lease in one tick: a pass that stops
 // with rows left leaves its debt and makes the tick full, and the next one runs blockIndexStep
@@ -355,7 +483,7 @@ const objectPassBatches = 4
 
 // orphanedNodesSwept bounds the orphaned document nodes one tick states gone, each in a
 // transaction of its own (graphcensus's StateOrphanedGone); a tick that reads more leaves its debt
-// and is full.
+// and is full. It does not bound the stale lenses the tick states gone after the sweep.
 const orphanedNodesSwept = 20
 
 // objectPassInterval is the longest a process of this build goes without finishing the object
@@ -382,8 +510,9 @@ type objectPassDebt struct {
 // writeObjectNodesAnotherBuildWrote is the block-index tick's second step: while this build owes
 // the object pass (readEventsAfterCursor's debt), it writes the node of every issue, document, ask
 // and message whose row names none, through the backfill's object pass (graphcensus's
-// WriteOwedObjectNodes), and states gone the node of every document a build before this one
-// removed (graphcensus's OrphanedDocumentNodes and StateOrphanedGone). It counts both in tick, and
+// WriteOwedObjectNodes), states gone the node of every document a build before this one removed
+// (graphcensus's OrphanedDocumentNodes and StateOrphanedGone), and then states every stale lens
+// gone with everything under it (graphcensus's StateStaleLensesGone). It counts each in tick, and
 // answers whether it stopped with work left.
 //
 // The release before this one writes those four kinds' rows with no node, as it writes a
@@ -397,19 +526,30 @@ type objectPassDebt struct {
 // document node with no row behind it can mean nothing else: every writer of this build writes a
 // node in the transaction that writes its row, and the pass writes one only for a row that stands
 // under the owner locks it takes. The sweep states such a node gone as this build's own removal of
-// the document states it (api's removeArtifact), under the removal's own event, so the store keeps
-// every statement it held and the history of a removed document is one whichever build served the
-// removal; a node whose row a create of this build commits meanwhile is left, since the sweep
-// reads under its lock of the node whether a row stands.
+// the document states it (api's removeArtifact), under the removal's own event, and nothing beneath
+// it, so the store keeps every statement it held and the history of a removed document is one
+// whichever build served the removal; a node whose row a create of this build commits meanwhile is
+// left, since the sweep reads under its lock of the node whether a row stands. The lenses on such a
+// document are stale, and the stale sweep below takes them gone.
+//
+// Then, in one transaction of its own, it states gone every lens whose recorded row no longer
+// stands at its document's address, each with its whole part_of subtree (graphcensus's
+// StateStaleLensesGone), whatever the state of the node at that address: a build before this one
+// removes a document and states nothing, or states its node gone and nothing beneath it, or makes a
+// new document at the address, and none of them takes a lens gone, while every read answers such a
+// lens as gone already (refs.StaleSQL). So no lens a removal by an earlier build left stale stays
+// live in the store.
 //
 // It runs after the event read has committed and outside its transaction, each batch in a
 // transaction of its own that takes its rows' owner locks first (graphcensus's writeObjectBatch),
 // and each gone statement in its own, owner lock first too, so it holds no lock of the event
-// read's while it takes them. It writes at most objectPassBatches batches and states at most
-// orphanedNodesSwept nodes gone a tick, and a kind that fails holds back neither the other kinds
-// nor the sweep. A pass that fails, or stops with work left, leaves the debt, which only a pass
-// that finishes clears, so no row is left without its node and no node without its row. A node
-// the sweep leaves is logged with the reason.
+// read's while it takes them. Its pass writes at most objectPassBatches batches and its sweep
+// states at most orphanedNodesSwept orphaned document nodes gone a tick; neither bound covers the
+// stale lenses, each of which goes gone with its whole subtree in the one transaction the stale
+// sweep takes however many there are. A kind that fails holds back neither the other kinds nor the
+// sweep. A pass that fails, or stops with work left, leaves the debt, which only a pass that
+// finishes clears, so no row is left without its node, no node without its row and no stale lens
+// live. A node the sweep leaves is logged with the reason.
 //
 // The pass and the sweep stay for good: a rollback to any earlier release, and a write an older
 // build makes in any later roll, still reach them.
@@ -438,6 +578,11 @@ func (s *Service) writeObjectNodesAnotherBuildWrote(ctx context.Context, tick *B
 		default:
 			tick.OrphansGone++
 		}
+	}
+	if staleLensesGone, err := graphcensus.StateStaleLensesGone(ctx, s.store); err != nil {
+		failed = append(failed, fmt.Errorf("state the stale lenses gone: %w", err))
+	} else {
+		tick.StaleLensesGone = staleLensesGone
 	}
 	switch err := errors.Join(failed...); {
 	case err != nil:

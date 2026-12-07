@@ -219,13 +219,13 @@ func (r *outbox) noticeAnswered(ctx context.Context, row record.OutboxRow, paylo
 		// The copy takes over this row's claims on the decisions it names (claims).
 		source := cmp.Or(payload.ResendOf, row.ID)
 		// Nothing woke the architect here — its session never took the notice — so the wake this
-		// row is waits for the copy, and the copy carries the moments the pacing gave this row to
-		// write that one line with (record.Notice.PacedFrom). The publish strips them again
+		// row is waits for the copy, and the copy carries the account the pacing gave this row to
+		// write that one line with (record.Notice.WithPacingOf). The publish strips it again
 		// (Notice.Published), and the copy's own next_at stays the re-send delay: the reservation
 		// is spent, and what is carried over is the account of it the line reports. Without this
 		// the copy publishes and no "supervise: wake ran" is written at all, so the operator's
 		// own check neither counts that wake nor builds its window (scripts/wake-windows.py).
-		notice.PacedAt, notice.PacedFrom, notice.PacedTurns = payload.PacedAt, payload.PacedFrom, payload.PacedTurns
+		notice = notice.WithPacingOf(payload)
 		reported := reportedNotice{issue: row.Issue, notice: notice, row: source, architect: architect, claims: row.ID}
 		if err := r.reholdNotice(ctx, reported, notDelivered.Reason, notDelivered.Holder); err != nil {
 			return fmt.Errorf("re-hold the notice for %s that its architect %s did not take: %w", row.Issue, architect, err)

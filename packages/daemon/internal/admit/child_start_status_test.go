@@ -41,6 +41,7 @@ func statusWritesOf(t *testing.T, pool *pgxpool.Pool, key string) []record.Statu
 // The release itself writes todo, because the child enters the waiting line, so without the write
 // this start queues the board would read todo for as long as the child runs.
 func TestAReleasedChildsFirstPhaseTellsDispatchItIsInProgress(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	openGate(t, pool, admission, "gate-approved")
@@ -70,6 +71,7 @@ func TestAReleasedChildsFirstPhaseTellsDispatchItIsInProgress(t *testing.T) {
 // R9, R11), so the root's own slot would go to the child; the cap is full only while another
 // issue holds it.
 func TestAChildPromotedByALaterPassTellsDispatchItIsInProgress(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 1)
 	openGate(t, pool, admission, "gate-approved")

@@ -7,9 +7,6 @@ import type { Locator, Page } from "@playwright/test";
 import { type DispatchWorkspace, expect, seedDispatchWorkspace } from "./harness";
 import type { ShotSet } from "./shot-runner";
 
-/** The Inbox page from 1280 px: the two columns, every row short in the list, one of them
- *  selected, the bands the default grouping (Priority) draws, and the snoozed question folded
- *  under Later. */
 async function inboxPaneReady(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   await expect(page.getByTestId("inbox-list")).toBeVisible();

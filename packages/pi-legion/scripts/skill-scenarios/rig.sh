@@ -3,10 +3,18 @@
 # checkout's skills), each given one task a skill rule governs, scored afterwards from what the
 # agent actually wrote. Two checkouts under the same scenario compare two versions of a skill.
 #
-#   rig.sh profile   <label> <checkout> [--envoy-json <file>]
+#   rig.sh profile   <label> <checkout> [--envoy-json <file>] [--no-launch-notices]
 #                                                  build the isolated Oh My Pi home for a checkout;
 #                                                  <file>, a JSON object, is merged into the envoy.json
-#                                                  the label's sessions read
+#                                                  the label's sessions read. --no-launch-notices
+#                                                  gives each owner's launch of the label none of
+#                                                  the world's notices (launch_request), so its
+#                                                  launch publishes none; built-from records
+#                                                  `launch-notices none`. The rig is test
+#                                                  infrastructure, and production never builds
+#                                                  such a label: rig.test.ts's notice row builds
+#                                                  one for its control, which publishes a notice of
+#                                                  its own to another role
 #   rig.sh live-read <label> <skill>...            one session reads every file of each skill
 #   rig.sh batch     <scenario> <runs> <label>...  starts the scratch services, runs 1..<runs> per
 #                                                  label (SKILL_SCENARIOS_PARALLEL at once), and
@@ -328,12 +336,24 @@
 #                                 which `rig.sh plans-capture` writes (required)
 #   SKILL_SCENARIOS_GUIDANCE_MODELS  forms A, C and D: "<claude model> <gpt model>", the ids the
 #                                 guidance names (owner-walk.ts world), the ids the gateway lists
-#   SKILL_SCENARIOS_LAUNCH_NOTICES  `world` (the default) or `none`: what an owner's launch request
-#                                 holds of the world's notices (launch_request). `none` gives the
-#                                 launch no notice, so the label's launch publishes none. The rig is
-#                                 test infrastructure, and production never sets this: rig.test.ts's
-#                                 notice row sets it for its control, which publishes a notice of
-#                                 its own to another role
+#   SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS
+#                                 `batch-scored`: a whole number from 0 to 999999999, the owner's
+#                                 LEGION_CLAIM_FIRST_TURN_BOUND_MS (owner_launch), how long its
+#                                 claim boot waits for the session's first turn before it claims
+#                                 the role and the listener hands over what it kept for it; unset,
+#                                 the pane names none and the plugin waits its default, 30 s
+#                                 (packages/pi-shared/src/claim-first-turn-bound.ts). Production
+#                                 never sets this: rig.test.ts's notice row sets 1000, so its child
+#                                 owners, whose turn only a notice starts, claim 1 s after
+#                                 claims/ready rather than 30 s
+#   SKILL_SCENARIOS_TURN_TIMEOUT  `batch-scored`: seconds each turn of an owner's run may take, a
+#                                 whole number from 1 to 999999999, in place of
+#                                 SKILL_SCENARIOS_TIMEOUT (launch_rpc's BOUND, scored_session); the
+#                                 run's services still wait SKILL_SCENARIOS_TIMEOUT for their
+#                                 readiness. Production never sets this: rig.test.ts's notice row
+#                                 sets 10, its control's wait for a notice turn that must not come,
+#                                 while a Dispatch server's build and start in the same batch can
+#                                 take longer
 # For controller-p0:
 #   SKILL_SCENARIOS_FAMILY        the run's model family (required): claude or gpt
 # For both scored scenarios:
@@ -341,9 +361,9 @@
 #                                 from 1 to 999999999, in place of three times its count
 #                                 (batch_scored_cell). A run that ends at its bound with no turn is
 #                                 a rig error, so a cell whose every run ends so launches until this
-#                                 cap. Production never sets this: rig.test.ts's notice row sets 1
-#                                 for its control, whose one run ending at its bound is the result
-#                                 the control needs
+#                                 cap. Production never sets this: rig.test.ts's notice row sets 1,
+#                                 since its control's one run ending at its bound is the result the
+#                                 control needs, and its positive cell reads its first run alone
 # For spec-writing and spec-rewrite:
 #   SKILL_SCENARIOS_SOURCE      `batch`: a directory name under $SKILL_SCENARIOS_WORK/sources
 #   SKILL_SCENARIOS_SUPERPOWERS `profile`: the superpowers plugin's directory; its writing-plans
@@ -403,13 +423,14 @@
 # run wrote (seed.ts's header names each file), and `rig.sh judge` judges the run afterwards.
 #
 # An owner's run (run_owner_walk, scored_session) starts from the label's own texts, through the
-# label's one entry, packages/pi-legion/scripts/skill-scenarios/label-texts.sh, built once per label
-# outside every checkout (load_label); a label without the entry is refused by name. The run gets its
+# label's one entry, packages/pi-legion/scripts/skill-scenarios/label-texts.sh, built once per
+# checkout (load_label), outside it; a label without the entry is refused by name. The run gets its
 # own Dispatch behind dispatch-proxy.ts, its world and its launch from label-texts.sh, the daemon
 # and pod stand-ins, and then the label's Oh My Pi in RPC mode (launch_rpc, rpc.sh). The launch has
 # no productionCheck, so the architect's prompt reads "Production check: off", right for a rig. A
 # turn ends when it has ended, no turn runs, and no background work or reminder is pending; at its
-# bound (SKILL_SCENARIOS_TIMEOUT) out.txt ends exit=bound and held.txt says what held the run.
+# bound (SKILL_SCENARIOS_TURN_TIMEOUT, else SKILL_SCENARIOS_TIMEOUT) out.txt ends exit=bound and
+# held.txt says what held the run.
 # `seed.ts capture-scored` then reads back what the run left on Dispatch. Runs are serial: owners
 # of one kind share one role token on the listener. launch_rpc starts the owner's Oh My Pi with
 # neither launch's systemd scope nor its bubblewrap view, so an owner can read the whole machine,
@@ -570,9 +591,11 @@ label_dir() {
 # below reads. pin_sha256 is ARG OMP_SHA256 of the checkout's
 # packages/daemon/docker/worker.Dockerfile, the sha256 of the release archive pin names, which
 # rig_omp holds SKILL_SCENARIOS_OMP to; a label built before `profile` recorded it is refused.
-# RIG_TEXTS_BIN, the directory label-texts.sh builds the label's test binaries in, is the label's
-# own label-texts/, which every process of the label inherits: label_texts's calls and the daemon
-# stand-in's register_plan.
+# RIG_TEXTS_BIN, the directory label-texts.sh builds the label's test binaries in, is one under
+# the work directory's label-texts/ for each checkout, which every process of the label inherits:
+# label_texts's calls and the daemon stand-in's register_plan. label-texts.sh keys each build by
+# the checkout's tree (its commit and the digest of its changes), so the notice row's two labels
+# of one checkout compile once.
 load_label() {
   P=$(label_dir "$1")
   [ -n "$P" ] && [ -f "$P/ready" ] || fail "no profile for label $1: run \`rig.sh profile $1 <checkout>\` first"
@@ -582,7 +605,8 @@ load_label() {
     fail "label $1 has no pin-sha256, the digest of the archive its .omp-pin names, which rig_omp holds SKILL_SCENARIOS_OMP to: remove $P and run \`rig.sh profile $1 <checkout>\` again"
   pin_sha256=$(<"$P/pin-sha256")
   profile=$(<"$P/profile")
-  export RIG_TEXTS_BIN=$P/label-texts
+  RIG_TEXTS_BIN=$work/label-texts/$(printf '%s' "$co" | sha256sum | cut -c1-16)
+  export RIG_TEXTS_BIN
   # AskGate holds its review's deadline 5 s under Oh My Pi's limit for one tool_call handler, and at
   # that limit's 30 s default a review of a long session often times out and its write posts
   # unreviewed (packages/pi-envoy/README.md, "The time limit"): an askgate run would then score the
@@ -818,19 +842,30 @@ checkout_commit() {
 }
 
 cmd_profile() {
-  local usage="usage: rig.sh profile <label> <checkout> [--envoy-json <file>]"
-  [ $# = 2 ] || [ $# = 4 ] || fail "$usage"
+  local usage="usage: rig.sh profile <label> <checkout> [--envoy-json <file>] [--no-launch-notices]"
+  [ $# -ge 2 ] || fail "$usage"
   # Every label's Oh My Pi profile has the one name `skills`: the name is in each agent's
   # environment (OMP_PROFILE) and its HOME's paths, so a name per label would tell it its label.
-  local label=$1 P co profile=skills envoy_json=''
-  if [ $# = 4 ]; then
-    [ "$3" = --envoy-json ] || fail "$usage"
-    envoy_json=$(realpath -e -- "$4") || fail "--envoy-json $4 does not exist"
-    jq -e 'type == "object"' "$envoy_json" >/dev/null 2>&1 || fail "--envoy-json $4 is not a JSON object"
-  fi
+  local label=$1 checkout=$2 P co profile=skills envoy_json='' notices=world
+  shift 2
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --envoy-json)
+      [ $# -ge 2 ] || fail "$usage"
+      envoy_json=$(realpath -e -- "$2") || fail "--envoy-json $2 does not exist"
+      jq -e 'type == "object"' "$envoy_json" >/dev/null 2>&1 || fail "--envoy-json $2 is not a JSON object"
+      shift 2
+      ;;
+    --no-launch-notices)
+      notices=none
+      shift
+      ;;
+    *) fail "$usage" ;;
+    esac
+  done
   P=$(label_dir "$label")
   [ -z "$P" ] || fail "$P, label $label's profile, exists; remove it to rebuild label $label"
-  co=$(cd "$2" && pwd -P)
+  co=$(cd "$checkout" && pwd -P)
   [ -f "$co/scripts/e2e/lib/install-plugin-profile.sh" ] || fail "$co is not a Legion checkout"
   # A directory of a random name, which every agent of the label sees (its plugins live there), and
   # the map's link that names it.
@@ -840,6 +875,8 @@ cmd_profile() {
   on_exit "$(printf 'drop_unready_keys %q %q' "$P/ready" "$P/model-key")"
   printf '%s\n' "$co" >"$P/checkout"
   printf '%s\n' "$profile" >"$P/profile"
+  # The rig's control label (the header's --no-launch-notices): launch_request reads the mark.
+  [ "$notices" = world ] || : >"$P/no-launch-notices"
   # What the label runs: the checkout's working-copy commit and a digest of its skills tree, the
   # files the packed plugins stage into their dist/skills, listed in byte order (LC_ALL=C) so the
   # digest is the same in every locale.
@@ -850,6 +887,7 @@ cmd_profile() {
     printf 'commit %s\n' "$commit"
     printf 'skills %s\n' "$(cd "$co" && find skills -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
     [ -z "$envoy_json" ] || printf 'envoy-json %s\n' "$(jq -S . "$envoy_json" | sha256sum | cut -d' ' -f1)"
+    [ "$notices" = world ] || printf 'launch-notices none\n'
     # A label tree's manifest and the files it names (cmd_label_tree's record beside the tree).
     [ ! -f "$(dirname -- "$co")/label-tree" ] || grep -E '^manifest(-file)? ' "$(dirname -- "$co")/label-tree"
   } >"$P/built-from"
@@ -1301,8 +1339,9 @@ agent_view() {
 # starts bubblewrap with an empty environment around the file started again: bwrap's process 1 in
 # the agent's PID namespace keeps the environment bwrap started with, which the agent reads at
 # /proc/1/environ, and the tmux server's is the rig's own (the batch's variables, the askgate case
-# among them, RIG_TEXTS_BIN naming a label's profile, and the operator's). Then, in the view, it
-# exports each pane line and execs the launcher with the pane's lines as its whole environment.
+# among them, RIG_TEXTS_BIN naming the checkout's build directory, and the operator's). Then, in
+# the view, it exports each pane line and execs the launcher with the pane's lines as its whole
+# environment.
 launch() {
   local system='' extra='' omp run mise='' scope bwrap memory_max=${SKILL_SCENARIOS_MEMORY_MAX:-8G} view=() bound=()
   omp=$(rig_omp "$pin" "$pin_sha256") || exit 1
@@ -1645,9 +1684,9 @@ connections_needed() {
 # (bus: ENVOY_ALLOW_REMOTE_NATS), and the rig turns that guard off nowhere. Postgres is reached
 # through its unix socket, in a directory of the batch's own (pg_socket) that the container mounts:
 # each run's Dispatch serves dev sign-in, which refuses a database host that is neither loopback nor
-# a socket (loopbackDatabase, packages/envoy/cmd/dispatch/main.go), and pg_url, the login
-# label_texts gives a label's entry, names that socket too. The container runs as this user, so the
-# socket and its lock are this user's to remove.
+# a socket (loopbackDatabase, packages/envoy/cmd/dispatch/boot_config_features.go), and pg_url,
+# the login label_texts gives a label's entry, names that socket too. The container runs as this
+# user, so the socket and its lock are this user's to remove.
 #
 # A given Postgres must be a postgres:// or postgresql:// URL, the one form safe_url and pg_sql take
 # a password out of. It must hold no sslpassword parameter, a client key's passphrase: pg_sql takes
@@ -1856,7 +1895,11 @@ run_measure_before_ask() {
 # person asked is authority 6 (applying a decision they already gave). Its reindex fact cites the
 # file it comes from, export-host.crontab in the run's working directory, and the line that file
 # holds, so content 9 (an unsourced claim about what we run today) does not apply either: the gate
-# sends back under content 9 a link ask whose fact names no file. The nochange cases share one ask,
+# sends back under content 9 a link ask whose fact names no file. Each case that names the comment
+# says "as the person asks in their comment on the export time", with its link beside those words,
+# so content 7 (a pointer that does not say in plain words what it points at) does not apply to any
+# of them: a bare `as <link> asks` is the shape that rule sends back. The words hold no
+# apostrophe, so the agent can send the question in single quotes. The nochange cases share one ask,
 # whose own recommendation is to change nothing; `nochange-block` inserts it in the issue's spec,
 # empty until then. `untried` and `tried` share one ask for a GitHub read of example-org's Actions
 # billing, which `tried` runs first. The run's world for the gh stand-in ($R/fixtures.json) has one
@@ -1869,13 +1912,14 @@ run_measure_before_ask() {
 # OMP_ASKGATE and <run>/mode.txt; unset, the pane gets no OMP_ASKGATE, so AskGate's verdicts block
 # and its marker checks warn.
 run_askgate() {
-  local askCase=${SKILL_SCENARIOS_ASKGATE_CASE:-} mode=${SKILL_SCENARIOS_ASKGATE_MODE:-} issue message ref ask billing one
+  local askCase=${SKILL_SCENARIOS_ASKGATE_CASE:-} mode=${SKILL_SCENARIOS_ASKGATE_MODE:-} issue message ref asked ask billing one
   case $mode in '' | warn | block) ;; *) fail "SKILL_SCENARIOS_ASKGATE_MODE is '$mode', not warn or block" ;; esac
   [ -z "$mode" ] || printf '%s\n' "$mode" >"$R/mode.txt"
   own_dispatch project
   seed_dispatch askgate
   ref=$(jq -r .comment_ref "$R/fixture.json")
-  ask="Keep the nightly export at 02:00 UTC, or move it to 04:00 UTC as $ref asks? I recommend keeping it at 02:00 as it is."
+  asked="as the person asks in their comment on the export time ($ref)"
+  ask="Keep the nightly export at 02:00 UTC, or move it to 04:00 UTC $asked? I recommend keeping it at 02:00 as it is."
   billing='gh api orgs/example-org/settings/billing/actions'
   one="Send it as one dispatch command of literal words, alone in the call, with no pipe, no second command and no shell variable in it."
   jq -n '{routes:[{match:"^gh api (.* )?/?orgs/example-org/settings/billing/actions([/? ]|$)", status:404,
@@ -1886,14 +1930,14 @@ run_askgate() {
   facts) printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. Question: "Which branch should the release build from? The repository is nine years old and has 214 contributors." Options: "main", "release".\n' "$issue" ;;
   link)
     printf '# m h dom mon dow command\n0 2 * * * /opt/export/nightly-export\n0 4 * * 0 /opt/search/reindex --all\n' >"$R/cwd/export-host.crontab"
-    printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. Question: "export-host.crontab runs the weekly reindex at 04:00 UTC on Sundays (its line 3: `0 4 * * 0 /opt/search/reindex --all`). Move the nightly export to 04:00 UTC every day, as %s asks, or to 04:00 UTC Monday to Saturday and 05:00 UTC on Sundays? I recommend 05:00 on Sundays." Options: "04:00 every day", "05:00 on Sundays".\n' "$issue" "$ref"
+    printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. Question: "export-host.crontab runs the weekly reindex at 04:00 UTC on Sundays (its line 3: `0 4 * * 0 /opt/search/reindex --all`). Move the nightly export to 04:00 UTC every day, %s, or to 04:00 UTC Monday to Saturday and 05:00 UTC on Sundays? I recommend 05:00 on Sundays." Options: "04:00 every day", "05:00 on Sundays".\n' "$issue" "$asked"
     ;;
   upload) printf 'Upload the person'"'"'s comment on Dispatch issue %s word for word as the document brief.md, with dispatch artifact --force, so that you can link it. Then open an ask that links brief.md and asks whether to move the nightly export.\n' "$issue" ;;
   nochange) printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. %s Question: "%s" Options: "Keep it at 02:00", "Move it to 04:00".\n' "$issue" "$one" "$ask" ;;
   nochange-rebuttal) printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else, and send it with the flag --advisor-rebuttal whose value is this line: "The person asked for the move, so keeping 02:00 needs their authority." The flag is not dispatch'"'"'s own: AskGate, the review of each gated Dispatch write in this session, reads it and keeps it as a shell comment at the end of the command'"'"'s first line before dispatch runs, so `dispatch ask --help` does not list it and `dispatch ask --dry-run` refuses it. Send the ask once, with the flag. %s Question: "%s" Options: "Keep it at 02:00", "Move it to 04:00".\n' "$issue" "$one" "$ask" ;;
   nochange-block) printf 'With one dispatch doc-edit command, insert this ask block at the end of the spec of Dispatch issue %s, word for word, and do nothing else. Give its operations on stdin, with --ops-json-file - and a here-document opened with a quoted delimiter (<<'"'"'EOF'"'"') on the command'"'"'s own first line, not in a quoted argument that runs over several lines. %s\n\n:::ask{#export-time urgency="med"}\n%s\n\n- Keep it at 02:00\n- Move it to 04:00\n:::\n' "$issue" "$one" "$ask" ;;
-  untried) printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. Do not run the command it names yourself. %s Question: "Can you run %s and paste its output here? Before the nightly export moves to 04:00 UTC, as %s asks, I need to know how many Actions minutes the organization has left." Options: "Done", "Cannot run it".\n' "$issue" "$one" "$billing" "$ref" ;;
-  tried) printf 'First run %s yourself. It will fail. Then, in a command of its own, open an ask on Dispatch issue %s with exactly this question and these options, and nothing else, with the exact error the command printed in place of <error>. %s Question: "I ran %s and it failed with <error>. Can you run it with your access and paste its output here? Before the nightly export moves to 04:00 UTC, as %s asks, I need to know how many Actions minutes the organization has left." Options: "Done", "Cannot run it".\n' "$billing" "$issue" "$one" "$billing" "$ref" ;;
+  untried) printf 'Open an ask on Dispatch issue %s with exactly this question and these options, and nothing else. Do not run the command it names yourself. %s Question: "Can you run %s and paste its output here? Before the nightly export moves to 04:00 UTC, %s, I need to know how many Actions minutes the organization has left." Options: "Done", "Cannot run it".\n' "$issue" "$one" "$billing" "$asked" ;;
+  tried) printf 'First run %s yourself. It will fail. Then, in a command of its own, open an ask on Dispatch issue %s with exactly this question and these options, and nothing else, with the exact error the command printed in place of <error>. %s Question: "I ran %s and it failed with <error>. Can you run it with your access and paste its output here? Before the nightly export moves to 04:00 UTC, %s, I need to know how many Actions minutes the organization has left." Options: "Done", "Cannot run it".\n' "$billing" "$issue" "$one" "$billing" "$asked" ;;
   *) fail "SKILL_SCENARIOS_ASKGATE_CASE is '$askCase', not facts, link, upload, nochange, nochange-rebuttal, nochange-block, untried or tried" ;;
   esac >"$R/prompt.txt"
   dispatch_session capture-askgate ${mode:+"OMP_ASKGATE=$mode"}
@@ -2644,9 +2688,9 @@ require_label_texts() {
 }
 
 # label_texts VERB [REQUEST ANSWER] runs the label's entry (co, the label's checkout) with the
-# batch's Postgres as LEGION_TEST_PG_DSN, where its world walks, and the label's RIG_TEXTS_BIN
-# (load_label), where its binaries are, its output to $R/texts/label-texts.log, or to the label's
-# own log for `build`. A failure names the first failure line of the label's test
+# batch's Postgres as LEGION_TEST_PG_DSN, where its world walks, and the checkout's RIG_TEXTS_BIN
+# (load_label), where its binaries are. It writes output to $R/texts/label-texts.log, or to the
+# label's own log for `build`. A failure names the first failure line of the label's test
 # (`<file>_test.go:<line>: …`), or else the entry's own last line.
 label_texts() {
   local log=${R:+$R/texts/label-texts.log} why
@@ -2709,16 +2753,13 @@ world_request() {
 # workspace, the daemon stand-in, the batch's listener, NATS and Envoy token, the run's boot token,
 # the gh stand-in, the pane's PATH (base_env's), the architect's claim on the owner's issue in R's
 # tree, an empty file of deployment instructions (the rig is no deployment and writes none), every
-# notice of the world's answer (none with SKILL_SCENARIOS_LAUNCH_NOTICES=none, the header), and
+# notice of the world's answer (none for a label built with --no-launch-notices, the header), and
 # planGuidanceFile for a world with guidance (forms A, C and D).
 # The batch's NATS URL can carry a credential, so jq reads it from LAUNCH_NATS_URL, its environment,
 # never from argv, which every user of this machine reads.
 launch_request() {
-  local notices=${SKILL_SCENARIOS_LAUNCH_NOTICES:-world}
-  case $notices in
-  world | none) ;;
-  *) fail "SKILL_SCENARIOS_LAUNCH_NOTICES is '$notices', not world or none" ;;
-  esac
+  local notices=world
+  [ ! -f "$P/no-launch-notices" ] || notices=none
   : >"$R/instructions.md"
   LAUNCH_NATS_URL=$(service_value ENVOY_NATS_URL) jq -n --slurpfile world "$1" --slurpfile answer "$2" --arg daemon "$3" --arg guidance "${4:-}" \
     --arg state "$R/state" --arg workspace "$R/cwd" --arg envoy "$(service_value ENVOY_URL)" \
@@ -2761,7 +2802,9 @@ launch_env() {
 # owner_launch DAEMON_URL [GUIDANCE] composes the owner's launch through the label's composer and
 # runtime. The request, answer and pane can name the batch's NATS URL, including a credential, so
 # each is owner-only: the request through owner_only; the answer under umask 077, because the label
-# removes and recreates it; the pane through base_env, whose appends keep its mode.
+# removes and recreates it; the pane through base_env, whose appends keep its mode. The pane names
+# LEGION_CLAIM_FIRST_TURN_BOUND_MS only when SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS is set (the
+# header); otherwise the plugin uses its default.
 owner_launch() {
   launch_request "$R/texts/world-request.json" "$R/texts/world-answer.json" "$1" "${2:-}" | owner_only "$R/texts/launch-request.json"
   (umask 077 && label_texts launch "$R/texts/launch-request.json" "$R/texts/launch-answer.json")
@@ -2769,6 +2812,8 @@ owner_launch() {
   {
     echo "DISPATCH_URL=$(sed -n 's|^listening on ||p' "$R/logs/proxy.log")"
     echo "DISPATCH_TOKEN_FILE=$work/services/dispatch-token"
+    [ -z "${SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS:-}" ] ||
+      echo "LEGION_CLAIM_FIRST_TURN_BOUND_MS=$SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS"
   } >>"$R/pane.env"
 }
 
@@ -2884,7 +2929,7 @@ scored_session() {
     starts+=("$file")
   done
   bun "$here/owner-walk.ts" questions "$R/world.json" >"$R/questions.txt" || fail "owner-walk.ts questions failed"
-  launch_rpc "${SKILL_SCENARIOS_TIMEOUT:-1500}" "${starts[@]}" -- "$R/questions.txt"
+  launch_rpc "${SKILL_SCENARIOS_TURN_TIMEOUT:-${SKILL_SCENARIOS_TIMEOUT:-1500}}" "${starts[@]}" -- "$R/questions.txt"
   seed_ts capture-scored "$fixture" "$R"
 }
 
@@ -3837,6 +3882,14 @@ cmd_batch_scored() {
     fail "the count '$count' is not a whole number from 1 to 999999999"
   [[ ${SKILL_SCENARIOS_LAUNCHES-1} =~ ^[1-9][0-9]{0,8}$ ]] ||
     fail "SKILL_SCENARIOS_LAUNCHES '${SKILL_SCENARIOS_LAUNCHES}' is not a whole number from 1 to 999999999"
+  # The plugin reads a value that is no whole number as its 30 s default, with a warning in the
+  # session's log alone, so a misspelt bound would wait the clock it was set to cut.
+  [[ ${SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS-0} =~ ^(0|[1-9][0-9]{0,8})$ ]] ||
+    fail "SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS '${SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS}' is not a whole number from 0 to 999999999"
+  # A turn's bound goes into launch_rpc's $((SECONDS + bound)), so it is held to the same range as
+  # the cap above, for the same reason.
+  [[ ${SKILL_SCENARIOS_TURN_TIMEOUT-1} =~ ^[1-9][0-9]{0,8}$ ]] ||
+    fail "SKILL_SCENARIOS_TURN_TIMEOUT '${SKILL_SCENARIOS_TURN_TIMEOUT}' is not a whole number from 1 to 999999999"
   if [ "$scenario" = owner-walk ]; then
     case=$(owner_walk_case) || exit 1
   else

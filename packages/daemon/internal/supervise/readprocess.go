@@ -83,16 +83,37 @@ const processReadBound = 5 * time.Second
 // exactly as it would at the sweep's next running report. Held in memory alone, the clear would
 // be lost at a restart, the sweep's next report of the live process would find nothing to clear,
 // the process's next real death would go uncounted toward the deaths limit, and a later end of it
-// read as from outside the pod would be charged as the death that is over (judgedDeath). The
-// read is not the refusal a caller gives on its answer (dispatch://INFRA-3161 R3): that refusal
-// stops, suspends, forgets, takes back and starts nothing (api's refuseWorkingClaim). Nothing
-// else is judged: no death, no displacement, no repoint, no relaunch and no timer armed. What the
-// answer means is the caller's — the recovery it is read for suspends the claim and starts it
-// again — and a read that relaunched would start a process the caller is about to replace, so
-// the read reports and the caller decides.
+// read as from outside the pod would be charged as the death that is over (judgedDeath).
+//
+// A running verdict over a process a gone verdict took for dead during a compaction also gives
+// the claim that compaction back, as the sweep's report of it does (returnDroppedCompaction, which
+// says what each verdict gives back, and frames the give-back as Handle frames a decision, since
+// this read makes it outside Handle: outsideHandle). The read makes the give-back once the clear's
+// write is made, and only where the verdict is runtime.Alive: a process at a stale address is one
+// a relaunch replaces, and this read raises none, so it leaves a dropped compaction dropped there
+// for the sweep's next report of the process, which puts back one whose end is still to come and
+// raises the relaunch (judge, repoint). A give-back that fails is logged, as a clear whose write
+// failed is.
+//
+// The give-back is the compaction's end, owed since the false death and made where the death is
+// found false, and it does not meet what a door does next: the doors act only on a read that
+// found the process gone, and refuse a process found running with the code CLAIM_IN_A_TURN (api's
+// refuseWorkingClaim) — a claim still stored working after this read as a claim in a turn (api's
+// refuseInATurn), and one no longer working after it, as this give-back can leave it, with a
+// sentence that says the claim is no longer stored working and names the state it is in (api's
+// refuseNoLongerWorking) — so no caller acts on the claim this give-back left.
+//
+// The read is not the refusal a caller gives on its answer (dispatch://INFRA-3161 R3): that
+// refusal stops, suspends, forgets, takes back and starts nothing (api's refuseWorkingClaim).
+// Nothing else is judged: no death, no displacement, no repoint, and no relaunch or timer but the
+// ones the compaction's end makes in the give-back (compactionOver). What the answer means is the
+// caller's — the recovery it is read for suspends the claim and starts it again — and a read that
+// relaunched would start a process the caller is about to replace, so the read reports and the
+// caller decides.
 func (m *Machine) ReadProcess(ctx context.Context) ProcessRead {
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "ReadProcess"
 	// While a read of the claim's row is owed after a refused claim write, the claim decides
 	// nothing and asks the runtime nothing (Machine.rereadOwed): the answer is no statement about
 	// the process, as for a runtime that could not be asked.
@@ -120,6 +141,7 @@ func (m *Machine) ReadProcess(ctx context.Context) ProcessRead {
 			"incarnation", m.claim.Locator.Incarnation, "error", err)
 		return ProcessUnanswered
 	}
+	var clearErr error
 	if cleared, delivery := m.reportedProcess(observation); cleared {
 		// The read found the process running, and the charge or the death judgement standing in
 		// the store is of a death that is over (Claim.DeathCharged, reportedProcess), as are the
@@ -133,20 +155,29 @@ func (m *Machine) ReadProcess(ctx context.Context) ProcessRead {
 		// ends by reading the claim's row and building the machine again over it (unlock,
 		// settleRefusal), so the charge stands in memory as in the store, for the next read or
 		// report that finds the process running to clear, as this one did.
-		if err := m.writeCleared(ctx, delivery); err != nil {
+		if clearErr = m.writeCleared(ctx, delivery); clearErr != nil {
 			m.log.Error("supervise: the read of the claim's process found it running and the cleared death charge was not written; a write the rule owes is made at the claim's next decision, and one the store refused leaves the charge as the store holds it",
-				"incarnation", m.claim.Locator.Incarnation, "error", err)
+				"incarnation", m.claim.Locator.Incarnation, "error", clearErr)
+		}
+	}
+	// The give-back can let the process go, as a held suspension it runs does, so the log names
+	// the process the read was of.
+	incarnation := m.claim.Locator.Incarnation
+	if clearErr == nil && observation.Kind == runtime.Alive {
+		if err := m.returnDroppedCompaction(ctx, observation.Kind, true); err != nil {
+			m.log.Error("supervise: the read of the claim's process found it running and the give-back of the compaction its false death dropped was not made or did not finish",
+				"incarnation", incarnation, "error", err)
 		}
 	}
 	m.log.Info("supervise: the claim's process was read at the caller's request",
-		"incarnation", m.claim.Locator.Incarnation, "observed", string(observation.Kind), "detail", observation.Detail)
+		"incarnation", incarnation, "observed", string(observation.Kind), "detail", observation.Detail)
 	read := processReadOf(observation.Kind)
 	if read == ProcessUnanswered && observation.Kind != runtime.Uncertain {
 		// A verdict this daemon has no word for is read as no answer rather than as a process
 		// gone: the caller suspends a claim on gone, and a kind nobody here understands must not
 		// stop a worker. The runtime and this package move together, so it says so in the log.
 		m.log.Error("supervise: the runtime answered the read with a verdict this daemon does not know; reading it as no answer",
-			"incarnation", m.claim.Locator.Incarnation, "observed", string(observation.Kind))
+			"incarnation", incarnation, "observed", string(observation.Kind))
 	}
 	return read
 }

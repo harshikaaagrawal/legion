@@ -2245,6 +2245,59 @@ func TestStopRunsNoPrivateKeyCommand(t *testing.T) {
 	}
 }
 
+func TestMissingRolePromptFileDoesNotDisableOperatorCommands(t *testing.T) {
+	// Not parallel: it sets environment variables of the whole process (legionState and workflowConfig).
+	legions := legionState(t)
+	const served = `{"daemon":{"project":"DEMO"},"issues":{}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/legion/v1/state" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, served)
+	}))
+	defer server.Close()
+	host, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, marker := workflowConfig(t, port, "bind: "+host+"\nrole_prompt_files: {planner: planner.md}\n")
+	source := filepath.Join(filepath.Dir(path), "planner.md")
+	if err := os.WriteFile(source, []byte("Plan the next step.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := legionRun(t, "config", "check", "--config", path); code != 0 {
+		t.Fatalf("config check with the source: exit %d, stderr %q", code, stderr)
+	}
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := legionRun(t, "state", "--config", path, "--json"); code != 0 || stdout != served {
+		t.Fatalf("state without the source: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	claim(t, legions, registry.Entry{Team: "DEMO", ConfigPath: path, PID: reapedPID(t), Port: port, Bind: host, StartedAt: time.Now().UTC()})
+	if code, stdout, stderr := legionRun(t, "stop", "--config", path); code != 0 || !strings.Contains(stdout, "not running") {
+		t.Fatalf("stop without the source: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if _, found, err := registry.Find(legions, "DEMO"); err != nil || found {
+		t.Fatalf("registry after stop without the source: found %t, error %v, want the stale entry removed", found, err)
+	}
+	for _, args := range [][]string{{"config", "check"}, {"probe-boot"}} {
+		code, stdout, stderr := legionRun(t, append(args, "--config", path)...)
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "role_prompt_files.planner") || !strings.Contains(stderr, "could not be read") {
+			t.Errorf("%v without the source: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the private_key_command ran (marker stat: %v)", err)
+	}
+}
+
 // `legion stop` prints the loader's refusal as `legion start` does (printRefusal): a URL pasted
 // where a key goes, made-up user name and password in its userinfo, is refused as an unknown key
 // by its line alone, since a name of no key's shape is no typo of a key. A password holding a "'",
@@ -2544,6 +2597,31 @@ func TestPlainStateSummarizesTheOpenProductionChecks(t *testing.T) {
 	}
 }
 
+func TestTheStateLineCountsEachOpenCheckOfAnIssue(t *testing.T) {
+	// Not parallel: it sets environment variables of the whole process (legionState).
+	legionState(t)
+	first := `{"pullRequest":1301,"mergeCommit":"a1b2c3d4","openedAt":"2026-10-19T09:00:00Z","role":"tester","looks":1}`
+	second := `{"pullRequest":1302,"mergeCommit":"b2c3d4e5","openedAt":"2026-10-19T12:00:00Z","role":"tester","looks":1}`
+	for _, tc := range []struct{ name, list, want string }{
+		{"current daemon", `,"productionChecks":[` + first + `,` + second + `]`, "open production checks: 2; the oldest, LEGION-208 #1301 at a1b2c3d"},
+		{"legacy daemon", "", "open production checks: 1; the oldest, LEGION-208 #1302 at b2c3d4e"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"daemon":{"project":"LEGION"},"issues":{"LEGION-208":{"key":"LEGION-208","phase":"verifying","status":"testing","check":`+second+tc.list+`}}}`)
+			}))
+			defer server.Close()
+			t.Setenv("LEGION_DAEMON_URL", server.URL)
+			t.Setenv("LEGION_ISSUE", "")
+			var out, errb bytes.Buffer
+			if code := run(t.Context(), []string{"legion", "state"}, &out, &errb); code != 0 || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("legion state = %d, %q, %q; want line starting with %q", code, out.String(), errb.String(), tc.want)
+			}
+		})
+	}
+}
+
 // Plain `legion state` names the oldest head's merge wait by what its record holds:
 //   - a merge state and a read time -> `GitHub said <state>, read <time>`
 //   - a merge state and no read time -> `GitHub said <state>, read time not recorded`
@@ -2816,7 +2894,7 @@ func TestTheShippedWordsNameTheWaitingLineBlock(t *testing.T) {
 	const (
 		returned = "Its work came back at 2026-10-03T09:58:11Z. It waits at P1, its own priority. It is 1st of 1 issue at P1 whose work came back," +
 			" and it takes the free slots before the issues at P1 that have not started."
-		starting = "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, by its own Dispatch rank," +
+		starting = "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, in Dispatch's delivery rank," +
 			" and 1 issue at P1 whose work came back stands ahead of all of them."
 	)
 	waiting := []string{"WIDGETS-14", "WIDGETS-15"}
@@ -3860,8 +3938,8 @@ func TestPlainStateNamesWhatLegionIsBlockedOn(t *testing.T) {
 	running := `"LEGION-208":{"key":"LEGION-208","generation":1,"phase":"implementing","status":"in_progress","tree":"LEGION-208",` +
 		`"priority":null,"workers":{},"slot":{"index":0,"admittedAt":"2026-09-23T00:00:00Z"}}`
 	heldChild := `"LEGION-209":{"key":"LEGION-209","generation":1,"phase":"admitted","status":"todo","tree":"LEGION-208","priority":null,"workers":{}}`
-	// The waiting member carries its place in the line as the daemon writes it for a root that has
-	// not started.
+	// The waiting member carries its place in the line as a daemon before the delivery rank wrote
+	// it for a root that has not started: with `rootRank`, and a reason by its own Dispatch rank.
 	queuedRoot := `"LEGION-211":{"key":"LEGION-211","generation":1,"phase":"admitted","status":"todo","tree":"LEGION-211","priority":null,"workers":{},` +
 		`"waitingLine":{"place":1,"length":1,"part":"starting","kind":"queued_root","partPlace":1,"partLength":1,"holdsSlot":false,` +
 		`"rootRank":"00011","ownRank":"00011","rootKey":"LEGION-211","priority":null,"reason":"It has not started. ` +

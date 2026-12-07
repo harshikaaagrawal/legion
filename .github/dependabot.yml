@@ -14,8 +14,8 @@ updates:
     schedule:
       interval: "weekly"
     # A compromised upstream release sits for 7 days before Dependabot opens a version-update pull
-    # request for it, so the pull request that runs it with worker-image.yaml's packages: write
-    # (ci.yaml's worker-image job calls worker-image.yaml for it, since its worker_image filter names
+    # request for it, so the merge group that runs it with worker-image.yaml's packages: write
+    # (ci.yaml's worker-image job calls worker-image.yaml there, since its worker_image filter names
     # ci.yaml and worker-image.yaml) is never the first run of a brand-new tag.
     # GitHub does not apply cooldown to security-update pull requests.
     cooldown:

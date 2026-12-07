@@ -2385,6 +2385,36 @@ func withoutP0Start(state State) (State, bool) {
 	return state, moved
 }
 
+// withoutDeliveryRank leaves off `admission.rank` for a reader below the delivery rank entry.
+func withoutDeliveryRank(state State) (State, bool) {
+	moved := state.Admission.Rank != nil
+	state.Admission.Rank = nil
+	return state, moved
+}
+
+// withLegacyRootRank restores the older wire key without changing the source view.
+func withLegacyRootRank(issue Issue) Issue {
+	if line := issue.WaitingLine; line != nil && line.LegacyRootRank != "" {
+		view := *line
+		view.showRootRank = true
+		issue.WaitingLine = &view
+	}
+	return issue
+}
+
+// withBelowFirstWaitingCount serves a reader below the delivery rank entry the
+// `admission.slots.belowFirstWaiting` it requires, `{"count": 0}`, where no current decision
+// orders the line and the key is absent: the shape the slots-reading entry defined for a line
+// with no first waiting issue. The reading is the source's, so it is copied before it is written.
+func withBelowFirstWaitingCount(state State) State {
+	if slots := state.Admission.Slots; slots != nil && slots.BelowFirstWaiting == nil {
+		reading := *slots
+		reading.BelowFirstWaiting = &record.BelowFirstWaiting{}
+		state.Admission.Slots = &reading
+	}
+	return state
+}
+
 // withoutResolvedPriority is the issue with no `resolvedPriority` or `priorityFrom`, the two keys
 // p0BoundContract added to each issue; `priority` stays, the issue's own as it always was. The
 // first is a pointer with `omitempty` and the second an `omitempty` string, so the zero value takes

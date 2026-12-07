@@ -373,6 +373,15 @@ export type ModStepPart =
       readonly args: string
     }
 
+/** The withdrawal the mod committed at the end of a turn that a guarded Esc aborted before its
+ *  deadline: the person's messages it withdrew, once the note telling the model of them is
+ *  appended, or the error that kept that note out, which withdraws none. */
+export interface ModWithdrawal {
+  readonly token: string
+  readonly withdrawn: readonly string[]
+  readonly error?: string
+}
+
 /** Something that happened in the session, sent by the mod. The server turns these into the
  *  Agents page's live view (`../src/agent-stream-runner.ts`); nothing here knows about that. */
 export type ModEvent =
@@ -408,7 +417,15 @@ export type ModEvent =
       readonly stopReason?: ModStopReason
     }
   /** The turn ended. `stopReason` is `turn.complete`'s own `reason`. */
-  | { readonly kind: "turn-complete"; readonly turnId: string; readonly stopReason: ModTurnReason }
+  | {
+      readonly kind: "turn-complete"
+      readonly turnId: string
+      readonly stopReason: ModTurnReason
+      readonly stop?: ModWithdrawal
+    }
+  /** A token-bearing native command returned. Queued before its echo rows, independently of
+   *  the RPC result, so the server can claim those rows while that result is in flight. */
+  | { readonly kind: "command-complete"; readonly token: string }
   /**
    * One row of the conversation, as `session.append` handed it — or, for a row the mod itself
    * appended, as `$.session.append` answered: Claude Code does not re-enter a mod's own
@@ -438,6 +455,8 @@ export type ModEvent =
        * the prompt row of a card is drawn where the prompt row of a pointer is not.
        */
       readonly wrote?: "message" | "pointer"
+      /** Exact attribution for a Dispatch prompt submitted through the composer. */
+      readonly dispatchMessageId?: string
     }
   /** The session's model, as the mod last read it (`$.session.model()`). */
   | { readonly kind: "model"; readonly model: string }
@@ -567,6 +586,52 @@ export function unreadRowPrompt(unread: readonly ModUnreadMessage[]): string {
   ].join("\n\n")
 }
 
+export const WITHDRAWABLE_MESSAGE_LIMIT = 100
+export const HOST_STOPPED = "the session was stopped and nobody has sent input since"
+export const RECOVERY_MARKER_PREFIX = "claude-envoy-recovery-"
+const RECOVERY_MARKER = new RegExp(
+  `^${RECOVERY_MARKER_PREFIX}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+)
+
+/** Whether `text` is a guarded Send's recovery marker: the whole text is the prefix and one UUID
+ *  as `randomUUID` writes it. A prompt a person typed or pasted that only contains the prefix,
+ *  a log line or a question about this code, is no marker. */
+export function isRecoveryMarker(text: string): boolean {
+  return RECOVERY_MARKER.test(text)
+}
+
+export type ComposerRecovery =
+  | {
+      readonly kind: "prompt"
+      readonly marker: string
+      readonly text: string
+      readonly messageId: string
+      readonly eventId?: string
+    }
+  | {
+      readonly kind: "command"
+      readonly text: string
+      readonly command: string
+      readonly args: string
+    }
+
+export interface ModSessionState {
+  readonly interactive: boolean
+  readonly turnId?: string
+  readonly idle: boolean
+  readonly unread: readonly string[]
+}
+
+export type ComposerRecoveryResult =
+  | { readonly kind: "prompt"; readonly uuid: string }
+  | { readonly kind: "command"; readonly output: ModCallResults["command.run"] }
+  | { readonly kind: "refused"; readonly reason: string }
+
+/** Composer admission restores and releases the draft; running a command is a separate call. */
+export type ComposerAdmissionResult =
+  | Exclude<ComposerRecoveryResult, { readonly kind: "command" }>
+  | { readonly kind: "command" }
+
 /** The argument of each call the server may ask the mod to make. `undefined` for a call that takes
  *  none, so every request carries the key and no arm is special. */
 export interface ModCallArguments {
@@ -601,7 +666,28 @@ export interface ModCallArguments {
      *  words (`asUser`) and how the prompt at a row no request read quotes it. */
     readonly message: ModUnreadMessage
   }
-  "command.run": { readonly command: string; readonly args?: string }
+  "session.state": undefined
+  "session.withdraw": {
+    readonly turnId: string
+    readonly token: string
+    readonly deadline: number
+    readonly waiting: readonly string[]
+  }
+  "session.withdraw-cancel": { readonly token: string }
+  "composer.prepare": {
+    readonly token: string
+    readonly deadline: number
+    readonly recovery: ComposerRecovery
+  }
+  "composer.ready": { readonly token: string }
+  "composer.finish": { readonly token: string; readonly sent: boolean }
+  "composer.run": { readonly token: string }
+  "command.run": {
+    readonly command: string
+    readonly args?: string
+    /** Opt into the FIFO completion event, without passing this link token to the native API. */
+    readonly token?: string
+  }
   "model.fork": { readonly prompt: string }
   "config.set": { readonly key: string; readonly value: ModConfigValue }
   "session.model": undefined
@@ -639,7 +725,22 @@ export interface ModCallResults {
     | { readonly as: "row"; readonly uuid: string; readonly deny?: undefined }
     | { readonly as: "prompt"; readonly uuid?: undefined; readonly deny?: undefined }
     | { readonly deny: string; readonly as: "row" | "prompt"; readonly uuid?: undefined }
-  "command.run": { readonly text?: string; readonly context?: readonly string[] }
+  "session.state": ModSessionState
+  "session.withdraw": { readonly armed: boolean }
+  /** `cancelled` says the armed withdrawal was dropped before a turn's end took it. `stop` is
+   *  the withdrawal the mod already committed under this token, answered once its note is
+   *  appended: the one the turn's `turn-complete` event carries. An answer without `stop`, an
+   *  older mod's included, means nothing was committed. */
+  "session.withdraw-cancel": { readonly cancelled: boolean; readonly stop?: ModWithdrawal }
+  "composer.prepare": { readonly deny?: string }
+  "composer.ready": { readonly ready: boolean }
+  "composer.finish": ComposerAdmissionResult
+  "composer.run": ModCallResults["command.run"]
+  "command.run": {
+    readonly text?: string
+    readonly context?: readonly string[]
+    readonly stopped?: true
+  }
   "model.fork":
     | { readonly isAnswered: true; readonly text: string }
     | { readonly isAnswered: false; readonly reason: string }

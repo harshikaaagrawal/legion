@@ -14,9 +14,11 @@ import (
 // in delivery), the heads of its open merge groups, its merge queue as the last read of the queue
 // found it, front first, with QueueUnread naming the queue where no read of it is recorded ("" where
 // one is), the repository's queue cap (QueueCaps.Apply; 0 for none), and, in Unread, why its
-// GitHub facts cannot be trusted as a whole ("" when they can). Published is, of the heads of the
-// pull requests whose queue move waits for a read, those at which a merge-window run is published
-// (merge_window_verdicts), which a keep needs (keptAsRecorded); the evaluator fills it.
+// GitHub facts cannot be trusted as a whole ("" when they can). GiveWay is whether GitHubReadBound
+// has passed with no complete read (BuildSnapshot, GiveWayUnreadSince): every subject not queued
+// then gives way (GivesWay). Published is, of the heads of the pull requests whose queue move
+// waits for a read, those at which a merge-window run is published (merge_window_verdicts), which a
+// keep needs (keptAsRecorded); the evaluator fills it.
 type Snapshot struct {
 	Repo, DefaultBranch, BaseSHA string
 	RequiredChecks               []string
@@ -26,7 +28,11 @@ type Snapshot struct {
 	QueueUnread                  string // "", or "the merge queue of <repo>"
 	QueueCap                     int
 	Unread                       string // "", "GitHub not read yet", or "GitHub not read since <time>"
-	Published                    []string
+	GiveWay                      bool
+	// readAt is the start of the last complete read (SnapshotInput.ReadAt) that BuildSnapshot
+	// built the snapshot from, for the moment it gives way (giveWayAt).
+	readAt    *time.Time
+	Published []string
 }
 
 // ConflictKey names one conflict question at one base: does landing Head, on top of Below landed
@@ -59,6 +65,9 @@ const (
 	Held
 	// NotJudged: a fact the verdict needs was not read.
 	NotJudged
+	// GivesWay: GitHubReadBound has passed with no complete read (Snapshot.GiveWay). The verdict
+	// is a success that holds no head.
+	GivesWay
 	// WaitsForCap: every other rule frees it, and the merge queue has no place for it at its
 	// rank under the repository's queue cap.
 	WaitsForCap
@@ -101,14 +110,18 @@ type PullRequestVerdict struct {
 type CapWait struct{ Length, Cap, Above int }
 
 // HeadVerdict is the check run one head gets: GitHub keeps one verdict for a commit, so the pull
-// requests that share a head share it. Kept is whether the run published at the head stays as it
-// is, nothing posted there, whatever the rest says: under a queue cap, a pull request at it that the
-// recorded queue names has a queue move that waits for a read, a run is published there, and the
-// head's own verdict is one the cap alone decides (kept).
+// requests that share a head share it. Rank is the delivery rank its post is ordered by
+// (installationOrder): the highest effective rank of a pull request at the head that was read, by
+// postOrder, and a rank not read where none was read or the head is a merge group's. Kept is
+// whether the run published at the head stays as it is, nothing posted there, whatever the rest
+// says: under a queue cap, a pull request at it that the recorded queue names has a queue move that
+// waits for a read, a run is published there, and the head's own verdict is one the cap alone
+// decides (kept).
 type HeadVerdict struct {
 	Head, Conclusion, Title, Summary string
 	Kept                             bool
 	PullRequests                     []PullRequestVerdict
+	Rank                             DeliveryRank
 }
 
 // Evaluation is Evaluate's answer: the verdict of each head, and the admission list, the pull
@@ -303,10 +316,17 @@ func (w *window) walk(i int, byHeadRef map[string]int) ([]int, map[int]bool) {
 }
 
 // subject is whether pull request i gets a verdict: open, not a draft, with a standing approval
-// at any commit or a place in the queue, and landing on the default branch or a trunk not read.
+// at any commit, its reviews not read, or a place in the queue, and landing on the default branch
+// or a trunk not read. A pull request whose reviews were not read may hold an approval no read
+// has returned yet, so it gets a verdict, Not judged while Ready answers its reviews unread,
+// rather than leave a head it shares to the verdicts of the others alone; and its state is not
+// read (unread), so a lower-ranked pull request whose change conflicts with it gets no new success.
+// That holds unless GitHub answers it CONFLICTING at its head and base: outside the queue, Ready
+// refuses it on that conflict before it reads its reviews (approvalReadiness), so it holds
+// nothing, and a lower-ranked pull request whose change conflicts with it can get a success.
 func (w *window) subject(i int) bool {
 	p := w.prs[i]
-	if !p.Queued && (p.Draft || len(p.Approvals) == 0) {
+	if !p.Queued && (p.Draft || len(p.Approvals) == 0 && !slices.Contains(p.Unread, UnreadReviews)) {
 		return false
 	}
 	return w.mayLandOnDefault(i)
@@ -572,13 +592,19 @@ func (f *facts) add(fact string) {
 	}
 }
 
-// judge is subject i's verdict before subjects at a shared head are combined.
+// judge is subject i's verdict before subjects at a shared head are combined. A subject of a
+// repository unread past GitHubReadBound (Snapshot.GiveWay) gives way before any rule that holds
+// it is read, so no hold applies then; one unread within the bound, a repository not read yet, is
+// Not judged; a queued one stays queued either way.
 func (w *window) judge(i int, a Answers) judgement {
 	p := w.prs[i]
 	if w.queued(i) {
 		return judgement{kind: Queued}
 	}
-	if w.s.Unread != "" {
+	switch {
+	case w.s.GiveWay:
+		return judgement{kind: GivesWay, unread: []string{w.s.Unread}, subjectUnread: true}
+	case w.s.Unread != "":
 		return judgement{kind: NotJudged, unread: []string{w.s.Unread}, subjectUnread: true}
 	}
 	if !w.trunkKnown[i] || w.chain[i] == nil {
@@ -769,7 +795,7 @@ func (w *window) judgeHead(head string, members []int, a Answers) headJudgement 
 // render is the check run of a judged head: its conclusion, its title and each subject's line of
 // its summary, and whether the run published there is kept as it is (kept).
 func (w *window) render(h headJudgement) HeadVerdict {
-	verdict := HeadVerdict{Head: h.head, Conclusion: "success", Kept: h.kept, PullRequests: make([]PullRequestVerdict, len(h.members))}
+	verdict := HeadVerdict{Head: h.head, Conclusion: "success", Kept: h.kept, PullRequests: make([]PullRequestVerdict, len(h.members)), Rank: w.postRank(h.members)}
 	for k, i := range h.members {
 		j := h.judged[k]
 		verdict.PullRequests[k] = PullRequestVerdict{Number: w.prs[i].Number, Kind: j.kind, Holders: j.holders, Unread: j.unread, Wait: j.wait, LowerLayer: j.lowerLayer}
@@ -816,4 +842,18 @@ func (w *window) tops(members []int) []int {
 		}
 	}
 	return tops
+}
+
+// postRank is the rank a head's post is ordered by: the highest of the effective ranks of members
+// that was read, by postOrder, and a rank not read where none was.
+func (w *window) postRank(members []int) DeliveryRank {
+	var top DeliveryRank
+	for _, i := range members {
+		for _, s := range w.sources[i] {
+			if postOrder(w.prs[s].Rank, top) < 0 {
+				top = w.prs[s].Rank
+			}
+		}
+	}
+	return top
 }

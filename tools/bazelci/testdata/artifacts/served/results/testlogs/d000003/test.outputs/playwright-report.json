@@ -1,0 +1,1 @@
+{"suites":[{"title":"reports.spec.ts","specs":[{"title":"writes reports","ok":true,"tests":[{"results":[{"retry":0,"status":"passed"}],"status":"expected"}]}]}],"stats":{"expected":1,"unexpected":0,"flaky":0,"skipped":0}}

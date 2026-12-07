@@ -17,6 +17,7 @@ import (
 	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/dispatch/duty"
 	"github.com/sjawhar/envoy/internal/dispatch/events"
+	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/sessionanswers"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
@@ -336,46 +337,79 @@ func TestACaughtUpFillSendsNoStatement(t *testing.T) {
 	database := storetest.Open(t)
 	textversionstest.SeedIssue(t, database)
 	broker := events.NewBroker()
-	tracer := &renewalsApart{}
-	fake := clocktest.New(fakeStart)
-	// waited is the fill's last report that it waits for its next pass: the wait due then, whether
-	// a wake it had not taken yet stood on its events channel, which ends that wait at once, and
-	// how many statements other than the renewals it had sent by then.
-	var waited struct {
-		sync.Mutex
-		seen, woken bool
-		due         time.Duration
-		others      int64
-	}
-	fill := startFillWith(t, storetest.TracedStore(t, database, tracer), nil, true, func(config *Config) {
-		config.Clock = fake
-		// config is startFillWith's Config, whose Events the fill's goroutine sets before it runs
-		// Run on it, and the hook runs on that goroutine.
-		config.waiting = func(due time.Duration) {
-			waited.Lock()
-			defer waited.Unlock()
-			waited.seen, waited.woken, waited.due, waited.others = true, len(config.Events) > 0, due, tracer.others.Count()
-		}
-	})
+	fill, watch := startWatchedFill(t, database, func(*Config) {})
 	awaitLiveHolder(t, database, "a fill to take the hold")
 	var ids []int64
 	for range 3 {
 		ids = append(ids, commitComment(t, database, broker, textversionstest.Issue).id)
 	}
 	fill.Wake()
+	// The rows' statements were sent before the read returns, and the test's one wake before that.
 	textversionstest.AwaitRows(t, database, ids, nil)
+	watch.requireQuiet(t, fill, "a fill caught up with nothing written")
+}
 
+// caughtUpWatch is what requireQuiet reads of a fill that startWatchedFill runs: its statements
+// (renewalsApart), the fake clock it runs on, and waited, its last report that it waits for its
+// next pass (Config.waiting): the wait due then, whether a wake it had not taken yet stood on its
+// events channel, which ends that wait at once, and how many statements other than the renewals
+// it had sent by then.
+type caughtUpWatch struct {
+	tracer renewalsApart
+	fake   *clocktest.Fake
+	waited struct {
+		sync.Mutex
+		seen, woken bool
+		due         time.Duration
+		others      int64
+	}
+}
+
+// startWatchedFill runs the fill, and its hold, on a fake clock (Config.Clock) standing at
+// fakeStart, on a store of database's whose every statement a tracer sees, the hold's renewals
+// counted apart from the rest, with configure's change to its Config besides, and answers it with
+// what requireQuiet reads of it.
+func startWatchedFill(t *testing.T, database *store.Store, configure func(*Config)) (*fillProcess, *caughtUpWatch) {
+	t.Helper()
+	watch := &caughtUpWatch{fake: clocktest.New(fakeStart)}
+	fill := startFillWith(t, storetest.TracedStore(t, database, &watch.tracer), nil, true, func(config *Config) {
+		config.Clock = watch.fake
+		// config is startFillWith's Config, whose Events the fill's goroutine sets before it runs
+		// Run on it, and the hook runs on that goroutine.
+		config.waiting = func(due time.Duration) {
+			watch.waited.Lock()
+			defer watch.waited.Unlock()
+			watch.waited.seen, watch.waited.woken, watch.waited.due, watch.waited.others = true, len(config.Events) > 0, due, watch.tracer.others.Count()
+		}
+		configure(config)
+	})
+	return fill, watch
+}
+
+// requireQuiet holds the fill to sending no statement, renewals included, once it is caught up,
+// what names it. The caller has seen the fill write all it writes after the test's last wake, and
+// the fake has not moved since the fill took its hold. Then the fill waits for its next pass with
+// no timer, no wake standing and no statement since (Config.waiting), and the fake holds only its
+// hold's first renewal and its loss deadline. The fake then moves through four renewal intervals,
+// 20 s of its time, each move to the renewal armed: each brings one renewal and no other
+// statement, and arms the next renewal and the loss deadline holdOptions.TTL - holdOptions.Margin
+// past the renewal's moment, so every timer the fill and its hold run on the fake has had 20 s to
+// fire. A renewal that left the deadline where it was would let the hold lapse 13 s in, and the
+// fill release it and take it again. Then, with the fake standing still, the fill sends no
+// statement at all over a span of 19 s (caughtUpWhy).
+func (w *caughtUpWatch) requireQuiet(t *testing.T, fill *fillProcess, what string) {
+	t.Helper()
+	tracer, fake := &w.tracer, w.fake
 	// The state: the fill's last report, with no statement after it and no wake standing, is of a
-	// wait for its next pass that nothing the test does ends. The rows' statements were sent before
-	// the read above returned, and the test's one wake before that, so that report came after the
-	// pass that wrote them, and a timer due then is a re-read at rest. A wake standing at the report
-	// starts a pass at once, whose first statements, its read of the horizon, go in a pipeline the
-	// tracer does not count (storetest.Traced), so the count alone cannot tell that report from a
-	// rest.
+	// wait for its next pass that nothing the test does ends. The caller saw the writes after the
+	// test's last wake, so that report came after the pass that wrote them, and a timer due then
+	// is a re-read at rest. A wake standing at the report starts a pass at once, whose first
+	// statements, its read of the horizon, go in a pipeline the tracer does not count
+	// (storetest.Traced), so the count alone cannot tell that report from a rest.
 	testwait.Until(t, "the fill to wait for its next pass with no wake standing and no statement since it began to wait", func() (string, bool) {
-		waited.Lock()
-		seen, woken, due, others := waited.seen, waited.woken, waited.due, waited.others
-		waited.Unlock()
+		w.waited.Lock()
+		seen, woken, due, others := w.waited.seen, w.waited.woken, w.waited.due, w.waited.others
+		w.waited.Unlock()
 		switch since := tracer.others.Count() - others; {
 		case !seen:
 			return "the fill has not waited for a pass", false
@@ -384,8 +418,8 @@ func TestACaughtUpFillSendsNoStatement(t *testing.T) {
 		case woken:
 			return "a wake stood on the fill's events channel as it last began to wait", false
 		case due != 0:
-			t.Fatalf("the fill wrote the events and waits for its next pass with a timer of %v; want none for a fill caught up with nothing written:\n%s",
-				due, fill.Log())
+			t.Fatalf("the fill wrote what it writes and waits for its next pass with a timer of %v; want none for %s:\n%s",
+				due, what, fill.Log())
 		}
 		return "the fill waits for its next pass with no timer and no wake", true
 	})
@@ -420,7 +454,117 @@ func TestACaughtUpFillSendsNoStatement(t *testing.T) {
 		renewal = want[0]
 	}
 
-	storetest.RequireNoStatementsBecause(t, &tracer.all, 19*time.Second, "a fill caught up with nothing written, on a clock standing still", caughtUpWhy)
+	storetest.RequireNoStatementsBecause(t, &tracer.all, 19*time.Second, what+", on a clock standing still", caughtUpWhy)
+}
+
+// keptRoundRows bounds a batch of the pass (Config.sweepRows) in
+// TestARoundOverTheKeptKeysEndsOverRowsLeftForALaterSweep, and keptRoundLeft is how many replaced
+// versions of its issue name a spec version with markdown and no vector: more than two batches'
+// worth.
+const (
+	keptRoundRows = 2
+	keptRoundLeft = 5
+)
+
+// TestARoundOverTheKeptKeysEndsOverRowsLeftForALaterSweep writes an issue whose replaced versions
+// name spec versions that have markdown and no vector, keptRoundLeft of them, past the trigger
+// that makes the vector: the pass can decide none of them and leaves each for a later first
+// sweep. It runs the fill and its pass as TestACaughtUpFillSendsNoStatement runs them
+// (startWatchedFill), with batches of keptRoundRows rows. The first sweep leaves those rows
+// unmarked. Then a new spec version of the issue replaces its latest version, and the round over
+// the issue's kept key takes that version alone, in one batch that leaves no row, marks it as the
+// rule decides, and ends: a round that took the left rows would take them again in each batch and
+// never end. The left rows stay unmarked, and the fill, caught up, sends no statement
+// (caughtUpWatch.requireQuiet).
+func TestARoundOverTheKeptKeysEndsOverRowsLeftForALaterSweep(t *testing.T) {
+	// Not parallel: it holds a span of 19 s of real time over every statement of the fill
+	// (caughtUpWhy), in which a statement the parallel tests' load delayed past the span would
+	// pass.
+	database := storetest.Open(t)
+	textversionstest.SeedProject(t, database)
+	broker := events.NewBroker()
+	const title = "Rotate the signing keys"
+	markdown := func(number int) string {
+		return fmt.Sprintf("# Rotation step %d\n\nMove each signing key to its successor, then audit verifier %d.", number, number)
+	}
+	var issue textversionstest.WrittenIssue
+	textversionstest.Commit(t, database, func(tx pgx.Tx) {
+		issue = textversionstest.InsertIssue(t, tx, 1, title, markdown(1))
+		written := []model.Event{issue.Event("issue.created", title)}
+		for number := 2; number <= keptRoundLeft+1; number++ {
+			written = append(written, issue.InsertVersion(t, tx, number, markdown(number)))
+		}
+		textversionstest.AppendEvents(t, tx, broker, written...)
+	})
+	// The vector of each spec version a replaced version names goes, its markdown kept: the
+	// trigger that copies a vector into document_search, which holds no null one, is off while
+	// the update runs.
+	textversionstest.Commit(t, database, func(tx pgx.Tx) {
+		for _, statement := range []string{
+			`alter table artifact_versions disable trigger artifact_versions_document_search`,
+			`update artifact_versions set search = null where artifact_id = $1::uuid and number <= $2`,
+			`alter table artifact_versions enable trigger artifact_versions_document_search`,
+		} {
+			var args []any
+			if strings.HasPrefix(statement, "update") {
+				args = []any{issue.Artifact, keptRoundLeft}
+			}
+			if _, err := tx.Exec(t.Context(), statement, args...); err != nil {
+				t.Fatalf("null the vectors of %s's spec versions up to %d (%s): %v", issue.Key, keptRoundLeft, statement, err)
+			}
+		}
+	})
+
+	var leftBehind atomic.Int64
+	fill, watch := startWatchedFill(t, database, func(config *Config) {
+		config.sweepRows = keptRoundRows
+		config.sweepWritten = func(_ context.Context, _ pgx.Tx, result sweepResult) {
+			if result.keys == 0 && result.left > 0 {
+				leftBehind.Add(1)
+			}
+		}
+	})
+	// The fake does not move to the hold's renewals until requireQuiet, so the hold is kept live
+	// on the database's clock however long the sweep takes.
+	plantHoldExpiry(t, database, awaitLiveHolder(t, database, "a fill to take the hold"), 24*time.Hour)
+	fill.AwaitLine(t, sweptMessage)
+	var left int
+	var latest ruleRow
+	for _, row := range issueRowsUnderTheRule(t, database) {
+		switch {
+		case row.latest:
+			latest = row
+		case row.expected == "" && row.mark == "":
+			left++
+		}
+	}
+	if left != keptRoundLeft || left <= keptRoundRows {
+		t.Fatalf("the first sweep left %d replaced versions of %s unmarked for a later sweep; the test needs %d, more than a batch's %d",
+			left, issue.Key, keptRoundLeft, keptRoundRows)
+	}
+
+	textversionstest.Commit(t, database, func(tx pgx.Tx) {
+		textversionstest.AppendEvents(t, tx, broker, issue.InsertVersion(t, tx, keptRoundLeft+2, markdown(keptRoundLeft+2)))
+	})
+	fill.Wake()
+	testwait.Until(t, fmt.Sprintf("%s/%d, the version the new spec version replaced, to be marked by the round over %s's kept key", latest.id, latest.seq, issue.Key),
+		func() (string, bool) {
+			if n := leftBehind.Load(); n > 0 {
+				t.Fatalf("%d batches over the kept keys took rows they leave for a later sweep, which the round takes again in each batch:\n%s", n, fill.Log())
+			}
+			var mark string
+			if err := database.Pool.QueryRow(t.Context(), `
+				select coalesce((select spec_vector from search_text_versions_spec where id = $1 and event_seq = $2), '')`,
+				latest.id, latest.seq).Scan(&mark); err != nil {
+				t.Fatalf("read the mark of %s/%d: %v", latest.id, latest.seq, err)
+			}
+			return "marked " + mark, mark != ""
+		})
+	requireSweptRows(t, issueRowsUnderTheRule(t, database), "once the round over the kept key ended")
+	watch.requireQuiet(t, fill, "a fill caught up whose round over a kept key met rows left for a later sweep")
+	if n := leftBehind.Load(); n > 0 {
+		t.Errorf("%d batches over the kept keys took rows they leave for a later sweep", n)
+	}
 }
 
 // The holder's release of its hold (runner.end) is bounded by one renewal interval unless
@@ -444,8 +588,8 @@ func TestTheFillsReleaseBoundIsTheRenewalUnlessShorter(t *testing.T) {
 	}
 }
 
-// caughtUpWhy is why TestACaughtUpFillSendsNoStatement holds a span with the fill's clock standing
-// still, after the state and the later action that prove what they can.
+// caughtUpWhy is why requireQuiet holds a span with the fill's clock standing still, after the
+// state and the later action that prove what they can.
 const caughtUpWhy = "the waiting hook and the fake's armed set show the fill between passes with no timer but its hold's renewal and loss deadline, " +
 	"and the four renewals on the fake give every timer of the fill and its hold on Config.Clock 20 s to fire, " +
 	"but no state reports, no clock of the test drives and no later action is ordered against a statement from a timer left on the wall clock " +

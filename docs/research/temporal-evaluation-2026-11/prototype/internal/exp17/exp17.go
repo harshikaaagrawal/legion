@@ -28,7 +28,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/libx"
 )
 
-// The names this experiment's pieces are registered and recorded under.
 const (
 	WorkflowName  = "exp17HumanGateWorkflow"
 	AskActivity   = "ask-the-person"
@@ -39,7 +38,6 @@ const (
 	FieldPrefix = "dtworker"
 )
 
-// The timings this experiment runs the library with.
 const (
 	WorkflowLockTimeout = 30 * time.Second
 	ActivityLockTimeout = 30 * time.Second
@@ -64,19 +62,16 @@ func QuestionFile(workDir string) string {
 	return filepath.Join(workDir, "exp17-question.log")
 }
 
-// DecisionFile is where the activity after the wait writes what the answer licensed.
 func DecisionFile(workDir string) string {
 	return filepath.Join(workDir, "exp17-decision.log")
 }
 
-// Params is one gate.
 type Params struct {
 	IssueID      string `json:"issueID"`
 	QuestionFile string `json:"questionFile"`
 	DecisionFile string `json:"decisionFile"`
 }
 
-// HumanGateWorkflow asks a person and waits for the answer.
 func HumanGateWorkflow(ctx *task.WorkflowContext) (any, error) {
 	var p Params
 	if err := ctx.GetInput(&p); err != nil {
@@ -100,7 +95,6 @@ func HumanGateWorkflow(ctx *task.WorkflowContext) (any, error) {
 	return decision, nil
 }
 
-// applyInput is what the activity after the wait is given: the gate and the answer.
 type applyInput struct {
 	Params Params `json:"params"`
 	Answer string `json:"answer"`
@@ -120,7 +114,6 @@ func Ask(ctx task.ActivityContext) (any, error) {
 	return line, nil
 }
 
-// Apply is the activity after the wait: it records what the answer licensed.
 func Apply(ctx task.ActivityContext) (any, error) {
 	var in applyInput
 	if err := ctx.GetInput(&in); err != nil {
@@ -158,9 +151,6 @@ func Options(dsn, schema string) dtx.Options {
 	}
 }
 
-// Worker is cmd/dtworker's experiment 17 mode. It hosts the gate, reports how many
-// goroutines this process holds before the workflow exists, once the workflow is
-// really waiting, and again some seconds later, and then waits to be stopped.
 func Worker(ctx context.Context, cfg libx.WorkerConfig) error {
 	db, err := libx.Open(ctx, cfg.DSN, cfg.Schema)
 	if err != nil {
@@ -212,9 +202,6 @@ func Worker(ctx context.Context, cfg libx.WorkerConfig) error {
 	return nil
 }
 
-// waitUntilWaiting blocks until the instance is blocked on its external event: the
-// ask activity is in history, no activity is outstanding, and the instance is not
-// locked by anyone.
 func waitUntilWaiting(ctx context.Context, db *sql.DB, instanceID string) error {
 	for {
 		instance, err := dtx.ReadInstance(ctx, db, instanceID)

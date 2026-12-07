@@ -16,7 +16,7 @@ Read, against the goal, every check and every requirement:
 
 1. where a tester step comes before yours, the tester's handoff: `dispatch handoff-read --issue <issue> --phase test`;
 
-2. `dispatch results --issue <issue>`, the results recorded against the issue's checks: whether a pass stands for each `before_merge` check at the head the step before yours passed;
+2. `dispatch results --issue <issue>`: whether a pass stands for each `before_merge` check at the head the step before yours passed;
 
 3. where a reviewer step comes before yours, the reviewer's approval of the head its Legion footer names, never its `commit_id` (`skill://legion-worker/references/merge-gate.md`), and each claim of its prose, against the code at that head;
 
@@ -34,7 +34,7 @@ Read, against the goal, every check and every requirement:
 
 - A finding ask holds the acceptance: one a worker sent you, or one `dispatch read` lists under `Open asks:` whose question opens `Finding from ` or `Clear defect from `.
   Follow it (`dispatch follow --ask <id>`) and publish its reference to the controller topic.
-  Accept only once it is resolved, or carries the controller's reply (`Filed dispatch://` or `Not filed:`):
+  Accept only once it is resolved, or carries the controller's reply that starts `Filed` and holds a `dispatch://` link, or starts `Not filed:`:
   a closed issue hides its open questions from the controller.
 
 - No `after_merge` result is asked here; the production check records it after the merge.

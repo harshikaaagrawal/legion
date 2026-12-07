@@ -157,7 +157,7 @@ func (g *GiveUps) Replay(ctx context.Context, selector record.IntakeSelector, ca
 // its own (noFact). A failure keeps its error (failed).
 func (g *GiveUps) replayOne(ctx context.Context, given record.IntakeFailure, caller string) ReplayedGiveUp {
 	replayed := ReplayedGiveUp{ID: given.ID, Consumer: given.Consumer, StreamSeq: given.StreamSeq}
-	decoded, err := decodeMessage(given.Subject, g.spec.Project, g.repositories(), given.Payload)
+	decoded, err := decodeMessage(given.Subject, g.spec.Project, g.repositories(), given.Payload, g.spec.RankWatch)
 	if err != nil {
 		return g.failed(ctx, replayed, err)
 	}

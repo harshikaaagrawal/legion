@@ -1,0 +1,5 @@
+kind: Fixed
+body: 'The leak guard of `legion leak-check pre-push` reads a pushed merge from its files, not from git''s combined diff (`git diff-tree -c`), which misreads a merge of 33 parents or more and, at 64 parents, leaves out a line that only the merge adds. A merge''s own lines are now the lines of each file that differs from the file of every parent that no parent''s file holds, and a file that the merge adds and no parent has is read whole, its path and its lines, whatever the number of parents. A merge''s files go through the same reader, text rule and 32 MiB bound as a commit''s: a text file above the bound, the merge''s own, or a parent''s file it is compared with where the merge''s file still has a line that no parent''s file read before it holds, refuses the push as a setup failure (exit 2) that names the merge, the path, the size and the bound. The record of a path that a commit or a merge adds or renames a file to now comes just before that file''s lines, in git''s listing order, not before every line of the commit.'
+time: 2026-12-04T07:44:23.254041939Z
+custom:
+    Issue: INFRA-6704

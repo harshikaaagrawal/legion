@@ -103,11 +103,11 @@
 #
 # Inputs, all of them required unless marked:
 #
-#   --image <ref>@sha256:<64 hex>    the image to prove, by digest, never by tag. For a pull
-#                                    request's head the digest is in the `Record digest` step of
-#                                    the `worker-image / build` job of the CI run of that head,
-#                                    which .github/workflows/ci.yaml calls worker-image.yaml for
-#                                    (docs/kubernetes.md, "Pin by digest, never by tag"). Also the
+#   --image <ref>@sha256:<64 hex>    the image to prove, by digest, never by tag. For a branch's
+#                                    head the digest is in the `Record digest` step of the
+#                                    `Worker Image` run a dispatch on that branch starts
+#                                    (`gh workflow run worker-image.yaml --ref <branch>`;
+#                                    docs/kubernetes.md, "Pin by digest, never by tag"). Also the
 #                                    first positional argument.
 #   --control <ref>@sha256:<64 hex>  optional: main's image of the base the change merges onto, by
 #                                    digest, driven as the negative control: the image of the

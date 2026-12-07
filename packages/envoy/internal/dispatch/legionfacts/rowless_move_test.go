@@ -41,7 +41,7 @@ func computedWhole(t *testing.T, run *consumer) map[string]Row {
 // storedRowsAreTheWholeComputation holds every stored row of the project to the row of whole, a
 // computation of the whole project (computedWhole), and holds the two to the same issues. what
 // names the input the pass before it read, for the failures. The write's own moment is no fact: a
-// rewrite stamps updated_at with the pass's moment, which no computation answers.
+// rewrite stamps updated_at with its page's moment, which no computation answers.
 func storedRowsAreTheWholeComputation(t *testing.T, run *consumer, whole map[string]Row, what string) {
 	t.Helper()
 	stored := run.rows(t)

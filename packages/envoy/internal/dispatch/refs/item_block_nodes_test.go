@@ -175,14 +175,15 @@ func TestAnOlderBuildSkipsItemBlockRows(t *testing.T) {
 		t.Errorf("this build resolves the kinds %v; want %v", got, want)
 	}
 	previous := maps.Clone(nodeRegistry)
-	for kind := range previous {
+	for kind, entry := range previous {
 		if slices.Contains(previousReleaseNodeKinds, kind) {
 			continue
 		}
 		// That release resolves no node of the kind. Its key stays, and with it the predicate
 		// VisibleKind binds: the registry answered for every kind then as it does now, and only
 		// the loader is the newer build's.
-		previous[kind] = nil
+		entry.load = nil
+		previous[kind] = entry
 	}
 	older, err := resolveNodesWith(ctx, tx, model.Actor{}, false, ends, previous)
 	if err != nil {
@@ -299,7 +300,7 @@ func TestAnItemBlocksLinkReachesItsItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read closure: %v", err)
 	}
-	if want := []Member{{RefKey: handbook, Depth: 1, Via: model.ReferenceVia{Kind: "comment", ID: comment}}}; !reflect.DeepEqual(references.Members, want) {
+	if want := []Member{documentMember(t, tx, handbook, model.ReferenceVia{Kind: "comment", ID: comment})}; !reflect.DeepEqual(references.Members, want) {
 		t.Errorf("closure = %#v; want %#v", references.Members, want)
 	}
 	citers, err := ReferencedBy(ctx, tx, model.Actor{}, handbook, text.Origins{})
@@ -343,7 +344,7 @@ func TestAnAskOptionsLinkJoinsItsIssuesClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read closure: %v", err)
 	}
-	if want := []Member{{RefKey: handbook, Depth: 1, Via: model.ReferenceVia{Kind: "ask", ID: ask.ID}}}; !reflect.DeepEqual(references.Members, want) {
+	if want := []Member{documentMember(t, tx, handbook, model.ReferenceVia{Kind: "ask", ID: ask.ID})}; !reflect.DeepEqual(references.Members, want) {
 		t.Errorf("closure = %#v; want %#v", references.Members, want)
 	}
 }
@@ -453,7 +454,7 @@ func TestBlockTextsReadsEachBlockAsTheOneItemReadsDo(t *testing.T) {
 	for i, read := range reads {
 		targets[i] = read.target
 	}
-	texts, documents, err := BlockTexts(ctx, tx, targets)
+	texts, documents, err := BlockTexts(ctx, tx, model.Actor{Kind: "user", ID: "alice"}, targets)
 	if err != nil {
 		t.Fatalf("read the blocks' texts in one batch: %v", err)
 	}

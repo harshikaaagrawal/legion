@@ -23,6 +23,7 @@ import { type BlockSchema, blockSchemaPlugins, type HostBlockRenderer } from "./
 import { configureDispatchLinks } from "./dispatch-links";
 import { dispatchMarkPlugins } from "./dispatch-marks";
 import { blockIdSchemas } from "./editor/schema/block-ids";
+import { sublistOnMarkerLineSchema } from "./empty-list-paragraph";
 
 /** The mark Go puts over the words a search matched in a snippet's tree
  *  (`pmdoc.DisplayHighlightMark`). It is a mark of the display tree alone: no document stores
@@ -89,6 +90,9 @@ export async function createProofSchema(options: ProofSchemaOptions = {}): Promi
     ...codeBlockExtPlugins,
     ...(options.blockSchema ? blockSchemaPlugins(options.blockSchema, options.renderBlock) : []),
     ...blockIdSchemas,
+    // After the block-id schemas, as the live editor installs it (./lib.ts): a list item that
+    // opens with an empty paragraph is written as ./empty-list-paragraph.ts says.
+    ...sublistOnMarkerLineSchema,
     // Some schema nodes reference proof marks (e.g. code_block allows them).
     ...proofMarkPlugins,
     ...dispatchMarkPlugins,

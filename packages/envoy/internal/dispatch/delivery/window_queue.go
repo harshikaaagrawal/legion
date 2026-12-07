@@ -41,10 +41,19 @@ type windowQueue struct {
 // the read does not ask for the entry's own base commit, and nothing reads the column. A group no
 // entry heads an hour after it was recorded is marked destroyed as GitHub's destroyed event marks
 // one, and a destroyed group stays destroyed; either is deleted windowReplayHorizon after it was
-// marked. An entry GitHub answers with no pull request names no pull request to take out of the
-// queue: every other row Dispatch holds as queued then has its queue place unread, and every
-// queue move not answered stays so, until a read that names every entry's pull request. An entry
-// with no head commit leaves every group open.
+// marked.
+//
+// An entry GitHub answers with no pull request names no pull request to take out of the queue:
+// every other row Dispatch holds as queued then has its queue place unread, and every queue move
+// not answered stays so, until a read that names every entry's pull request.
+//
+// An entry with no head commit leaves every group open, except a QUEUED or UNMERGEABLE entry whose
+// pull request the read names. GitHub builds no merge group for a QUEUED entry, nor for an
+// UNMERGEABLE entry it answers with no head commit. A null head in AWAITING_CHECKS, MERGEABLE or
+// LOCKED contradicts the state, and a state the window does not know says nothing, so either may
+// hide a group. The read trusts an entry's state only when it read the entry's pull request.
+// TailRemovals reads the state alone, so it takes UNMERGEABLE as built; this read also has the
+// head, and it excludes from the prune every group an entry heads, whatever the entry's state.
 //
 // A read that fails, in a complete pass or in a refresh, marks the queue place of every row held
 // as queued or waiting for a read unread, keeps each row's last answer, and holds the
@@ -143,7 +152,7 @@ func (r *WindowReconcile) readQueue(ctx context.Context, repo windowRepo, cost *
 			if entry.Head != nil {
 				groups = append(groups, entry.Head.OID)
 				record.Group = entry.Head.OID
-			} else {
+			} else if (entry.State != mergewindow.QueuedState && entry.State != "UNMERGEABLE") || record.Number == 0 {
 				everyHead = false
 			}
 			recorded = append(recorded, record)

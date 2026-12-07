@@ -557,6 +557,9 @@ func (r *statusRecorder) Handoff(_ context.Context, id string) (dispatch.Handoff
 func (r *statusRecorder) WebhookAppInstalled(context.Context, string) (bool, error) {
 	return true, nil
 }
+func (r *statusRecorder) DeliveryRank(context.Context, string, []string, []string, []string, []string) (dispatch.DeliveryRankAnswer, error) {
+	return dispatch.DeliveryRankAnswer{}, dispatch.ErrNoDeliveryRankRoute
+}
 func (r *statusRecorder) ArtifactChanges(context.Context, string, int, int) (dispatch.ArtifactChanges, error) {
 	return dispatch.ArtifactChanges{}, nil
 }

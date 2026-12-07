@@ -164,6 +164,40 @@ func (c *HTTPClient) listIssues(ctx context.Context, query url.Values, statuses 
 	return issues, nil
 }
 
+// DeliveryRank asks Dispatch for one decision without writing a row or appending an event.
+func (c *HTTPClient) DeliveryRank(ctx context.Context, project string, returned, starting, holding, waiting []string) (DeliveryRankAnswer, error) {
+	if returned == nil {
+		returned = []string{}
+	}
+	if starting == nil {
+		starting = []string{}
+	}
+	if holding == nil {
+		holding = []string{}
+	}
+	if waiting == nil {
+		waiting = []string{}
+	}
+	body := struct {
+		Returned []string `json:"returned"`
+		Starting []string `json:"starting"`
+		Holding  []string `json:"holding"`
+		Waiting  []string `json:"waiting"`
+	}{returned, starting, holding, waiting}
+	var response deliveryRankResponse
+	path := "/api/v1/projects/" + url.PathEscape(project) + "/delivery-rank"
+	if err := c.request(ctx, http.MethodPost, path, body, &response); err != nil {
+		if NoRoute(err) {
+			err = fmt.Errorf("%w: %w", ErrNoDeliveryRankRoute, err)
+		}
+		return DeliveryRankAnswer{}, err
+	}
+	if response.Unread != nil {
+		return DeliveryRankAnswer{Unread: response.Unread}, nil
+	}
+	return DeliveryRankAnswer{Decision: &response.RankDecision}, nil
+}
+
 // ParkedLabelled reads GET /api/v1/issues?project=<project>&label=legion&status=<each of
 // ParkedStatuses>: the issues of project that carry LegionLabel and stand in a parked status, in
 // Dispatch's order, each as the listing answers it. A person's approval queues a handover only of

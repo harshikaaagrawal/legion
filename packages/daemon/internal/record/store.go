@@ -82,12 +82,12 @@ func (s *Postgres) StatePublished() bool { return s.state.Load() != nil }
 // ReadLineFacts): the issue records with the moment each hold began (issue_holds, Hold.Since),
 // the slots with the moment each holder's wait began (slot_waits, Slot.WaitsSince), the tree
 // lifecycles, the design gates, the outbox rows of the starts owed (OwedStarts), the Dispatch
-// mirror with its claims (DispatchIssuesOf, DispatchChildren), and the plan rows each issue's
+// mirror with its claims (DispatchIssuesOf, DispatchChildren), the plan rows each issue's
 // record reads its running steps from (issueColumns' last column, pods.RunningColumn,
-// Issue.Running): whether its run has a plan (issue_plans), its tasks and their steps.
+// Issue.Running), and the delivery rank state the line is ordered by (RankState).
 // TestAnAdmissionJudgementReadsOnlyTheJudgedTables holds a judgement's reads to this list.
 var judgedTables = []string{"issues", "issue_holds", "slots", "slot_waits", "tree_lifecycles", "design_gates", "outbox",
-	"dispatch_issues", "dispatch_claims", "issue_plans", "plan_tasks", "plan_steps"}
+	"dispatch_issues", "dispatch_claims", "issue_plans", "plan_tasks", "plan_steps", "admission_rank"}
 
 // JudgedWrites is how many rows tx has inserted, updated or deleted so far in the tables an
 // admission judgement reads (judgedTables), as Postgres counts the current transaction's own
@@ -168,7 +168,7 @@ func (s *Postgres) Processed(ctx context.Context, tx pgx.Tx, source, eventID str
 // each reader below), never text built again at every call.
 var issueColumns = `key, tree, project, title, parent, phase, generation, status, rank, handed_over, taken_back, linger_until, held_from, last_dispatch_seq, coalesce(hold_reason, ''), dispatch_status, repo, default_branch, github_repo, repo_before, repo_corrected_at, repo_change_pending, repo_change_reason, awaiting_ask, awaiting_gate_version, coalesce(awaiting_artifact, ''), awaiting_answered_at, coalesce(awaiting_answered_by, ''), coalesce(awaiting_answered_detail, ''), coalesce(awaiting_answered_document_at = awaiting_answered_at, false), coalesce(awaiting_answered_version, 0), coalesce(awaiting_answered_artifact, ''), coalesce(awaiting_answered_step, ''), awaiting_since_seq, awaiting_since, handout_seq, coalesce(declared_seq, 0), declared_at, nullif(ancestry, '{}'), handed_over_from, coalesce(told_parent, ''), moved_at, tree_stalled_told_at, released_for_wait_at, coalesce(view_of, ''), children_wait_start, children_wait_task, children_wait_reason, children_wait_since, nullif(children_wait_children, '{}'), children_waited_at, members_owed, priority, resolved_known, resolved_priority, priority_from, ` +
 	`coalesce(merge_number, 0), coalesce(merge_head, ''), coalesce(merge_sha, ''), coalesce(merge_base, ''), coalesce(merge_repo, ''), merged_at, ` +
-	`close_wait_since, close_wait, closed_on_checks_at, coalesce(next_change, 0), coalesce(next_change_follows, 0), branch_started_generation, next_changes, merger_completion_owed, standing_told_at, coalesce(observed_step_role, ''), tree_generation, claim_left, ` +
+	`close_wait_since, close_wait, closed_on_checks_at, coalesce(next_change, 0), coalesce(next_change_follows, 0), branch_started_generation, next_changes, merger_completion_owed, standing_told_at, coalesce(observed_step_role, ''), tree_generation, readmitted_generation, readmitted_seq, children_wait_readmission, claim_left, ` +
 	`slot_binding_tree, slot_binding_generation, slot_binding_task, slot_binding_pr, slot_binding_entry, ` +
 	`slot_binding_head, slot_binding_at, slot_binding_owed, ` +
 	`case when held_from is not null then (select held_at from issue_holds where issue_holds.issue = issues.key) end, ` +
@@ -384,7 +384,8 @@ func (s *Postgres) SlottedIssues(ctx context.Context, tx pgx.Tx, project string)
 // finds no ancestor to be a view on writes the view away.
 //
 // The merge snapshot (merge_number, merge_head, merge_sha, merge_base, merge_repo, merged_at)
-// is PutMergeSnapshot's alone, save a missing merge_head, which FillMergeHead fills, so neither
+// is PutMergeSnapshot's alone, save a missing merge_head, which FillMergeHead fills, and the
+// missing fields of one pull request's snapshot, which CompleteMergeSnapshot fills, so neither
 // half names it: a whole new record of a merged issue, a re-entered child's among them, keeps its
 // merge, which stands on the issue's own row and scanIssue reads into Issue.Merge. The wait's
 // columns (close_wait_since to standing_told_at) are
@@ -414,12 +415,12 @@ var putIssueSQL = `insert into issues (key, tree, project, title, parent, phase,
 		children_wait_start, children_wait_task, children_wait_reason, children_wait_since, children_wait_children, children_waited_at, priority,
 		resolved_known, resolved_priority, priority_from,
 		close_wait_since, close_wait, closed_on_checks_at, next_change, next_change_follows, next_changes, merger_completion_owed, standing_told_at, tree_generation,
-		observed_step_role)
+		observed_step_role, readmitted_generation, readmitted_seq, children_wait_readmission)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15::text, ''), $16, $17, $18, $19, $20, $21, $22, $23, nullif($24::text, ''), nullif($25::text, ''), $26, $27,
 		coalesce($28::text[], '{}'), $29, nullif($30::text, ''), nullif($31::integer, 0), $32, nullif($33::text, ''), nullif($34::text, ''), nullif($35::text, ''),
 		$36, $37, $38, $39, nullif($40::text[], '{}'), $41, $42, $43, $44, $45, $46, $47, $48, nullif($49::bigint, 0), nullif($50::integer, 0), $51, $52, $53,
 		coalesce(nullif($55::bigint, 0), $7),
-		case when $54::boolean then ` + pods.StepRoleSQL("$1", "$7") + ` else '' end)
+		case when $54::boolean then ` + pods.StepRoleSQL("$1", "$7") + ` else '' end, $56, $57, $58)
 		on conflict (key) do update set tree = excluded.tree, project = excluded.project, title = excluded.title,
 		parent = excluded.parent, phase = excluded.phase, generation = excluded.generation,
 		status = excluded.status, rank = excluded.rank, handed_over = excluded.handed_over, taken_back = excluded.taken_back,
@@ -445,7 +446,10 @@ var putIssueSQL = `insert into issues (key, tree, project, title, parent, phase,
 		merger_completion_owed = excluded.merger_completion_owed,
 		standing_told_at = excluded.standing_told_at,
 		tree_generation = case when issues.tree = excluded.tree then issues.tree_generation else excluded.generation end,
-		observed_step_role = excluded.observed_step_role
+		observed_step_role = excluded.observed_step_role,
+		readmitted_generation = excluded.readmitted_generation,
+		readmitted_seq = excluded.readmitted_seq,
+		children_wait_readmission = excluded.children_wait_readmission
 		returning ` + observedIssueColumns + `, now()`
 
 func (s *Postgres) PutIssue(ctx context.Context, tx pgx.Tx, issue Issue) error {
@@ -462,8 +466,9 @@ func (s *Postgres) PutIssue(ctx context.Context, tx pgx.Tx, issue Issue) error {
 		return fmt.Errorf("record issue %s: GitHub's spelling %s names another repository than %s", issue.Key, issue.GitHubRepo, issue.Repo)
 	case issue.Generation > maxInt64:
 		return fmt.Errorf("put issue %s: generation %d does not fit a bigint", issue.Key, issue.Generation)
-	case issue.NextChange > maxInt64 || issue.TreeGeneration > maxInt64:
-		return fmt.Errorf("put issue %s: next change %d or tree generation %d does not fit a bigint", issue.Key, issue.NextChange, issue.TreeGeneration)
+	case issue.NextChange > maxInt64 || issue.TreeGeneration > maxInt64 || issue.ReadmittedGeneration > maxInt64:
+		return fmt.Errorf("put issue %s: next change %d, tree generation %d or re-admitted generation %d does not fit a bigint",
+			issue.Key, issue.NextChange, issue.TreeGeneration, issue.ReadmittedGeneration)
 	}
 	noteIssueWrite(ctx, issue.Key)
 	var heldFrom any
@@ -496,6 +501,7 @@ func (s *Postgres) PutIssue(ctx context.Context, tx pgx.Tx, issue Issue) error {
 	}
 	var childrenWaitStart, childrenWaitTask, childrenWaitReason, childrenWaitSince any
 	var childrenWaitChildren []string
+	var childrenWaitReadmission []byte
 	if issue.ChildrenWait != nil {
 		childrenWaitStart = nullableText(string(issue.ChildrenWait.Start))
 		childrenWaitTask = nullableText(issue.ChildrenWait.Task)
@@ -504,6 +510,7 @@ func (s *Postgres) PutIssue(ctx context.Context, tx pgx.Tx, issue Issue) error {
 			childrenWaitSince = issue.ChildrenWait.Since
 		}
 		childrenWaitChildren = issue.ChildrenWait.Children
+		childrenWaitReadmission = readmissionColumn(issue.ChildrenWait.Readmission)
 	}
 	// The priority is written as Dispatch's own level, the record's Priority.Level, null for
 	// NoPriority, as issueColumns reads it back, and the resolved priority beside it the same way,
@@ -525,7 +532,7 @@ func (s *Postgres) PutIssue(ctx context.Context, tx pgx.Tx, issue Issue) error {
 		childrenWaitStart, childrenWaitTask, childrenWaitReason, childrenWaitSince, childrenWaitChildren, issue.ChildrenWaitedAt,
 		issue.Priority.Level(), issue.Resolved.Known, resolvedLevel, issue.Resolved.From,
 		issue.CloseWaitSince, closeWait, issue.ClosedOnChecksAt, int64(issue.NextChange), issue.NextChangeFollows, issue.NextChanges, issue.MergerCompletionOwed, issue.StandingToldAt,
-		StandsAt(issue) == phase.Step, int64(issue.TreeGeneration)}
+		StandsAt(issue) == phase.Step, int64(issue.TreeGeneration), int64(issue.ReadmittedGeneration), issue.ReadmittedSeq, childrenWaitReadmission}
 	// With the state events on (PublishState), the write is compared with the row it replaces:
 	// the observed columns are read with the row locked, so nothing moves them before the upsert,
 	// and the upsert returns them as Postgres stores them — its times at microseconds — so the
@@ -912,8 +919,8 @@ func scanIssue(row scanner) (*Issue, error) {
 	var claimLeft, running []byte
 	var observedStepRole string
 	var mergedAt *time.Time
-	var closeWait []byte
-	var nextChange, branchStarted, treeGeneration int64
+	var closeWait, childrenWaitReadmission []byte
+	var nextChange, branchStarted, treeGeneration, readmittedGeneration int64
 	var bindingTree, bindingTask, bindingHead *string
 	var bindingGeneration, bindingEntry *int64
 	var bindingPR *int
@@ -930,7 +937,8 @@ func scanIssue(row scanner) (*Issue, error) {
 		&childrenWaitedAt, &issue.MembersOwed, &priority, &issue.Resolved.Known, &resolvedPriority, &issue.Resolved.From,
 		&issue.Merge.Number, &issue.Merge.Head, &issue.Merge.SHA, &issue.Merge.Base, &issue.Merge.Repo, &mergedAt,
 		&issue.CloseWaitSince, &closeWait, &issue.ClosedOnChecksAt, &nextChange, &issue.NextChangeFollows, &branchStarted, &issue.NextChanges, &issue.MergerCompletionOwed, &issue.StandingToldAt,
-		&observedStepRole, &treeGeneration, &claimLeft, &bindingTree, &bindingGeneration, &bindingTask, &bindingPR, &bindingEntry,
+		&observedStepRole, &treeGeneration, &readmittedGeneration, &issue.ReadmittedSeq, &childrenWaitReadmission, &claimLeft,
+		&bindingTree, &bindingGeneration, &bindingTask, &bindingPR, &bindingEntry,
 		&bindingHead, &bindingAt, &bindingOwed, &heldSince, &running); err != nil {
 		return nil, err
 	}
@@ -953,6 +961,10 @@ func scanIssue(row scanner) (*Issue, error) {
 		return nil, fmt.Errorf("issue %s has negative tree generation %d: %w", issue.Key, treeGeneration, ErrIssueUnreadable)
 	}
 	issue.TreeGeneration = uint64(treeGeneration)
+	if readmittedGeneration < 0 {
+		return nil, fmt.Errorf("issue %s has negative re-admitted generation %d: %w", issue.Key, readmittedGeneration, ErrIssueUnreadable)
+	}
+	issue.ReadmittedGeneration = uint64(readmittedGeneration)
 	// The columns' checks hold both to Dispatch's 0 to 3 or null, each of which DispatchPriority
 	// reads, and the resolved one to null wherever Dispatch sent none.
 	issue.Priority, _ = DispatchPriority(priority)
@@ -1011,6 +1023,11 @@ func scanIssue(row scanner) (*Issue, error) {
 		if childrenWaitSince != nil {
 			wait.Since = childrenWaitSince.UTC()
 		}
+		readmission, err := readmissionFrom(childrenWaitReadmission)
+		if err != nil {
+			return nil, fmt.Errorf("issue %s's wait on its children: %w: %w", issue.Key, err, ErrIssueUnreadable)
+		}
+		wait.Readmission = readmission
 		issue.ChildrenWait = &wait
 	}
 	if childrenWaitedAt != nil {
@@ -1220,6 +1237,60 @@ func (s *Postgres) FillMergeHead(ctx context.Context, tx pgx.Tx, issue string, n
 	return true, nil
 }
 
+// CompleteMergeSnapshot fills, on issue's row and in one statement, each snapshot column that is
+// null with merge's value of it (an empty string or a zero time is no value), and leaves each
+// column that holds a value as it stands, and answers the snapshot as the row holds it after the
+// write and whether it wrote. merge is one pull request's merge, read from its merged row or from
+// GitHub, so it writes only where the row's snapshot names no pull request (merge_number is
+// null), which it then names merge's, or names merge's number: a snapshot of another pull request
+// is of another merge, whose fields merge's are not. The statement takes the row's lock and tests
+// both guards on the row as it stands then, so a merge written since the caller's read, or a fill
+// that ran first, wins over it, and it matches no row where no column would gain a value, so a
+// statement that would change nothing writes nothing. It always names merge_number when it
+// writes, so the table's CHECK (issues_merge_snapshot_check) holds. A number below 1 names no pull
+// request, and is refused before anything is written. A write is positive evidence of a merge, as
+// PutMergeSnapshot's is, so it takes a standing never-merged confirmation
+// (ConsumeNeverMergedConfirmation) and keeps the issue among those its transaction wrote
+// (noteIssueWrite); false, which an issue with no record answers as well, answers the zero Merge,
+// names no issue and takes nothing.
+func (s *Postgres) CompleteMergeSnapshot(ctx context.Context, tx pgx.Tx, issue string, merge Merge) (Merge, bool, error) {
+	if merge.Number < 1 {
+		return Merge{}, false, fmt.Errorf("complete the merge snapshot of %s: a merge names the pull request that merged", issue)
+	}
+	var mergedAt any
+	if !merge.MergedAt.IsZero() {
+		mergedAt = merge.MergedAt
+	}
+	var (
+		stored   Merge
+		storedAt *time.Time
+	)
+	err := tx.QueryRow(ctx, `update issues set merge_number = coalesce(merge_number, $2),
+		merge_head = coalesce(merge_head, nullif($3::text, '')), merge_sha = coalesce(merge_sha, nullif($4::text, '')),
+		merge_base = coalesce(merge_base, nullif($5::text, '')), merge_repo = coalesce(merge_repo, nullif($6::text, '')),
+		merged_at = coalesce(merged_at, $7::timestamptz)
+		where key = $1 and (merge_number is null or merge_number = $2)
+			and (merge_number is null or (merge_head is null and $3::text <> '') or (merge_sha is null and $4::text <> '')
+				or (merge_base is null and $5::text <> '') or (merge_repo is null and $6::text <> '')
+				or (merged_at is null and $7::timestamptz is not null))
+		returning coalesce(merge_number, 0), coalesce(merge_head, ''), coalesce(merge_sha, ''), coalesce(merge_base, ''),
+			coalesce(merge_repo, ''), merged_at`,
+		issue, merge.Number, merge.Head, merge.SHA, merge.Base, merge.Repo, mergedAt).
+		Scan(&stored.Number, &stored.Head, &stored.SHA, &stored.Base, &stored.Repo, &storedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Merge{}, false, nil
+	}
+	if err != nil {
+		return Merge{}, false, fmt.Errorf("complete the merge snapshot of %s from pull request #%d: %w", issue, merge.Number, err)
+	}
+	stored.MergedAt = utcOrZero(storedAt)
+	if _, err := s.ConsumeNeverMergedConfirmation(ctx, tx, issue); err != nil {
+		return Merge{}, false, fmt.Errorf("complete the merge snapshot of %s from pull request #%d: %w", issue, merge.Number, err)
+	}
+	noteIssueWrite(ctx, issue)
+	return stored, true, nil
+}
+
 // ConfirmNeverMerged records, on issue key's row, that a person confirmed its work never merged
 // (issues.never_merged_confirmed), and refuses a key the record holds no issue of.
 func (s *Postgres) ConfirmNeverMerged(ctx context.Context, tx pgx.Tx, key string) error {
@@ -1236,8 +1307,8 @@ func (s *Postgres) ConfirmNeverMerged(ctx context.Context, tx pgx.Tx, key string
 
 // ConsumeNeverMergedConfirmation takes issue key's confirmation that its work never merged, in one
 // statement, and answers whether one stood: the statement that finds it true sets it false, so a
-// confirmation set once is taken once. PutMergeSnapshot and every clear of a generation take it as
-// well, and PutIssue keeps it.
+// confirmation set once is taken once. PutMergeSnapshot, a CompleteMergeSnapshot that writes and
+// every clear of a generation take it as well, and PutIssue keeps it.
 func (s *Postgres) ConsumeNeverMergedConfirmation(ctx context.Context, tx pgx.Tx, key string) (bool, error) {
 	tag, err := tx.Exec(ctx, `update issues set never_merged_confirmed = false where key = $1 and never_merged_confirmed`, key)
 	if err != nil {
@@ -3355,10 +3426,33 @@ func scanPullRequest(row scanner) (*PullRequest, error) {
 // binary leaves null on a check it inserts, as the empty id, look 0, the zero time and generation 0.
 const productionCheckColumns = `issue, project, tree, repo, pr_number, merge_sha, opened_at, bound_at, role, looks, look_open,
 	look_wake_at, last_wake_kind, last_wake_detail, last_wake_at, wake_at, last, closed_at, outcome, failed_looks,
-	coalesce(look_id, ''), coalesce(look_id_look, 0), look_id_opened_at, coalesce(opened_generation, 0), relook_seq, generation`
+	coalesce(look_id, ''), coalesce(look_id_look, 0), look_id_opened_at, coalesce(opened_generation, 0), relook_seq, generation, task`
 
-func (s *Postgres) ProductionCheck(ctx context.Context, tx pgx.Tx, issue string) (*ProductionCheck, error) {
-	check, err := scanProductionCheck(tx.QueryRow(ctx, "select "+productionCheckColumns+" from production_checks where issue = $1", issue))
+func (s *Postgres) ProductionCheckAt(ctx context.Context, tx pgx.Tx, issue string, openedAt time.Time) (*ProductionCheck, error) {
+	if openedAt.IsZero() {
+		check, err := s.NewestProductionCheck(ctx, tx, issue)
+		if check != nil && !check.NamedBy(openedAt) {
+			return nil, err
+		}
+		return check, err
+	}
+	row := tx.QueryRow(ctx, "select "+productionCheckColumns+" from production_checks where issue = $1 and opened_at = $2", issue, openedAt)
+	return readProductionCheck(row, issue)
+}
+
+// NewestProductionCheck supplies the row for legacy facts that named only the issue.
+func (s *Postgres) NewestProductionCheck(ctx context.Context, tx pgx.Tx, issue string) (*ProductionCheck, error) {
+	row := tx.QueryRow(ctx, "select "+productionCheckColumns+" from production_checks where issue = $1 order by opened_at desc limit 1", issue)
+	return readProductionCheck(row, issue)
+}
+
+func (s *Postgres) NewestOpenProductionCheck(ctx context.Context, tx pgx.Tx, issue string) (*ProductionCheck, error) {
+	row := tx.QueryRow(ctx, "select "+productionCheckColumns+" from production_checks where issue = $1 and closed_at is null order by opened_at desc limit 1", issue)
+	return readProductionCheck(row, issue)
+}
+
+func readProductionCheck(row pgx.Row, issue string) (*ProductionCheck, error) {
+	check, err := scanProductionCheck(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -3366,6 +3460,24 @@ func (s *Postgres) ProductionCheck(ctx context.Context, tx pgx.Tx, issue string)
 		return nil, fmt.Errorf("read production check of %s: %w", issue, err)
 	}
 	return check, nil
+}
+
+func (s *Postgres) ProductionChecksOf(ctx context.Context, tx pgx.Tx, issue string, generation uint64) ([]ProductionCheck, error) {
+	if generation > maxInt64 {
+		return nil, fmt.Errorf("list production checks of %s: generation %d does not fit a bigint", issue, generation)
+	}
+	return listProductionChecks(ctx, tx, "where issue = $1 and generation = $2 order by opened_at",
+		fmt.Sprintf("list production checks of %s generation %d", issue, generation), issue, int64(generation))
+}
+
+func (s *Postgres) ProductionChecksOfIssue(ctx context.Context, tx pgx.Tx, issue string) ([]ProductionCheck, error) {
+	return listProductionChecks(ctx, tx, "where issue = $1 order by opened_at",
+		"list production checks of "+issue, issue)
+}
+
+func (s *Postgres) OpenProductionChecksOfIssue(ctx context.Context, tx pgx.Tx, issue string) ([]ProductionCheck, error) {
+	return listProductionChecks(ctx, tx, "where issue = $1 and closed_at is null order by opened_at",
+		"list open production checks of "+issue, issue)
 }
 
 // PutProductionCheck writes the whole check. The look id's columns and opened_generation are
@@ -3384,24 +3496,35 @@ func (s *Postgres) PutProductionCheck(ctx context.Context, tx pgx.Tx, check Prod
 	}
 	_, err := tx.Exec(ctx, `insert into production_checks (issue, project, tree, repo, pr_number, merge_sha, opened_at, bound_at,
 		role, looks, look_open, look_wake_at, last_wake_kind, last_wake_detail, last_wake_at, wake_at,
-		last, closed_at, outcome, failed_looks, look_id, look_id_look, look_id_opened_at, opened_generation, relook_seq, generation)
+		last, closed_at, outcome, failed_looks, look_id, look_id_look, look_id_opened_at, opened_generation, relook_seq, generation, task)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, nullif($19::text, ''), $20,
-		nullif($21::text, ''), nullif($22::integer, 0), $23, nullif($24::bigint, 0), $25, $26)
-		on conflict (issue) do update set project = excluded.project, tree = excluded.tree, repo = excluded.repo,
-		pr_number = excluded.pr_number, merge_sha = excluded.merge_sha, opened_at = excluded.opened_at, bound_at = excluded.bound_at,
+		nullif($21::text, ''), nullif($22::integer, 0), $23, nullif($24::bigint, 0), $25, $26, $27)
+		on conflict (issue, opened_at) do update set project = excluded.project, tree = excluded.tree, repo = excluded.repo,
+		pr_number = excluded.pr_number, merge_sha = excluded.merge_sha, bound_at = excluded.bound_at,
 		role = excluded.role, looks = excluded.looks, look_open = excluded.look_open, look_wake_at = excluded.look_wake_at,
 		last_wake_kind = excluded.last_wake_kind, last_wake_detail = excluded.last_wake_detail, last_wake_at = excluded.last_wake_at,
 		wake_at = excluded.wake_at, last = excluded.last, closed_at = excluded.closed_at, outcome = excluded.outcome,
 		failed_looks = excluded.failed_looks, look_id = excluded.look_id, look_id_look = excluded.look_id_look,
 		look_id_opened_at = excluded.look_id_opened_at, opened_generation = excluded.opened_generation,
-		relook_seq = excluded.relook_seq, generation = excluded.generation`,
+		relook_seq = excluded.relook_seq, generation = excluded.generation, task = excluded.task`,
 		check.Issue, check.Project, check.Tree, check.Repo, check.Number, check.MergeSHA, check.OpenedAt, check.BoundAt,
 		string(check.Role), check.Looks, check.LookOpen, check.LookWakeAt, check.LastWakeKind, check.LastWakeDetail, check.LastWakeAt,
 		check.WakeAt, check.Last, check.ClosedAt, string(check.Outcome), check.FailedLooks,
-		check.LookID, check.LookIDLook, lookIDOpenedAt, int64(check.OpenedGeneration), check.RelookSeq, int64(check.Generation),
+		check.LookID, check.LookIDLook, lookIDOpenedAt, int64(check.OpenedGeneration), check.RelookSeq, int64(check.Generation), check.Task,
 	)
 	if err != nil {
 		return fmt.Errorf("put production check of %s: %w", check.Issue, err)
+	}
+	return nil
+}
+
+func (s *Postgres) CarryProductionChecks(ctx context.Context, tx pgx.Tx, issue, tree string, from, to uint64) error {
+	if from > maxInt64 || to > maxInt64 {
+		return fmt.Errorf("carry the production checks of %s from generation %d to %d: a generation does not fit a bigint", issue, from, to)
+	}
+	if _, err := tx.Exec(ctx, `update production_checks set tree = $2, generation = $4 where issue = $1 and generation = $3`,
+		issue, tree, int64(from), int64(to)); err != nil {
+		return fmt.Errorf("carry the production checks of %s from generation %d to %d: %w", issue, from, to, err)
 	}
 	return nil
 }
@@ -3416,24 +3539,27 @@ func (s *Postgres) OpenProductionChecksOfTree(ctx context.Context, tx pgx.Tx, tr
 
 // openProductionChecks is every open check, of tree when tree is not "", oldest opened first.
 func openProductionChecks(ctx context.Context, tx pgx.Tx, tree, describe string) ([]ProductionCheck, error) {
-	rows, err := tx.Query(ctx, "select "+productionCheckColumns+` from production_checks
-		where closed_at is null and ($1::text = '' or tree = $1::text) order by opened_at, issue`, tree)
+	return listProductionChecks(ctx, tx, `where closed_at is null and ($1::text = '' or tree = $1::text) order by opened_at, issue`, describe, tree)
+}
+
+func listProductionChecks(ctx context.Context, tx pgx.Tx, clause, describe string, values ...any) ([]ProductionCheck, error) {
+	rows, err := tx.Query(ctx, "select "+productionCheckColumns+" from production_checks "+clause, values...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", describe, err)
 	}
 	defer rows.Close()
-	open := []ProductionCheck{}
+	checks := []ProductionCheck{}
 	for rows.Next() {
 		check, err := scanProductionCheck(rows)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", describe, err)
 		}
-		open = append(open, *check)
+		checks = append(checks, *check)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", describe, err)
 	}
-	return open, nil
+	return checks, nil
 }
 
 func scanProductionCheck(row scanner) (*ProductionCheck, error) {
@@ -3446,7 +3572,7 @@ func scanProductionCheck(row scanner) (*ProductionCheck, error) {
 	if err := row.Scan(&check.Issue, &check.Project, &check.Tree, &check.Repo, &check.Number, &check.MergeSHA, &check.OpenedAt, &check.BoundAt,
 		&role, &check.Looks, &check.LookOpen, &check.LookWakeAt, &check.LastWakeKind, &check.LastWakeDetail, &check.LastWakeAt,
 		&check.WakeAt, &check.Last, &check.ClosedAt, &outcome, &check.FailedLooks,
-		&check.LookID, &check.LookIDLook, &lookIDOpenedAt, &openedGeneration, &check.RelookSeq, &generation); err != nil {
+		&check.LookID, &check.LookIDLook, &lookIDOpenedAt, &openedGeneration, &check.RelookSeq, &generation, &check.Task); err != nil {
 		return nil, err
 	}
 	if generation < 0 {
@@ -5858,9 +5984,12 @@ func (s *Postgres) DropOutboxRows(ctx context.Context, tx pgx.Tx, rows []int64) 
 	return nil
 }
 
-func (s *Postgres) DropUnfencedCheckWakes(ctx context.Context, tx pgx.Tx, issue string) error {
-	if _, err := tx.Exec(ctx, "delete from outbox where kind = $1 and issue = $2 and not payload ? 'wakeAt'", string(OutboxKindCheckWake), issue); err != nil {
-		return fmt.Errorf("drop the queued check wakes of %s that name no wake: %w", issue, err)
+func (s *Postgres) DropUnfencedCheckWakes(ctx context.Context, tx pgx.Tx, check ProductionCheck) error {
+	if _, err := tx.Exec(ctx, `delete from outbox where kind = $1 and issue = $2 and not payload ? 'wakeAt'
+		and ((payload->>'openedAt')::timestamptz = $3 or
+			(not payload ? 'openedAt' and $4 and $3 = (select max(opened_at) from production_checks where issue = $2)))`,
+		string(OutboxKindCheckWake), check.Issue, check.OpenedAt, check.Generation == 0); err != nil {
+		return fmt.Errorf("drop the queued unfenced wakes of %s's check opened at %s: %w", check.Issue, check.OpenedAt, err)
 	}
 	return nil
 }
@@ -5906,20 +6035,41 @@ func (s *Postgres) DropCatchUps(ctx context.Context, tx pgx.Tx, issue string) ([
 	return ids, nil
 }
 
-// ReleaseHeldCatchUp makes the held catch-up row id due at at, the moment the wake pacing let its
-// place out, and records that let-out on the notice for the line its wake writes: PacedAt becomes
-// at, and PacedTurns turns, the turns it waited (Notice.PacedAt). A row the pacer let out at its
-// join waited no turn (turns 0), so its PacedAt becomes the moment its hold began instead
-// (PacedFrom): the time from the engine's write to the join is the fact's commit, not a wait of
-// the pacing's, and its line says it waited nothing, as a machine's wake let out at its join
-// does. It answers whether the row was held. A row a newer catch-up dropped, or one let out
-// already, is left as it is, so a let-out made twice, or made after the drop, changes nothing.
-func ReleaseHeldCatchUp(ctx context.Context, tx pgx.Tx, id int64, at time.Time, turns int) (bool, error) {
+// CatchUpLetOut is how the wake pacing let a held catch-up out, which its let-out writes on the
+// notice for the line its wake writes (ReleaseHeldCatchUp): the moment and the turns it waited
+// (Notice.PacedAt, PacedTurns), and for a row that waited in the queue, the due time its join was
+// given, the wakes that passed it and that left ahead of it, and how late its turn came
+// (Notice.PacedDue, PacedPassedBy, PacedLeftAhead, PacedLate).
+type CatchUpLetOut struct {
+	At                  time.Time
+	Turns               int
+	Due                 time.Time
+	PassedBy, LeftAhead int
+	Late                time.Duration
+}
+
+// ReleaseHeldCatchUp makes the held catch-up row id due at out.At, the moment the wake pacing let
+// its place out, and records that let-out on the notice for the line its wake writes: PacedAt
+// becomes out.At, and PacedTurns out.Turns, the turns it waited (Notice.PacedAt). PacedAt is the
+// real let-out moment for a row let out at its join too: such a row waited no turn (turns 0),
+// and its line reads no wait from PacedTurns (the daemon's wakeRan), so the time from the engine's
+// write to the join, which is the fact's commit, is neither a wait nor, from the let-out to the
+// publish, a turn's lateness. The account of a wait — the due time, the passes, the leaves and the
+// turn's lateness — is written only where it holds something, so a row let out at its join carries
+// none of those keys (Notice.PacedDue). It answers whether the row was held. A row a newer
+// catch-up dropped, or one let out already, is left as it is, so a let-out made twice, or made
+// after the drop, changes nothing.
+func ReleaseHeldCatchUp(ctx context.Context, tx pgx.Tx, id int64, out CatchUpLetOut) (bool, error) {
+	var due any
+	if !out.Due.IsZero() {
+		due = out.Due.UTC()
+	}
 	tag, err := tx.Exec(ctx, `update outbox set next_at = $3,
-		payload = payload || jsonb_build_object('paced_turns', $4::int, 'paced_at',
-			case when $4::int = 0 then coalesce(payload->'paced_from', to_jsonb($3::timestamptz)) else to_jsonb($3::timestamptz) end)
+		payload = payload || jsonb_build_object('paced_turns', $4::int, 'paced_at', to_jsonb($3::timestamptz))
+			|| jsonb_strip_nulls(jsonb_build_object('paced_due', $5::timestamptz, 'paced_passed_by', nullif($6::int, 0),
+				'paced_left_ahead', nullif($7::int, 0), 'paced_late', nullif($8::bigint, 0)))
 		where id = $1 and next_at = $2 and kind = 'notice' and payload->>'kind' = 'catch-up'`,
-		id, CatchUpHeldAt, at.UTC(), turns)
+		id, CatchUpHeldAt, out.At.UTC(), out.Turns, due, out.PassedBy, out.LeftAhead, int64(out.Late))
 	if err != nil {
 		return false, fmt.Errorf("release held catch-up row %d: %w", id, err)
 	}

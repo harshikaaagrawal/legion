@@ -75,6 +75,9 @@ const renamedRepositoriesSeed = `
 	insert into deploys (repo, program, commit_sha, deployed_at, source, recorded_by) values
 		('sjawhar/legion', 'dispatch', repeat('d', 40), '2026-01-01T00:00:00Z', 'route', '{"kind":"user","id":"alice"}'),
 		('sjawhar/legion-smoke', 'dispatch', repeat('e', 40), '2026-01-01T00:00:00Z', 'route', '{"kind":"user","id":"alice"}');
+	insert into pull_request_deploys (repo, number, merge_sha, deploy_id)
+		select repo, n, repeat('f', 40), id from deploys
+		join (values ('sjawhar/legion', 11), ('sjawhar/legion-smoke', 12)) p(r, n) on p.r = deploys.repo;
 	insert into delivery_pull_requests (repo, number, title, url, author, updated_at,
 			attribution_title_keys, attribution_cited_issues, attribution_branch_keys, attribution_commit_keys) values
 		('sjawhar/legion', 11, 'Eleven', 'https://github.com/sjawhar/legion/pull/11', 'octocat', '2026-01-01T00:00:00Z',
@@ -139,6 +142,7 @@ var renamedRepositoriesAfter = map[string]string{
 	`select string_agg(repo, ' ' order by repo) from commit_holds`:                                    "cybermonklabs/legion sjawhar/dotfiles",
 	`select string_agg(repo || ' ' || commit_sha, ' ' order by repo) from deploys`: "cybermonklabs/legion " + strings.Repeat("d", 40) +
 		" sjawhar/legion-smoke " + strings.Repeat("e", 40),
+	`select string_agg(a.repo || '#' || a.number || ' ' || d.repo, ' ' order by a.number) from pull_request_deploys a join deploys d on d.id = a.deploy_id`: "cybermonklabs/legion#11 cybermonklabs/legion sjawhar/legion-smoke#12 sjawhar/legion-smoke",
 	`select string_agg(repo || '#' || number || ' ' || url || ' ' || coalesce(attribution_cited_issues::text, 'null'), ' ' order by number) from delivery_pull_requests`: "cybermonklabs/legion#11 https://github.com/cybermonklabs/legion/pull/11 " +
 		"{https://github.com/cybermonklabs/legion/issues/5,https://github.com/sjawhar/legion-smoke/issues/6} " +
 		"sjawhar/legion-smoke#12 https://github.com/sjawhar/legion-smoke/pull/12 null",
@@ -227,7 +231,7 @@ var noneLeft = RepoRenamesLeft{Counted: true}
 func openRenamedRepositoriesStore(t *testing.T, seed string) (*Store, []RepoRename) {
 	t.Helper()
 	ctx := context.Background()
-	store := migratedEmptyStore(t)
+	store := openMigratedTestStore(t, latestVersion)
 	if _, err := store.Pool.Exec(ctx, seed); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -256,6 +260,7 @@ func readText(t *testing.T, store *Store, query string) string {
 // run writes nothing. It leaves the mapping, the event log and updated_at as they were, and
 // appends no event. A run it moves keeps every other column.
 func TestTheRenamePassWritesEveryFieldAndASecondRunWritesNothing(t *testing.T) {
+	// Not parallel: it swaps the default logger (capturePassLogs, logtest.SetDefault) to read the lines the pass logs.
 	ctx := context.Background()
 	store, pairs := openRenamedRepositoriesStore(t, renamedRepositoriesSeed)
 	untouched := readText(t, store, untouchedByThePass)
@@ -292,7 +297,7 @@ func TestTheRenamePassWritesEveryFieldAndASecondRunWritesNothing(t *testing.T) {
 		"issues.repo": 2, "projects.default_repo": 1, "issue_facts.repo": 1, "check_results.commit_repo": 1, "issue_external_links.url": 2,
 		"pull_request_heads.repo": 1, "pull_request_heads.url": 1, "pull_request_reads_owed.repo": 1, "pull_request_link_reads.repo": 1,
 		"pull_request_attribution_moves.repo": 1, "commit_pull_reads.repo": 1, "branch_commits.repo": 1,
-		"commit_holds.repo": 1, "deploys.repo": 1,
+		"commit_holds.repo": 1, "deploys.repo": 1, "pull_request_deploys.repo": 1,
 		"delivery_pull_requests.repo": 1, "delivery_pull_requests.url": 1, "delivery_pull_requests.attribution_cited_issues": 1,
 		"delivery_runs.repo": 1, "delivery_run_jobs.repo": 2, "delivery_runs.url": 1, "delivery_run_warnings.repo": 1,
 		"delivery_settings.deploy_repo": 1, "delivery_settings.excluded_repos": 1, "delivery_reconcile_progress.scope": 2,
@@ -333,6 +338,7 @@ func TestTheRenamePassWritesEveryFieldAndASecondRunWritesNothing(t *testing.T) {
 // one that meets no row, and is not refused: it reports its pair, no row, no failure and none
 // left.
 func TestASecondRenamePassOnAWrittenDatabaseRunsNoLine(t *testing.T) {
+	// Not parallel: it swaps the default logger (capturePassLogs, logtest.SetDefault) to read the lines the pass logs.
 	ctx := context.Background()
 	store, pairs := openRenamedRepositoriesStore(t, renamedRepositoriesSeed)
 	if first := RewriteRenamedRepositories(ctx, store.Pool, pairs); first.Failures != 0 || first.Left != noneLeft {
@@ -407,6 +413,12 @@ const renameCollisionsSeed = `
 	insert into commit_holds (repo, commit_sha, merge_sha, holds, checked_at) values
 		('sjawhar/legion', 'c1', 'm1', false, now()),
 		('cybermonklabs/legion', 'c1', 'm1', true, now());
+	insert into deploys (repo, program, commit_sha, deployed_at, source, recorded_by, generation) values
+		('sjawhar/legion', 'dispatch', repeat('1', 40), '2026-01-01T00:00:00Z', 'route', '{"kind":"user","id":"alice"}', 3),
+		('cybermonklabs/legion', 'dispatch', repeat('2', 40), '2026-01-02T00:00:00Z', 'route', '{"kind":"user","id":"alice"}', 3),
+		('sjawhar/legion', 'dispatch', repeat('3', 40), '2026-01-03T00:00:00Z', 'route', '{"kind":"user","id":"alice"}', 4);
+	insert into pull_request_deploys (repo, number, merge_sha, deploy_id)
+		select repo, 11, repeat('f', 40), id from deploys where generation = 3;
 	insert into delivery_pull_requests (repo, number, title, url, author) values
 		('sjawhar/legion', 11, 'Old', 'https://github.com/sjawhar/legion/pull/11', 'octocat'),
 		('CybermonkLabs/Legion', 11, 'New', 'https://github.com/CybermonkLabs/Legion/pull/11', 'octocat');
@@ -443,34 +455,39 @@ const renameCollisionsSeed = `
 // whatever case it is, and the row under the old name is deleted and logged with its table and
 // key. A run with a twin goes with its jobs while the twin keeps its own, and a run with no twin
 // is moved with its jobs. A source with a twin goes with its components. Of two rows under the
-// old name with one key, one stays and takes the new name.
+// old name with one key, one stays and takes the new name. A deploy whose program and generation
+// the new name holds moves with no generation, so no deploy is deleted, and the pull request's
+// attribution under the new name stays.
 func TestTheRenamePassKeepsTheNewNameRowOfEachCollision(t *testing.T) {
+	// Not parallel: it swaps the default logger (capturePassLogs, logtest.SetDefault) to read the lines the pass logs.
 	ctx := context.Background()
 	store, pairs := openRenamedRepositoriesStore(t, renameCollisionsSeed)
 	logs := capturePassLogs(t)
 
 	pass := RewriteRenamedRepositories(ctx, store.Pool, pairs)
 
-	if pass.Deleted != 14 || pass.Failures != 0 || pass.Left != noneLeft {
-		t.Fatalf("the pass = %+v, want 14 rows deleted, no failure and nothing left", pass)
+	if pass.Deleted != 15 || pass.Failures != 0 || pass.Left != noneLeft {
+		t.Fatalf("the pass = %+v, want 15 rows deleted, no failure and nothing left", pass)
 	}
 	for query, want := range map[string]string{
-		`select string_agg(issue_key || ' ' || url, ' | ' order by url) from issue_external_links where url like '%/issues/5'`: "INFRA-2 https://github.com/cybermonklabs/legion/issues/5",
-		`select string_agg(url, ' | ') from issue_external_links where url ilike '%/pull/9'`:                                   "https://github.com/cybermonklabs/legion/pull/9",
-		`select string_agg(repo || ' ' || head_sha, ' | ' order by number) from pull_request_heads where number = 7`:           "cybermonklabs/legion new",
-		`select string_agg(repo, ' | ') from pull_request_heads where number = 9`:                                              "cybermonklabs/legion",
-		`select string_agg(repo || ' ' || on_branch, ' | ') from branch_commits`:                                               "cybermonklabs/legion true",
-		`select string_agg(repo || ' ' || reads, ' | ') from pull_request_reads_owed`:                                          "cybermonklabs/legion 2",
-		`select string_agg(repo || ' ' || source, ' | ') from pull_request_attribution_moves`:                                  "cybermonklabs/legion new",
-		`select string_agg(repo || ' ' || to_char(not_before at time zone 'UTC', 'YYYY-MM-DD'), ' | ') from commit_pull_reads`: "cybermonklabs/legion 2026-01-02",
-		`select string_agg(repo || ' ' || holds, ' | ') from commit_holds`:                                                     "cybermonklabs/legion true",
-		`select string_agg(repo || ' ' || title, ' | ') from delivery_pull_requests`:                                           "CybermonkLabs/Legion New",
-		`select string_agg(repo || '#' || run_id || ' ' || head_sha, ' | ' order by run_id) from delivery_runs`:                "cybermonklabs/legion#100 new | cybermonklabs/legion#101 moved",
-		`select string_agg(repo || '#' || run_id || ' ' || name, ' | ' order by run_id, name) from delivery_run_jobs`:          "cybermonklabs/legion#100 twin-build | cybermonklabs/legion#101 moved-build",
-		`select string_agg(repo || ' ' || job_names::text, ' | ' order by job_names) from delivery_run_warnings`:               "cybermonklabs/legion {deploy} | cybermonklabs/legion {other}",
-		`select string_agg(repo || ' ' || branch, ' | ') from architecture_sources`:                                            "cybermonklabs/legion new",
-		`select string_agg(repository || ' ' || attempt || ' ' || results, ' | ' order by attempt) from spec_check_run_reads`:  "cybermonklabs/legion 1 2 | cybermonklabs/legion 2 3",
-		`select string_agg(id, ' | ' order by id) from components`:                                                             "new-api",
+		`select string_agg(issue_key || ' ' || url, ' | ' order by url) from issue_external_links where url like '%/issues/5'`:                                 "INFRA-2 https://github.com/cybermonklabs/legion/issues/5",
+		`select string_agg(url, ' | ') from issue_external_links where url ilike '%/pull/9'`:                                                                   "https://github.com/cybermonklabs/legion/pull/9",
+		`select string_agg(repo || ' ' || head_sha, ' | ' order by number) from pull_request_heads where number = 7`:                                           "cybermonklabs/legion new",
+		`select string_agg(repo, ' | ') from pull_request_heads where number = 9`:                                                                              "cybermonklabs/legion",
+		`select string_agg(repo || ' ' || on_branch, ' | ') from branch_commits`:                                                                               "cybermonklabs/legion true",
+		`select string_agg(repo || ' ' || reads, ' | ') from pull_request_reads_owed`:                                                                          "cybermonklabs/legion 2",
+		`select string_agg(repo || ' ' || source, ' | ') from pull_request_attribution_moves`:                                                                  "cybermonklabs/legion new",
+		`select string_agg(repo || ' ' || to_char(not_before at time zone 'UTC', 'YYYY-MM-DD'), ' | ') from commit_pull_reads`:                                 "cybermonklabs/legion 2026-01-02",
+		`select string_agg(repo || ' ' || holds, ' | ') from commit_holds`:                                                                                     "cybermonklabs/legion true",
+		`select string_agg(repo || ' ' || title, ' | ') from delivery_pull_requests`:                                                                           "CybermonkLabs/Legion New",
+		`select string_agg(repo || '#' || run_id || ' ' || head_sha, ' | ' order by run_id) from delivery_runs`:                                                "cybermonklabs/legion#100 new | cybermonklabs/legion#101 moved",
+		`select string_agg(repo || '#' || run_id || ' ' || name, ' | ' order by run_id, name) from delivery_run_jobs`:                                          "cybermonklabs/legion#100 twin-build | cybermonklabs/legion#101 moved-build",
+		`select string_agg(repo || ' ' || job_names::text, ' | ' order by job_names) from delivery_run_warnings`:                                               "cybermonklabs/legion {deploy} | cybermonklabs/legion {other}",
+		`select string_agg(repo || ' ' || branch, ' | ') from architecture_sources`:                                                                            "cybermonklabs/legion new",
+		`select string_agg(repository || ' ' || attempt || ' ' || results, ' | ' order by attempt) from spec_check_run_reads`:                                  "cybermonklabs/legion 1 2 | cybermonklabs/legion 2 3",
+		`select string_agg(id, ' | ' order by id) from components`:                                                                                             "new-api",
+		`select string_agg(repo || ' ' || left(commit_sha, 1) || ' ' || coalesce(generation::text, 'none'), ' | ' order by deployed_at) from deploys`:          "cybermonklabs/legion 1 none | cybermonklabs/legion 2 3 | cybermonklabs/legion 3 4",
+		`select string_agg(a.repo || '#' || a.number || ' ' || left(d.commit_sha, 1), ' | ') from pull_request_deploys a join deploys d on d.id = a.deploy_id`: "cybermonklabs/legion#11 2",
 	} {
 		if got := readText(t, store, query); got != want {
 			t.Errorf("%s\n= %s\nwant %s", query, got, want)
@@ -490,7 +507,7 @@ func TestTheRenamePassKeepsTheNewNameRowOfEachCollision(t *testing.T) {
 	want := map[string]int{
 		"issue_external_links": 2, "pull_request_heads": 2, "pull_request_reads_owed": 1, "pull_request_attribution_moves": 1,
 		"commit_pull_reads": 1, "branch_commits": 1, "commit_holds": 1, "delivery_pull_requests": 1, "delivery_runs": 1,
-		"delivery_run_warnings": 1, "architecture_sources": 1, "spec_check_run_reads": 1,
+		"delivery_run_warnings": 1, "architecture_sources": 1, "spec_check_run_reads": 1, "pull_request_deploys": 1,
 	}
 	if len(deleted) != len(want) {
 		t.Errorf("logged deletions %v, want %v", deleted, want)
@@ -552,6 +569,7 @@ const linkReadsSelected = `
 // the rows it wrote and logs no deletion; and sjawhar/legion-smoke#9 stays as it was, still ended
 // by a read that selected it.
 func TestTheRenamePassOwesAWindowLinkReadUnderTheNewName(t *testing.T) {
+	// Not parallel: it swaps the default logger (capturePassLogs, logtest.SetDefault) to read the lines the pass logs.
 	ctx := context.Background()
 	store, pairs := openRenamedRepositoriesStore(t, renamedLinkReadsSeed)
 	const seeded = "cybermonklabs/legion#7 40 00:01:00 | cybermonklabs/legion#8 43 00:00:30 | sjawhar/legion#7 41 00:00:00 | " +
@@ -609,6 +627,7 @@ func TestTheRenamePassOwesAWindowLinkReadUnderTheNewName(t *testing.T) {
 // read the old name owed, which no read selected, is then owed under the new name with its own
 // generation and due time. #7 and #9 are written as with no read in flight.
 func TestTheRenamePassKeepsALinkReadWhoseTwinTheWindowEndsMeanwhile(t *testing.T) {
+	t.Parallel()
 	store, pairs := openRenamedRepositoriesStore(t, renamedLinkReadsSeed)
 	// Every statement below runs on a context cancelled when the test ends, and the pass has
 	// returned before the cleanups end.
@@ -699,6 +718,7 @@ func TestTheRenamePassKeepsPullRequestCloseAttemptsByEntry(t *testing.T) {
 // counts it a failure and the rows it left, and writes every other line. The pass after the
 // table takes writes again writes that line, and nothing is left.
 func TestARenamePassLineThatFailsLeavesTheOthersWritten(t *testing.T) {
+	// Not parallel: it swaps the default logger (capturePassLogs, logtest.SetDefault) to read the lines the pass logs.
 	ctx := context.Background()
 	store, pairs := openRenamedRepositoriesStore(t, renamedRepositoriesSeed)
 	if _, err := store.Pool.Exec(ctx, `

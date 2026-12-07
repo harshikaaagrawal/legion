@@ -45,6 +45,7 @@ func authConfOf(t *testing.T, args *gcp.ClusteredNatsHubArgs) string {
 // The users-change reload is the control: it shows a reload is taken at all, so each refusal is
 // the callout's and not the path's.
 func TestClusteredNatsHubReloadRefusesACalloutChange(t *testing.T) {
+	t.Parallel()
 	without := withoutTailnet(clusteredArgs())
 	without.Users = append(without.Users, authServiceUser())
 	with := calloutClusteredHub()
@@ -154,6 +155,7 @@ func startRefusingAuthService(t *testing.T, uri, serviceSeed string, issuer, cur
 // requests rather than timing an unanswered one keeps the control from racing the server's first
 // PING (core/nats_callout.go says why that PING can beat a 2 s authorization timeout).
 func TestAClusteredHubsSeededListenerSkipsTheCallout(t *testing.T) {
+	t.Parallel()
 	listenerSeed, listenerKey := testnats.User(t)
 	serviceSeed, serviceKey := testnats.User(t)
 	issuer, err := nkeys.CreateAccount()
@@ -353,6 +355,7 @@ func requireRunning(t *testing.T, process *cmdtest.Process, name string) {
 // becomes the session user, as any such client does, and the server asks the auth service
 // nothing.
 func TestAClusteredHubsTokenListenerIsAdmittedThroughTheCallout(t *testing.T) {
+	t.Parallel()
 	const (
 		machineID    = "envoy-hub"
 		listenerUser = "listener/" + machineID

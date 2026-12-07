@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+    `read_state`'s summary says when the daemon served no count of the waiting wakes or of the
+    intake's give-ups, where it printed no line before. A state without `wakesWaiting` has the
+    line `wakes waiting unknown:`, which names the key and contract 53, below which the daemon
+    leaves it off. A state without `intakeGiveUps` has the line `intake give-ups unknown:`, which
+    names that key and contract 228. A summary with no wakes line read as one in which nothing
+    waited. A state that carries either key keeps its lines as they were.
+time: 2026-12-05T21:21:56Z
+custom:
+    Issue: INFRA-8048

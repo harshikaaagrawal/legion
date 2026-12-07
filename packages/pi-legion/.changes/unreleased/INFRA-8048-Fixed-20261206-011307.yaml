@@ -1,0 +1,10 @@
+kind: Fixed
+body: |-
+    The `legion-controller` skill reads a `wakes waiting unknown:` line in `read_state`'s summary as
+    no count, never 0. Before the controller concludes that nothing waits, it reads the claim's
+    lines in the daemon's log, or asks the operator for `legion state --json` where the log no
+    longer holds the start. The daemon restart's four steps move to `operations-steps.md`
+    unchanged, so the operations reference stays inside its size budget.
+time: 2026-12-06T01:13:07.688822500Z
+custom:
+    Issue: INFRA-8048

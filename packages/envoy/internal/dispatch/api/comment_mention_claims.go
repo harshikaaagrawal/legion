@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -86,7 +85,7 @@ func (m *mentionSender) claimKnown(item mentionSend) (_ mentionSend, ok bool) {
 	}
 	read, err := m.reread(m.ctx, []mentionClaim{item.claim()})
 	if err != nil {
-		slog.Error("dispatch: read the claim of a comment mention a lost refresh may have written",
+		m.log().Error("dispatch: read the claim of a comment mention a lost refresh may have written",
 			"comment", item.comment.ID, "target", item.mention.Target, "error", err)
 		return item, false
 	}
@@ -171,7 +170,7 @@ func (m *mentionSender) refreshHeldClaims(ctx context.Context) {
 	}
 	refreshed, err := m.refresh(ctx, queued)
 	if err != nil {
-		slog.Error("dispatch: write the claims of the queued comment mentions again; the claims it named are unknown until read",
+		m.log().Error("dispatch: write the claims of the queued comment mentions again; the claims it named are unknown until read",
 			"attempts", len(queued), "error", err)
 	}
 	m.mu.Lock()
@@ -220,7 +219,7 @@ func (m *mentionSender) rereadUnsure(ctx context.Context) {
 	}
 	read, err := m.reread(ctx, unsure)
 	if err != nil {
-		slog.Error("dispatch: read the claims of the comment mentions a lost refresh may have written",
+		m.log().Error("dispatch: read the claims of the comment mentions a lost refresh may have written",
 			"attempts", len(unsure), "error", err)
 		return
 	}

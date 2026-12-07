@@ -543,6 +543,9 @@ func TestTheRelayStreamsUntilDisconnectOrClose(t *testing.T) {
 			t.Run(route.name+"/relay-close="+strconv.FormatBool(relayClose), func(t *testing.T) {
 				t.Parallel()
 				resume, canceled := make(chan struct{}), make(chan struct{})
+				// The upstream aborts its response once its request is cancelled, as an upstream does
+				// whose client went away: a handler that returned would end the chunked body cleanly, and
+				// the relay could read that end and pass gh a complete response before it closes.
 				upstream, roots := ghRelayUpstream(t, func(w http.ResponseWriter, request *http.Request) {
 					defer close(canceled)
 					_, _ = io.WriteString(w, "before\n")
@@ -550,11 +553,12 @@ func TestTheRelayStreamsUntilDisconnectOrClose(t *testing.T) {
 					select {
 					case <-resume:
 					case <-request.Context().Done():
-						return
+						panic(http.ErrAbortHandler)
 					}
 					_, _ = io.WriteString(w, "after\n")
 					w.(http.Flusher).Flush()
 					<-request.Context().Done()
+					panic(http.ErrAbortHandler)
 				})
 				call := ghCallForTest(t, nil)
 				relays := call.relays

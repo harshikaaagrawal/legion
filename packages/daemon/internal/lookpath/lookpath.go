@@ -3,15 +3,18 @@
 // alone, without exec.LookPath's refusal to run what it found (the daemon never execs the result
 // itself in the same step that resolved it) and without its own-process PATH default, since every
 // caller here already has the PATH it means to search. It also lists every executable of a name
-// on a PATH outside one directory, a wrapper's own (Others), and reads what kind of program a
-// file is (Kind).
+// on a PATH outside one directory, a wrapper's own (Others), reads what kind of program a file is
+// (Kind), and resolves the executable an agent's entry runs after its exec, through the installed
+// OMP wrapper to omp.real (ResolveSessionAgent).
 package lookpath
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // On resolves name on searchPath, filepath.SplitList's elements in order: the first regular file
@@ -90,4 +93,58 @@ func Kind(path string) (script, compiled bool, err error) {
 		compiled = true
 	}
 	return len(head) >= 2 && string(head[:2]) == "#!", compiled, nil
+}
+
+// ResolveSessionAgent returns the executable that an agent started from the entry at path runs
+// after its exec: the launcher's session peer check takes it from the start command, not from the
+// peer, and expects it in the agent's /proc exe link. The entry's links are resolved first. The
+// installed OMP wrapper, a regular file named omp that starts with the wrapper's marker, replaces
+// itself with the sibling omp.real, and a symlink resolution alone still names the script, which is
+// never the exec'd agent's /proc exe; so for it the answer is omp.real, which must be a regular
+// executable of the wrapper's owner, neither file group- or world-writable. Its copy in TypeScript
+// is resolveBinary (packages/pi-shared/test/omp-natives.ts): the two decide which file names the
+// natives cache that testbin.OMPHome and that file's linkOmpNatives share, so a change to one is a
+// change to both.
+func ResolveSessionAgent(path string) (string, error) {
+	agent, err := filepath.EvalSymlinks(path)
+	if err != nil || filepath.Base(agent) != "omp" {
+		return agent, err
+	}
+	wrapper, err := os.Stat(agent)
+	if err != nil {
+		return "", err
+	}
+	if !wrapper.Mode().IsRegular() {
+		return "", fmt.Errorf("OMP entry %s is not a regular file", agent)
+	}
+	entry, err := os.Open(agent)
+	if err != nil {
+		return "", err
+	}
+	defer entry.Close()
+	const marker = "#!/bin/sh\n# agent-session omp wrapper:"
+	var header [len(marker)]byte
+	if _, err := io.ReadFull(entry, header[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return agent, nil
+		}
+		return "", err
+	}
+	if string(header[:]) != marker {
+		return agent, nil
+	}
+
+	backing := agent + ".real"
+	binary, err := os.Lstat(backing)
+	if err != nil {
+		return "", err
+	}
+	wrapperStat, wrapperOK := wrapper.Sys().(*syscall.Stat_t)
+	binaryStat, binaryOK := binary.Sys().(*syscall.Stat_t)
+	if !wrapperOK || !binaryOK || wrapperStat.Uid != binaryStat.Uid ||
+		wrapper.Mode().Perm()&0o022 != 0 || binary.Mode().Perm()&0o022 != 0 ||
+		!binary.Mode().IsRegular() || binary.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("installed OMP wrapper %s must name a regular executable of the same owner at %s; neither file may be group- or world-writable", agent, backing)
+	}
+	return backing, nil
 }

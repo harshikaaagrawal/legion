@@ -34,16 +34,6 @@ export IOC_ROOT="$(cd "$HERE/../../.." && pwd)"
 # shellcheck disable=SC1090
 . "$HERE/check.sh"
 
-# Every case reads the run of the gate it judges in one way, case_read, which every helper
-# below calls first, by the one rule of check.sh's header ("The ending record"): from the
-# run's own ending record, read by check.sh's ending_read, never from its exit status alone
-# or its text. fixture_run and gate_run print the directory of the run they made, which
-# holds its text, its record and its status, and a case hands that directory, its own
-# run's, to its helper, so no two runs share one record. Each case ends by case_passed,
-# case_failed or case_unrun, which print its line and write it into this file's own ending
-# record; the summary at the end writes the record by run_ending.
-#
-# case_passed <name>; case_failed <name> [<why>]; case_unrun <name> <kind> <reason>.
 case_passed() {
     printf 'PASS %s\n' "$1"
     ending_add declared "$1"
@@ -59,13 +49,6 @@ case_unrun() {
     ending_add declared "$1"
     ending_add unrun "$1" "$2" "$3"
 }
-# case_read <name> <run> [<planted reason, an extended regular expression>]; reads the run
-# by ending_read, which leaves RUN_* set, and settles the case there, returning non-zero,
-# when the run crashed, which fails the case, or when an assertion or a case of the run
-# could not run for a reason that does not match <planted>: the case could not run when
-# that reason is from outside the tree, of the kind prerequisite, environment or source,
-# whatever the run's exit status, and failed when it is of the kind gate or evidence, the
-# tree's own.
 case_read() {
     local name kind reason
     ending_read "$2"
@@ -120,9 +103,6 @@ case_result() {
     case_passed "$name"
 }
 
-# honest_result <name> <family> <run>; the honest form beside a planted fault, which passes
-# when the gate ran and its record names no failure of that family (RUN_FAILED); the text
-# gives the FAIL line its failure quotes.
 honest_result() {
     local name="$1" family="$2" run="$3"
     case_read "$name" "$run" || return 0
@@ -133,11 +113,6 @@ honest_result() {
     fi
 }
 
-# unchecked_result <name> <symbol> <listed> <run>; a symbol part of the row f-our-1 that
-# fails nothing, which passes when the gate ran, its record names no failure of
-# citation-our-code, and its text lists the part <symbol> as not checked <listed> times, 0 or
-# 1, by the line `not checked: f-our-1 cites the part "<symbol>"`; the text gives the FAIL line
-# its failure quotes.
 unchecked_result() {
     local name="$1" symbol="$2" listed="$3" run="$4" times
     case_read "$name" "$run" || return 0
@@ -151,9 +126,6 @@ unchecked_result() {
     fi
 }
 
-# passed_result <name> <run>; an honest form that passes only when the gate ends with its
-# all-passed line, with no failure of any family; the text gives the FAIL lines its
-# failure quotes.
 passed_result() {
     local name="$1" run="$2"
     case_read "$name" "$run" || return 0
@@ -164,12 +136,6 @@ passed_result() {
     fi
 }
 
-# ending_result <name> <status> <last line, an extended regular expression> <run> [<planted
-# reason, an extended regular expression>]; passes when the run's record holds that status
-# and that last line. A case that asks for exit 2 plants the reason its last line names,
-# unless it names another as its fifth argument, as a case over a run of check.test.sh
-# names the reason of the case inside it; one that asks for exit 1 beside a reason that
-# could not run names that reason. Any other reason is read by case_read's one rule.
 ending_result() {
     local name="$1" want="$2" last="$3" run="$4" planted="${5:-}"
     [ "$want" = 2 ] && [ -z "$planted" ] && planted="$last"
@@ -198,9 +164,6 @@ one_failure_result() {
     fi
 }
 
-# path_without <tool>; makes $WORK/path-without-<tool>, a directory to set PATH to that
-# holds a link to each program of this PATH, the first of each name, but <tool>, so that a
-# run with it lacks that one tool. It stops when the tool is still found there.
 path_without() {
     local bin="$WORK/path-without-$1" d
     if [ ! -d "$bin" ]; then
@@ -241,17 +204,11 @@ trap cases_exit EXIT
 fixture_build "$WORK/base" >/dev/null 2>&1
 
 fresh() {
-    # fresh <name>; a copy of the fixture to break, as --self-test copies it.
     local dir="$WORK/$1"
     fixture_copy "$WORK/base" "$dir"
     printf '%s' "$dir"
 }
 
-# not_landed_plant <dir> <line>; commits the fixture's one step of sources.json's landed list,
-# the page 'An execution record under the gen_ai. names', as not landed, for the condition
-# "needs a decision of the owner's" and two records, NOT_LANDED_RECORD
-# and cybermonklabs/legion#4544, and writes <line> on that page in place of its Landed and
-# Proven by lines. It returns non-zero when either could not be planted.
 NOT_LANDED_RECORD='dispatch://INFRA-1484/ask/b426938b-404d-4044-8231-49e7147aba8f'
 not_landed_plant() {
     local sources="$1/repo/docs/research/internet-of-cognition/sources.json"
@@ -261,12 +218,6 @@ not_landed_plant() {
     grep -qxF -- "$2" "$1/judgement.md" && ! grep -qE '\*\*(Landed|Proven by):\*\*' "$1/judgement.md"
 }
 
-# symbol_plant <name> <file field> <symbol> [<path> <text>]...; prints a fresh copy of the
-# fixture named <name> (fresh) into whose repository each <path>, where any is given, is
-# committed holding <text>, that commit named as our repository's in sources.json, and whose
-# row f-our-1 cites <file field> with <symbol>, in place of handoff.go and
-# TesterVerdictRequired. It prints nothing and returns 1 when any of it could not be planted,
-# and its caller stops.
 symbol_plant() {
     local dir evidence named="" file="$2" symbol="$3" paths=()
     dir="$(fresh "$1")" || return 1
@@ -289,9 +240,6 @@ symbol_plant() {
     printf '%s' "$dir"
 }
 
-# envoy_plant <dir> <sentence>; appends <sentence>, after one space, to the first line of the
-# fixture <dir>'s judgement that starts with "The Envoy field", and returns non-zero when it
-# could not be planted there.
 envoy_plant() {
     local line
     line="$(grep -m1 '^The Envoy field' "$1/judgement.md")"
@@ -309,18 +257,12 @@ stubbed_replay() {
     PATH="$FIXTURE_OMP_STUB:$PATH" IOC_OMP_MODELS="$FIXTURE_OMP_MODELS" gate_run "$1" --replay
 }
 
-# published_step_plant <dir> <commit> [<pull request>]; names <commit> as the commit of the
-# fixture's landed step and the fixture's own repository as our repository's url, so
-# --published fetches from it, and, where <pull request> is given, that pull request as the
-# one that merged the step (merged_in), so --published reads the step at <commit> alone.
 published_step_plant() {
     local sources="$1/repo/docs/research/internet-of-cognition/sources.json"
     jq --arg url "$1/repo" --arg c "$2" --arg m "${3:-}" '.our_repository.url = $url | .landed[0].commit = $c | if $m == "" then . else .landed[0].merged_in = $m end' \
         "$sources" >"$1/sources.json" && mv "$1/sources.json" "$sources"
 }
 
-# dir_copy <name> <check.test.sh>; a scratch copy of this directory that --self-test can
-# run, whose check.test.sh is the file <check.test.sh> names.
 dir_copy() {
     local copy="$WORK/$1"
     mkdir -p "$copy/evidence"
@@ -332,15 +274,11 @@ dir_copy() {
     printf '%s' "$copy"
 }
 
-# missing_result <name> <mode> <what is missing> <what provides it> <run>; the second and
-# third are extended regular expressions. It passes when the mode cannot run, exit 2, and
-# its last line names what is missing and ends with what provides it.
 missing_result() {
     ending_result "$1" 2 "^check\\.sh cannot run --$2: $3; provided by: $4\$" "$5"
 }
 
 missing_tool() {
-    # missing_tool <mode> <tool> <what provides it, an extended regular expression>
     local dir out
     path_without "$2"
     dir="$(fresh "missing-$2-$1")"
@@ -490,10 +428,6 @@ grep -qF 'uvx --python 3.12 -c $IOC_EVID/ioc-venv.lock pyshacl==0.40.2' "$dir/re
 out="$(fixture_run "$dir" --replay)"
 honest_result "a pinned uvx with an option before its package passes install-pinned" install-pinned "$out"
 
-# 13. A runner inside a shell string is not read. unpinned_installs splits a command into
-# words, so `sh -c 'uvx pyshacl --version'` is the two words `sh -c` and one quoted word,
-# and the uvx inside it is never seen; it passed install-pinned at 828d080931, against the
-# header's own rule that what the reader cannot read it refuses.
 dir="$(fresh runner-in-shell-string)"
 sed -i "s/\"command\":\"printf 'ran once/\"command\":\"true || sh -c 'uvx pyshacl --version'; printf 'ran once/" "$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 case_result "a runner inside sh -c is read, or refused as unread" install-pinned "$(fixture_run "$dir" --replay)"
@@ -557,12 +491,6 @@ for form in '${A}${B} pyshacl' '$(printf uvx) pyshacl' 'env $RUNNER pyshacl'; do
     case_result "a command word the reader cannot resolve is refused: $form" install-pinned "$(fixture_run "$dir" --replay)"
 done
 
-# 20. A runner named by its path, or by a versioned name, is still that runner. The
-# header says a resolved command word "is held to every rule a literal is", yet the runner
-# rules match the bare words pip, pip3 and uvx alone, so at 69fecb2dc2 each of these passed
-# install-pinned: pip through an allow-listed venv path, pip through an absolute path, pip
-# by its versioned name, and uvx through an allow-listed path. `python3 -m pip install`
-# is refused there, so the gap is the path and the name, not pip.
 for form in '\\"$IOC_MASLAB_VENV\/bin\/pip\\" install rdflib' '\/usr\/bin\/pip install rdflib' \
     'pip3.12 install rdflib' '\\"$IOC_MASLAB_VENV\/bin\/uvx\\" pyshacl'; do
     dir="$(fresh "path-$(printf '%s' "$form" | tr -c 'a-z0-9' '-' | cut -c1-24)")"
@@ -575,9 +503,6 @@ for form in '\\"$IOC_MASLAB_VENV\/bin\/pip\\" install rdflib' '\/usr\/bin\/pip i
     case_result "a runner named by its path or versioned name is held to its rule: $(printf '%s' "$form" | tr -d '\\')" install-pinned "$(fixture_run "$dir" --replay)"
 done
 
-# 21. The same rule for runners case 20 does not name: pip reached through a versioned
-# interpreter's -m, and npx through a path of its own. Each runner is matched by the one
-# rule that takes the program a word names, so a form no case lists is held to it too.
 for form in 'python3.12 -m pip install pkg' '\/opt\/x\/bin\/npx pkg'; do
     dir="$(fresh "named-$(printf '%s' "$form" | tr -c 'a-z0-9' '-' | cut -c1-24)")"
     sed -i "s/\"command\":\"printf 'ran once/\"command\":\"true || $form; printf 'ran once/" "$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
@@ -619,10 +544,6 @@ grep -qF 'uv pip install -c c.txt -b $IOC_EVID/build-constraints.txt ./local' "$
 out="$(fixture_run "$dir" --replay)"
 honest_result "a local path beside a constraints file passes install-pinned" install-pinned "$out"
 
-# 24-28 plant into the fixture row f-behaviour-1, whose command is `printf 'ran once\n'`
-# and whose predicate is {"contains":"ran once"}, a command and a predicate of their own.
-# plant_behaviour <dir> <command> <predicate> rewrites both by sed, as the cases above
-# plant theirs, and stops when the planted command is not in claims.jsonl afterwards.
 BEHAVIOUR_ROW='"command":"printf '"'"'ran once\\\\n'"'"'","expect":{"contains":"ran once"}'
 plant_behaviour() {
     local claims="$1/repo/docs/research/internet-of-cognition/claims.jsonl" planted
@@ -662,13 +583,9 @@ dir="$(fresh missed-before-and)"
 plant_behaviour "$dir" "grep -q zzz /dev/null && true; printf 'ran once\\n'" '{"contains":"ran once"}'
 honest_result "a search that found nothing before && passes" replay-command "$(fixture_run "$dir" --replay)"
 
-# 26. A bound reads one number. At 25c02ddfcf a bound over output that was not a number
-# counted its lines, so two lines of text met at_least 1.
 dir="$(fresh bound-not-a-number)"
 plant_behaviour "$dir" "printf 'ran once\\nsecond line\\n'" '{"at_least":"1"}'
 case_result "a bound over output that is not one number fails the row" replay-command "$(fixture_run "$dir" --replay)"
-# Two numbers on two lines are no one number either: a bound that took the whitespace out
-# of its output read 1 and 2 as 12 and met at_least 5.
 dir="$(fresh bound-two-numbers)"
 plant_behaviour "$dir" "printf '1\\n2\\n'" '{"at_least":"5"}'
 case_result "a bound over two numbers on two lines fails the row" replay-command "$(fixture_run "$dir" --replay)"
@@ -737,11 +654,7 @@ dir="$(fresh bare-search-misses)"
 plant_behaviour "$dir" "grep -q zzz /dev/null || true; printf 'ran once\\n'" '{"contains":"ran once"}'
 honest_result "a search named by its bare word that finds nothing passes" replay-command "$(fixture_run "$dir" --replay)"
 
-# 32. The evaluator admits only the forms the rows use, and for each admitted form a read
-# that fails in it fails the row while the honest form beside it, a search that finds
-# nothing in the same place, passes. One pair per form of the header's admitted list.
 pair() {
-    # pair <name> <failing command> <honest command> [<expect>]
     local name="$1" bad="$2" good="$3" expect="${4:-}"
     [ -n "$expect" ] || expect='{"contains":"ran once"}'
     dir="$(fresh "pair-bad-$(printf '%s' "$name" | tr -c 'a-z0-9' '-')")"
@@ -788,14 +701,10 @@ pair "a search whose options hide its subcommand" \
     "{ printf 'ran once\\n'; git -C . -c core.abc=1 -c core.abd=2 show no-such-ioc-ref 2>/dev/null; } | cat" \
     "{ printf 'ran once\\n'; git -C . -c core.abc=1 -c core.abd=2 grep zzz; } | cat"
 
-# 33. A program variable whose program is not there when the shim runs it, as a row that
-# installs the program itself finds on a cold cache, is a failed read the shim records.
 dir="$(fresh program-variable-missing)"
 plant_behaviour "$dir" "\"\$IOC_MASLAB_WHEEL_CTL\" validate x 2>/dev/null || true; printf 'ran once\\n'" '{"contains":"ran once"}'
 case_result "a program variable whose program is missing records its failed read" replay-command "$(IOC_MASLAB_WHEEL_CTL=/nonexistent-ioc/bin/mas-ctl fixture_run "$dir" --replay)"
 
-# 34. One refusal per class the classifier does not admit: each is refused by name, so a
-# program it runs is never passed unread.
 for form in "f() { cat /nonexistent-ioc; }; f" "function f { cat /nonexistent-ioc; }; f" \
     "time -p cat /nonexistent-ioc" "find / -maxdepth 0 -exec cat /nonexistent-ioc \\\\;" \
     "bash -c 'cat /nonexistent-ioc; true'" "env A=1 cat /nonexistent-ioc" \
@@ -806,8 +715,6 @@ for form in "f() { cat /nonexistent-ioc; }; f" "function f { cat /nonexistent-io
     case_result "a form the evaluator does not admit is refused: $form" replay-command "$(fixture_run "$dir" --replay)"
 done
 
-# 35. Every key of a predicate is read: an unknown key beside an exit status, and an exit
-# status that is no number, are each no predicate.
 for expect in '{"exit":1,"zz":"ran once"}' '{"contains":"ran once","exit":"one"}'; do
     dir="$(fresh "keys-$(printf '%s' "$expect" | tr -c 'a-z0-9' '-' | cut -c1-24)")"
     plant_behaviour "$dir" "printf 'ran once\\n'" "$expect"
@@ -846,11 +753,6 @@ for form in "echo \$[2+3]" "X=\$[0]"; do
     case_result "arithmetic written as \$[ ] is refused: $form" replay-command "$(fixture_run "$dir" --replay)"
 done
 
-# 39. The classifier admits a $ expansion only in the forms the rows use: a parameter,
-# $NAME or ${NAME}, the one special parameter $?, a command substitution
-# and a literal $. Any other $ form is refused by name, so a spelling nobody named lands on
-# a refusal: here a parameter with a default, ${o:-y}. The honest form beside it, the same
-# parameter as ${o}, is read and passes. The parameter is o, a name the rows assign.
 dir="$(fresh dollar-default-refused)"
 plant_behaviour "$dir" "o=once; printf 'ran %s\\n' \"\${o:-y}\"" '{"contains":"ran once"}'
 case_result "a \$ form the classifier does not list is refused: \${o:-y}" replay-command "$(fixture_run "$dir" --replay)"
@@ -858,11 +760,6 @@ dir="$(fresh dollar-parameter-admitted)"
 plant_behaviour "$dir" "o=once; printf 'ran %s\\n' \"\${o}\"" '{"contains":"ran once"}'
 honest_result "a parameter written as \${o} is admitted and passes" replay-command "$(fixture_run "$dir" --replay)"
 
-# 40. The rows use one special parameter, $? (6 rows), and check.sh's header lists only
-# that one, but dollar_forms admits every one-character special (SPECIAL holds
-# ?$!#@*-0123456789). So at a201de0b62 $1, $@, $#, $$, $! and $0 were each admitted,
-# none of which a row uses, against the rule that a $ form is admitted only where the rows
-# use it. $? beside them is the honest form and passes.
 special=0
 for form in '"$1"' '"$@"' '"$#"' '"$$"' '"$!"' '"$0"'; do
     special=$((special + 1))
@@ -874,10 +771,6 @@ dir="$(fresh special-status-admitted)"
 plant_behaviour "$dir" "true; printf 'ran %s\\n' \"once\$?\"" '{"contains":"ran once0"}'
 honest_result "the special parameter \$?, which the rows use, is admitted and passes" replay-command "$(fixture_run "$dir" --replay)"
 
-# 41-42 break a scratch copy of check.sh, never the gate itself, and run --admitted on the
-# copy over this directory's claims.jsonl. plant_gate <name> <sed program> <text>
-# <holds|lacks> makes the copy at $GATE and stops when, after the change, the copy does not
-# hold the text it should hold, or still holds the text it should lack.
 plant_gate() {
     local copy="$WORK/$1"
     mkdir -p "$copy"
@@ -891,14 +784,9 @@ plant_gate() {
     GATE="$copy/check.sh"
 }
 
-# 41. The audit's own bite: an entry of ADMITTED that no row uses is admitted unchecked, so
-# --admitted fails it and names it. The copy adds the keyword until, which no row writes.
 plant_gate admitted-unused 's/^ADMITTED = {$/&\n    "until": "a keyword no row writes, planted by check.test.sh",/' '"until": "a keyword no row writes' holds
 case_result "an entry of ADMITTED that no row uses fails --admitted, named" 'admitted-form: until is used by no row' "$(gate_run "$GATE" --admitted)"
 
-# 42. The table is the classifier's only admission: with the entry && taken out of
-# ADMITTED, every row that joins two pipelines with && is refused, and --admitted fails
-# naming a refused row and the form.
 plant_gate admitted-missing '/^    "&&": /d' '    "&&": ' lacks
 case_result "an entry the rows use, taken out of ADMITTED, refuses those rows" 'admitted-rows: the row [^ ]+ is refused: the operator &&' "$(gate_run "$GATE" --admitted)"
 
@@ -963,11 +851,6 @@ refused_read xargs-env "printf 'x\\n' | xargs env sh -c 'cat /nonexistent-ioc 2>
 refused_read xargs-find "printf '' | xargs find . -maxdepth 0 -exec cat /nonexistent-ioc 2>/dev/null \\; ; printf 'ran once\\n'" 'find, whose -exec runs a program'
 admitted_read xargs-cat "printf '/dev/null\\n' | xargs cat; printf 'ran once\\n'"
 
-# 45. xargs's options are read from the closed table of the options the rows use, -0 and
-# -n. At 6f3da565d1 an option of xargs it did not know was taken for one with no value,
-# so after --max-args the value 1 was read as the program and sh -c ran unread, and -I{}
-# was stepped over with no rule read after it. Each option the table does not hold is
-# now refused by name; the rows' own options pass.
 refused_read xargs-replace "printf 'x\\n' | xargs -I{} sh -c 'cat /nonexistent-ioc 2>/dev/null; true'; printf 'ran once\\n'" 'xargs -I[{][}], an option of xargs the evaluator does not admit'
 refused_read xargs-max-args "printf 'x\\n' | xargs --max-args 1 sh -c 'cat /nonexistent-ioc 2>/dev/null; true'; printf 'ran once\\n'" 'xargs --max-args, an option of xargs the evaluator does not admit'
 admitted_read xargs-rows-options "printf '/dev/null\\0' | xargs -0 -n 1 cat; printf 'ran once\\n'"
@@ -980,21 +863,11 @@ refused_read sh-dev-stdin "printf 'cat /nonexistent-ioc 2>/dev/null; true\\n' | 
 refused_read sh-proc-fd "printf 'cat /nonexistent-ioc 2>/dev/null; true\\n' | sh /proc/self/fd/0; printf 'ran once\\n'" 'sh /proc/self/fd/0, a script under /dev/ or /proc/'
 admitted_read sh-script-file "printf 'true\\n' > ioc-script.sh; sh ioc-script.sh; printf 'ran once\\n'"
 
-# 47. The declared status is written only before one command. At 6f3da565d1 export was
-# a program like any other, so `export IOC_EXPECT_STATUS=2` set the declared status for
-# every later program, and the failed read after it was exempted. export is refused as a
-# program the table does not hold; the prefix the header allows passes.
 refused_read export-status-ls "export IOC_EXPECT_STATUS=2; ls /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'export, which changes the shell'
 refused_read export-status "export IOC_EXPECT_STATUS=1; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'export, which changes the shell'
 refused_read for-status "for IOC_EXPECT_STATUS in 1; do cat /nonexistent-ioc 2>/dev/null; done; printf 'ran once\\n'" 'for IOC_EXPECT_STATUS, a loop that assigns IOC_EXPECT_STATUS'
 admitted_read prefix-status "IOC_EXPECT_STATUS=1 cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'"
 
-# 48. No row touches a name the gate records with. At 6f3da565d1 unset deleted the
-# function that records cat, an assignment, a redirection or printf -v pointed the record
-# at /dev/null or emptied it, and an assignment to a program variable, alone or before
-# the command, ran python past its shim or sent the shim's record to /dev/null; each read
-# after it failed unrecorded. Each is refused, naming the name; a program variable used
-# as a command word, as the rows use it, passes.
 refused_read unset-ls "unset -f ls; ls /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'unset, which changes the shell'
 refused_read unset-cat "unset -f cat; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'unset, which changes the shell'
 refused_read record-assigned "__ioc_failed=/dev/null; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" '__ioc_failed=/dev/null, an assignment to __ioc_failed'
@@ -1004,27 +877,12 @@ refused_read program-variable-assigned "IOC_PY=python3; \$IOC_PY -c 'import sys;
 refused_read shim-record-prefix "__IOC_FAILED=/dev/null \$IOC_PY -c 'import sys; sys.exit(3)'; printf 'ran once\\n'" '__IOC_FAILED=/dev/null, an assignment to __IOC_FAILED' python
 admitted_read program-variable-word "\$IOC_PY -c 'print(1)'; printf 'ran once\\n'" python
 
-# 49. A program is admitted by its entry of the table, one per program name the rows run,
-# and every other name is refused. At 6f3da565d1 a program named by a bare word was
-# admitted unless a list of refused words held it, so hash, which no row runs, pointed
-# cat at true and the read of cat passed. head, which no row runs either, is refused by
-# name (6f3da565d1 wrapped it, so it caught head's own failed read).
 refused_read hash-cat "hash -p /bin/true cat; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'hash, a program the evaluator does not admit'
 refused_read head-unused "head -c 0 /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'head, a program the evaluator does not admit'
 
-# 50-51 break a scratch copy of check.sh, as 41-42 do. The names the gate records with are
-# held in one place each: PROGRAM_VARIABLES, from which the shims, the classifier's
-# entries, install-pinned's resolve() and the reserved names are built, and
-# RUNNER_PREFIXES, which every name of the runner starts with.
-#
-# 50. A program variable taken out of PROGRAM_VARIABLES leaves the header's list of
-# reserved names, and --admitted fails the list by name. At 6f3da565d1 the variable left
-# only the shims, and the classifier still admitted it as a command word with no shim.
 plant_gate program-variable-dropped '/^PROGRAM_VARIABLES=/s/ IOC_TC_PY\(:python\)\{0,1\}"/" # IOC_TC_PY dropped by check.test.sh/' '" # IOC_TC_PY dropped by check.test.sh' holds
 case_result "a program variable taken out of PROGRAM_VARIABLES fails --admitted" 'admitted-reserved: the header' "$(gate_run "$GATE" --admitted)"
 
-# 51. A name of the runner that starts with no prefix of RUNNER_PREFIXES is one no row
-# is kept from touching, and --admitted fails it by name.
 plant_gate runner-name-unreserved 's/__ioc_stages/__gate_stages/g' '__gate_stages' holds
 case_result "a name of the runner that no reserved prefix covers fails --admitted" 'admitted-reserved: the runner or the shims record with a name no prefix of RUNNER_PREFIXES reserves: __gate_stages' "$(gate_run "$GATE" --admitted)"
 
@@ -1037,15 +895,6 @@ case_result "a name of the runner that no reserved prefix covers fails --admitte
 refused_read sh-variable-path "o=/dev/stdin; printf 'cat /nonexistent-ioc 2>/dev/null; true\\n' | sh \"\$o\"; printf 'ran once\\n'" 'sh .o, a script path that is no literal file and not under .IOC_EVID'
 admitted_read sh-evid-script "printf 'true\\n' > \"\$IOC_EVID/ioc-script.sh\"; sh \"\$IOC_EVID/ioc-script.sh\"; printf 'ran once\\n'" evid
 
-# 53-57 come from the sixth review of the pull request. Each fault plants a failed read
-# the gate must catch, and each is now refused by name; each but the second form of 56
-# passed the gate at 0da660be6e.
-#
-# 53. printf -v assigns a variable, and 0da660be6e refused it only when -v stood as a
-# literal first argument. A format that expands to -v, from a variable or a substitution,
-# pointed the record at /dev/null or set the declared status for the rest of the row. A
-# format is now a literal word that starts with no - and holds no $ or substitution; the
-# substitution's own printf -- is refused by the same rule, before the format it makes.
 refused_read printf-variable-option "o=-v; printf \$o __ioc_failed /dev/null; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'printf .o, a format that is no literal word'
 refused_read printf-variable-joined "o=-v__ioc_failed; printf \$o /dev/null; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'printf .o, a format that is no literal word'
 refused_read printf-substitution-option "printf \"\$(printf -- -v)\" __ioc_failed /dev/null; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'printf --, a format that is no literal word'
@@ -1060,11 +909,6 @@ admitted_read printf-literal-format "printf '%s %s\\n' ran once"
 refused_read env-split-string "env \"-Ssh -c 'cat /nonexistent-ioc 2>/dev/null; true'\"; printf 'ran once\\n'" 'env, a wrapper, which runs a program past the function that records it'
 refused_read env-alone "env | grep -c . >/dev/null; printf 'ran once\\n'" 'env, a wrapper, which runs a program past the function that records it'
 
-# 55. uv run runs the program its arguments name, and at 0da660be6e uv was admitted with
-# any arguments, so uv run ran a shell string unread. Its program is now held to every
-# rule a command word is held to, its options are read from the closed table of those
-# the rows use, and its program is one of those the rows run with it, python alone. The
-# honest form runs python through uv run, as the four rows do.
 refused_read uv-run-sh "uv run --no-project sh -c 'cat /nonexistent-ioc 2>/dev/null; true'; printf 'ran once\\n'" 'sh -c, a command given to a shell'
 refused_read uv-run-option "uv run --no-project --directory . sh -c 'cat /nonexistent-ioc 2>/dev/null; true'; printf 'ran once\\n'" 'uv run --directory, an option of uv run the evaluator does not admit'
 refused_read uv-run-wrapper "uv run --no-project nohup sh -c 'cat /nonexistent-ioc 2>/dev/null; true'; printf 'ran once\\n'" 'uv run nohup, a program uv run runs that the evaluator does not admit'
@@ -1081,19 +925,8 @@ admitted_read uv-run-python "uv run --no-project python -c \"print('ran once')\"
 refused_read carriage-return "cat"$'\r'" /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'the character U.000D, which bash reads as part of a word'
 refused_read no-break-space "cat"$'\xc2\xa0'"/nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'the character U.00A0, which bash reads as part of a word'
 
-# 57. Each function finds the program it wraps on PATH, and at 0da660be6e a row could
-# set PATH, so cat found a copy of true and the read of cat passed. The row now stops at
-# its first assignment, to d, a name no row assigns; case 59 plants PATH again without it.
 refused_read path-assigned "d=\$(mktemp -d); cp /bin/true \"\$d/cat\"; PATH=\"\$d:\$PATH\"; cat /nonexistent-ioc 2>/dev/null; printf 'ran once\\n'" 'd=IOCSUBSTITUTION, an assignment to d, a name the evaluator does not admit'
 
-# 58-60 come from the seventh review of the pull request. Each fault plants a failed read
-# the gate must catch.
-#
-# 58. install-pinned reads uv run's options from UV_RUN_OPTIONS, the classifier's own
-# table. At e9e39c35e5 its own walk stepped one word past --python, read 3.12 as the
-# program and stopped, so the --with after it was never read, in the shape all four
-# tc-run rows have. An unpinned --with in that shape is now refused; the real form, the
-# wheel env.sh builds, $IOC_CONCORD_WHEEL, passes.
 dir="$(fresh uv-run-python-with)"
 sed -i "s#\"command\":\"printf 'ran once#\"command\":\"true || uv run --no-project --python 3.12 --with requests python -c 1; printf 'ran once#" "$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 case_result "an unpinned --with after uv run --python is refused" install-pinned "$(fixture_run "$dir" --replay)"
@@ -1227,13 +1060,6 @@ refused_read build-constraint-assigned "true || UV_BUILD_CONSTRAINT=b.txt uv pip
 refused_read pip-hashes-assigned "true || PIP_REQUIRE_HASHES=0 pip install ./local; printf 'ran once\\n'" 'PIP_REQUIRE_HASHES=0, an assignment to PIP_REQUIRE_HASHES, a name the gate records with'
 refused_read exempt-no-environment "true || UV_REQUIRE_HASHES=0 uv pip install -c \"\$IOC_EVID/tm-constraints.txt\" -b \"\$IOC_EVID/build-constraints.txt\" ./local; printf 'ran once\\n'" "${EXEMPT}it installs into no environment env.sh builds"
 
-# freeze_world; builds, once and offline, what an install into a checked environment
-# needs, under $FREEZE: wheels/, holding ioc-freeze-dep 1.0, a wheel built here;
-# clones/cognition-protocols, a git repository whose packages/ioc-freeze-pkg declares
-# ioc-freeze-pkg 0.1.0, which requires ioc-freeze-dep==1.0 and is built by a backend in its
-# own tree that needs no package; and empty/venv, an environment that holds nothing. It
-# sets FREEZE_DEP_HASH, the sha256 of the wheel, and returns non-zero when uv is missing
-# or a step fails, which the cases that need it report as a skip, never as a pass.
 FREEZE="$WORK/freeze"
 FREEZE_DEP_HASH=""
 freeze_world() {
@@ -1290,14 +1116,9 @@ TOML
     freeze_venv empty || return 1
     FREEZE_DEP_HASH="$(sha256sum "$FREEZE/wheels/ioc_freeze_dep-1.0-py3-none-any.whl" | cut -d' ' -f1)"
 }
-# freeze_venv <name>; an environment that holds nothing, $FREEZE/<name>/venv.
 freeze_venv() {
     UV_CACHE_DIR="$FREEZE/cache" UV_OFFLINE=1 uv venv -q --python "$(command -v python3)" "$FREEZE/$1/venv" >/dev/null 2>&1
 }
-# freeze_run <dir> <environment name>; the gate's --replay of a fixture whose row installs
-# into $FREEZE/<environment name>/venv, offline: uv reads no index and finds the wheel of
-# ioc-freeze-dep under UV_FIND_LINKS, three of the inputs fixture_run passes on, and keeps
-# its cache under the fixture's own IOC_CACHE, where prepare_env puts it.
 freeze_run() {
     UV_OFFLINE=1 UV_NO_INDEX=1 UV_FIND_LINKS="$FREEZE/wheels" \
         IOC_EVID="$1/repo/docs/research/internet-of-cognition/evidence" IOC_TC_WORK="$FREEZE/$2" IOC_CLONES="$FREEZE/clones" \
@@ -1374,28 +1195,11 @@ grep -q 'exit 3; \[ "$bad" -eq 0 \] && pass order-of-work' "$dir/repo/docs/resea
 }
 case_result "an assertion whose code exits before its verdict fails, named" 'order-of-work: it reported no verdict' "$(fixture_run "$dir" --shape)"
 
-# 69-71 come from the tenth review of the pull request and the tester's note of round 23.
-#
-# 69. An assertion prints PASS only after all its parts have run. At 987017b05f
-# admitted-reserved printed PASS after its first part, so an exit or an unbound variable
-# in its second part left that PASS standing and the run ended all 4 assertions passed.
-# A scratch copy of check.sh plants each before the second part, and --admitted fails
-# admitted-reserved by name.
 plant_gate reserved-second-exit 's/^    local name prefix stray=""$/    exit 0 # planted by check.test.sh\n&/' 'exit 0 # planted by check.test.sh' holds
 case_result "an exit before the second part of admitted-reserved fails it, named" 'admitted-reserved: it reported no verdict' "$(gate_run "$GATE" --admitted)"
 plant_gate reserved-second-unbound 's/^    local name prefix stray=""$/&\n    : "$NO_SUCH_VARIABLE"/' ': "$NO_SUCH_VARIABLE"' holds
 case_result "an unbound variable in the second part of admitted-reserved fails it, named" 'admitted-reserved: it reported no verdict' "$(gate_run "$GATE" --admitted)"
 
-# 70. Three endings, kept apart to the end. At 987017b05f a mode that could not run ended
-# as every declared assertion failing, exit 1, so a spent GitHub budget read as the
-# deliverable failing. A mode that cannot run now ends exit 2 with its reason as the last
-# line and no assertion counted; one that ran and failed ends exit 1 with the count; one
-# that passed ends exit 0. Each form is read by ending_result, at the top of this file.
-# The budget's form fakes GitHub's answer to the read of its rate limit in a copy of
-# check.sh twice, with fewer requests left than --replay makes: once an address's
-# unauthenticated budget, a limit of 60, and once a token's. Each run must end exit 2
-# naming which budget it is, how many requests of how many are left, how many the mode
-# makes and when the budget resets.
 dir="$(fresh ending-no-env)"
 rm "$dir/repo/docs/research/internet-of-cognition/env.sh"
 out="$(fixture_run "$dir" --replay)"
@@ -1423,12 +1227,6 @@ dir="$(fresh ending-passed)"
 out="$(fixture_run "$dir" --replay)"
 ending_result "a mode whose assertions all pass ends exit 0" 0 '^all 18 assertions passed$' "$out"
 
-# 71. The exemption reads every spelling of its files (the tester's note of round 23). At
-# 987017b05f the exemption read -c, --constraint, -r and --requirement alone, and held
-# only one -b to the build lock, so --constraints of another lock, --requirements, and a
-# second --build-constraints that is not the build lock passed beside the honest form.
-# Each is refused by name; the same install without it passes, and so does the target's
-# own lock written --constraints=, a spelling the exemption now reads.
 refused_read exempt-constraints-other "true || UV_REQUIRE_HASHES=0 uv pip install --python \"\$IOC_TC_WORK/venv/bin/python\" -c \"\$IOC_EVID/ioc-venv.lock\" --constraints \"\$IOC_EVID/tm-constraints.txt\" -b \"\$IOC_EVID/build-constraints.txt\" --require-build-hashes ./local; printf 'ran once\\n'" "${EXEMPT}it names --constraints .IOC_EVID/tm-constraints.txt, which is not .IOC_EVID/ioc-venv.lock, the lock of IOC_TC_WORK"
 refused_read exempt-constraints-equals "true || UV_REQUIRE_HASHES=0 uv pip install --python \"\$IOC_TC_WORK/venv/bin/python\" -c \"\$IOC_EVID/ioc-venv.lock\" --constraints=\"\$IOC_EVID/tm-constraints.txt\" -b \"\$IOC_EVID/build-constraints.txt\" --require-build-hashes ./local; printf 'ran once\\n'" "${EXEMPT}it names --constraints .IOC_EVID/tm-constraints.txt, which is not .IOC_EVID/ioc-venv.lock, the lock of IOC_TC_WORK"
 refused_read exempt-requirements "true || UV_REQUIRE_HASHES=0 uv pip install --python \"\$IOC_TC_WORK/venv/bin/python\" -c \"\$IOC_EVID/ioc-venv.lock\" --requirements \"\$IOC_EVID/ioc-venv.lock\" -b \"\$IOC_EVID/build-constraints.txt\" --require-build-hashes ./local; printf 'ran once\\n'" "${EXEMPT}it names --requirements .IOC_EVID/ioc-venv.lock, and the lock of IOC_TC_WORK is read with -c alone"
@@ -1439,12 +1237,6 @@ else
     printf 'SKIP the exemption with --constraints= and --build-constraints: uv, or an environment it builds here offline, is missing\n'
 fi
 
-# 72. --landed holds each step this tree commits to a page, not only the pages it finds.
-# At 8f53f0c8ca the gate looked only at the pages that carry a Landed line, so a judgement
-# whose landed pages had lost that line, or a judgement Dispatch did not answer the read of
-# (an empty text), ended "each of the 0 landed pages ... all 5 assertions passed". Each
-# title of sources.json's landed list needs a page that carries its Landed line, and a read
-# of the judgement that gives nothing cannot be judged.
 dir="$(fresh landed-lines-gone)"
 sed -i '/^- \*\*Landed:\*\*/d' "$dir/judgement.md"
 grep -q '\*\*Landed:\*\*' "$dir/judgement.md" && { printf 'FAIL the Landed lines could not be deleted\n'; exit 1; }
@@ -1459,23 +1251,10 @@ elif [ "$RUN_ENDING" = passed ]; then
 else
     case_passed "an empty judgement is no pass of --landed"
 fi
-# A Dispatch that does not answer is a mode that cannot run, as case 70 says of a missing
-# env.sh and a spent budget. At 8f53f0c8ca, with no Dispatch, --citations ended exit 1
-# with one FAIL per reference "resolves to no node Dispatch holds", blaming the evidence
-# for the outage; the empty judgement above is what --landed read with no Dispatch.
 dir="$(fresh citations-no-dispatch)"
 out="$(DISPATCH_URL=http://127.0.0.1:1 fixture_run "$dir" --citations)"
 ending_result "--citations with no Dispatch to resolve against cannot run: exit 2, the reason last" 2 '^check\.sh cannot run --citations: Dispatch, the read of dispatch://[^ ]* did not answer' "$out"
 
-# 73-75 come from test round 24 and the architect's decision on it: no check passes on no
-# input, and a live source that does not answer is a mode that cannot run (the header of
-# check.sh states both). Each fault passed at 8f53f0c8ca, or ended there as the
-# deliverable failing; each honest form beside it is the fixture as it is built.
-#
-# 73. An empty judgement ends each mode that reads it in a FAIL naming the assertion. At
-# 8f53f0c8ca --shape failed page-count alone and passed each assertion over the pages on
-# none of them, --landed passed every assertion, and --replay read the judgement only
-# after its other assertions had judged.
 dir="$(fresh empty-judgement-shape)"
 : >"$dir/judgement.md"
 case_result "an empty judgement fails the assertions over its pages, named" 'page-parts: the judgement carries 0 candidate pages' "$(fixture_run "$dir" --shape)"
@@ -1492,10 +1271,6 @@ ending_result "the fixture's judgement passes --shape" 0 '^all 9 assertions pass
 out="$(fixture_run "$dir" --landed)"
 ending_result "the fixture's judgement passes --landed" 0 '^all 7 assertions passed$' "$out"
 
-# 74. A step of sources.json's landed list that no page carries fails by its title. At
-# 8f53f0c8ca the gate read only the pages it found, so a renamed page left the step its
-# list commits unread. Other inputs of a committed set are held the same way: a test
-# against our own records whose file is gone, and a record under check read as nothing.
 dir="$(fresh landed-title-missing)"
 sed -i 's/^### An execution record under the gen_ai\. names$/### An execution record, renamed/' "$dir/judgement.md"
 grep -q '^### An execution record, renamed$' "$dir/judgement.md" || { printf 'FAIL the landed page could not be renamed\n'; exit 1; }
@@ -1507,11 +1282,6 @@ dir="$(fresh record-read-empty)"
 : >"$dir/repo/docs/research/internet-of-cognition/records/under-check.md"
 case_result "a record under check read as nothing fails citation-row by its rows" 'citation-row: the row u-[0-9]+ is no citation the record labelled u carries' "$(fixture_run "$dir" --replay)"
 
-# 75. A live source that does not answer is a mode that cannot run, in every mode that
-# reads one, with the source named last. At 8f53f0c8ca, with no Dispatch, --landed passed
-# on an empty judgement and --published failed its delivery; a record read live from
-# Dispatch failed citation-row. The fixture's own judgement is a file, so its read that
-# does not answer is a file that is not there; the tree's own --landed reads Dispatch.
 dir="$(fresh judgement-unreadable)"
 rm "$dir/judgement.md"
 out="$(fixture_run "$dir" --landed)"
@@ -1567,18 +1337,6 @@ else
     printf 'SKIP the replay of m-ctl-our-row-count with no Go module cache: go is missing\n'
 fi
 
-# 77. --landed on a fresh checkout judges the step, with nothing installed. At 9959ca5563 the
-# committed proof of a landed step was (cd packages/pi-legion && bun test ...), which needs
-# the packages `bun install` writes, and a checkout with no node_modules ended --landed exit 1
-# with "FAIL landed-proof: the committed proof of the page ... exits non-zero" (bun: 'Could
-# not resolve: "zod". Maybe you need to "bun install"?'), which blamed the landed step for a
-# step of setup; test round 25 met it on a pod that had just been replaced, and --landed's
-# table then named bun and that install, so such a checkout could not run. Both proofs now
-# read fcc746a3 with git show (review 6003758567), so --landed needs nothing installed and
-# its table names neither. The case clones this checkout's own history at its HEAD, with no
-# node_modules, and runs the gate under test, its own check.sh and evidence, over that clone
-# as the root of the tree, which must pass every assertion of --landed. It needs git and
-# Dispatch.
 fresh_checkout="$WORK/fresh-checkout"
 git clone --quiet --shared --no-checkout "$(git -C "$IOC_ROOT" rev-parse --path-format=absolute --git-common-dir)" "$fresh_checkout" &&
     git -C "$fresh_checkout" checkout --quiet --detach "$(git -C "$IOC_ROOT" rev-parse HEAD)" &&
@@ -1589,24 +1347,6 @@ git clone --quiet --shared --no-checkout "$(git -C "$IOC_ROOT" rev-parse --path-
 ending_result "--landed on a checkout with no node_modules passes, its proofs installing nothing" 0 '^all 7 assertions passed$' \
     "$(IOC_ROOT="$fresh_checkout" gate_run "$HERE/check.sh" --landed)"
 
-# 78-83 come from test round 25 and the architect's decision on it. Each mode declares what
-# it needs in one table, prerequisite_table, which one step checks before the mode reads or
-# judges anything, so a prerequisite that is missing ends the mode exit 2, naming it and,
-# at the end of the line, what provides it, rather than reading as a failure of the
-# deliverable. The gate makes the replay cold itself: every tool cache is under IOC_CACHE by
-# env.sh's one table of them, and each recorded command runs with an empty TMPDIR of its
-# own. A predicate reads the measured line, not what a tool prints of its progress. Each
-# fault passed at 533506542a, or ended there in a verdict on the deliverable or in a reason
-# that named nothing that provides what was missing; each honest form beside it passes
-# there and here.
-
-# 78. A tool missing from PATH. At 533506542a --replay, --shape and --landed read no tool
-# their recorded commands, their judgement or their proof need before they judged, so each
-# went on to a verdict, and --citations, --published, --admitted and --self-test named the
-# tool with no word of what provides it. Each mode runs here, over the fixture or, for
-# --admitted, over this tree, with PATH lacking one tool its table names, and cannot run,
-# naming the tool and, last, what provides it. The honest form is the fixture with PATH
-# whole, which passes each mode it judges.
 missing_tool replay go 'curl -fsSL https://go\.dev/dl/go1\.27\.3\.linux-amd64\.tar\.gz \| tar -xzC /usr/local, then PATH=/usr/local/go/bin:\$PATH'
 missing_tool shape dispatch 'the dispatch command of a Legion pod, /opt/legion/pi-envoy/bin/dispatch on its PATH'
 missing_tool citations python3 'apt-get install python3'
@@ -1622,11 +1362,6 @@ ending_result "--shape with every tool of its table on PATH passes the fixture" 
 out="$(fixture_run "$dir" --landed)"
 ending_result "--landed with every tool of its table on PATH passes the fixture" 0 '^all 7 assertions passed$' "$out"
 
-# 79. An environment variable missing. At 533506542a --replay with no DISPATCH_TOKEN_FILE
-# exported no header, so every recorded read of the Dispatch API would fail as a row of
-# the deliverable, and --published with a token file that is not there ended as Dispatch
-# not answering. Each now cannot run, naming the variable and how to set it. The honest
-# form is the fixture's --replay with the variable as this pod sets it.
 dir="$(fresh variable-missing)"
 out="$(DISPATCH_TOKEN_FILE='' fixture_run "$dir" --replay)"
 missing_result "--replay with DISPATCH_TOKEN_FILE unset cannot run, naming it" replay 'the variable DISPATCH_TOKEN_FILE is not set' 'export DISPATCH_TOKEN_FILE=<a file holding the Dispatch bearer>, which a Legion pod sets' "$out"
@@ -1635,14 +1370,6 @@ missing_result "--published whose DISPATCH_TOKEN_FILE names no file cannot run, 
 out="$(fixture_run "$dir" --replay)"
 ending_result "--replay with DISPATCH_TOKEN_FILE naming a readable file passes the fixture" 0 '^all 18 assertions passed$' "$out"
 
-# 80. --landed needs nothing installed, and a proof that fails is the step failing. Until
-# round 45 --landed's table named the packages packages/pi-legion/package.json lists, so the
-# mode could not run while node_modules lacked one of them, and judged the step only once all
-# were there; both proofs now read fcc746a3 with git show (case 77), and the table names no
-# install. Case 77 runs this tree's own --landed on a checkout with no node_modules; this
-# case holds the rule on the fixture, offline. The fixture gains
-# packages/pi-legion/package.json naming two packages, with no node_modules: the mode judges
-# the step and passes; with the committed proof `false` it fails landed-proof, exit 1.
 dir="$(fresh landed-nothing-installed)"
 mkdir -p "$dir/repo/packages/pi-legion"
 printf '{"name": "@legion/pi-legion", "private": true, "devDependencies": {"typescript": "^5.3.0", "zod": "4.3.6"}}\n' >"$dir/repo/packages/pi-legion/package.json"
@@ -1657,11 +1384,6 @@ grep -qF '"command": "false"' "$dir/repo/docs/research/internet-of-cognition/sou
 out="$(fixture_run "$dir" --landed)"
 ending_result "--landed over a package.json with no node_modules and a proof that fails is a FAIL of the step" 1 '^1 of 7 assertions failed: landed-proof$' "$out"
 
-# 81. The history and the clone root. At 533506542a --shape with an IOC_HISTORY_REF that
-# names no commit failed order-of-work, blaming the deliverable for a fetch the reader had
-# not made, and --landed and --citations ended without naming what provides it. Each now
-# cannot run, naming the ref or the directory and what provides it. The honest forms are
-# the fixture's own branch and the default clone root.
 dir="$(fresh history-missing)"
 out="$(IOC_HISTORY_REF=refs/heads/no-such-history fixture_run "$dir" --shape)"
 missing_result "--shape whose IOC_HISTORY_REF names no commit cannot run, naming it" shape "the history ref 'refs/heads/no-such-history' names no commit of this repository" 'git fetch origin refs/pull/3771/head:refs/remotes/origin/pr-3771, then export IOC_HISTORY_REF=refs/remotes/origin/pr-3771' "$out"
@@ -1674,11 +1396,6 @@ missing_result "--citations whose IOC_CLONES cannot be made cannot run, naming i
 out="$(fixture_run "$dir" --citations)"
 ending_result "--citations with the default clone root passes the fixture" 0 '^all 6 assertions passed$' "$out"
 
-# 82. Each recorded command runs with an empty TMPDIR of its own. At 533506542a a row ran
-# with the caller's TMPDIR, so a row that read what an earlier run had left there, as
-# m-ctl-our-row-count read go's caches at $TMPDIR/gomod, passed on the machine that left it
-# and nowhere else. The fault reads a file the caller's TMPDIR holds and fails; the honest
-# form writes into its own TMPDIR and reads it back.
 dir="$(fresh tmpdir-left-behind)"
 mkdir -p "$dir/outer-tmp"
 printf 'ran once\n' >"$dir/outer-tmp/left-behind"
@@ -1752,21 +1469,6 @@ else
     printf 'SKIP the replay of a go row on a cold cache: go is missing\n'
 fi
 
-# 84-87 come from the eleventh review of the pull request and the architect's ruling on
-# it, and the header of check.sh states each rule they hold: a run that cannot run ends
-# exit 2 and is never counted as failed assertions, a fixture runs in an environment of
-# its own, and nothing a killed run leaves is trusted. Each fault ended at 0fdbb24ddf in a
-# count of failed assertions, in a fixture that read its caller's environment, or in a
-# pass on what a killed run left; each honest form beside it passes there and here.
-#
-# 84. A fixture runs in an environment of its own, not its caller's. At 0fdbb24ddf
-# fixture_run passed every variable of its caller on, so an IOC_HISTORY_REF exported as
-# the history line of `check.sh --help` says, which names a commit of this tree and none
-# of the fixture's, left the fixture's --shape and --landed unable to run. A shell that
-# sources check.sh, as this file does, with this tree's HEAD exported as IOC_HISTORY_REF,
-# now runs each over the fixture and passes, and so does the same shell with nothing
-# exported, the honest form. A variable the header names nowhere does not reach a
-# fixture's row either: a row that prints one prints nothing of it.
 head_commit="$(git -C "$IOC_ROOT" rev-parse HEAD)"
 dir="$(fresh history-exported)"
 for mode in shape:9 landed:7; do
@@ -1806,19 +1508,7 @@ ending_result "--self-test with IOC_HISTORY_REF exported runs its fixture on the
 out="$(IOC_EVIDENCE="$self_copy" gate_run "$self_copy/check.sh" --self-test)"
 ending_result "--self-test of the copy passes when every run it makes can run" 0 '^all 46 assertions passed$' "$out"
 
-# 86. --admitted reads the status of the install reader. At 0fdbb24ddf it read the
-# classifier's lines through a process substitution, so no status of python3 reached it:
-# one line of claims.jsonl that is no JSON object, the eleventh review's
-# {"id": "broken-row", "kind": , stopped the reader with a traceback and the mode ended
-# "4 of 4 assertions failed", as it did with env.sh missing and with a reader that does not
-# start. A line that is no row is the evidence being wrong: the one parse fails it in
-# admitted-rows alone, exit 1, naming the line by its number. A reader that cannot load is
-# a mode that cannot run, exit 2. Each form runs --admitted over a scratch copy of
-# claims.jsonl and env.sh, or, for the reader that does not start, a scratch copy of
-# check.sh, as cases 41 and 42 do; the honest form is the copy as it stands.
 admitted_copy() {
-    # admitted_copy <name>; prints a scratch directory holding this directory's
-    # claims.jsonl, env.sh and evidence/, which --admitted reads as its IOC_EVIDENCE.
     local copy="$WORK/$1"
     mkdir -p "$copy"
     cp "$HERE/claims.jsonl" "$HERE/env.sh" "$copy/"
@@ -1900,8 +1590,6 @@ if command -v setsid >/dev/null 2>&1; then
 else
     printf 'SKIP a killed build of the shapes graph: setsid is missing\n'
 fi
-# stamp_result <name> <gone|stands> <stamp file> <run>; passes when the replay passed every
-# assertion and, after it, the stamp is gone, or stands, as named.
 stamp_result() {
     case_read "$1" "$4" || return 0
     if [ "$RUN_ENDING" = passed ] && { { [ "$2" = gone ] && [ ! -e "$3" ]; } || { [ "$2" = stands ] && [ -e "$3" ]; }; }; then
@@ -1929,29 +1617,6 @@ else
     printf 'SKIP the stamp of an environment a row installs into: uv, or an environment it builds here offline, is missing\n'
 fi
 
-# 88-89 come from the twelfth review of the pull request and the architect's rulings on it
-# of 2026-11-15T22:45Z and 23:10Z, and the header of check.sh states each rule they hold:
-# the one parse of claims.jsonl, and the three endings, read in one way from each run's
-# ending record. Each fault ended at 9c82069807 in a mode that could not run, in a pass, or
-# in a failure read for a run that could not run; each honest form beside it passes there
-# and here.
-
-# 88. One parse of claims.jsonl, before any environment is built or any reader starts. At
-# 9c82069807 --replay read claims.jsonl through the install reader, which stopped on a
-# line that is no JSON and on a row whose command is a list, so the mode ended exit 2 as if
-# it could not run; --citations read the rows with jq, which passed over both lines with
-# no word, all 5 assertions passed; --admitted's classifier stopped on a row whose command
-# is a list, exit 2, and counted a row whose id is a number into its table, so that
-# admitted-header failed and no line was named; and --self-test took that --admitted for a
-# run that could not run, exit 2. Each mode that reads the file now fails one assertion for
-# the line, naming it, and ends exit 1 with its declared assertions counted: --replay
-# claim-form, --citations citation-kinds, --admitted admitted-rows, and --self-test, which
-# reads the file through its run of --admitted, admitted-table. Each form appends one line
-# to the fixture's claims.jsonl, or to a copy of this directory's; the honest form is the
-# same mode over the same file without it.
-# A case that holds a run to failing, where the gate of 9c82069807 said it could not run,
-# reads the run by case_read's one rule: a reason from outside the tree makes the case one
-# that could not run, and any other is the fault the case plants, and fails it.
 BROKEN_LINE='{"id": "broken-row", "kind": '
 LIST_COMMAND='{"id":"command-list","requirement":"r7","source":"the case","kind":"behaviour","claim":"A command that is a list.","mark":"verified","evidence":{"surface":"cli"},"command":["ls"],"expect":{"contains":"ls"},"note":"planted"}'
 NUMBER_ID='{"id":7,"requirement":"r7","source":"the case","kind":"behaviour","claim":"An id that is a number.","mark":"verified","evidence":{"surface":"cli"},"command":"printf ran","expect":{"contains":"ran"},"note":"planted"}'
@@ -2078,31 +1743,7 @@ out="$(IOC_EVIDENCE="$copy" gate_run "$copy/check.sh" --self-test)"
 one_failure_result "--self-test whose check.test.sh ends in a bash syntax error, exit 2 with no ending record, fails gate-cases" gate-cases \
     '^1 of 46 assertions failed: gate-cases$' '^FAIL gate-cases: check\.test\.sh does not pass, exit 2: ' "$out"
 
-# 90-92 come from the thirteenth review of the pull request and the architect's rulings on
-# it of 2026-11-16T06:40Z and 07:08Z, and the header of check.sh states each rule they hold:
-# one ending record of each run, which every case and --self-test read the run by; env.sh
-# reading a value of a row from its evidence alone; and an id naming one row. Each fault
-# ended at beda0a6c32 in a failed case for a run that could not run, in a pass for a run
-# that wrote no record, in env.sh refusing or keeping a corpus of any length, or in a pass;
-# each honest form beside it passes there and here.
-#
-# 90. A case reads its run by the run's own record (thread PRRT_kwDORFy7ds63u3C5). At
-# beda0a6c32 one_failure_result excused a run only when it ended exit 2, and ending_result
-# held a run to the one reason it planted, so an outage from outside the tree that a case
-# did not plant counted it as failed: with GitHub cut and an empty clone root, case 88's
-# --citations forms failed citation-kinds, could not fetch mas-lab and ended exit 1, and a
-# form that plants a Dispatch that does not answer met GitHub first. Each form is a copy of
-# this file holding one such case, which now could not run, so the copy ends exit 2 naming
-# it and the source: case 88's two --citations forms with GitHub cut; a form that plants a
-# Dispatch that does not answer, with GitHub cut; and case 88's line cut short beside a
-# Dispatch that does not answer, an outage it does not plant. And a run whose text ends
-# with the all-passed line, exit 0, but that wrote no record, is no pass: the fixture's
-# gate planted to print that line and stop reads as a crash. The honest form is the copy of
-# case 88's two --citations forms with GitHub answering, which passes.
 GITHUB_DOWN='check\.sh cannot run --citations: GitHub, the fetch of the clone of mas-lab did not answer'
-# github_cut <command...>, defined in each copy below: the command run with GitHub cut, as
-# the review cut it, an empty clone root and every https read sent to a port nobody
-# answers; the honest copy defines it as the command alone.
 CUT_DEFINED="$(printf 'BROKEN_LINE=%q\nLIST_COMMAND=%q\nDISPATCH_DOWN=%q\n' "$BROKEN_LINE" "$LIST_COMMAND" "$DISPATCH_DOWN")"
 GITHUB_CUT='github_cut() { IOC_CLONES="$WORK/no-clones" https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 no_proxy= NO_PROXY= "$@"; }'
 GITHUB_WHOLE='github_cut() { "$@"; }'
@@ -2182,9 +1823,6 @@ fi
 # case 95.
 MODEL_BYTES='the weights of the snapshot case 91 plants'
 MODEL_SHA="$(printf '%s\n' "$MODEL_BYTES" | sha256sum | cut -d' ' -f1)"
-# env_copy <name> <committed|matches>; a copy of claims.jsonl whose s-model-checksum pins
-# the snapshot this case plants, its two rows carrying their predicates as committed, or
-# recorded again with {"matches": ...}.
 env_copy() {
     local copy="$WORK/$1.jsonl"
     jq -c --arg sha "$MODEL_SHA" --arg form "$2" '
@@ -2194,9 +1832,6 @@ env_copy() {
         else . end' "$HERE/claims.jsonl" >"$copy"
     printf '%s' "$copy"
 }
-# env_reads <name> <claims copy>; runs env.sh's ioc_env_model and ioc_env_reviews over the
-# copy, as --replay's env.sh step does, in a shell of their own with a cache of the case's
-# own; ends 0 when both prepared what the rows pin, and prints env.sh's refusals.
 env_reads() {
     local cache="$WORK/$1-cache" snapshot
     snapshot="$cache/cache/hf/hub/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
@@ -2243,12 +1878,6 @@ for form in 'sha256:"sha256:53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cac
         "$(fixture_run "$dir" --replay)"
 done
 
-# 92. An id names one row (the architect's note of 2026-11-16T06:35Z). At beda0a6c32 the one
-# parse read a second row of an id it had read as a row of its own, so a row recorded twice
-# ran twice and each passed; claims.jsonl held none at 134143b4fb, 731 rows and 731 ids. The second is
-# now no row, one FAIL naming both lines, in --replay's claim-form and --admitted's
-# admitted-rows, exit 1. The honest form is each mode over the file as it stands, which
-# cases 88 and 86 run.
 dir="$(fresh duplicate-id)"
 claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 row="$(grep -F '"id":"f-behaviour-1"' "$claims_copy")"
@@ -2315,8 +1944,6 @@ exit 7
 STUB
     chmod +x "$PINNED/$state/bin/dispatch" "$PINNED/$state/bin/curl"
 done
-# pinned_run <name> <recorded|moved> <command> <predicate>; plants the form into a fresh
-# fixture and sets PINNED_OUT to its --replay over that state of the stub Dispatch.
 pinned_run() {
     local dir
     dir="$(fresh "pinned-$1-$2")"
@@ -2326,8 +1953,6 @@ pinned_run() {
 PINNED_MISSED="replay-command: f-behaviour-1 ran '.*' and its output does not meet"
 pinned_run row moved "$(jq -r 'select(.id == "n-read-1098") | .command' "$HERE/claims.jsonl")" "$(jq -c 'select(.id == "n-read-1098") | .expect' "$HERE/claims.jsonl")"
 honest_result "n-read-1098 as claims.jsonl holds it passes over a Dispatch whose document moved on while version 97 and its approval stand" replay-command "$PINNED_OUT"
-# pinned_old <name> <what it reads> <command> <predicate>; the old form recorded against the
-# stub as the document stood, which passes there, and the same form once it moved on.
 pinned_old() {
     pinned_run "$1" recorded "$3" "$4"
     honest_result "the old form of n-read-1098, $2, passes over the Dispatch it was recorded against" replay-command "$PINNED_OUT"
@@ -2369,8 +1994,6 @@ schemas) printf 'schema root: /case-94/no-schemas\n' ;;
 esac
 STUB
 chmod +x "$NOSCHEMA/found/mas-ctl" "$NOSCHEMA/missing/mas-ctl"
-# schema_run <name> <found|missing> <command> <predicate>; plants the form into a fresh
-# fixture and sets SCHEMA_OUT to its --replay with that stub as mas-ctl.
 schema_run() {
     local dir
     dir="$(fresh "schema-$1-$2")"
@@ -2547,8 +2170,6 @@ if tail -1 "$out/text" | grep -qE '^check\.sh cannot run --admitted: its ending 
 else
     case_failed "--admitted whose record cannot be written as it ends ends naming the record, then the line the record would have held" "last line: $(tail -1 "$out/text")"
 fi
-# read_unmade <scratch>; how ending_read reads a run that was never made, its directory
-# empty, by a reader whose scratch is <scratch>: the ending, the crash and the kinds.
 read_unmade() { (RUN_SCRATCH="$1" && ending_read "" && printf '%s|%s|%s' "$RUN_ENDING" "$RUN_CRASH" "$(printf '%s' "$RUN_UNRUN" | cut -f2)"); }
 if [ "$(read_unmade "$WORK/no-such-scratch")" = 'cannot-run|0|environment' ]; then
     case_passed "a run never made, read by a reader whose scratch takes no write, could not run, of the kind environment"
@@ -2592,20 +2213,8 @@ mkdir -p "$WORK/tmp-whole"
 out="$(TMPDIR="$WORK/tmp-whole" gate_run "$HERE/check.sh" --admitted)"
 ending_result "--admitted with its scratch, its record and every tool whole passes" 0 '^all 4 assertions passed$' "$out"
 
-# 97. A case reads whether an assertion failed from the run's record, never from its text
-# (the fourteenth review, the Minor at check.test.sh:102). At f63516e5db case_result and
-# honest_result searched the run's text for a FAIL line of the family, so a line the gate
-# printed that no assertion reported was read as that assertion failing: honest_result
-# failed a run whose every assertion passed, and case_result passed a run that failed
-# another family. The fixture's gate is planted to print a FAIL line of
-# absence-still-empty that no assertion reports. Over it as built, every assertion passes,
-# and honest_result passes; over it with the planted fault of predicate-form, the run fails
-# predicate-form alone, and case_result, asked for absence-still-empty, fails, which the
-# case reads from case_result's own line, made in a subshell so that it is no case of this
-# file.
 PRINTED_FAIL="    printf 'FAIL absence-still-empty: a line the gate printed and no assertion reported, planted by check.test.sh\\\\n'"
 printed_fixture() {
-    # printed_fixture <name>; a fresh fixture whose gate prints that line as --replay starts.
     local dir
     dir="$(fresh "$1")"
     sed -i "s/^mode_replay() {\$/&\n$PRINTED_FAIL/" "$dir/repo/docs/research/internet-of-cognition/check.sh"
@@ -2637,8 +2246,6 @@ fi
 # a Dispatch that did not answer or that refused for another reason. Each read runs in a
 # subshell over a scratch of its own, so cannot_run writes nothing into this run's scratch.
 live_answer() {
-    # live_answer <line>; how live_read ends over a source that prints <line> and exits 1:
-    # 0 answered, 1 answered no, 2 could not run.
     local scratch
     scratch="$(mktemp -d "$WORK/live.XXXXXX")" || return 3
     (
@@ -2716,9 +2323,6 @@ p5 is the same pair: difflib verdict flagged
 OUT
 STUB
 chmod +x "$BACKENDS/loaded/python" "$BACKENDS/unloaded/python"
-# backends_run <name> <loaded|unloaded> <command> <predicate>; plants the form into a fresh
-# fixture, with the similarity directory its command enters, and sets BACKENDS_OUT to its
-# --replay with that stub as $IOC_PY.
 backends_run() {
     local dir
     dir="$(fresh "backends-$1-$2")"
@@ -2794,10 +2398,6 @@ honest_result "m-rt-no-execution as claims.jsonl holds it passes for a reader wh
 # 81bed05e14 the environment still held the five inputs.
 CALLER_SETTINGS='UV_INDEX_URL UV_EXTRA_INDEX_URL UV_INDEX UV_DEFAULT_INDEX UV_FIND_LINKS UV_INDEX_STRATEGY UV_NO_INDEX UV_CONFIG_FILE PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_FIND_LINKS PIP_NO_INDEX UV_NO_VERIFY_HASHES MAS_MANIFEST_VALIDATE MAS_MANIFEST_RESOLVE_REFS MAS_MANIFEST_STRICT OPENAI_API_KEY MAS_LLM_API_KEY'
 CALLER_INDEX=http://ioc-case-101.invalid/simple
-# caller_settings_env; prints the environment env.sh's ioc_env_main leaves, run from a shell
-# that exports each of CALLER_SETTINGS, UV_NO_CONFIG=0 and a PIP_CONFIG_FILE of the case's
-# own, with every step it runs but ioc_env_caches and ioc_env_enforce taken as done, and
-# ends with ioc_env_main's status.
 caller_settings_env() {
     local dir="$WORK/caller-settings"
     mkdir -p "$dir/cache"
@@ -3118,18 +2718,6 @@ else
     case_failed "$count_case" "$(grep -E '^(PASS|FAIL) count-reruns' "$out/text" | head -2 | tr '\n' ' ')$RUN_LINE"
 fi
 
-# 113. A landed step stands in the tree (the architect's brief of round 40). Before: from test
-# round 36, this case took the two pair rows the page 'Each review round's shortfall recorded
-# as two grader rows' landed out of a fresh checkout's pr-body.md and asked that the step's
-# proof, the guard test, then fail. It changed because the forward merge 51c5860680 took
-# main's pr-body.md and guard test whole, so that step is in this tree no longer and
-# sources.json commits it as not landed, and no proof of it runs. At cc62bd3b --landed read
-# that a landed page names the committed commit, that this pull request added it and that
-# the committed proof passes, and never that the change stands in the tree, so it passed both
-# steps once the merge had taken them out. The case commits the fixture's landed step with
-# the sentence it published, "one row per half", in skills/legion-worker/references/pr-body.md,
-# takes that sentence out of the fixture's pr-body.md, and runs --landed, which must fail
-# landed-proof, naming the step, the file and the sentence.
 dir="$(fresh landed-not-in-tree)"
 jq '.landed[0].state = "landed" | .landed[0].published = [{"path": "skills/legion-worker/references/pr-body.md", "sentence": "one row per half"}]' \
     "$dir/repo/docs/research/internet-of-cognition/sources.json" >"$dir/sources.json" &&
@@ -3143,20 +2731,6 @@ case_result "a landed step whose published sentence its file no longer carries f
     "landed-proof: the landed step .An execution record under the gen_ai. names. published .one row per half. in skills/legion-worker/references/pr-body\\.md, and this tree.s skills/legion-worker/references/pr-body\\.md does not carry it" \
     "$(fixture_run "$dir" --landed)"
 
-# 114. A page not landed says the reason sources.json commits (the architect's brief of round
-# 40). Before: from test round 37, this case took the later-round half of the combining rule
-# out of a fresh checkout's merge-gate.md and asked that the step's proof then fail. It changed
-# because the forward merge 51c5860680 took main's merge-gate.md whole, so that step is in this
-# tree no longer and sources.json commits it as not landed, for the condition "needs a
-# decision of the owner's" and two records, and no proof of it runs. A step not landed is held
-# instead to a page whose Not landed line says that condition word for word and names each
-# record, and to each dispatch:// record resolving. At cc62bd3b --landed read no Not landed
-# line and no state of sources.json's list. The case commits the fixture's one step as not
-# landed and writes its page's Not landed line in three faulty forms: another condition of
-# R12 with both records; the committed condition with no record; and both records, with a
-# third committed beside them on the list and the page, a dispatch:// reference Dispatch does
-# not hold. --landed must fail landed-proof for each, naming the page and the condition, the
-# record it does not name, or the record that resolves to nothing.
 for form in condition no-record unresolved; do
     dir="$(fresh "not-landed-$form")"
     case "$form" in
@@ -3273,8 +2847,6 @@ printf '%s\n' '{"claim": "The deployment repository names its commit 6908f072 by
 one_failure_result "--admitted over a row that runs gh fails admitted-rows alone, naming the row and gh" admitted-rows \
     '^1 of 4 assertions failed: admitted-rows$' '^FAIL admitted-rows: the row f-gh-read is refused: gh, ' \
     "$(IOC_EVIDENCE="$NO_GH" gate_run "$HERE/check.sh" --admitted)"
-# gh_calls <directory>; prints <file>:<line>:<text> for each line of a .sh or .py file under
-# <directory>, check.test.sh aside, that calls gh as a word outside a comment.
 gh_calls() {
     find "$1" -type f \( -name '*.sh' -o -name '*.py' \) ! -name check.test.sh -print0 | sort -z |
         xargs -0 grep -nE '(^|[^a-z_.-])gh( |$)' /dev/null | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#'
@@ -3991,14 +3563,6 @@ else
         "replay-command: f-github-read ran its command and a read inside it failed: .*exited 22, and GitHub answered 404: Not Found" "$out"
 fi
 
-# 127. A candidate page names one landing component (test round 39). R9's page carries "the
-# landing component, which is Legion, Envoy or Dispatch", one of the three. At 672d71db --shape
-# reads a page's first Landing component line alone (grep -m1), so a page whose first line
-# names Legion and whose second names Envoy passed every assertion, although it names two
-# components, as the single line 'Legion and Envoy' that case 120's rule refuses does. The case
-# writes a second line naming Envoy under the first page of the fixture's judgement whose
-# landing component is Legion, and runs --shape, which must fail, naming the page and its
-# landing component.
 dir="$(fresh landing-two-lines)"
 sed -i '0,/^- \*\*Landing component:\*\* Legion$/s//- **Landing component:** Legion\n- **Landing component:** Envoy/' "$dir/judgement.md"
 [ "$(grep -c '^- \*\*Landing component:\*\* Envoy$' "$dir/judgement.md")" -ge 2 ] || {
@@ -4008,14 +3572,6 @@ sed -i '0,/^- \*\*Landing component:\*\* Legion$/s//- **Landing component:** Leg
 case_result "a page with two Landing component lines naming two components fails --shape, naming the page" \
     'page-[a-z-]+: .*[Ll]anding component' "$(fixture_run "$dir" --shape)"
 
-# 128. A candidate page carries one verdict (the architect's brief of round 40, on case 127's
-# fault in the Verdict field). R9's page carries one verdict, one word of vendor, depend,
-# port and reject. At 51c58606 --shape read a page's first Verdict line alone (grep -m1), for
-# its verdict and for a second verdict word beside it, so a page whose first Verdict line
-# says port and whose second says reject passed every assertion, although it carries two
-# verdicts. The case writes a second line saying reject under the first Verdict line of the
-# fixture's judgement that says port, and runs --shape, which must fail, naming the page and
-# its verdict.
 dir="$(fresh verdict-two-lines)"
 sed -i '0,/^- \*\*Verdict:\*\* port$/s//- **Verdict:** port\n- **Verdict:** reject/' "$dir/judgement.md"
 [ "$(grep -c '^- \*\*Verdict:\*\* reject$' "$dir/judgement.md")" -ge 2 ] || {
@@ -4025,15 +3581,6 @@ sed -i '0,/^- \*\*Verdict:\*\* port$/s//- **Verdict:** port\n- **Verdict:** reje
 case_result "a page with two Verdict lines naming two verdicts fails --shape, naming the page" \
     'page-[a-z-]+: .*[Vv]erdict' "$(fixture_run "$dir" --shape)"
 
-# 129. A figure the judgement states beside a citation is one the rows it cites print (the
-# architect's brief of round 40). A reader found, over six review rounds, sentences of the
-# judgement whose figures no row they cite prints. At 51c58606 --citations read no sentence
-# of the judgement, so nothing held a figure to the rows beside it. The case writes, after
-# the fixture's sentence on the one thing to do first, a sentence that cites f-behaviour-1
-# and f-figure-1 and states 12,618 rows where f-figure-1 prints 12617, and runs --citations,
-# which must fail citation-figures, naming the figure and the rows; the honest form is the
-# same sentence stating 12,617, which f-figure-1 prints without its thousands separator,
-# and --citations passes it.
 for figure in 12,618 12,617; do
     dir="$(fresh "figure-$figure")"
     envoy_plant "$dir" "Its count reads $figure rows [f-behaviour-1, f-figure-1]." || {
@@ -4088,13 +3635,6 @@ for form in marked aside unmarked beside; do
     esac
 done
 
-# 131. A candidate page carries one state of its step (the architect's brief of round 40):
-# landed, with its commit and its proof; not made, with its refutation; or not landed, with
-# the condition of R12 that stops it and its record. At cc62bd3b --landed read a page by its
-# Landed line alone, so a page carrying a Not landed line beside its Landed and Proven by
-# lines passed, although it says both that its step is landed and that it is not. The case
-# writes a Not landed line under the fixture's landed page and runs --landed, which must fail
-# landed-proof, naming the page and its two states.
 dir="$(fresh landed-two-states)"
 sed -i "s|^- \*\*Proven by:\*\* \`true\`\$|&\n- **Not landed:** needs a decision of the owner's ($NOT_LANDED_RECORD, cybermonklabs/legion#4544)|" "$dir/judgement.md"
 [ "$(grep -c '^- \*\*Not landed:\*\* ' "$dir/judgement.md")" = 1 ] && grep -q '^- \*\*Landed:\*\* [0-9a-f]' "$dir/judgement.md" || {
@@ -4104,13 +3644,6 @@ sed -i "s|^- \*\*Proven by:\*\* \`true\`\$|&\n- **Not landed:** needs a decision
 case_result "a page carrying a Landed line and a Not landed line fails --landed, naming the page and its two states" \
     'landed-proof: the page .An execution record under the gen_ai. names. carries two states' "$(fixture_run "$dir" --landed)"
 
-# 132. A candidate page carries each line of its state once (the architect's brief of round
-# 40). At cc62bd3b --landed read a page's commit and its proof command from its first Landed
-# and its first Proven by line (grep -m1), so a page whose second Landed line names a commit
-# of the base branch, or whose second Proven by line names a command that fails, passed with
-# the first line read and the second never. The case writes each second line under the
-# fixture's landed page, one run each, and runs --landed, which must fail landed-proof each
-# time, naming the page.
 for kind in Landed 'Proven by'; do
     dir="$(fresh "state-line-twice-${kind%% *}")"
     case "$kind" in
@@ -4126,13 +3659,6 @@ for kind in Landed 'Proven by'; do
         'landed-proof: the page .An execution record under the gen_ai. names. carries a line of its state more than once' "$(fixture_run "$dir" --landed)"
 done
 
-# 133. A landed list with no step is no pass of --landed, in any assertion over it (the
-# architect's acceptance item of round 40: --landed "does not pass on an empty set in
-# silence"). At cc62bd3b landed-proof failed an empty list, but landed-order judged the
-# order of two commits it found by their subjects, whatever the list held, and passed. The
-# case empties the fixture's landed list and takes the Landed and Proven by lines off its
-# page, so neither the list nor the judgement names a step, and runs --landed, which must
-# fail both landed-proof and landed-order, each naming the empty list.
 dir="$(fresh landed-no-step)"
 jq '.landed = []' "$dir/repo/docs/research/internet-of-cognition/sources.json" >"$dir/sources.json" &&
     mv "$dir/sources.json" "$dir/repo/docs/research/internet-of-cognition/sources.json"
@@ -4152,16 +3678,6 @@ else
     case_failed "$no_step_case" "$(grep -E '^(PASS|FAIL) landed-(proof|order)' "$out/text" | head -3 | cut -c1-300 | tr '\n' ' ')$RUN_LINE"
 fi
 
-# 134. A landed list whose every step is not landed passes --landed and says so in its own
-# words (the architect's brief of round 40). After the forward merge 51c5860680 both steps
-# of this tree's list are not landed, and a pass on them must name how many steps are
-# landed and how many not, each step not landed with its condition, and that the order of
-# the two steps is not judged for that reason. At cc62bd3b --landed read only pages with a
-# Landed line, so it failed every step not landed as a page that lost its Landed line. The
-# case commits the fixture's one step as not landed, writes its page's Not landed line with
-# the condition and both records, and runs --landed, which must pass, its landed-proof line
-# naming 0 landed and 1 not landed and the step with its condition, and its landed-order
-# line naming the step and the order not judged.
 dir="$(fresh landed-none-landed)"
 not_landed_plant "$dir" "- **Not landed:** needs a decision of the owner's ($NOT_LANDED_RECORD, cybermonklabs/legion#4544)" || {
     printf 'FAIL the step could not be planted as not landed in the fixture\n'
@@ -4179,15 +3695,6 @@ else
     case_failed "$none_landed_case" "$(grep -E '^(PASS|FAIL) landed-(proof|order)' "$out/text" | head -3 | cut -c1-400 | tr '\n' ' ')$RUN_LINE"
 fi
 
-# 135. A test against our own records names one input, and it is a record of ours (test
-# round 40, case 127's class in another field reader). R7 gives each candidate one test
-# "against our own records, never against the project's own fixtures", and our-data-input
-# holds each of tests/concord.md, scope.md and mas-lab.md to an Input line naming a Dispatch
-# key or a commit of ours and no fixture. At a4e9fb5a it reads a file's first Input line alone
-# (grep -m1 '^Input:'), so a file whose first Input line names dispatch://INFRA-3134 and whose
-# second names the project's tests/fixtures/golden-transcript.json passed, although the test
-# names a fixture of the project as an input. The case writes that second line under the
-# fixture's tests/concord.md and runs --replay, which must fail our-data-input, naming the file.
 dir="$(fresh input-two-lines)"
 sed -i '0,/^Input: dispatch:\/\/INFRA-3134$/s//Input: dispatch:\/\/INFRA-3134\nInput: tests\/fixtures\/golden-transcript.json/' "$dir/repo/docs/research/internet-of-cognition/tests/concord.md"
 [ "$(grep -c '^Input:' "$dir/repo/docs/research/internet-of-cognition/tests/concord.md")" -eq 2 ] || {
@@ -4197,16 +3704,6 @@ sed -i '0,/^Input: dispatch:\/\/INFRA-3134$/s//Input: dispatch:\/\/INFRA-3134\nI
 case_result "a test file whose second Input line names a project fixture fails --replay, naming the file" \
     'our-data-input: concord\.md' "$(fixture_run "$dir" --replay)"
 
-# 136. A page whose first step is one engineer-day or less states whether it is landed (test
-# round 40). The reading of R12 and of c-landed-steps recorded beside the spec
-# (dispatch://INFRA-3134/comment/de485c44-6b40-4018-8ac5-9cde3e5cdd65) holds each page whose
-# first step is one engineer-day or less to "landed" with its commit and its proof, or "not
-# landed" with the R12 condition that stops it and its record. At a4e9fb5a --landed holds only
-# the steps sources.json's landed list names, so a page whose Cost is 1 engineer-day and that
-# carries no Landed, Refuted by or Not landed line passed every assertion (judgement v17 with
-# the refusal page's cost written 'about 1 engineer-day' passed all 5). The case writes the
-# fixture's Envoy page's Cost as 1 engineer-day, leaves the page with no state line, and runs
-# --landed, which must fail, naming the page.
 dir="$(fresh one-day-no-state)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** 1 engineer-day/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* 1 engineer-day$/{c++} END{exit !(c == 1 && n == 0)}' "$dir/judgement.md" || {
@@ -4216,15 +3713,6 @@ awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f &&
 case_result "a page whose first step is 1 engineer-day and that states no landing fails --landed, naming the page" \
     "landed-[a-z-]+: .*Structured metadata on an Envoy message" "$(fixture_run "$dir" --landed)"
 
-# 137. A landed list names each step once (the architect's order of round 41, on the readers
-# that take a first match). Until round 41 mode_landed read the entry for a page's title with
-# jq select(.title == $t) | head -1, so a list that named one title twice held the page to
-# its first entry alone: the second entry's commit and proof command were never compared
-# with the page, and the list's own step loop passed it, since the page carries the Landed
-# line and the sentence it published stands in the tree. The case appends to the fixture's
-# landed list a second entry of its one step's title, landed, with the base commit and the
-# proof `false`, and runs --landed, which must fail landed-proof, naming the title and that
-# the list names it twice.
 dir="$(fresh landed-title-twice)"
 sources="$dir/repo/docs/research/internet-of-cognition/sources.json"
 jq --arg base "$(cat "$dir/base")" '.landed += [.landed[0] | .commit = $base | .command = "false"]' "$sources" >"$dir/sources.json" &&
@@ -4255,15 +3743,6 @@ printf '\n## Question 1: can its specification format express Legion%ss phase wo
 case_result "a question of mas-lab that a second file answers fails --replay, naming the question and both files" \
     "mas-lab-question: .Question 1: can its specification format express Legion.s phase workflow\\?. stands on 2 lines of the evidence files of mas-lab, ctl\\.md \\(1\\), library-standard\\.md \\(1\\)" "$(fixture_run "$dir" --replay)"
 
-# 139. A line range a citation names is held to its file by both its ends, a bound (the
-# architect's order of round 41). Until round 41 resolve_symbol read the first number of a
-# symbol's line range alone (head -1), so 'handoff.go:3-9' resolved in a file of three
-# lines, and so did a range whose end stands before its start. The case writes the symbol
-# of the fixture's row f-our-1, which cites packages/daemon/internal/api/handoff.go, a file
-# of three lines, in three forms and runs --citations over each: 3-9, which runs past the
-# file's end, must fail citation-our-code, naming the row, the symbol and the file's length;
-# 3-1 must fail it, naming the range as one that ends before it starts; and 1-3, the honest
-# form, passes it.
 for form in past-end reversed honest; do
     case "$form" in
     past-end) symbol='handoff.go:3-9' ;;
@@ -4291,15 +3770,6 @@ for form in past-end reversed honest; do
     esac
 done
 
-# 140. The order of the two steps is judged on one commit of each (the architect's order of
-# round 41). Until round 41 landed_commit_of took the newest commit of the pull request whose
-# subject carries the phrase it reads (grep -m1), so with two commits of the shortfall rows'
-# subject the order was judged on one of them and the other was never read: a first rows
-# commit made after the combining rule would stand unjudged beside a later one. The case
-# writes into the fixture's history, whose one landed step leaves the order judged, a second
-# commit with the shortfall rows' subject between the first and the combining rule's commit,
-# so either rows commit is an ancestor of the rule's, and runs --landed, which must fail
-# landed-order, naming the two commits, rather than judge the order on a guess.
 dir="$(fresh rows-subject-twice)"
 (
     cd "$dir/repo" || exit 1
@@ -4321,14 +3791,6 @@ dir="$(fresh rows-subject-twice)"
 case_result "two commits of the pull request carrying the shortfall rows' subject fail --landed, naming both" \
     "landed-order: 2 commits of this pull request carry the subject of the shortfall rows" "$(fixture_run "$dir" --landed)"
 
-# 141. A page gives its first step one cost, on one Cost line, in --landed too (the
-# architect's rule of round 41: a second of what a page allows one of is a defect of the
-# page, refused by name, and no reader learns to read several). As round 41 first wrote it,
-# --landed read every Cost line of a page and held the page to a state when any of them
-# was one engineer-day or less, so a page with two Cost lines, each above a day, passed
-# --landed with neither refused. The case writes a second Cost line, 3 engineer-days, under
-# the fixture's Envoy page, whose Cost is 2 engineer-days and which carries no state, and
-# runs --landed, which must fail landed-proof, naming the page and its two Cost lines.
 dir="$(fresh cost-twice)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** 2 engineer-days\n- **Cost:** 3 engineer-days/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* /{c++} END{exit !(c == 2 && n == 0)}' "$dir/judgement.md" || {
@@ -4338,17 +3800,6 @@ awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f &&
 case_result "a page carrying its Cost on two lines fails --landed, naming the page" \
     "landed-proof: the page .Structured metadata on an Envoy message. carries its Cost on 2 lines" "$(fixture_run "$dir" --landed)"
 
-# 142. A page whose first step is one engineer-day or less states its state, whatever way
-# its Cost writes the figure (test round 41). Case 136 made --landed read each page's Cost,
-# but only a figure in digits before "engineer-day": a Cost of "about one engineer-day" or
-# "half an engineer-day", which the judgement's own ranking writes costs like ("About three
-# engineer-days by our estimate"), reads as no cost, so such a page with no state line passed
-# every assertion, the PASS line saying only that one page "give no cost in engineer-days
-# written in digits, which is not read". Judgement v19 with the refusal page's Cost written
-# 'about one engineer-day, by our estimate' passed all 5. An author can write that by
-# accident. The case writes the fixture's Envoy page's Cost as "about one engineer-day",
-# leaves the page with no state line, and runs --landed, which must fail, naming the page,
-# whether it reads the words or refuses a Cost it cannot read.
 dir="$(fresh one-day-in-words)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** about one engineer-day/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* about one engineer-day$/{c++} END{exit !(c == 1 && n == 0)}' "$dir/judgement.md" || {
@@ -4358,18 +3809,6 @@ awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f &&
 case_result "a page whose Cost is about one engineer-day in words and that states no landing fails --landed, naming the page" \
     "landed-[a-z-]+: .*Structured metadata on an Envoy message" "$(fixture_run "$dir" --landed)"
 
-# 143. A page gives its first step a cost in engineer-days (test round 42). R9 gives each
-# page "the cost in engineer-days", and case 142's fix reads one written in digits or in
-# words, and fails a Cost line that names engineer-days with a figure it cannot read. A Cost
-# line that names no engineer-days at all, as "about half a day" or "about 4 hours", reads as
-# no cost: --landed passed such a page with no state line, its PASS line saying "1 give their
-# cost in no engineer-days on their Cost line", and --shape passed it too (judgement v22 with
-# the refusal page's Cost written 'about half a day, by our estimate' passed both). An author
-# can write that by accident, and the page then holds neither R9's cost nor, for a step of
-# half a day, the state R12 asks of it. The case writes the fixture's Envoy page's Cost as
-# "about half a day", leaves the page with no state line, and runs --shape and then --landed:
-# one of them must fail, naming the page; each run is read by its record (case_read) before
-# its text.
 dir="$(fresh cost-in-no-engineer-days)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** about half a day/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* about half a day$/{c++} END{exit !(c == 1 && n == 0)}' "$dir/judgement.md" || {
@@ -4389,21 +3828,6 @@ else
     case_failed "$no_unit_case" "no FAIL of either run names the page: --shape $shape_line, --landed $RUN_LINE"
 fi
 
-# 144. A step another pull request of this tree made and main merged stands in its commit
-# (the architect's brief of round 43, on
-# dispatch://INFRA-3134/comment/0c3c9fb7-7127-43c6-a37d-1b52be4e9760: a landed step names a
-# commit of this pull request or the merge commit on main of another pull request of this
-# tree). R12's two steps were made in cybermonklabs/legion#4636 and merged as fcc746a3,
-# which this pull request's history does not hold, so until round 43 --landed
-# read a landed step only as a commit this pull request added, with its sentences in this
-# tree. A step that carries merged_in is held instead to its merge commit, fetched from
-# our_repository.url into the run's scratch, with each sentence it published in its file at
-# that commit. The case makes the fixture's landed list R12's two steps as fcc746a3 made them
-# (check.sh's fixture_merged), their commit on a branch beside the fixture's own line, and
-# runs --landed twice: with the shortfall rows' first sentence written in sources.json as
-# one the commit's pr-body.md does not carry, which must fail landed-proof, naming the step,
-# the sentence and the commit; and, the honest form, as fixture_merged plants it, which
-# must pass every assertion.
 for form in absent honest; do
     dir="$(fresh "merged-$form")"
     merged="$(fixture_merged "$dir" "docs(skills): the reviewer pair is two rows (#4636)")" || {
@@ -4462,16 +3886,6 @@ merged="$(fixture_merged "$dir" "docs(skills): the reviewer pair is two rows (#4
 ending_result "a merged-in step whose commit the fetch cannot reach makes --landed cannot run, naming the fetch" 2 \
     "^check\\.sh cannot run --landed: .*the fetch of $UNREACHABLE, .*did not answer" "$(fixture_run "$dir" --landed)"
 
-# 147. A merged-in step's published list holds every line its merge commit added to the files
-# it names (the architect's brief of round 44). Until round 44 --landed read that each
-# published sentence stands in its file at the commit and ran the page's proof there, and
-# read nothing of what the commit added beside them, so the tester cut pr-body.md's sentence
-# "Where the diff the round reads touches no runtime code, each row reads ..." from a copy
-# of fcc746a3, which neither step's list named, and both proofs still passed. The case plants
-# R12's two steps as fcc746a3 made them (fixture_merged), takes that not-run sentence out of
-# the combining rule's published list, on the fixture's page 'One definitions record', and
-# writes its proof again from the list, so list and proof agree, and runs --landed, which must
-# fail landed-coverage, naming the line the commit added to pr-body.md that no list holds.
 dir="$(fresh merged-list-short)"
 fixture_merged "$dir" "docs(skills): the reviewer pair is two rows (#4636)" >/dev/null &&
     sources="$dir/repo/docs/research/internet-of-cognition/sources.json" &&
@@ -4503,19 +3917,6 @@ case_result "a merged-in step whose proof does not grep for a sentence the step 
     "landed-proof-holds: the proof the page of the merged-in step .One definitions record. writes does not hold the sentence .Where the diff the round reads touches no runtime code, each row reads .not run \\(<the whole change" \
     "$(fixture_run "$dir" --landed)"
 
-# 149. A row whose own curl of GitHub's REST API was answered with a server error is no verdict
-# on the deliverable, whatever the gate's read of it again gets (the architect's rule of round
-# 45, on item 1 of review 6003758567: the status the row got decides, and the gate's read
-# again only where the row's record holds none). At b1b431ca the gate decided a curl that
-# exited 22 by its own read of the URL again alone, so a row answered 503 whose read again was
-# answered 200 ended exit 1, 'FAIL replay-command: f-github-read ran its command and a read
-# inside it failed: ... exited 22, and GitHub answered 200', though the row's output held
-# curl's line 'curl: (22) The requested URL returned error: 503'. curl's function now keeps
-# that line in the row's record. The case plants case 119's row with a curl of the case's own
-# first on PATH that answers the row's read with a gateway's page, that line on stderr and
-# exit 22, and the gate's read with -o, as case 122's does, with a JSON body and 200, and
-# runs --replay, which must end exit 2, cannot run, naming the row's 503 as a server error
-# and the 200 beside it, with no FAIL.
 SERVER_CASE="$WORK/github-row-server-error"
 mkdir -p "$SERVER_CASE/bin"
 cat >"$SERVER_CASE/bin/curl" <<'STUB'
@@ -4551,20 +3952,6 @@ ending_result "a row whose own curl of GitHub's REST API was answered 503 cannot
     "^check\\.sh cannot run --replay now: GitHub gave no answer that judges f-github-read's read of its REST API, .*exited 22, since GitHub answered 503, a server error, and when the gate read it again GitHub answered 200\$" \
     "$(PATH="$SERVER_CASE/bin:$ANSWER_CASE/bin:$PATH" fixture_run "$dir" --replay)"
 
-# 150. A read inside a script a row runs is a row's read too (the architect's rule of round 45,
-# on item 2 of review 6003758567). tc-rng-2 runs evidence/concord-build-run.sh with sh, and the
-# script reads GitHub's REST API twice under set -e, each read a curl piped into jq and grep.
-# At b1b431ca a read that got no answer left the grep nothing to match, so the script exited 1,
-# the row's record held only that sh exited 1, and source_answer, which read no line of sh,
-# ended the run exit 1, 'FAIL replay-command: f-concord-script ran its command and a read inside
-# it failed: 'sh .../concord-build-run.sh' exited 1'. The script now writes into the row's
-# record the line curl's function writes for a row's own curl, and ends with curl's status.
-# The case copies the script into the fixture's evidence and plants a row that runs tc-rng-2's
-# command, with stubs of the case's own for what the script runs before its reads (uv, the
-# venv's python and the files of the clone it reads with sed) and a curl first on PATH that
-# cannot connect to api.github.com, and runs --replay, which must end exit 2, cannot run,
-# naming the row and the curl's exit 7, with no FAIL; and the script run by hand under the
-# same stubs must end with curl's 7, not 1.
 SCRIPT_CASE="$WORK/script-read"
 SCRIPT_CLONE="$SCRIPT_CASE/clones/cognition-protocols"
 mkdir -p "$SCRIPT_CASE/bin" "$SCRIPT_CASE/work/venv/bin" "$SCRIPT_CLONE/packages/ioc-concord/src/ioc_concord" "$SCRIPT_CLONE/protocols/concord/spec"
@@ -4607,20 +3994,6 @@ else
     case_failed "$script_case" "exit $RUN_STATUS, $(grep '^FAIL' "$out/text" | head -2 | cut -c1-300 | tr '\n' ' ')last line: $RUN_LINE; the script run by hand exited $script_status"
 fi
 
-# 151. A row whose curl of the Dispatch API hands its body to python3 is read by the curl's
-# record, whichever of the two wrote its line first (the Minor of review 6003758567 at
-# check.sh:2392). Three rows of claims.jsonl, c-types-2, c-handoff-feed-1 and c-terms-3, pipe a
-# curl of DISPATCH_URL into python3. At b1b431ca source_answer took the first line of the
-# record that names a source, and took python3's for a read of Dispatch whenever the row's
-# command holds DISPATCH_URL, so a python3 that failed on the body before curl exited decided
-# the row by its own output, which names no urllib error: a gateway's 502 ended exit 1, 'FAIL
-# replay-command: ... python3 ... exited 1'. The case plants a row that pipes a curl of the
-# Dispatch API, at an address of the case's own, into a python3 that reads the first line of
-# the body as JSON, and puts first on PATH a curl of the case's own that answers the row's
-# read with the first line of a gateway's page, waits until python3's line stands in the
-# row's record, prints curl's line of a 502 and exits 22, and answers the gate's read with -o
-# with that page and 502. --replay must end exit 2, cannot run, naming the row, Dispatch and
-# the 502 as a server error, with no FAIL.
 PIPE_CASE="$WORK/dispatch-pipe"
 PIPE_URL=http://dispatch.case151.invalid
 mkdir -p "$PIPE_CASE/bin"
@@ -4666,17 +4039,6 @@ ending_result "a row whose curl of the Dispatch API, answered 502, feeds a pytho
     "^check\\.sh cannot run --replay now: Dispatch gave no answer that judges f-dispatch-pipe-read's read of its API, .*exited 22, since Dispatch answered 502, a server error\$" \
     "$(DISPATCH_URL="$PIPE_URL" PATH="$PIPE_CASE/bin:$PATH" fixture_run "$dir" --replay)"
 
-# 152. The figure of a Cost is the whole word before engineer-day, and a word the reader
-# cannot read fails (review 6003758567, its third item, and the architect's change of round
-# 45). At a6c85d0a cost_read turned the text before the unit into words of letters, digits
-# and points, so "1/2 engineer-day" read as the words 1 and 2, and the last of them, 2, put
-# the page above one engineer-day: a copy of judgement v25 whose Envoy page's Cost read
-# 'about 1/2 engineer-day, by our estimate' passed all 7 of --landed, with that page held to
-# no state, and all 9 of --shape. The case writes the fixture's Envoy page's Cost so, leaves
-# the page with no state line, and runs --shape, which must fail page-parts, and --landed,
-# which must fail landed-proof, each naming the page and its Cost line as a figure the gate
-# cannot read and saying that a figure in digits is a whole number or one with a decimal
-# point.
 dir="$(fresh cost-slash-half)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** about 1\/2 engineer-day, by our estimate/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* about 1\/2 engineer-day, by our estimate$/{c++} END{exit !(c == 1 && n == 0)}' "$dir/judgement.md" || {
@@ -4687,14 +4049,6 @@ case_result "a page whose Cost is about 1/2 engineer-day fails --shape and --lan
     "page-parts: the page .Structured metadata on an Envoy message. gives its first step a cost whose figure this gate cannot read, .about 1/2 engineer-day, by our estimate. on its Cost line: .*in digits, a whole number or one with a decimal point" "$(fixture_run "$dir" --shape)" \
     "landed-proof: the page .Structured metadata on an Envoy message. gives its first step a cost whose figure this gate cannot read, .about 1/2 engineer-day, by our estimate. on its Cost line: .*in digits, a whole number or one with a decimal point" "$(fixture_run "$dir" --landed)"
 
-# 153. A figure written with a decimal comma is no figure the reader reads (the item and the
-# change of case 152). At a6c85d0a "0,5 engineer-days" read as the words 0 and 5, and the
-# last of them, 5, put the page above one engineer-day, so a page whose first step takes
-# half a day, written with a decimal comma, passed --landed with no state, and --shape. The
-# case writes the fixture's Envoy page's Cost as "0,5 engineer-days", leaves the page with
-# no state line, and runs --shape, which must fail page-parts, and --landed, which must fail
-# landed-proof, each naming the page and its Cost line as a figure the gate cannot read and
-# saying that a figure in digits is a whole number or one with a decimal point.
 dir="$(fresh cost-decimal-comma)"
 sed -i '0,/^- \*\*Cost:\*\* 2 engineer-days$/s//- **Cost:** 0,5 engineer-days/' "$dir/judgement.md"
 awk '/^### Structured metadata on an Envoy message/{f=1; next} /^### /{f=0} f && /\*\*(Landed|Not landed|Refuted by|Proven by):\*\*/{n++} f && /^- \*\*Cost:\*\* 0,5 engineer-days$/{c++} END{exit !(c == 1 && n == 0)}' "$dir/judgement.md" || {
@@ -4705,17 +4059,6 @@ case_result "a page whose Cost is 0,5 engineer-days fails --shape and --landed, 
     "page-parts: the page .Structured metadata on an Envoy message. gives its first step a cost whose figure this gate cannot read, .0,5 engineer-days. on its Cost line: .*in digits, a whole number or one with a decimal point" "$(fixture_run "$dir" --shape)" \
     "landed-proof: the page .Structured metadata on an Envoy message. gives its first step a cost whose figure this gate cannot read, .0,5 engineer-days. on its Cost line: .*in digits, a whole number or one with a decimal point" "$(fixture_run "$dir" --landed)"
 
-# 154. A sentence that holds only citations cites the sentence before it (review 6003758567,
-# its Minor at check.sh's citation_figures). A sentence ends at a full stop before a space, so
-# in "... 6484 acts. [r-a]" the bracket was a sentence of its own: at ee5bd0b7 the figure
-# before the full stop stood in a sentence that cites no row, and the bracket in one that
-# states no figure, so a row r-a that does not print 6484 passed citation-figures. The case
-# writes after the fixture's one cited sentence 'It also counts 6484 acts. [f-figure-1]',
-# which f-figure-1 does not print, and runs --citations, which must fail citation-figures,
-# naming 6484 and that sentence with its bracket. The honest form writes the fixture's
-# sentence as 'The fixture's count reads 12,617 rows. [f-figure-1]', whose figure the row
-# prints, which passes citation-figures; at ee5bd0b7 it failed it, since the judgement then
-# stated no figure in a sentence that cites a row.
 dir="$(fresh citation-alone-fault)"
 sed -i 's/^The fixture.s count reads 12,617 rows \[f-figure-1\]\.$/& It also counts 6484 acts. [f-figure-1]/' "$dir/judgement.md"
 grep -qxF "The fixture's count reads 12,617 rows [f-figure-1]. It also counts 6484 acts. [f-figure-1]" "$dir/judgement.md" || {
@@ -4734,31 +4077,12 @@ grep -qxF "The fixture's count reads 12,617 rows. [f-figure-1]" "$dir/judgement.
 honest_result "a citation alone after a sentence whose figure its row prints passes citation-figures" citation-figures \
     "$(fixture_run "$dir" --citations)"
 
-# 155. A predicate of one of the seven keys with a value of the wrong type is named as that
-# (review 6003758567, its Minor at check.sh's predicate_is_a_sentence). At ee5bd0b7 the FAIL
-# of predicate-form said of {"equals": true} that it 'carries a predicate that is not a
-# bound, a set membership or an exit status', though equals is one of the seven keys the
-# header's rule for expect gives: what is wrong is that its value is a JSON boolean, and
-# equals takes a string. The case plants that predicate, and --replay must fail
-# predicate-form with a line that names the predicate equals, the type its value has and the
-# type equals takes.
 dir="$(fresh op-type-named)"
 plant_behaviour "$dir" "printf 'true\\n'" '{"equals":true}'
 case_result "an equals of true fails predicate-form, named as an equals whose value is a JSON boolean and not a string" \
     'predicate-form: f-behaviour-1 carries the predicate equals with a value of another shape than the header.s rule for expect gives it, since its equals is a JSON boolean, not a string: [{]"equals":true[}]$' \
     "$(fixture_run "$dir" --replay)"
 
-# 156. A citing sentence that writes a number as a fraction or with a decimal comma fails
-# citation-figures (the sibling of item 3 of review 6003758567, the Cost reader that read
-# 1/2 as 2). The figure reader reads digits with an optional decimal point, or a number
-# grouped by thousands: at ee5bd0b7 it read a token holding a slash as a place, so '1/2'
-# was no figure and its row was held to none, and it read '0,5' as the figures 0 and 5, and
-# citations.py's extraction reads it as 5. The case writes after the fixture's one cited
-# sentence 'It holds 1/2 of them [f-figure-1].', and in another copy 'It reads 0,5 more
-# [f-figure-1].', and runs --citations over each, which must fail citation-figures, naming
-# the line, the form and the forms the reader reads. The honest form is the fixture as
-# built, '12,617 rows [f-figure-1]', a number grouped by thousands, which passes
-# citation-figures.
 for form in '1/2 of them' '0,5 more'; do
     dir="$(fresh "citation-form-$(printf '%s' "$form" | tr -c 'a-z0-9' '-')")"
     sed -i "s|^The fixture.s count reads 12,617 rows \\[f-figure-1\\]\\.\$|& It holds $form [f-figure-1].|" "$dir/judgement.md"
@@ -4813,19 +4137,6 @@ else
     case_failed "$killed_case" "exit $RUN_STATUS, kinds $(printf '%s' "$RUN_UNRUN" | cut -f2 | sort -u | tr '\n' ' ')last line: $RUN_LINE"
 fi
 
-# 158. A reader the machine ends by a signal while the replay prepares a row is no row that
-# passed (test round 45). The tester's fresh-clone --replay of e7518312 stopped at 13:18:01Z
-# on 2026-11-21 in run_recorded of row d-4636-merged, after it wrote .out.failed and
-# .out.unread and before .out.sh: the `python3 "$READER" names` of the row was gone, the
-# gate's shell had no child left, and it waited 2 h 58 min with no line printed until the
-# tester stopped it. A child the gate waits on that dies must end the run cannot-run, of the
-# kind environment, naming what died and the signal, as case 157 holds for count.py; so the
-# names step's status is read, and a reader that printed nothing does not run the row with
-# no function recording its programs' statuses. The case puts a python3 first on PATH that
-# runs the real one, except that a call of reader.py with the word names kills its own
-# process with SIGKILL before it prints anything, and runs --replay, which must end exit 2,
-# cannot run, every assertion it leaves of the kind environment, its last line naming the
-# reader and signal 9.
 READER_KILLED_LINE='^check\.sh cannot run --replay: .*reader.*signal 9'
 dir="$(fresh reader-killed)"
 mkdir -p "$dir/reader-killed-bin"
@@ -4902,13 +4213,6 @@ chmod +x "$dir/installs-held-bin/python3"
 out="$(PATH="$dir/installs-held-bin:$PATH" fixture_run "$dir" --replay)"
 passed_result "a reader.py installs that leaves a process holding its pipe, which writes a line there after the reader has ended, leaves --replay passing every assertion, the process ended with the reader and its line never read" "$out"
 
-# 160. A child that never ends ends the replay at its bound (the architect's class of round
-# 46). The case puts a python3 first on PATH whose first call of reader.py with the word
-# names sleeps 300 s and prints nothing, and runs --replay with IOC_CHILD_BOUND=20, which
-# lowers every bound of a child to 20 s; it must end exit 2, cannot run, every assertion it
-# leaves of the kind environment, its last line naming the reader and its bound of 20 s,
-# which only a run its bound ended prints. At 78256590 the replay waited the whole sleep, ran
-# the row with no function recording its programs' statuses and passed.
 dir="$(fresh reader-endless)"
 mkdir -p "$dir/reader-endless-bin"
 cat >"$dir/reader-endless-bin/python3" <<SH
@@ -4926,13 +4230,6 @@ bound_case "a reader.py that does not end makes --replay cannot run at its bound
     "^check\\.sh cannot run --replay: the install reader's reading of the programs of the row [^ ]+ was ended by its bound of 20 s, [0-9]+ s after it started\$" \
     "$out"
 
-# 161. A row's recorded command the machine ends by SIGKILL is no row that failed (the
-# architect's rule of round 46: a row's command that a signal ends ends the run cannot run,
-# of the kind environment, naming the row, the signal and how long it ran). The case adds a
-# row whose python3 kills its own process with SIGKILL, as the pod's memory guard kills the
-# largest process, and runs --replay, which must end exit 2, cannot run, every assertion it
-# leaves of the kind environment, its last line naming the row and signal 9. At 78256590
-# the row failed replay-command, "'python3 -c ...' exited 137", exit 1.
 dir="$(fresh row-killed)"
 jq -cn '{id: "f-killed-row", requirement: "r7", source: "this tree'"'"'s measurement", kind: "behaviour", claim: "The script prints ran once.", mark: "verified", evidence: {surface: "cli"}, command: "python3 -c '"'"'import os, signal; os.kill(os.getpid(), signal.SIGKILL)'"'"'", expect: {equals: "ran once"}, output: "ran once", note: "a row the machine ends by SIGKILL"}' \
     >>"$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
@@ -4941,11 +4238,6 @@ bound_case "a row whose command the machine ends by SIGKILL makes --replay canno
     "^check\\.sh cannot run --replay: the recorded command of the row f-killed-row was ended by signal 9 \\(SIGKILL\\), [0-9]+ s after it started\$" \
     "$out"
 
-# 162. A row's recorded command that runs past its bound is ended there (the architect's
-# rule of round 46). The case adds a row whose python3 sleeps 300 s and runs --replay with
-# IOC_CHILD_BOUND=20, which must end exit 2, cannot run, every assertion it leaves of the
-# kind environment, its last line naming the row and its bound of 20 s. At 78256590 the row
-# ran its whole sleep and failed replay-command, its output empty, exit 1.
 dir="$(fresh row-endless)"
 jq -cn '{id: "f-endless-row", requirement: "r7", source: "this tree'"'"'s measurement", kind: "behaviour", claim: "The script prints ran once.", mark: "verified", evidence: {surface: "cli"}, command: "python3 -c '"'"'import time; time.sleep(300)'"'"'", expect: {equals: "ran once"}, output: "ran once", note: "a row that runs past its bound"}' \
     >>"$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
@@ -4979,15 +4271,6 @@ bound_case "a jq the machine ends by SIGKILL while it reads a row's predicate ma
     "^check\\.sh cannot run --replay: the program 'jq .*', which evaluate ran, was ended by signal 9 \\(SIGKILL\\)\$" \
     "$out"
 
-# 164. A local text tool the machine ends by a signal in a list that feeds a loop is never
-# read as a short list (the architect's form of round 46). --citations reads the
-# repositories its project-code rows cite with `claims | jq -r 'select(.kind=="project-code")
-# | .evidence.repo // empty' | sort -u` into the loop that clones each, and a jq killed there
-# leaves the list empty or short. The case puts a jq first on PATH that kills its own
-# process with SIGKILL when it is given that filter, and runs --citations, which must end
-# exit 2, cannot run, every assertion it leaves of the kind environment, its last line
-# naming jq, mode_citations and signal 9. At 78256590 the loop read the empty list and the
-# mode went on to its verdicts.
 dir="$(fresh jq-killed-list)"
 mkdir -p "$dir/jq-killed-bin"
 cat >"$dir/jq-killed-bin/jq" <<'SH'
@@ -5003,15 +4286,6 @@ bound_case "a jq the machine ends by SIGKILL while it lists what a loop reads ma
     "^check\\.sh cannot run --citations: the program 'jq .*project-code.*', which mode_citations ran, was ended by signal 9 \\(SIGKILL\\)\$" \
     "$out"
 
-# 165. The commit a Landed line names is the whole word after its label, and a word the
-# reader cannot read fails (the architect's class of round 46: a reader of what an author
-# writes matches the whole token or fails by name, as cost_read does since case 152). At
-# 63caeeea --landed took as the commit the first run of seven to forty hexadecimal digits
-# after the label (grep -o), so a commit with a mistyped character was read as the digits
-# before it, which git resolves to the committed commit when they are a prefix of it: the
-# fixture's Landed line written as its commit with its thirteenth digit typed as the letter
-# o passed all of --landed. The case writes it so and runs --landed, which must fail
-# landed-proof, naming the page and the word and saying what a commit is.
 dir="$(fresh landed-commit-typo)"
 rows="$(cat "$dir/rows")"
 typo="${rows:0:12}o${rows:13}"
@@ -5024,14 +4298,6 @@ case_result "a Landed line whose commit holds a mistyped character fails --lande
     "landed-proof: the page .An execution record under the gen_ai\\. names. names its commit as .$typo. on its Landed line, which is no commit this gate reads: a commit is seven to forty lowercase hexadecimal digits" \
     "$(fixture_run "$dir" --landed)"
 
-# 166. A citing sentence that writes a fraction of decimals fails citation-figures, as one of
-# whole numbers does (the architect's class of round 46; the sibling of case 156). The reader
-# read a fraction as digits, a slash and digits alone, so at 63caeeea '0.72/0.55', two
-# thresholds written as one token, held a slash and was read as a place, no figure, and the
-# row its sentence cites was held to none: the sentence passed citation-figures. The case
-# writes after the fixture's one cited sentence 'It holds 0.72/0.55 of them [f-figure-1].',
-# which f-figure-1 does not print, and runs --citations, which must fail citation-figures,
-# naming the line and the form.
 dir="$(fresh citation-form-decimal-fraction)"
 sed -i "s|^The fixture.s count reads 12,617 rows \\[f-figure-1\\]\\.\$|& It holds 0.72/0.55 of them [f-figure-1].|" "$dir/judgement.md"
 grep -qxF "The fixture's count reads 12,617 rows [f-figure-1]. It holds 0.72/0.55 of them [f-figure-1]." "$dir/judgement.md" || {
@@ -5042,16 +4308,6 @@ case_result "a sentence citing f-figure-1 that writes 0.72/0.55 fails citation-f
     "citation-figures: line [0-9]+ of the judgement writes 0\\.72/0\\.55, a fraction, in a sentence that cites f-figure-1, and the gate reads a figure as digits with an optional decimal point, or as a thousands-grouped number" \
     "$(fixture_run "$dir" --citations)"
 
-# 167. A part of a symbol that starts with a digit is read whole, as a line or a line range,
-# and any other such part fails by name (the architect's class of round 46). resolve_symbol
-# read such a part by its first digits (grep -o '^[0-9]+'), so at 63caeeea the range 3-9
-# written beside a name, and 3–9 written with a dash, each read as line 3 of a file of three
-# lines and passed. The case writes the symbol of the fixture's row f-our-1, which cites
-# packages/daemon/internal/api/handoff.go, a file of three lines, as 'TesterVerdictRequired,
-# 3-9' and as 'TesterVerdictRequired, 3–9', and runs --citations over each: the first must
-# fail citation-our-code, naming the part 3-9, whose end the file does not hold; the second
-# must fail it, naming 3–9 as no line or line range the gate reads. The honest form,
-# 'TesterVerdictRequired, 1-3', passes it.
 for form in hyphen dash honest; do
     case "$form" in
     hyphen) part='3-9' ;;
@@ -5079,14 +4335,6 @@ for form in hyphen dash honest; do
     esac
 done
 
-# 168. Every path a citation's file field names is read, and the field is never cut at its
-# first colon (the architect's class of round 46). mode_citations took the field up to its
-# first colon (${file%%:*}) before it read its paths, so at 63caeeea a field that names a
-# first path with its line and a second path, 'packages/daemon/internal/api/handoff.go:1 and
-# packages/daemon/internal/api/no_such.go', was read as handoff.go alone, and the second
-# path, which the fixture does not hold, passed unread, as the live row s-pair-p6-source's
-# second path was never read. The case writes the file field of the fixture's row f-our-1 so
-# and runs --citations, which must fail citation-our-code, naming the row and the field.
 dir="$(fresh citation-file-two-paths)"
 claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 sed -i '/"id":"f-our-1"/s#"file":"packages/daemon/internal/api/handoff.go"#"file":"packages/daemon/internal/api/handoff.go:1 and packages/daemon/internal/api/no_such.go"#' "$claims_copy"
@@ -5098,12 +4346,6 @@ case_result "a citation whose file field names a path after a first path with it
     "citation-our-code: f-our-1 cites packages/daemon/internal/api/handoff\\.go:1 and packages/daemon/internal/api/no_such\\.go, which this repository does not hold" \
     "$(fixture_run "$dir" --citations)"
 
-# 169. A page's question is the whole word after its label, and a word the reader cannot read
-# fails (the architect's class of round 46). shape_questions took the first Q and digits after
-# the label (grep -o), so at 63caeeea a page whose Question line read 'Q1/Q3', two questions,
-# was read as Q1 alone and passed question-list, Q3 being named on the front page. The case
-# writes the question of the fixture's page 'An execution record under the gen_ai. names' so
-# and runs --shape, which must fail question-list, naming the line and the word.
 dir="$(fresh question-two-words)"
 awk '/^### /{title = substr($0, 5)} title == "An execution record under the gen_ai. names" && /^- \*\*Question:\*\* Q1 /{sub(/ Q1 /, " Q1/Q3 ")} {print}' "$dir/judgement.md" >"$dir/judgement.md.new" &&
     mv "$dir/judgement.md.new" "$dir/judgement.md"
@@ -5115,13 +4357,6 @@ case_result "a page whose question is Q1/Q3 fails --shape's question-list, namin
     "question-list: line [0-9]+ of the judgement names its question as .Q1/Q3., which is no question this gate reads: a question is Q and its number" \
     "$(fixture_run "$dir" --shape)"
 
-# 170. The repository a project-code row names is read whole, and one the reader cannot read
-# fails by name (the architect's class of round 46). mode_citations read the repository by
-# its last path element (${repo##*/}), so at 63caeeea a row whose repository's owner was
-# mistyped, 'ioc-projects/mas-lab', read as mas-lab, the clone sources.json pins for
-# ioc-project/mas-lab, and passed. The case writes the repository of the fixture's row
-# f-project-1 so and runs --citations, which must fail citation-project-code, naming the row
-# and the repository and saying how a repository is written.
 dir="$(fresh citation-repository-owner)"
 claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 sed -i '/"id":"f-project-1"/s#"repo":"mas-lab"#"repo":"ioc-projects/mas-lab"#' "$claims_copy"
@@ -5133,17 +4368,6 @@ case_result "a project-code row whose repository's owner is mistyped fails --cit
     "citation-project-code: f-project-1 cites the repository .ioc-projects/mas-lab., which names no repository sources.json pins a clone of: a repository is written whole" \
     "$(fixture_run "$dir" --citations)"
 
-# 171. Each part of a symbol is read against its own file, and a part that names no file
-# against the file before it (the architect's ruling of round 46 on check.sh:5632). At
-# 2b46c850 resolve_symbol read only the last line a symbol names, after its last colon, and
-# held it to the first path of the citation's file field, so a symbol naming two files read
-# the second file's line in the first, and the first file's line not at all, as the live row
-# d-28's 'merge-gate.md:81, pr-body.md:33-34' read as lines 33-34 of merge-gate.md. The case
-# writes the fixture's row f-our-1 as citing skills/legion-worker/references/pr-body.md, a
-# file of three lines, with the symbol 'pr-body.md:1, merge-gate.md:3', whose second part
-# names line 3 of merge-gate.md, a file of two lines beside it; at 2b46c850 line 3 was read
-# in pr-body.md and passed. --citations must fail citation-our-code, naming the part and
-# merge-gate.md.
 dir="$(fresh symbol-two-files)"
 claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 sed -i '/"id":"f-our-1"/s#"file":"packages/daemon/internal/api/handoff.go","symbol":"TesterVerdictRequired"#"file":"skills/legion-worker/references/pr-body.md","symbol":"pr-body.md:1, merge-gate.md:3"#' "$claims_copy"
@@ -5157,18 +4381,6 @@ case_result "a symbol whose second part names a line its own file does not hold 
     "citation-our-code: f-our-1 cites merge-gate\\.md:3, and skills/legion-worker/references/merge-gate\\.md holds no such line at [0-9a-f]+, 2 lines" \
     "$(fixture_run "$dir" --citations)"
 
-# 172. A qualified name its file holds only by its local part resolves only when each
-# component of its prefix stands in the file too (the architect's rule of round 46 on
-# resolve_symbol's local-part readings). resolve_symbol read a prefixed name by the text
-# after its last colon, and a dotted name by the text after its last dot, when its file did
-# not hold the part whole, and read nothing of the prefix, so at a1062b2e 'Engin.match'
-# resolved in a file holding `class Engine` and `def match`, on match alone, as any prefix
-# with a mistyped component did. The case commits packages/daemon/internal/api/engine.py into
-# the fixture, a class Engine with a method match, names that commit as our repository's in
-# sources.json, and writes the fixture's row f-our-1 as citing that file with the symbol
-# 'Engin.match', then 'Engine.match', running --citations over each: the first must fail
-# citation-our-code, naming the row, the part and the component Engin, which the file holds
-# only inside Engine; the honest form passes it.
 for form in mistyped honest; do
     case "$form" in
     mistyped) owner='Engin' ;;
@@ -5232,16 +4444,6 @@ for form in unset malformed; do
     fi
 done
 
-# 174. The local part of a qualified name is read as a whole word too (test round 46, the
-# class of the architect's round 46: a reader of what an author writes matches the whole
-# token or fails by name). resolve_symbol holds each component of a qualified name's prefix
-# to its file as a whole word (prefix_held, case 172), but finds the local part with git grep
-# -F, which matches it inside a longer word, so at 919871f2 'Engine.matc', its method name
-# typed short, resolved in a file of `class Engine` and `def match` and passed
-# citation-our-code. The case commits that file into the fixture as case 172 does and writes
-# the fixture's row f-our-1 as citing it with the symbol 'Engine.matc', then 'Engine.match',
-# running --citations over each: the first must fail citation-our-code, naming the row and the
-# part; the honest form passes it.
 for form in short honest; do
     case "$form" in
     short) local_part='matc' ;;
@@ -5275,14 +4477,6 @@ for form in short honest; do
     esac
 done
 
-# 175. A symbol part read as text is read as a whole word where it starts or ends with a
-# letter, a digit or `_` (test round 46, the class of case 174). resolve_symbol looks for a
-# part with git grep -F, which finds it inside a longer word, so at 919871f2 the fixture's row
-# f-our-1 written with the symbol 'TesterVerdictRequire', its last letter dropped, resolved
-# in packages/daemon/internal/api/handoff.go, which holds TesterVerdictRequired, and passed
-# citation-our-code. The case writes that symbol and runs --citations, which must fail
-# citation-our-code, naming the row and the part; the fixture's own symbol, the honest form,
-# passes in every other case of --citations.
 dir="$(fresh symbol-bare-short)"
 claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
 sed -i '/"id":"f-our-1"/s/"symbol":"TesterVerdictRequired"/"symbol":"TesterVerdictRequire"/' "$claims_copy"
@@ -5294,20 +4488,6 @@ case_result "a symbol its file holds only inside a longer word, TesterVerdictReq
     "citation-our-code: f-our-1 cites .*TesterVerdictRequire([^d]|$)" \
     "$(fixture_run "$dir" --citations)"
 
-# 176. A local text tool the machine ends by a signal while finish reads the verdict is never
-# read as a verdict (test round 46, the architect's class of round 46: every local text tool's
-# status is read where it runs). finish runs in the gate's own shell after the mode's
-# subshell, where bound_mode's functions do not stand, so its tools run bare: at 919871f2 a
-# grep killed in `grep -qxF "PASS $family" "$REPORTED"` read as no PASS, and the honest
-# fixture's --citations ended 'FAIL citation-our-code: it reported no verdict, so its code
-# crashed', exit 1; and the awk of declared_assertions killed there left no assertion
-# declared, and every assertion the mode had passed failed as one the table does not
-# declare, '6 of 6 assertions failed', exit 1. The case puts first on PATH, in turn, a grep
-# that kills its own process with SIGKILL when it is asked for the line 'PASS
-# citation-our-code', and an awk that does so when it is given declared_assertions'
-# program, and runs --citations over the honest fixture with each; each must end exit 2,
-# cannot run, every assertion it leaves of the kind environment, its last line naming the
-# tool and signal 9, and never a FAIL.
 for tool in grep awk; do
     dir="$(fresh "finish-$tool-killed")"
     mkdir -p "$dir/finish-bin"
@@ -5329,15 +4509,6 @@ for tool in grep awk; do
         "$out" "$((EPOCHSECONDS - finish_start))" 150
 done
 
-# 177. A line a symbol part names is 1 or more, and so is each end of a line range (test
-# round 46, the tester's note on line_part). resolve_symbol read a part of digits as a line
-# and held it to a file that has at least that many lines, so at 32a62b2d a part 0 resolved
-# in any file, as did the range 0-3 in a file of three lines, and passed citation-our-code.
-# The case writes the symbol of the fixture's row f-our-1, which cites
-# packages/daemon/internal/api/handoff.go, a file of three lines, as
-# 'TesterVerdictRequired, 0' and as 'TesterVerdictRequired, 0-3', and runs --citations over
-# each, which must fail citation-our-code, naming the row, the part and line 0. Case 167's
-# honest form, 'TesterVerdictRequired, 1-3', passes it.
 for part in 0 0-3; do
     dir="$(fresh "symbol-line-zero-$part")"
     claims_copy="$dir/repo/docs/research/internet-of-cognition/claims.jsonl"
@@ -5351,18 +4522,6 @@ for part in 0 0-3; do
         "$(fixture_run "$dir" --citations)"
 done
 
-# 178. A git that reads no Perl-compatible regular expression is a prerequisite --citations
-# lacks, never a deliverable whose tokens no file holds (the architect's addition of round 47
-# to the whole-token reading). resolve_symbol reads each symbol part, its local part and
-# each component of its prefix by git grep -P (whole_token, token_held), and a git built
-# without PCRE refuses every such search, 'fatal: cannot use Perl-compatible regexes when
-# not compiled with USE_LIBPCRE', so each part would read as one its file does not hold and
-# --citations would fail the deliverable for the machine. The case puts first on PATH a git
-# that refuses -P with that line and runs everything else by this machine's git, and runs
-# --citations over the fixture, which must end exit 2, cannot run, every assertion of the
-# kind prerequisite and none failed, its last line naming git, what git grep -P answered and
-# what provides it. At 32a62b2d, which read no part by -P, the run passed every assertion.
-# The honest form, this machine's git, is every other case of --citations.
 pcre_less="$WORK/git-without-pcre"
 mkdir -p "$pcre_less"
 cat >"$pcre_less/git" <<STUB
@@ -5397,26 +4556,6 @@ else
     case_failed "$pcre_case" "exit $RUN_STATUS, last line: $RUN_LINE; could not run, by kind: $(printf '%s' "$RUN_UNRUN" | cut -f2 | sort | uniq -c | tr -s ' \n' ' ')"
 fi
 
-# 179. A tool the machine ends by a signal in the ending's other places is no verdict and
-# leaves no run without its record (the architect's ruling of round 47 on case 176: the
-# rule holds in every shell the ending runs in, and a stop there writes the environment
-# ending through the one record). Case 176 reaches finish; the three places it does not
-# reach are run_ending's own write, check.test.sh's summary, which run_ending writes, and
-# run_mode's own reading of a mode its bound or a signal ended. At 32a62b2d each tool there
-# ran with its status unread: an mv killed as it renamed the record into place left the run
-# no record, so its reader read a crash, in a mode and in the summary alike; and an awk
-# killed as run_mode read what a mode a signal ended declares left nothing declared, so the
-# run ended 'all 0 assertions passed', exit 0. The case puts first on PATH, in turn: an mv
-# that kills itself with SIGKILL as it renames a record, <x>.new to <x>, into place, under
-# the honest fixture's --citations; the same mv under a summary of check.test.sh's own form,
-# one case that passed and run_ending cases, run by gate_run; and a jq that, at its first
-# call, kills the run of the mode run_mode made, the process its environment marks
-# IOC_MODE_INNER=1 under timeout, beside an awk that kills itself when it is given
-# declared_assertions' program, under --citations. Each must end exit 2, cannot run, every
-# unit it leaves of the kind environment, its last line naming the stop: the mv and
-# run_ending, written again by printf alone; the mv and run_ending in the summary; and the
-# mode ended by signal 9, the run itself (--citations) the one unit, since what the mode
-# declares was not read whole.
 ending_bin="$WORK/ending-bin"
 mkdir -p "$ending_bin/mv" "$ending_bin/mode"
 {
@@ -5655,23 +4794,6 @@ bound_case "a row whose xargs runs a program the machine ends by SIGKILL makes -
     "^check\\.sh cannot run --replay: the program 'xargs python3 -c .*' the row f-xargs-killed ran exited 125, which xargs exits with when a program it ran was ended by a signal, and the row ran [0-9]+ s\$" \
     "$out"
 
-# 183. A symbol part written as a file's name and a name it holds, `file.go:Symbol`, is read
-# as that file and that name (review 6011626086, its thread at check.sh's resolve_symbol). A
-# part its file does not hold whole reaches the reading of a prefixed name, which held the
-# local part to the paths the citation names and read the prefix as a namespace, each
-# component of it a word the file must hold (prefix_held), so at cf2e23db
-# `spendattrs.go:SpendRoleAttribute` failed because that file's text writes neither
-# spendattrs nor go as a word, and `count.py:quote_matches` held only because count.py's
-# text says count and py; a line after a file's name, `name.py:88-97`, was already read
-# against that file. The case commits two files into the fixture,
-# packages/daemon/internal/api/a.go and b.go, declaring the functions Alpha and Beta, neither
-# writing a, b or go as a word, names that commit as our repository's in sources.json, and
-# writes the fixture's row f-our-1 as citing both files, with the symbol
-# 'a.go:Alpha, b.go:Beta', then its dotted form 'a.go.Alpha, b.go.Beta', and then
-# 'a.go:Beta', running --citations over each: the first two must pass citation-our-code, and
-# the third, whose local part a.go does not hold though b.go does, must fail it, naming the
-# part and a.go. At cf2e23db the first two failed, each naming the component 'a' of the
-# prefix 'a.go'.
 for form in colon dot other; do
     case "$form" in
     colon) symbol='a.go:Alpha, b.go:Beta' ;;
@@ -5806,15 +4928,6 @@ for form in last first; do
     fi
 done
 
-# 186. A machine with no timeout lacks a prerequisite, named, and never ends 127 (the
-# architect's fourth note of round 48). run_mode runs the mode under GNU timeout by
-# bounded_run before the mode's prerequisites, timeout's line of prerequisite_table among
-# them, are read, so at cf2e23db a PATH with no timeout ended every mode exit 127, with no
-# ending record and no line naming what was missing. The mode's line for timeout is now read
-# before that run. The case runs --citations and --shape over the fixture with a PATH that
-# holds every program of this one but timeout (path_without), and each must end exit 2,
-# cannot run, every assertion it declares of the kind prerequisite and none failed, its last
-# line naming timeout and, as the table's line does, what provides it.
 path_without timeout
 for mode in citations shape; do
     dir="$(fresh "missing-timeout-$mode")"
@@ -6020,17 +5133,6 @@ for form in honest mistyped; do
     esac
 done
 
-# 192. A name and a colon before a line, `Symbol:line`, is read as text its file holds and as
-# that file's line (the architect's class of round 49: every symbol form the gate reads is
-# stated once, in check.sh's header above resolve_symbol, each pinned by a case that passes and
-# one that fails). The live row m-eval-our-scorers writes `askOnMessage:306` so, and no case
-# held the form. The case writes the fixture's row f-our-1, which cites
-# packages/daemon/internal/api/handoff.go, a file of three lines declaring
-# TesterVerdictRequired, with the symbol 'TesterVerdictRequired:3', then
-# 'TesterVerdictRequird:3', then 'TesterVerdictRequired:4', running --citations over each
-# (symbol_plant): the first must pass citation-our-code; the second, whose name is neither a
-# file nor text the file holds, must fail it, naming the part and the name; and the third, a
-# line past the file's end, must fail it, naming the file's three lines.
 for form in honest mistyped past-end; do
     case "$form" in
     honest) symbol='TesterVerdictRequired:3' ;;
@@ -6055,18 +5157,6 @@ for form in honest mistyped past-end; do
     esac
 done
 
-# 193. A part written in words is read as text its file holds, and one that no reading of its
-# form finds is reported as not checked, never passed unread (the architect's class of round
-# 49). resolve_symbol read any part holding a `/` as a path, by paths_at, which passes over a
-# part written in words and returns 0, so at ca8b6531 a part in words holding a slash passed
-# citation-our-code and was not listed as not checked, though nothing read it: twelve live
-# parts so, `GET /api/v1/delivery/pipeline` of n-2918-routes and
-# `skills/thermonuclear-code-quality/SKILL.md lines 22-23` of tc-our-2 among them. The case
-# writes the fixture's row f-our-1 as citing skills/legion-worker/references/pr-body.md with
-# the symbol 'one row per half', text that file holds, then 'the rows of
-# skills/legion-worker/references/merge-gate.md', text it does not hold, running --citations
-# over each: each must pass citation-our-code; the first must not be listed as not checked,
-# and the second must be, by the line `not checked: f-our-1 cites the part "..."`.
 for form in held unread; do
     case "$form" in
     held)
@@ -6086,12 +5176,6 @@ for form in held unread; do
     unchecked_result "$words_case" "$symbol" "$listed" "$out"
 done
 
-# 194. A quoted string is read as text its file holds, its quotes among it (the architect's
-# class of round 49). No case held the form. The case commits
-# packages/daemon/internal/api/mode.py, `MODE = 'strict'`, and writes the fixture's row f-our-1
-# as citing that file with the symbol "'strict'", then "'MODE'", a name the file writes
-# without quotes, running --citations over each: the first must pass citation-our-code; the
-# second must fail it, naming the part.
 for form in honest unquoted; do
     case "$form" in
     honest) symbol="'strict'" ;;
@@ -6112,15 +5196,6 @@ for form in honest unquoted; do
     esac
 done
 
-# 195. A part that is a file's name beside the paths the citation names is that file, and the
-# parts after it are read in it (the architect's class of round 49). Case 171 holds a file's
-# name before a line's colon, `merge-gate.md:3`; no case held a file's name written as a part
-# of its own, as the live row t-ml-cross-reference-docs writes `contracts.md`. The case writes
-# the fixture's row f-our-1 as citing skills/legion-worker/references/pr-body.md, a file of
-# three lines, with the symbol 'merge-gate.md, 2', then 'merge-gate.md, 3', merge-gate.md
-# being a file of two lines beside it, running --citations over each: the first must pass
-# citation-our-code; the second must fail it, naming line 3 and merge-gate.md, so line 3 is
-# read in merge-gate.md and not in pr-body.md, which holds it.
 for form in honest past-end; do
     case "$form" in
     honest) symbol='merge-gate.md, 2' ;;
@@ -6142,15 +5217,6 @@ for form in honest past-end; do
     esac
 done
 
-# 196. A part that is a file's name is read as a path at or below the paths the citation names
-# that is the name or ends with it after a slash (the architect's class of round 49; case 201
-# holds that no path elsewhere in the tree is read). Twelve live parts pass only so, as
-# `engine.py` of t-cp-drop-packages, cited in the directory packages/ioc-concord/, and no
-# case held the reading. The case writes the fixture's row f-our-1 as citing the directory
-# packages/daemon with the symbol 'handoff.go', the name of
-# packages/daemon/internal/api/handoff.go, which no file of the directory writes, then
-# 'handof.go', running --citations over each: the first must pass citation-our-code; the
-# second must fail it, naming the part and the directory.
 for form in honest mistyped; do
     case "$form" in
     honest) symbol='handoff.go' ;;
@@ -6171,18 +5237,6 @@ for form in honest mistyped; do
     esac
 done
 
-# 197. A prefixed name whose prefix is a namespace, `Namespace:Symbol`, holds where its file
-# holds the local part and each component of the prefix, and a prefix that names the file or
-# a module holds the part to that file (the architect's class of round 49). The live rows
-# ts-hold-key and ts-hold-actors write Turtle terms, `mas:sessionId`, and no case held that
-# form; cases 183 and 188 hold `file.ext.Symbol` and `module:attr` passing, and no case held
-# either failing. The case commits ontology/terms.ttl, a Turtle file that declares
-# <https://example.org/mas#sessionId> under `@prefix mas:` and never writes mas:sessionId whole,
-# and pkg/mod.py, a function func, and writes the fixture's row f-our-1 as citing both with
-# the symbol 'mas:sessionId, pkg.mod:func, terms.ttl.sessionId', then 'mass:sessionId', then
-# 'pkg.mod:fun', then 'terms.ttl.session', running --citations over each: the first must pass
-# citation-our-code; each other must fail it, naming the component mass, the name fun in
-# pkg/mod.py, or the local part session in ontology/terms.ttl.
 for form in honest namespace module file; do
     case "$form" in
     honest) symbol='mas:sessionId, pkg.mod:func, terms.ttl.sessionId' ;;
@@ -6216,14 +5270,6 @@ for form in honest namespace module file; do
     esac
 done
 
-# 198. A path is read as a path, a directory or a glob the commit holds (the architect's class
-# of round 49). The live rows r-12, d-codeowners-skills and t-ml-drop-libraries cite
-# `protocols/accord`, `skills/` and `src/mas/library/*`, and no case held the form. The case
-# writes the fixture's row f-our-1, which cites packages/daemon/internal/api/handoff.go, with
-# the symbol 'skills/legion-worker/references, skills/*/references', a directory and a glob
-# the fixture holds, then 'skills/legion-reviewer/references', which it does not, running
-# --citations over each: the first must pass citation-our-code; the second must fail it,
-# naming the part.
 for form in honest missing; do
     case "$form" in
     honest) symbol='skills/legion-worker/references, skills/*/references' ;;
@@ -6244,14 +5290,6 @@ for form in honest missing; do
     esac
 done
 
-# 199. A pattern holding `|`, a part that is no path, is read as an extended regular
-# expression a line of its file matches (the architect's class of round 49; one holding `(`,
-# `[` or `\` is one too, case 207, and any other holding `*` or `?` is a glob of names, cases
-# 204, 205 and 206). The live row d-29 cites `consensus|majority|quorum`, and no case held
-# the form. The case writes the fixture's row f-our-1, which cites
-# packages/daemon/internal/api/handoff.go, with the symbol 'TesterVerdict(Required|Missing)',
-# then 'TesterVerdict(Absent|Missing)', running --citations over each: the first must pass
-# citation-our-code; the second must fail it, naming the part.
 for form in honest unmatched; do
     case "$form" in
     honest) symbol='TesterVerdict(Required|Missing)' ;;
@@ -6271,18 +5309,6 @@ for form in honest unmatched; do
     esac
 done
 
-# 200. A part in no form of the symbol grammar fails by name and is never read as text (the
-# architect's class of round 49: a form the gate does not state is refused, not guessed at).
-# resolve_symbol read every part that no other reading took as text its file holds, so at
-# ca8b6531 `match(row)`, a call no form reads, passed citation-our-code in a file that writes
-# `def match(row):`. The case commits packages/daemon/internal/api/engine.py, that function,
-# pyproject.toml, the table [project.optional-dependencies], and lab.yaml, a list scenarios
-# whose item holds overlays, and writes the fixture's row f-our-1 as citing the three with the
-# symbol 'match, [project.optional-dependencies], scenarios[].overlays', a name, a table head
-# (form 8; a key path of form 5 before round 50) and a key path written with brackets, then
-# 'match(row)', then 'Engine::match', running --citations over each: the first must pass
-# citation-our-code; each other must fail it, naming the part as not a symbol form the gate
-# reads.
 for form in honest call scope; do
     case "$form" in
     honest) symbol='match, [project.optional-dependencies], scenarios[].overlays' ;;
@@ -6311,15 +5337,6 @@ for form in honest call scope; do
     esac
 done
 
-# 201. A file's name is read at or below the paths the citation names, and never anywhere else
-# in the tree (the architect's ruling of round 49 on the readings the grammar kept: a part
-# stands where the row cites it, not anywhere in the repository). At 1a24ac7d a part that is a
-# file's name passed when any path of the tree ended with it, so 'handoff.go' cited in the
-# directory skills passed citation-our-code on packages/daemon/internal/api/handoff.go, a file
-# below no path the citation names. The case writes the fixture's row f-our-1 as citing the
-# directories skills and packages/daemon with the symbol 'handoff.go', then the directory
-# skills alone with the same symbol, running --citations over each: the first must pass
-# citation-our-code; the second must fail it, naming the part and skills.
 for form in honest elsewhere; do
     case "$form" in
     honest) cited='skills, packages/daemon' ;;
@@ -6342,17 +5359,6 @@ for form in honest elsewhere; do
     esac
 done
 
-# 202. A path's glob is read as paths the commit holds, from the root or below a directory the
-# citation names, and never as a pattern over a file's text (the architect's ruling of round
-# 49). At 1a24ac7d a path holding `*` that named no path was read as an extended regular
-# expression over its file, so 'thermonuclear-deep-review/*', which names no path of the
-# fixture, passed citation-our-code in skills/legion-worker/references/pr-body.md, whose text
-# writes thermonuclear-deep-review, as the live row t-ml-drop-libraries's `src/mas/library/*`
-# passed on the text of its files while it names paths below the directories it cites. The
-# case writes the fixture's row f-our-1 as citing the directory skills with the symbol
-# 'legion-worker/*, skills/*/references', a glob below skills and one from the root, then
-# pr-body.md with the symbol 'thermonuclear-deep-review/*', running --citations over each: the
-# first must pass citation-our-code; the second must fail it, naming the part.
 for form in honest text; do
     case "$form" in
     honest) cited='skills' symbol='legion-worker/*, skills/*/references' ;;
@@ -6374,17 +5380,6 @@ for form in honest text; do
     esac
 done
 
-# 203. A bare file's name is a file beside the paths the citation names or none, and only a
-# full path, holding `/`, is read from the root of the tree (the architect's ruling of round
-# 49: a part stands where the row cites it). At 1a24ac7d symbol_file read any name, last, as
-# a path from the root, so 'NOTES.md:1' cited in skills/legion-worker/references/pr-body.md
-# read line 1 of the root's NOTES.md, a file beside no path the citation names, and passed
-# citation-our-code, as 'NOTES.md' did. The case commits NOTES.md and guide/NOTES.md, a line
-# each, and writes the fixture's row f-our-1 as citing pr-body.md and the directory guide with
-# the symbol 'guide/NOTES.md:1, NOTES.md', a full path from the root and a name in a cited
-# directory, then as citing pr-body.md alone with 'NOTES.md:1', then 'NOTES.md', running
-# --citations over each: the first must pass citation-our-code; each other must fail it,
-# naming the part.
 for form in honest line name; do
     case "$form" in
     honest) cited='skills/legion-worker/references/pr-body.md, guide' symbol='guide/NOTES.md:1, NOTES.md' ;;
@@ -6410,19 +5405,6 @@ for form in honest line name; do
     esac
 done
 
-# 204. A pattern written as a glob of names holds only where a name it covers stands (test
-# round 49, judged against the symbol grammar, form 8). The grammar's own example of a
-# pattern, `GEN_AI_*`, and the live rows m-tel-semconv-module's `GEN_AI_*` and r-21's
-# `gen_ai.*`, each name a set of names by a glob: the names that start with GEN_AI_, the
-# attributes under gen_ai. The gate reads a pattern as an extended regular expression a line
-# matches, as written, so at eb8cf706 `GEN_AI_*` (GEN_AI, then any number of `_`) held in a
-# file whose only such text is GEN_AIRPORT, and `gen_ai.*` (gen_ai, then anything) in one
-# whose only such text is gen_aix_total: in each the file holds no name the glob covers, and
-# --citations passed. The case commits packages/daemon/internal/api/x.go into the fixture,
-# names that commit as our repository's in sources.json, and writes the fixture's row
-# f-our-1 as citing that file with each pattern, over a file that holds only the longer word
-# and over one that holds a name the glob covers: the first two must fail citation-our-code,
-# naming the part; the last two pass it.
 for form in gen-ai-other gen-ai-dot-other gen-ai-honest gen-ai-dot-honest; do
     case "$form" in
     gen-ai-other) symbol='GEN_AI_*' body='package x\n\nconst GEN_AIRPORT = 1\n' ;;
@@ -6461,16 +5443,6 @@ for form in gen-ai-other gen-ai-dot-other gen-ai-honest gen-ai-dot-honest; do
     esac
 done
 
-# 205. A glob with a `*` inside it covers a name that starts and ends as the glob does, a whole
-# token (the tester's finding of round 49 on form 8, case 204). Read as an extended regular
-# expression, `a*_total` is any number of a and then _total, which every name ending in
-# _total holds, so at d75ea1dc it held in a file whose only such name is ba_requests_total,
-# whose a follows a letter, or a_requests_totals, whose _total runs on: no name the glob
-# covers. The case commits packages/daemon/internal/api/metrics.go, one name in a string, and
-# writes the fixture's row f-our-1 as citing that file with the symbol 'a*_total' (symbol_plant)
-# over a file holding a_requests_total, then ba_requests_total, then a_requests_totals, running
-# --citations over each: the first must pass citation-our-code; the other two must fail it,
-# naming the part.
 for form in honest start end; do
     case "$form" in
     honest) name='a_requests_total' ;;
@@ -6494,15 +5466,6 @@ for form in honest start end; do
     esac
 done
 
-# 206. A glob's `?` stands for exactly one character of a name (the architect's condition of
-# round 50 on form 8: the part's text alone decides which patterns are globs and which are
-# extended regular expressions). At d75ea1dc a part holding `?` and neither `|` nor `*`, as
-# `v?_total`, was in no form of the grammar and failed by name as no symbol form, whatever
-# its file held. The case commits packages/daemon/internal/api/metrics.go, one name in a
-# string, and writes the fixture's row f-our-1 as citing that file with the symbol 'v?_total'
-# (symbol_plant) over a file holding v1_total, then v10_total, whose run between v and _total
-# is two characters, then xv1_total, whose v follows a letter, running --citations over
-# each: the first must pass citation-our-code; the other two must fail it, naming the part.
 for form in honest long start; do
     case "$form" in
     honest) name='v1_total' ;;
@@ -6567,16 +5530,6 @@ for form in honest paren bracket backslash; do
     esac
 done
 
-# 208. A part that begins with `[` and ends with `]` is a table head, and holds only on a line
-# that is that head, its inside read as a glob (the architect's ruling of round 50: `[tool.*]`
-# was a false pass). An author cites the tables under [tool] of a pyproject.toml as
-# `[tool.*]`; at aec374fe the part held `[`, so it was read as an extended regular
-# expression, a bracket expression that matches any line holding t, o, l, `.` or `*`, and it
-# passed in a file with no such head. The case commits pyproject.toml and writes the
-# fixture's row f-our-1 as citing it with the symbol '[tool.*]' (symbol_plant) over a file
-# holding the head [tool.ruff], then over one whose only head is [project], then over one
-# whose only such text is the dotted key tool.x, with no brackets, running --citations over
-# each: the first must pass citation-our-code; the other two must fail it, naming the part.
 for form in honest no-head dotted; do
     case "$form" in
     honest) text=$'[project]\nname = "x"\n\n[tool.ruff]\nline-length = 100\n' ;;
@@ -6606,15 +5559,6 @@ for form in honest no-head dotted; do
     esac
 done
 
-# 209. A table head with no glob in it holds only on a line that is that head, after spaces or
-# tabs and before spaces, tabs and a comment, and never as text inside a line (the
-# architect's ruling of round 50). At aec374fe `[project]` was a key path of form 5, read as
-# text its file holds, so it passed in a file that writes `[project]` only in a comment. The
-# case commits pyproject.toml and writes the fixture's row f-our-1 as citing it with the
-# symbol '[project]' (symbol_plant) over a file holding the head [project], then the head
-# indented with a comment after it, then the head [projects] alone, then [project] only
-# inside the comment `# the [project] table is below`, running --citations over each: the
-# first two must pass citation-our-code; the other two must fail it, naming the part.
 for form in honest commented longer inline; do
     case "$form" in
     honest) text=$'[project]\nname = "x"\n' ;;
@@ -6645,22 +5589,6 @@ for form in honest commented longer inline; do
     esac
 done
 
-# 210. A module below a directory the citation names is a Python file, a .py file or a .pyi
-# stub, and never a file of another extension whose stem the run names (review 6031558230,
-# its thread at check.sh's module_below). module_below took the first file below the
-# directory whose name without its last extension was the run's last component, so at
-# ef564aae, with lib/core/schema.json beside lib/core/schema.py, `core.schema.load` was read
-# in schema.json, which git ls-tree lists first, and failed though schema.py declares load,
-# and `core.schema.notes` passed on schema.json's text. The case commits lib/core/schema.py,
-# a function load, lib/core/schema.json, a key notes, and lib/core/stub.pyi, the stub of a
-# function check, their text writing none of lib, core, schema and stub as a word, and writes
-# the row f-our-1 as citing the directory lib with the symbol 'core.schema.load,
-# core.stub.check', then 'core.schema.notes', then, over lib/core/schema.json alone, a key
-# load, 'core.schema.load', running --citations over each (symbol_plant): the first must pass
-# citation-our-code; the second, read in schema.py, which does not hold notes, must fail it,
-# naming notes and schema.py; and the third, whose run names no Python file, is read as a
-# qualified name and must fail it, naming the component core. At ef564aae the first failed,
-# naming load and schema.json, and the other two passed.
 for form in honest json-name json-only; do
     case "$form" in
     honest | json-name)
@@ -6693,22 +5621,6 @@ for form in honest json-name json-only; do
     esac
 done
 
-# 211. A file the citation names is a module only when it is a Python file, a .py file or a
-# .pyi stub, and a .py comes before a .pyi of its name (review 6031558230, the class of case
-# 210: a reader that picks a file by its stem holds the extension its form names).
-# module_names read any file's name without its last extension as a module, so at ef564aae
-# `schema.load`, cited in pkg/schema.json, a file holding only {"load": 1}, read schema.json
-# as the module schema and passed citation-our-code on the key load, though nothing in the
-# file is schema; and with pkg/schema.pyi named before pkg/schema.py, `schema.notes` was read
-# in the stub, which Python's import does not take, and passed on a name schema.py does not
-# hold. The case writes the row f-our-1 as citing pkg/schema.json holding {"load": 1} with the
-# symbol 'schema.load', then pkg/schema.json holding {"schema": {"load": 1}} with the same
-# symbol, then pkg/schema.py, a function load, with the same symbol, then 'pkg/schema.pyi,
-# pkg/schema.py', the stub declaring load and notes and the module load alone, with
-# 'schema.notes', running --citations over each (symbol_plant): the first, read as a
-# qualified name, must fail citation-our-code, naming the component schema; the second and
-# the third must pass it; and the fourth, read in schema.py, must fail it, naming notes. At
-# ef564aae the first and the fourth passed.
 for form in json json-namespace module stub-first; do
     case "$form" in
     json) cited='pkg/schema.json' symbol='schema.load' module_files=(pkg/schema.json '{"load": 1}') ;;
@@ -6741,20 +5653,6 @@ for form in json json-namespace module stub-first; do
     esac
 done
 
-# 212. A part that starts with a digit and is no line is read by every reading of its form that
-# reads it as a file or as text its file holds, and fails as no line only when none holds it
-# (review 6031558230, its thread at check.sh's resolve_symbol). resolve_symbol failed such a
-# part as no line right after it read the part as text, before it read it as a file's name at
-# or below the cited paths (5c) or as a path the commit holds (7), so at ef564aae, cited in
-# docs, `2024-report.md` failed though docs/deep/r/2024-report.md stands, while
-# `y2024-report.md` in its place held, and `2024/` failed though docs/2024/ stands. The case
-# commits notes/deep/r/2024-report.md and notes/2024/x.md, neither writing 2024, in the
-# directory notes, which holds nothing else (the fixture's docs holds the gate, whose text
-# names these parts), and writes the row f-our-1 as citing notes with the symbol
-# '2024-report.md', then '2024/', then '2024-missing.md', a name no path below notes ends
-# with, running --citations over each (symbol_plant): the first two must pass
-# citation-our-code; the third must fail it, naming the part as no line or line range the gate
-# reads. At ef564aae the first two failed so.
 for form in name directory missing; do
     case "$form" in
     name) symbol='2024-report.md' named='notes/deep/r/2024-report.md' ;;
@@ -6776,19 +5674,6 @@ for form in name directory missing; do
     esac
 done
 
-# 213. A part that starts with a digit is read as a file or as a module by a prefixed name and
-# by a qualified name, as any other part is (review 6031558230, the class of case 212: no
-# refusal runs before a reading that can hold the part). At ef564aae such a part failed as no
-# line before 6 read it as `file:Symbol` or `module:attr` and before 5d read it as
-# `file.ext.Symbol` or `module.symbol`, so `2024-report.md:Title`, `2024-report.md.Title`,
-# `2024_report:main` and `2024_report.main`, cited in notes, each failed, though
-# notes/2024-report.md holds Title and notes/2024_report.py declares main. The case commits
-# those two files, neither writing 2024, in the directory notes, which holds nothing else, and
-# writes the row f-our-1 as citing notes with each of the four symbols, then with
-# '2024-missing.md:Title', whose prefix names no file and no module, running --citations over
-# each (symbol_plant): the four must pass citation-our-code; the last must fail it, naming the
-# part as no line or line range the gate reads, since a namespace reading never holds such a
-# part (case 215). At ef564aae the four failed so.
 for form in file-colon file-dot module-colon module-dot missing; do
     case "$form" in
     file-colon) symbol='2024-report.md:Title' ;;
@@ -6812,15 +5697,6 @@ for form in file-colon file-dot module-colon module-dot missing; do
     esac
 done
 
-# 214. A pattern that starts with a digit is read by the rules of 8, as any other pattern is
-# (review 6031558230, the class of case 212). At ef564aae such a part failed as no line before
-# 8 read it, so `2024-*`, a glob of names, failed in a file that holds 2024-11-23, a name it
-# covers, and so did `2023|2024`, an extended regular expression a line of that file matches.
-# The case commits docs/notes.md and writes the row f-our-1 as citing it with the symbol
-# '2024-*', then '2023|2024', over a file holding 2024-11-23, then '2024-*' over one whose only
-# such text is x2024-11, whose 2024 follows a letter, running --citations over each
-# (symbol_plant): the first two must pass citation-our-code; the last must fail it, naming the
-# part as no line or line range the gate reads. At ef564aae the first two failed so.
 for form in glob regex glob-other; do
     case "$form" in
     glob) symbol='2024-*' text=$'released on 2024-11-23\n' ;;
@@ -6880,20 +5756,6 @@ for form in version prefixed honest; do
     esac
 done
 
-# 216. A glob in a file field or in a symbol part names a path whose characters are the glob's,
-# its `*` any run within one path element (found while the class of review 6031558230 was
-# fixed: a reader that turns a cited path into a pattern quotes every character it does not
-# read). paths_at turned a glob into an extended regular expression with only `.` quoted, so
-# `+`, `?`, `(`, `[`, `{`, `|`, `^` and `$` acted as its own characters: at ef564aae
-# `src/c++/*`, read as src/, one c or more, then a path element, named src/cc/x.h and not
-# src/c++/x.h. The case commits src/c++/x.h, then, in another fixture, src/cc/x.h alone, each
-# declaring CPP_HEADER, and writes the row f-our-1 as citing the file field 'src/c++/*' with
-# no symbol, as live rows cite a file alone, then as citing
-# skills/legion-worker/references/pr-body.md with the symbol 'src/c++/*' (symbol_plant),
-# running --citations over each: over src/c++/x.h both must pass citation-our-code; over
-# src/cc/x.h both must fail it, the first naming the field as a path the repository does not
-# hold, the second naming the part. At ef564aae each form read the wrong path: the two over
-# src/c++/x.h failed and the two over src/cc/x.h passed.
 for form in field part field-other part-other; do
     case "$form" in
     field | field-other) cited='src/c++/*' symbol='' ;;
@@ -6923,21 +5785,6 @@ for form in field part field-other part-other; do
     esac
 done
 
-# 217. A part in words holding a colon is read by the readings of a prefixed name (6), which
-# can hold it and never fail it (the architect's ruling on review 6031558230, the class of case
-# 212: no refusal runs before a reading that can hold the part). Form 2 reads such a part by 6,
-# else by 8, else not at all, but resolve_symbol failed it wherever the reading of 6 that
-# applied did not hold it, so at ef564aae `deploy: the replica count`, cited in a directory that
-# holds deploy.py, failed through the module reading, while the same part where no deploy.py
-# stands is not checked; `deploy.py: the replica count` failed naming the file; and
-# `cluster: the replica count` failed naming the component cluster. The case commits
-# notes/deploy.py, a function whose text writes ` replicas`, and notes/values.md, which holds
-# ` the replica count` and neither file writes cluster, and writes the row f-our-1 as citing
-# notes with each of those three symbols, then with 'deploy: replicas', which the module
-# deploy.py holds, running --citations over each (symbol_plant): each must pass
-# citation-our-code; the first three must be listed as not checked, by the line
-# `not checked: f-our-1 cites the part "..."`, and the last must not be. At ef564aae the first
-# three failed citation-our-code.
 for form in module file namespace held; do
     case "$form" in
     module) symbol='deploy: the replica count' listed=1 ;;
@@ -6959,20 +5806,6 @@ for form in module file namespace held; do
     unchecked_result "$words_case" "$symbol" "$listed" "$out"
 done
 
-# 218. A cited path is read as its characters stand, and a glob's characters but `*` too, by
-# every reading of the citation's files (found while the class of review 6031558230 was fixed:
-# paths_at and paths_below agree with git on what a cited path names). resolve_symbol handed git
-# the paths of the file field as pathspecs, which git reads with `?` and `[` as wildcards, and
-# a glob by git's glob magic, which reads `?`, `[` and `\` so too, so at ef564aae, with
-# notes/a[bc].md beside notes/ab.md, a name only ab.md holds passed in a citation of
-# notes/a[bc].md, as it did in one of notes/a?.md, and a name only a[bc].md holds failed in a
-# citation of the glob notes/a[bc]*.md, while one only ab.md holds passed there. The case
-# commits notes/a[bc].md, notes/a?.md and notes/a[bc]1.md, each holding ALPHA_X, and
-# notes/ab.md and notes/ab1.md, each holding BETA_Y, and writes the row f-our-1 as citing
-# notes/a[bc].md with the symbol 'ALPHA_X', then 'BETA_Y', then notes/a?.md with 'BETA_Y', then
-# notes/a[bc]*.md with 'ALPHA_X', then 'BETA_Y', running --citations over each (symbol_plant):
-# the two citing ALPHA_X must pass citation-our-code; each citing BETA_Y must fail it, naming
-# the part and the cited path. At ef564aae every form but the first did the opposite.
 for form in plain plain-other question-other glob glob-other; do
     case "$form" in
     plain) cited='notes/a[bc].md' symbol='ALPHA_X' ;;
@@ -6998,20 +5831,6 @@ for form in plain plain-other question-other glob glob-other; do
     esac
 done
 
-# 219. A glob names in git what paths_at reads it to name: each `*`, or run of `*`, within one
-# path element, and every path below a directory it names (found while the class of review
-# 6031558230 was fixed). paths_at reads `notes/*` as every path below notes, a directory among
-# them, and `notes/**/x.md` as notes/<one element>/x.md, while git's glob magic matched no file
-# below a directory `notes/*` names and read `**/` as any number of directories, so at
-# ef564aae, with notes/a/x.md holding ALPHA_X, notes/a/b/x.md holding BETA_Y and other/y.md
-# holding DELTA_Z, ALPHA_X failed in a citation of notes/*, though paths_at found that citation
-# by notes/a/x.md, and BETA_Y passed in one of notes/**/x.md, which paths_at reads as never
-# naming notes/a/b/x.md, as the live row t-cp-drop-scripts's protocols/*/skills/*/scripts/
-# searched no file of the directories it names. The case commits those three files and writes
-# the row f-our-1 as citing notes/* with the symbol 'ALPHA_X', then 'DELTA_Z', then
-# notes/**/x.md with 'ALPHA_X', then 'BETA_Y', running --citations over each (symbol_plant):
-# each citing ALPHA_X must pass citation-our-code; the other two must fail it, naming the part
-# and the cited glob. At ef564aae the first failed and the last passed.
 for form in directory directory-other star star-other; do
     case "$form" in
     directory) cited='notes/*' symbol='ALPHA_X' ;;
@@ -7034,17 +5853,6 @@ for form in directory directory-other star star-other; do
     esac
 done
 
-# 220. A glob holding no `/` names its paths at any depth, by every reading of the citation's
-# files (found while the class of review 6031558230 was fixed). paths_at reads `*.cfg` as every
-# path whose last elements match it, at any depth, as the live row r-23's `*.py` names every
-# Python file of mas-lab, while git's glob magic and paths_below read it from the root alone,
-# so at ef564aae, with notes/deep/x.cfg holding ALPHA_X and no .cfg file at the root, a
-# citation of *.cfg passed paths_at, and then ALPHA_X failed in it, and so did `x.cfg`, a
-# file's name at or below the cited glob (5c). The case commits notes/deep/x.cfg and
-# notes/deep/y.txt, which holds DELTA_Z, and writes the row f-our-1 as citing *.cfg with the
-# symbol 'ALPHA_X', then 'x.cfg', then 'DELTA_Z', running --citations over each (symbol_plant):
-# the first two must pass citation-our-code; the last must fail it, naming the part and the
-# glob. At ef564aae the first two failed.
 for form in text name other; do
     case "$form" in
     text) symbol='ALPHA_X' ;;
@@ -7067,19 +5875,6 @@ for form in text name other; do
     esac
 done
 
-# 221. A path part below a cited glob holding no `/` is read at any depth, as the glob itself is
-# (the architect's ruling: the rule above paths_at holds in every reading of a cited path).
-# Form 7 read a path part below each directory or glob the citation names by paths_at over the
-# glob and the part joined, `pkg*/sub/tools`, which holds a `/` and so was read from the root
-# alone, while the glob `pkg*` names its paths at any depth, and 5c read a file's name below a
-# glob from the root alone too. So at ef564aae, with a/pkg1/sub/x.py and
-# a/pkg1/sub/tools/run.sh committed, `sub/x.py` and `sub/tools`, cited in pkg*, each failed,
-# though a/pkg1 is a path the glob names and each stands below it. The case commits
-# a/pkg1/sub/x.py and a/pkg1/sub/tools/run.sh, then, in another fixture, a/pkg1/other.py
-# alone, and writes the row f-our-1 as citing the file field 'pkg*' with the symbol
-# 'sub/x.py', then 'sub/tools', over each tree, running --citations over each (symbol_plant):
-# over the first tree both must pass citation-our-code; over the second both must fail it,
-# naming the part and pkg*. At ef564aae the two over the first tree failed.
 for form in name directory name-other directory-other; do
     case "$form" in
     name | name-other) symbol='sub/x.py' detail='sub/x\.py' ;;
@@ -7198,18 +5993,6 @@ for form in field backslash quote field-other name; do
     esac
 done
 
-# 224. A measurement the interview states is a row of R2 and not of R1 (R1 of the
-# specification; the architect's acceptance at 3e1e50ce, item 7). citations.py read every
-# number of a record under check as a citation of it, so at 3e1e50ce the reconciliation's
-# rows r-1 to r-10 carried the interview's figures as rows of R1, beside the i-measure-* rows
-# of R2 that are this issue's only rows for those numbers, and citation-row passed them. The
-# case writes into the fixture's record under check a sentence of his measured claims, its
-# opening words broken across a line as the reconciliation breaks them, holding 85%, and
-# writes the row u-3 of R1 for that number, u-2's row with its claim changed, running --replay
-# over it: citation-row must fail, naming u-3 as no citation the record carries. Beside it the
-# same record with no row u-3 must pass citation-row, since the number is no citation of R1
-# and so no citation without its row. At 3e1e50ce the first passed citation-row and the
-# second failed it, naming the citation u-3 as one with no row.
 for form in row no-row; do
     dir="$(fresh "interview-measurement-$form")"
     evidence="$dir/repo/docs/research/internet-of-cognition"
@@ -7260,21 +6043,15 @@ if ! (
 ) >"$ACCORD_CASE/clone.log" 2>&1; then
     ACCORD_WHY="the clone of cognition-protocols at the commit sources.json pins could not be made: $(tail -1 "$ACCORD_CASE/clone.log" | head -c 240)"
 fi
-# accord_unrun <case>; ends the case as one that could not run, of the kind source, and returns
-# 0, when the clone could not be made; it returns 1 when the case can run.
 accord_unrun() {
     [ -n "$ACCORD_WHY" ] || return 1
     case_unrun "$1" source "$ACCORD_WHY"
 }
-# accord_stub <mode>; prints a copy of the stub omp, tests/omp-stub, whose mode file holds <mode>.
 accord_stub() {
     local copy="$ACCORD_CASE/stub-$1"
     rm -rf "$copy" && cp -r "$HERE/tests/omp-stub" "$copy" && printf '%s\n' "$1" >"$copy/omp-stub-mode" || return 1
     printf '%s' "$copy"
 }
-# accord_plant <name>; prints a fresh copy of the fixture whose claims.jsonl holds the row
-# i-skills-run as this directory's holds it, its command and its predicate among them, and
-# stops when it could not be planted.
 accord_plant() {
     local dir
     dir="$(fresh "$1")" &&
@@ -7284,8 +6061,6 @@ accord_plant() {
     printf 'FAIL the row i-skills-run could not be planted into the fixture\n' >&2
     exit 1
 }
-# accord_run <stub dir> [<argument>...]; the script run by hand, under env -i, with the stub first on
-# PATH and its models.yml as IOC_OMP_MODELS.
 accord_run() {
     local stub="$1"
     shift
@@ -7304,17 +6079,6 @@ else
     case_failed "$models_case" "exit $RUN_STATUS, last line: $RUN_LINE; could not run, by kind: $(printf '%s' "$RUN_UNRUN" | cut -f2 | sort | uniq -c | tr -s ' \n' ' ')"
 fi
 
-# 226. A session whose protocol does not lock is the row's FAIL, naming the row and what it
-# printed, never a read that failed. The script ends 1 and prints "result: not locked" when the
-# model answered and the state did not reach INTENT-LOCKED, and the row declares that status
-# (IOC_EXPECT_STATUS=1), so run_recorded's record of it is no failed read and the predicate,
-# one_of ["locked"], judges the output. This case guards that reading rather than bites: a
-# 3e1e50ce whose fixture carried the variable passes it, since the declared status was read the
-# same way there; as the fixture stood, with no IOC_OMP_MODELS, the script ended 2 and the row
-# failed as a read inside it, with no word of the predicate or of what the session printed. The
-# case plants the row and runs --replay with the stub in its stalled mode,
-# which ends the session after the first round: exactly one assertion, replay-command, must
-# fail, its one line naming the row, its command, the predicate and "not locked".
 stalled_case="a session that does not lock fails replay-command alone, naming the row i-skills-run, the predicate and what the run printed"
 if ! accord_unrun "$stalled_case"; then
     dir="$(accord_plant accord-stalled)" || exit 1
@@ -7323,19 +6087,6 @@ if ! accord_unrun "$stalled_case"; then
         "^FAIL replay-command: i-skills-run ran '.*accord-skills-run\\.sh\" --max-cost 11 .*' and its output does not meet \\{\"one_of\":\\[\"locked\"\\]\\}: not locked" "$out"
 fi
 
-# 227. A model gateway that does not answer is a source that did not, never a verdict on the
-# deliverable (check.sh's live-read rule, which the model gateway joins). The script ends 3 and
-# prints "result: model not reached (<cause>)" when the model gave no answer, HTTP 429, HTTP 5xx
-# or a refusal of the credential, and writes into the row's record the line check.sh's function of a
-# program writes, as evidence/concord-build-run.sh does for its curl, so that source_answer reads
-# the row's failure as the gateway's. At 3e1e50ce source_answer knew GitHub and Dispatch alone,
-# so the script's line was read as any failed read, and the row failed replay-command, exit 1:
-# "'omp -p --mode json --max-cost 2' exited 3, so its output is no reading of what the row
-# claims". The case plants the row and runs
-# --replay with the stub answering the first request with 429, 503 and 401 in turn: each run must
-# end exit 2, cannot run, every assertion it leaves of the kind source and none failed, its last
-# line naming the row, the model gateway, the rate limit, the server error or the credential,
-# and the cause the script printed.
 for gateway in 429 503 401; do
     case "$gateway" in
     429) refused="the model gateway's rate limit refused i-skills-run's read of its model through omp" said='HTTP 429' ;;
@@ -7356,10 +6107,6 @@ for gateway in 429 503 401; do
     fi
 done
 
-# 228. The honest form of cases 225 to 227: with the stub in its locked mode the session runs the
-# protocol to INTENT-LOCKED, the script prints "result: locked", and --replay over the fixture and
-# the row passes every assertion it declares. At 3e1e50ce the same --replay did not pass: the
-# fixture's run carried no IOC_OMP_MODELS, so the script ended 2 and the row failed.
 locked_case="--replay over the fixture and the row i-skills-run on the stub in its locked mode passes every assertion"
 if ! accord_unrun "$locked_case"; then
     dir="$(accord_plant accord-locked)" || exit 1
@@ -7402,8 +6149,6 @@ fi
 cap_case="the cost cap of the row i-skills-run is the --max-cost its command passes: the script hands it to omp, and ends cannot run with none, or with an omp whose help starts no line with that flag or with another flag the session passes"
 if ! accord_unrun "$cap_case"; then
     stub="$(accord_stub locked)"
-    # help_omp <name> <help text>: an omp under $ACCORD_CASE/<name>, beside the stub's
-    # models.yml, that prints the help text whatever it is asked.
     help_omp() {
         mkdir -p "$ACCORD_CASE/$1" &&
             printf '#!/bin/sh\ncat <<'"'"'HELP'"'"'\n%s\nHELP\n' "$2" >"$ACCORD_CASE/$1/omp" &&
@@ -7438,18 +6183,7 @@ if ! accord_unrun "$cap_case"; then
     fi
 fi
 
-# 231. The message to the assignee carries the ranking, every item of the list under "## The
-# ranking", in its order (R13 and c-published; the architect's acceptance at 3e1e50ce, item
-# 6). At 3e1e50ce published-delivery read the messages of the issue for the word "ranking"
-# alone, so a message under the heading "## The ranking" that left out an item of the list,
-# or gave the items in another order, passed, exit 0. Cases 231 to 237 run --published over
-# the fixture's own Dispatch (check.sh's fixture_published), whose delivery fixture_delivery
-# writes with one part missing. Here the message holds the first of the fixture's two items
-# alone, and then the two in the other order: each must fail published-delivery alone, exit
-# 1, its one FAIL naming the newest message and item 2 of the ranking.
 DELIVERY_NEWEST="^FAIL published-delivery: the newest message on this issue to its assignee, dispatch://INFRA-3134/message/[^ ]+ of [^ ]+, does not carry "
-# delivery_plant <name> <part>; prints a fresh copy of the fixture whose delivery
-# fixture_delivery writes without <part>, and stops when it could not be written.
 delivery_plant() {
     local dir
     dir="$(fresh "$1")" && fixture_delivery "$dir" "$2" && printf '%s' "$dir" && return 0
@@ -7466,24 +6200,10 @@ for form in ranking order; do
         "${DELIVERY_NEWEST}the ranking: item 2 of the list under '## The ranking' is not in it, one after another in the list's order$" "$(fixture_published "$dir")"
 done
 
-# 232. The message carries the paragraph on where the two accounts differ, the text under
-# "## Where the authors' account and the checked reading differ" (R13, the paragraph R2
-# requires). At 3e1e50ce a message holding the word "ranking" passed whatever else it held,
-# so a message with one sentence in place of the paragraph passed, exit 0. It must now fail
-# published-delivery alone, naming the paragraph. --self-test plants the same fault.
 dir="$(delivery_plant delivery-differ differ)" || exit 1
 one_failure_result "a delivery message without the paragraph on where the two accounts differ fails published-delivery alone, naming the paragraph" published-delivery \
     '^1 of 2 assertions failed: published-delivery$' "${DELIVERY_NEWEST}the paragraph on where the two accounts differ, " "$(fixture_published "$dir")"
 
-# 233. The message carries each candidate above one engineer-day with its default, the text
-# of the page's "Default if nobody answers" line after the page's title (R13). At 3e1e50ce a
-# message that named the candidate 'One definitions record' with another default passed,
-# exit 0. It must now fail published-delivery alone, naming the candidate and its default.
-# The second form gives two candidates each other's default. At e6a13e4e the text after the
-# first place a title stands, which is its item of the ranking, was searched for the default,
-# so a default under any title passed, exit 0. The text is now read after the last place the
-# title stands, up to the title of another candidate: each of the two candidates must fail,
-# naming its default.
 dir="$(delivery_plant delivery-default default)" || exit 1
 one_failure_result "a delivery message that names a candidate above one engineer-day without its default fails published-delivery alone, naming the candidate" published-delivery \
     '^1 of 2 assertions failed: published-delivery$' "${DELIVERY_NEWEST}the candidate 'One definitions record', above one engineer-day, with its default: its default does not follow its title$" "$(fixture_published "$dir")"
@@ -7506,16 +6226,6 @@ if case_read "$swapped_case" "$out"; then
     fi
 fi
 
-# 234. The comment on dispatch://INFRA-1098 records the gaps R8 found, each by the row
-# node-model.md's section "## 3. The gaps" cites for it, or, where that section cites none,
-# the judgement holds R8's sentence (the architect's ruling of 2026-11-25T02:09Z on item 6).
-# At 3e1e50ce published-delivery passed any comment of INFRA-1098 that held the word
-# INFRA-3134, so each of the two ways the part can fail passed, exit 0: a comment naming
-# this issue that cites one of the fixture's two gap rows, and a node-model.md whose section
-# of the gaps cites none beside a judgement without R8's sentence. Each must now fail
-# published-delivery alone, naming what is missing. The honest form of the second way, R8's
-# sentence in the judgement and no comment on INFRA-1098 at all, passes both assertions; at
-# 3e1e50ce it failed, since no comment held the word.
 dir="$(fresh delivery-gap-uncited)"
 jq '.[0].body |= sub("\n2\\. [^\n]*"; "")' "$dir/dispatch/upstream.json" >"$dir/upstream.json" &&
     mv "$dir/upstream.json" "$dir/dispatch/upstream.json" && ! grep -q 'n-gap-evidence-kind' "$dir/dispatch/upstream.json" || {
@@ -7540,14 +6250,6 @@ for form in unsaid said; do
     fi
 done
 
-# 235. The publication of the ranked list to the controller is judged by its record, a
-# comment of this issue that names the topic notifications.role.legion-infra-controller, gives
-# the time of the publication as a UTC time in RFC 3339 form, and carries the ranking as
-# published (the approved departure of the plan: "its topic, its time and the ranking as
-# published"). At 3e1e50ce any comment that held the topic passed, so a record whose list
-# leaves out the second item passed, exit 0, and so did a record that gives its time in words,
-# "this morning", and no UTC time. Each must now fail published-delivery alone, naming the
-# comment and what it lacks: item 2 of the ranking, or the time of the publication.
 for form in publication time; do
     case "$form" in
     publication)
@@ -7585,10 +6287,6 @@ for form in author target; do
         '^FAIL published-delivery: no message on this issue reaches its assignee: ' "$(fixture_published "$dir")"
 done
 
-# 237. The honest delivery of cases 231 to 236: the fixture's message holds every part, the
-# comment on INFRA-1098 cites both gaps and the record of the publication carries the
-# ranking, so --published passes both its assertions, exit 0, as it did at 3e1e50ce, and its
-# text says it reads the record of the publication and not the publication.
 dir="$(fresh delivery-honest)"
 out="$(fixture_published "$dir")"
 ending_result "the fixture's honest delivery passes --published" 0 '^all 2 assertions passed$' "$out"
@@ -7598,12 +6296,6 @@ else
     case_failed "--published says it reads the record of the publication to the controller and not the publication" "$(tail -2 "$out/text" | tr '\n' ' ')"
 fi
 
-# 238. The default branch carries every path under docs/research/internet-of-cognition/ the
-# judgement names, front page and pages (the architect's ruling of 2026-11-25T02:09Z). At
-# 3e1e50ce published-tree read seven fixed files and the files of the landed list and no path
-# of the judgement, so a page naming coordination/no-such-count.md, which the fixture's head
-# does not carry, passed, exit 0. The case plants --self-test's fault of published-tree
-# (fixture_plant): it must fail published-tree alone, naming the path.
 dir="$(fresh published-page-path)"
 fixture_plant "$dir" published-tree || {
     printf 'FAIL the page naming a file the head lacks could not be planted into the fixture\n'
@@ -7613,14 +6305,6 @@ one_failure_result "a page that names a file of this directory the default branc
     '^1 of 2 assertions failed: published-tree$' '^FAIL published-tree: the judgement names docs/research/internet-of-cognition/coordination/no-such-count\.md, and the default branch at [0-9a-f]+ does not carry it$' \
     "$(fixture_published "$dir")"
 
-# 239. The files each landed step changed are read at the step's own commit. The case makes a
-# commit on the fixture's head that removes skills/legion-worker/references/pr-body.md, the
-# file of the fixture's landed step, names that commit as the step's commit in sources.json
-# and the fixture's own repository as our repository's url, so the mode fetches it:
-# published-tree must fail alone, naming that commit and the file. At ded1a321 published-tree
-# read the head, so the removal on the head failed it; under the architect's reading of
-# c-published (dispatch://INFRA-3134/comment/a7256704-e233-4409-9ea5-3363591343d6) only the
-# step's own commit is read, so the case plants the removal in that commit, which the head is.
 dir="$(fresh published-landed-file)"
 (cd "$dir/repo" && git rm --quiet skills/legion-worker/references/pr-body.md && git commit --quiet -m "the landed step's file removed") &&
     step_commit="$(git -C "$dir/repo" rev-parse HEAD)" &&
@@ -7661,14 +6345,6 @@ for form in counted swallowed; do
         "$(fixture_run "$dir" --replay)"
 done
 
-# 241. A Dispatch read inside --citations' loop over the directory's references reads nothing
-# on its input, so a dispatch that reads its input never takes the references the loop has not
-# reached (the architect's condition (b) of 2026-11-25T05:29Z). At 2867db32 live_read ran its
-# command with the loop's input. The case puts a dispatch of its own first on PATH, which reads
-# its input away and then runs the real one, appends case 22's reference to a version Dispatch
-# does not hold after the fixture's own references, and runs --citations: it must fail
-# citation-dispatch naming that reference. At 2867db32 the first read took every reference
-# after it, and citation-dispatch passed.
 READING_DISPATCH="$WORK/reading-dispatch"
 mkdir -p "$READING_DISPATCH"
 printf '#!/bin/sh\ncat >/dev/null\nexec '"'"'%s'"'"' "$@"\n' "$(command -v dispatch)" >"$READING_DISPATCH/dispatch"
@@ -7680,13 +6356,6 @@ case_result "a dispatch that reads its input takes no reference from --citations
     'citation-dispatch: .*INFRA-3134/spec#b-61117349-45b4-496f-af67-24b0d4063953@v9999' \
     "$(PATH="$READING_DISPATCH:$PATH" fixture_run "$dir" --citations)"
 
-# 242. A landed page's committed proof reads nothing on its input, so a proof that reads its
-# input never takes the pages --landed's loop has not reached (the architect's condition (b)).
-# At 2867db32 the proof ran with the loop's input, the rest of the judgement's pages. The case
-# makes the fixture's landed step's proof, in sources.json and on its page, a command that
-# reads its input away and exits 0, and appends after that page a page that costs one
-# engineer-day and carries no state, which --landed must fail landed-proof naming. At
-# 2867db32 the proof took the page, and --landed passed.
 dir="$(fresh proof-reads-input)"
 jq '(.landed[] | select(.title == "An execution record under the gen_ai. names") | .command) = "cat >/dev/null; true"' \
     "$dir/repo/docs/research/internet-of-cognition/sources.json" >"$dir/sources.json" &&
@@ -7705,17 +6374,6 @@ one_failure_result "a landed proof that reads its input takes no page from --lan
     '^1 of 7 assertions failed: landed-proof$' "^FAIL landed-proof: the page 'A step that costs one day' gives its first step a cost of 1 engineer-day" \
     "$(fixture_run "$dir" --landed)"
 
-# 243. A landed step's sentences are read at the step's own commit, which the default branch's
-# history holds, and later work of other trees on the step's files is not --published's subject
-# (the tester's finding of round 52 and the architect's reading of c-published,
-# dispatch://INFRA-3134/comment/a7256704-e233-4409-9ea5-3363591343d6). On main 8ce41950 three
-# sentences of the two steps fcc746a3 landed stand in other words, since #5051 and other merges
-# changed pr-body.md and merge-gate.md after fcc746a3, and at ded1a321 published-tree read
-# main's tip and failed them, so a correct merge read as a FAIL. The case makes one commit on
-# the fixture's head, after the commit LANDED_ROWS the fixture's landed step names, that
-# rewrites the step's sentence 'one row per half' in pr-body.md as another tree would, and
-# names the fixture's own repository as our repository's url, so the mode fetches that head:
-# --published must pass both its assertions, exit 0.
 dir="$(fresh published-landed-later-words)"
 (cd "$dir/repo" && git merge-base --is-ancestor "$(jq -r '.landed[0].commit' docs/research/internet-of-cognition/sources.json)" HEAD &&
     git show "$(jq -r '.landed[0].commit' docs/research/internet-of-cognition/sources.json):skills/legion-worker/references/pr-body.md" | grep -qF 'one row per half' &&
@@ -7730,14 +6388,6 @@ dir="$(fresh published-landed-later-words)"
 ending_result "a landed step whose sentence the default branch's tip holds in later words, and whose own commit in the branch's history holds it, passes --published" 0 \
     '^all 2 assertions passed$' "$(fixture_published "$dir")"
 
-# 244. A landed step's sentence is read at the step's own commit, so a commit that lacks it
-# fails (the architect's reading of c-published,
-# dispatch://INFRA-3134/comment/a7256704-e233-4409-9ea5-3363591343d6). The case makes a
-# commit on the fixture's head that rewrites the step's sentence 'one row per half' in
-# pr-body.md, as case 243 does, names that commit as the step's commit in sources.json and the
-# fixture's own repository as our repository's url, so the mode fetches it: published-tree must
-# fail alone, naming the commit, the file and the sentence. At ded1a321 published-tree read the
-# head, which is that commit, and failed it too, with a line that names no commit.
 dir="$(fresh published-landed-sentence)"
 (cd "$dir/repo" && sed -i 's/one row per half/a row for each half of the pair/' skills/legion-worker/references/pr-body.md &&
     ! grep -qF 'one row per half' skills/legion-worker/references/pr-body.md &&
@@ -7752,17 +6402,6 @@ one_failure_result "a landed step's sentence its own commit lacks fails publishe
     "^FAIL published-tree: the landed step 'An execution record under the gen_ai\\. names' commits $step_commit, and skills/legion-worker/references/pr-body\\.md at that commit does not carry its sentence 'one row per half'\$" \
     "$(fixture_published "$dir")"
 
-# 245. A landed step another pull request merged (merged_in) is read at its own commit, which
-# the default branch's history holds, since a commit main never merged is no published step
-# (the architect's reading of c-published, and its reading A2, which reads a step of this pull
-# request at the pull request's squash instead, cases 247 and 248). The case makes a commit on
-# a side branch of the fixture's repository that adds a line to pr-body.md and keeps the step's
-# sentence, keeps that branch so the commit can be fetched, goes back to the fixture's branch,
-# whose head is unchanged, and names the side commit as the step's commit in sources.json,
-# merged in cybermonklabs/legion#4636, and the fixture's own repository as our repository's
-# url: published-tree must fail alone, naming the step, that commit and the head. At ded1a321
-# published-tree read the head alone, which carries the sentence, and never the step's
-# commit, so it passed, exit 0.
 dir="$(fresh published-landed-side)"
 (cd "$dir/repo" && branch="$(git branch --show-current)" && [ -n "$branch" ] &&
     git checkout --quiet -b side &&
@@ -7861,16 +6500,6 @@ one_failure_result "a landed step of this pull request whose own commit the defa
     "^FAIL published-tree: the landed step 'An execution record under the gen_ai\\. names' of this pull request commits $side_commit, .* is read at $squash_commit, .*, and skills/legion-worker/references/pr-body\\.md at that commit does not carry its sentence 'one row per half'\$" \
     "$(fixture_published "$dir")"
 
-# 248. The squash a step of this pull request is read at is the one commit of the branch's first
-# parents whose subject ends "(#<n>)" (the architect's reading A2), so two such commits leave
-# the step with no squash to read. The case plants case 247's side commit as the step's commit
-# and commits two changes on the fixture's branch whose subjects end "(#<n>)", each adding a
-# line to pr-body.md and keeping the sentence 'one row per half', so a gate that read either
-# would pass: published-tree must fail alone, naming the step and the count, 2. The gate at
-# 5787a79c read no squash: run on this case as on case 247, it failed published-tree alone with
-# "the landed step 'An execution record under the gen_ai. names' commits <the side commit>, and
-# the default branch's history at <the second squash> does not hold that commit, so its
-# sentences are not read".
 dir="$(fresh published-step-squashes)"
 pull_request="$(jq -r '.our_repository.pull_request' "$dir/repo/docs/research/internet-of-cognition/sources.json")"
 [[ "$pull_request" =~ ^[1-9][0-9]*$ ]] &&
@@ -7948,21 +6577,6 @@ for stop in killed bound slow-kill max-time errored; do
     fi
 done
 
-# 250. An omp whose --help prints no line for a flag the session passes is a missing
-# prerequisite of --replay, never the row's FAIL (the review's finding of round 18, thread
-# PRRT_kwDORFy7ds68Hugc). The script read the help inside the row and ended 2, "cannot run: omp
-# --help prints no <flag> flag", a status the row does not declare, so --replay failed the row
-# as a read inside it. The prerequisite table now holds the line flags|omp, which runs the
-# script's own --omp-flags, over the one list of the flags the script holds, before any row
-# runs. The case plants the row and runs --replay with, as its omp, a copy of the stub whose
-# help prints no --max-time line, in the mode no-max-time, which no branch of the stub names,
-# so its session would play the default, locked: it must end exit 2, every assertion it
-# leaves of the kind prerequisite and none failed, with no FAIL line, its last line naming
-# --max-time and what provides it. At 4a96bfa0 the table held no such line, so the row ran
-# its script, which read the help and ended 2, and the run failed replay-command alone, exit
-# 1: "i-skills-run ran its command and a read inside it failed: 'sh
-# .../evidence/accord-skills-run.sh --max-cost 11 ' exited 2, so its output is no reading of
-# what the row claims".
 flags_case="--replay over an omp whose --help prints no --max-time line cannot run, exit 2, of the kind prerequisite, naming the flag and what provides it, and fails no assertion"
 stub="$(accord_stub no-max-time)" && sed -i '/"--max-time=<value>"/d' "$stub/omp" && help="$("$stub/omp" --help)" &&
     printf '%s\n' "$help" | grep -q -- '--max-cost=' && ! printf '%s\n' "$help" | grep -q -- '--max-time' || {
@@ -8020,10 +6634,6 @@ for shape in one-subagent self-replied; do
 done
 
 # ==== the summary of check.test.sh begins below this line, where cases_copy cuts it ====
-# The summary, by the three endings and their precedence (check.sh's header): run_ending
-# reads every case this file counted, the ones that could not run among them, and this
-# run's scratch, prints the last line, writes the ending record and returns the status
-# this file ends with.
 CASES_SUMMARY=1
 run_ending cases
 exit "$?"

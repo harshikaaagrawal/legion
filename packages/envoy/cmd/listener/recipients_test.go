@@ -535,7 +535,7 @@ func watchJetStreamAPI(t *testing.T, uri string, conn *natsgo.Conn, subjects ...
 		}
 		t.Cleanup(func() { _ = subscription.Unsubscribe() })
 	}
-	if err := watcher.Flush(); err != nil {
+	if err := watcher.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the JetStream API probe: %v", err)
 	}
 	return probe

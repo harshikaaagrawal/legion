@@ -19,7 +19,7 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/supervise"
 )
 
-// The three fault states that keptLongRegressionSeeds keeps seeds 41, 427 and 701 for, and that
+// The three fault states that keptLongRegressionSeeds keeps seeds 41, 427 and 713 for, and that
 // TestEachKeptFaultSeedReachesTheStateOfItsFault checks each seed reaches.
 const (
 	keptFaultToldAgainAfterAFailedWrite   = "a decision told again after a catch-up whose telling write failed"
@@ -71,7 +71,7 @@ func (r *keptRun) markDropBesideADeliveringTelling(issue string, delivering int6
 	}
 }
 
-// markSpentRehold marks seed 701's state when the publish of a catch-up that carries kept
+// markSpentRehold marks seed 713's state when the publish of a catch-up that carries kept
 // decisions, held open in raceRow, drew a receipt timeout and reholdNotice took its spent branch.
 // The branch the daemon took is read from the line that branch alone logs (keptSpentReholdLine):
 // the run's outbox log hands the key each such line names to the run (keptOutboxLog), and the
@@ -234,7 +234,7 @@ func (s *keptForgetStore) MarkProcessed(ctx context.Context, tx pgx.Tx, source, 
 // raceRow then takes, and how raceRow races a catch-up for the seek. drop is the catch-up R the
 // seek of seed 427's state has armed (armedDrop), nil for none, which raceRow races with a
 // delivering answer and an operation that drops its tree's catch-ups (dropOpRank); spends is
-// whether the seek of seed 701's state is on, so raceRow races every sought catch-up with a
+// whether the seek of seed 713's state is on, so raceRow races every sought catch-up with a
 // receipt timeout and an operation that supersedes nothing the re-hold reads (spentReholdOpRank).
 // The drive computes the plan once as each step begins and keeps it on the run for that step
 // (keptRun.seekPlan), so every choice the step makes reads the one plan.
@@ -248,7 +248,7 @@ type keptSeekPlan struct {
 
 // faultSeekPlan is the plan of the seek this run's seed is set to (keptFaultSeeds), while the
 // marker of its state has not fired; once it has, the seek takes nothing and the run goes on as
-// the generator picks, save that the seek of seed 701's state then holds that state open
+// the generator picks, save that the seek of seed 713's state then holds that state open
 // (holdTheSpentState).
 func (r *keptRun) faultSeekPlan() keptSeekPlan {
 	switch {
@@ -278,13 +278,13 @@ func (r *keptRun) seekingSpentRehold() bool {
 	return r.seekSpentRehold && r.faults.spentRehold.Load() == 0
 }
 
-// spentHolding is whether the seek of seed 701's state holds that state open (spentHold), which
+// spentHolding is whether the seek of seed 713's state holds that state open (spentHold), which
 // it does only in a run whose seek is seekSpentRehold, once that state's marker has fired.
 func (r *keptRun) spentHolding() bool {
 	return r.spentHold != nil
 }
 
-// spentHoldOn is whether the seek of seed 701's state holds tree's architect at its launch, so the
+// spentHoldOn is whether the seek of seed 713's state holds tree's architect at its launch, so the
 // drive leaves out tree's steps that would end, relaunch or move that launch: the death of the
 // process in a task's turn (deathInTheTasksTurn), which relaunches the architect; for the root,
 // its park (park), whose re-admission starts it anew; and the adoption of the queued root into
@@ -293,7 +293,7 @@ func (r *keptRun) spentHoldOn(tree *keptTree) bool {
 	return tree != nil && r.spentHold == tree
 }
 
-// holdTheSpentState is what the seek of seed 701's state takes while it holds that state open:
+// holdTheSpentState is what the seek of seed 713's state takes while it holds that state open:
 // the listener switched to delivering where it stands at refusing the delivery or denying the
 // forward, so no catch-up of the held tree is finished undelivered by a refusal (noteRefusal),
 // which quiesce would answer with that architect's relaunch (relaunchAfterRefusal). The drive also
@@ -332,7 +332,7 @@ func keptRowIndex(rows []record.OutboxRow, id int64) int {
 // soughtRaceOp is the index in ops of the operation raceRow runs inside the publish of row while
 // the step's seek plan races it, and -1 to leave the pick to the generator: for seed 427's state,
 // on the catch-up the plan has armed (drop), an operation that drops the catch-ups of its tree
-// (dropOpRank); for seed 701's (spends), on a sought catch-up, one that supersedes nothing the
+// (dropOpRank); for seed 713's (spends), on a sought catch-up, one that supersedes nothing the
 // re-hold reads, one of another tree before one of the row's own (spentReholdOpRank). Ops are
 // ranked, and the first of the best rank is taken, so one seed always takes the same one.
 func (r *keptRun) soughtRaceOp(row record.OutboxRow, ops []keptRaceOp) int {
@@ -365,7 +365,7 @@ func (r *keptRun) soughtRaceOp(row record.OutboxRow, ops []keptRaceOp) int {
 // soughtRaceMode is the answer the step's seek plan gives the publish of row it races, and
 // whether it gives one: for seed 427's state a delivery on the catch-up the plan has armed (drop),
 // so the row is inside a publish that delivers while the race drops its tree's catch-ups; for seed
-// 701's (spends) a receipt timeout on a sought catch-up, so the re-hold queues the next copy until
+// 713's (spends) a receipt timeout on a sought catch-up, so the re-hold queues the next copy until
 // the last one's re-holds are spent.
 func (r *keptRun) soughtRaceMode(row record.OutboxRow) (keptPublishMode, bool) {
 	switch {
@@ -883,7 +883,7 @@ func keptArchitectStart(tree *keptTree, row record.OutboxRow) (record.SuperviseR
 	return request, true
 }
 
-// seekTheSpentRehold steers seed 701's run to its state: a catch-up's re-holds spent while its
+// seekTheSpentRehold steers seed 713's run to its state: a catch-up's re-holds spent while its
 // architect holds its launch. A catch-up of a driven tree whose architect holds the launch the
 // catch-up was written for (holdsItsLaunch), and whose tree nothing else stands to tell again
 // (nothingRetells), naming kept decisions, is raced (raceRow) with a receipt timeout, the one
@@ -978,7 +978,7 @@ func (r *keptRun) nothingRetells(tree *keptTree) bool {
 	return true
 }
 
-// spentReholdOpRank ranks an operation for the races of seed 701's state on a catch-up of tree:
+// spentReholdOpRank ranks an operation for the races of seed 713's state on a catch-up of tree:
 // the run of a start of another tree first, which a refused launch leaves to run again; then any
 // other operation of another tree — its ready, a hand-over, the re-admission of the root when tree
 // is not the root's; then one of tree itself, whose ready or start may queue a catch-up that

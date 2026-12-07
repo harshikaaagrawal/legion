@@ -9,6 +9,7 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/events"
@@ -47,16 +48,16 @@ type shippedPullRequest struct {
 
 // RecordDeployedEvents appends issue.deployed on the issue of every merged pull request of the
 // deploy repository that a production run has shipped and that carries no deployed_event_at yet,
-// and sets that marker, each in a transaction of its own; it answers how many it wrote. Which run
-// shipped a pull request is shippingRunJoin's rule, the one the timeline's waiting line reads, so
-// the event names the run the Delivery page shows. Once per pull request: the marker is set in the
-// event's transaction, under the row's lock and only while still null. If two passes cross, or
-// the row no longer names the same issue, the pass that cannot set the marker rolls back the
-// event it appended. A failed row ends the pass with its error: the rows before it stay written,
-// and the rest wait for the next call. The event uses IssueDeployedEventPayload and
+// and sets that marker, each in a transaction of its own; it answers how many it wrote. The run is
+// that of the deploy attributed to the pull request (pull_request_deploys), the one the timeline's
+// waiting line reads, so the event names the run the Delivery page shows. Once per pull request:
+// the marker is set in the event's transaction, under the row's lock and only while still null. If
+// two passes cross, or the row no longer names the same issue, the pass that cannot set the marker
+// rolls back the event it appended. A failed row ends the pass with its error: the rows before it
+// stay written, and the rest wait for the next call. The event uses IssueDeployedEventPayload and
 // DeployedEventActor. The marker uses the database's now() because readers only check for null.
 func RecordDeployedEvents(ctx context.Context, pool *store.Pool, settings DeliverySettings, broker *events.Broker) (int, error) {
-	shipped, err := listUnrecordedShipped(ctx, pool, settings.DeployRepo, settings.Production())
+	shipped, err := listUnrecordedShipped(ctx, pool, settings.DeployRepo)
 	if err != nil {
 		return 0, err
 	}
@@ -74,17 +75,18 @@ func RecordDeployedEvents(ctx context.Context, pool *store.Pool, settings Delive
 }
 
 // listUnrecordedShipped lists the deploy repository's merged pull requests that name an issue, carry
-// no deployed_event_at, and that a production run has shipped (shippingRunJoin), oldest merge first
-// and those merged in one instant by id, as ListPullRequestsWaitingAt orders them.
-func listUnrecordedShipped(ctx context.Context, pool *store.Pool, deployRepo string, production Production) ([]shippedPullRequest, error) {
+// no deployed_event_at, and whose deploy (pull_request_deploys) is a production run's, oldest merge
+// first and those merged in one instant by id, as ListPullRequestsWaitingAt orders them. A pull
+// request a route's deploy shipped has no run for the event to name.
+func listUnrecordedShipped(ctx context.Context, pool *store.Pool, deployRepo string) ([]shippedPullRequest, error) {
 	rows, err := pool.Query(ctx, `
-		select pr.repo, pr.number, pr.issue_key, ship.run_id, ship.completed_at
+		select pr.repo, pr.number, pr.issue_key, ship.ship_run, ship.ship_at
 		from delivery_pull_requests pr
-		`+shippingRunJoin("$1", "$2", "$3")+`
+		`+pullRequestShipJoin("pr")+`
 		where pr.repo = $1 and pr.merged_at is not null and pr.issue_key is not null
-			and pr.deployed_event_at is null and ship.run_id is not null
+			and pr.deployed_event_at is null and ship.ship_run is not null
 		order by pr.merged_at, (pr.repo || '#' || pr.number) collate "C"
-	`, deployRepo, production.JobNames, production.ApplyStep)
+	`, deployRepo)
 	if err != nil {
 		return nil, fmt.Errorf("list shipped pull requests without their issue.deployed: %w", err)
 	}
@@ -130,6 +132,10 @@ func recordDeployedEvent(ctx context.Context, pool *store.Pool, broker *events.B
 	}
 	defer tx.Rollback(ctx)
 	if err := store.LockOwner(ctx, tx, store.IssueOwner(pr.IssueKey)); err != nil {
+		return false, err
+	}
+	// The claim is the write phase's first write: a delivery seen again appends no second event.
+	if claimed, err := claimEffect(ctx, tx, fmt.Sprintf("%s %s#%d", effectDeployedEvent, strings.ToLower(pr.Repo), pr.Number)); err != nil || !claimed {
 		return false, err
 	}
 	event, err := broker.Append(ctx, tx, model.Event{

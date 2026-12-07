@@ -1,0 +1,15 @@
+kind: Fixed
+body: >-
+  An issue no longer waits in verifying forever because its merge snapshot lacks fields. A release
+  before could record a merge made outside merging on the pull request's row alone, and the issue
+  then entered verifying with no final head, merge commit, base or repository in its snapshot, so
+  no read of its checks counted and its production check never opened. Every entry into verifying
+  from a merge now fills the fields the snapshot lacks from the merged pull request's row, the
+  daemon's boot does the same for each issue already in verifying, and the read of an issue's
+  checks first reads the pull request from GitHub to fill what the row could not give. A field the
+  snapshot already names is never replaced, a pull request of another number or one merged into
+  another issue's branch is never taken, and a pull request GitHub does not answer as merged writes
+  nothing and is logged with the reason.
+time: 2026-12-07T01:44:04Z
+custom:
+    Issue: merge-snapshot-at-verifying

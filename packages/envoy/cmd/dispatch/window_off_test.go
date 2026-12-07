@@ -291,10 +291,10 @@ func (g *windowOffGitHub) graphQL(query string, variables map[string]any) (kind,
 	const page = `"pageInfo":{"hasNextPage":false}`
 	const pull = `{"number":7,"state":"OPEN","headRefOid":"` + windowOffHead + `","headRefName":"feature","baseRefName":"main","isCrossRepository":false,"isDraft":false,"isInMergeQueue":false,"labels":{"nodes":[]},"latestOpinionatedReviews":{` + page + `,"nodes":[{"databaseId":701,"state":"APPROVED","submittedAt":"2026-01-01T00:00:00Z","author":{"login":"alice"},"commit":{"oid":"` + windowOffHead + `"}}]}}`
 	const repo = `"repository":{"nameWithOwner":"` + windowOffRepo + `"`
-	if strings.Contains(query, "search(") && variables["query"] == "repo:"+windowOffRepo+" is:pr is:open review:approved" {
-		return "approved pull request search", `"search":{` + page + `,"nodes":[` + pull + `]}`
-	}
 	if variables["owner"] == windowOffOwner && variables["name"] == windowOffName {
+		if strings.Contains(query, "pullRequests(states:OPEN") {
+			return "open pull request list", repo + `,"pullRequests":{` + page + `,"nodes":[` + pull + `]}}`
+		}
 		if strings.Contains(query, "mergeQueue") {
 			return "merge queue", repo + `,"defaultBranchRef":{"name":"main","target":{"oid":"` + windowOffBase + `"}},"mergeQueue":{"entries":{` + page + `,"nodes":[]}}}`
 		}

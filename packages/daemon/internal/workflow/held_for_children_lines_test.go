@@ -596,7 +596,7 @@ func heldParentReaders() []heldParentReader {
 					if err != nil {
 						return err
 					}
-					return h.r.engine.mergeForward(ctx, tx, issue, s.walk, pr, record.ConflictMergeNext)
+					return h.r.engine.mergeForward(ctx, tx, issue, s.walk, pr, record.ConflictMergeNext, nil)
 				}))
 			}
 			return answers

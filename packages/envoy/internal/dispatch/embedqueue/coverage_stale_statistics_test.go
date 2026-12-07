@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
 
@@ -41,21 +40,8 @@ import (
 // windows by the bitmap and Coverage took 1,339 ms and 2,963 ms.
 func TestCoverageFetchesNoWindowRowByRowWhileTheStatisticsLagTheVisibilityMap(t *testing.T) {
 	t.Parallel()
-	opened := openSmallCoverageCorpus(t)
+	database := openSmallCoverageCorpus(t)
 	ctx := context.Background()
-	// Every session of the database commits synchronously, whatever the server's setting, as the
-	// scale test's do (measureCoverageAtScale says why): with asynchronous commits the vacuum below
-	// marked no page all-visible in four runs of five on a pod's test server. A session takes the
-	// setting when it starts, so the test works on a store opened after it. A clone takes none of
-	// its template's database settings, so the setting is made here, on the clone; the corpus's own
-	// load committed in the template before the clone was made, and the checkpoint Postgres forces
-	// before it copies a database has flushed that commit.
-	mustExec(t, opened.Pool, `do $$ begin execute format('alter database %I set synchronous_commit = on', current_database()); end $$`)
-	database, err := store.Open(ctx, opened.Pool.Config().ConnString())
-	if err != nil {
-		t.Fatalf("open the database again: %v", err)
-	}
-	t.Cleanup(database.Pool.Close)
 	recordOnce(t, database)
 	mustExec(t, database.Pool, `vacuum (analyze) embeddings`)
 	var vacuumed float64

@@ -1,0 +1,20 @@
+kind: Fixed
+body: |-
+  With `ENVOY_CI_VERIFY=on`, the listener publishes a head's settlement on Dispatch's answer to the
+  verify request of its claim, however late the answer comes. Before, it took only an answer to the
+  newest request, wrote the request again every 2 minutes and gave the claim up after 10 minutes,
+  so an answer that took longer than 2 minutes could arrive after a newer request or after the
+  give-up. On 2026-12-06 Dispatch began posting the merge window's check runs on two repositories
+  at 06:50Z, and its answers then took up to 30 minutes. Settlement publication nearly stopped
+  around 07:17Z: the listener published 4 settlements from 07:20Z to 18:00Z, after publishing 59 to
+  103 every 10 minutes from 05:30Z to 06:50Z. Now the listener writes one request for each claim and
+  keeps the claim while the request waits: every 2 minutes it refreshes the claim and logs
+  `checks verify request unanswered` at WARN, and every 10 minutes it logs
+  `checks verify still unanswered; the listener keeps the head's claim until Dispatch answers` at
+  ERROR. It gives the episode up, with `checks verify gave up` and the backoff as before, only when
+  Dispatch deleted the request unanswered after giving its read up, or for good once the head's
+  last observation is the bucket's TTL old. An answer still authorizes a settlement only while the
+  record holds the claim's generation and snapshot and the claim is live.
+time: 2026-12-06T18:18:09Z
+custom:
+    Issue: pr7583

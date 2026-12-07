@@ -173,6 +173,7 @@ func rcChanged(t *testing.T, pool *pgxpool.Pool, key string, generation uint64, 
 // verifying with no change started and none to come. A report of the same defect in the re-run's
 // merging answers it with that next change (workflow's defectReport).
 func TestADefectAReadmissionLeftCarriedStartsTheNextChange(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	seedSlottedInPhase(t, pool, testProject, rcRoot, "B", phase.Retro, func(root *record.Issue) {
@@ -239,6 +240,7 @@ func TestADefectAReadmissionLeftCarriedStartsTheNextChange(t *testing.T) {
 // (recordCheckReasons took the check as already a reason, so nothing was recorded) and the next
 // change carried the old fail, whose deciding result decides nothing any more.
 func TestACheckReasonAReadmissionLeftCarriedIsNoReasonAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	seedSlottedInPhase(t, pool, testProject, rcRoot, "B", phase.Implementing, func(root *record.Issue) {

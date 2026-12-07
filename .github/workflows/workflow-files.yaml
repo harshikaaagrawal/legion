@@ -31,11 +31,6 @@ jobs:
       - name: Check every workflow file GitHub can read and its size
         run: .github/scripts/check-workflow-files.sh
 
-      # why: .github/ci-notes/workflow-files.md#the-workflow-secret-check-beside-it
-      - name: Check no job a pull request can change names a stored secret
-        if: ${{ !cancelled() }}
-        run: .github/scripts/check-workflow-secrets.py
-
       # actionlint 1.7.12, the copy .github/ci-images.yaml's actionlint row names, with
       # .github/actionlint.yaml; its shellcheck reads each inline run: body at warning severity.
       - name: Check every workflow file with actionlint

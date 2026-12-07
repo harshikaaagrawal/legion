@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
 	"github.com/sjawhar/envoy/internal/dispatch/mergewindow"
@@ -137,4 +138,125 @@ func TestTheSnapshotHoldsAPullRequestWithAPendingQueueMove(t *testing.T) {
 			t.Fatalf("verdicts = %+v; want %s at %s titled %q", verdicts, want.Conclusion, want.Head, want.Title)
 		}
 	}
+}
+
+// A reviewer's later approval overwrites the one a writers-only read returned, and its event
+// proves no write access, so until the refresh reads it again the pull request holds an approval
+// no writers-only read has returned: #1 is still a subject of the window, with its reviews unread,
+// and the head #1 shares with #2 is judged Not judged, never Free on #2's verdict alone; once the
+// writers-only read returns the approval the head is Free again. The same holds for an approval
+// of mallory, an account that cannot write, beside alice's approval a writers-only read returned:
+// #1 and the shared head are Not judged until the refresh, whose writers-only read leaves
+// mallory's review out, and then Free on alice's. #3, whose change to s.txt conflicts with #1's
+// and which ranks below #1 and above #2, is held by #1 while #1 is ready, and Not judged on the
+// state of #1 while #1's reviews are unread, as the window judges it with the real conflict
+// worker: #2 ranks below #3 and holds nothing of it. Negative control: a window that leaves #1
+// out while no counted approval stands judges the shared head Free on #2 alone, the success
+// GitHub's queue can take #2 on, landing #1's change unjudged, and #3 Free; one that ignores
+// mallory's approval judges #1 and the shared head Free before the refresh.
+func TestAReapprovalNoWritersOnlyReadReturnedLeavesItsHeadNotJudged(t *testing.T) {
+	h := mergewindowtest.NewHarness(t, storetest.Open(t))
+	h.Issue("ACME-1", "ACME", 1, "A")
+	h.Issue("ACME-2", "ACME", 2, "B")
+	h.Issue("ACME-3", "ACME", 1, "B")
+	base := h.Origin.SHA("main")
+	head := h.Commit(base, "shared change", map[string]string{"s.txt": "shared\n"})
+	lower := h.Commit(base, "lower change", map[string]string{"s.txt": "lower\n"})
+	h.Open(1, "ACME-1", head, "one", "main")
+	h.Open(2, "ACME-2", head, "two", "main")
+	for _, n := range []int{1, 2} {
+		h.Approve(n, head)
+		h.Settle(n, head)
+	}
+	judge := func(when string) mergewindow.HeadVerdict {
+		t.Helper()
+		snapshot, err := delivery.LoadWindowSnapshot(t.Context(), h.Store.Pool, mergewindowtest.Repo, h.Clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdicts := mergewindow.Evaluate(snapshot, nil).Heads
+		i := slices.IndexFunc(verdicts, func(v mergewindow.HeadVerdict) bool { return v.Head == head })
+		if i < 0 {
+			t.Fatalf("%s: no verdict of the shared head in %+v", when, verdicts)
+		}
+		return verdicts[i]
+	}
+	kinds := func(v mergewindow.HeadVerdict) map[int]mergewindow.VerdictKind {
+		kinds := map[int]mergewindow.VerdictKind{}
+		for _, p := range v.PullRequests {
+			kinds[p.Number] = p.Kind
+		}
+		return kinds
+	}
+	// refresh is the writers-only refresh a review event wakes (WindowReconcile.Refresh).
+	refresh := func(when string) {
+		t.Helper()
+		if err := delivery.NewWindowReconcile(h.Store.Pool, h.GitHubClient(), h.CI, []string{mergewindowtest.Repo}, nil).Refresh(t.Context()); err != nil {
+			t.Fatalf("%s: the writers-only refresh: %v", when, err)
+		}
+	}
+	// posted runs one pass of the evaluator, which asks the real conflict worker, and requires the
+	// run it posted at at.
+	posted := func(when, at, conclusion, title string) {
+		t.Helper()
+		h.Pass()
+		run, ok := h.GitHub.LatestCheckRun(at)
+		if !ok || run.Conclusion != conclusion || run.Title != title {
+			t.Fatalf("%s: the window's run at %s = %+v (posted %t), want %s %q", when, at, run, ok, conclusion, title)
+		}
+	}
+	if v := judge("approved"); v.Conclusion != "success" || kinds(v)[1] != mergewindow.Free || kinds(v)[2] != mergewindow.Free {
+		t.Fatalf("the shared head with both approvals read = %+v, want #1 and #2 Free", v)
+	}
+
+	// mallory, who cannot write to the repository, approves #1 beside alice's approval: GitHub
+	// holds her review, which a writers-only read leaves out, and its event records it.
+	nonWriterAt := time.Now().UTC()
+	h.GitHub.Edit(1, func(p *mergewindowtest.Pull) {
+		p.Approvals = append(slices.Clone(p.Approvals), mergewindowtest.Review{Reviewer: "mallory", Commit: head, ID: 98, SubmittedAt: nonWriterAt})
+	})
+	h.Deliver(map[string]any{"kind": "review", "action": "submitted", "number": "1", "author": "mallory", "review_id": "98",
+		"state": "approved", "commit_id": head, "head_sha": head, "submitted_at": nonWriterAt.Format(time.RFC3339Nano)})
+	if v := judge("approved by a non-writer"); v.Conclusion != "failure" || v.Title != "Not judged: the reviews of #1" || kinds(v)[1] != mergewindow.NotJudged {
+		t.Fatalf("the shared head with a non-writer's approval of #1 not read = %+v, want it and #1 Not judged on #1's reviews", v)
+	}
+	refresh("the non-writer's approval")
+	if v := judge("the non-writer's approval left out"); v.Conclusion != "success" || kinds(v)[1] != mergewindow.Free || kinds(v)[2] != mergewindow.Free {
+		t.Fatalf("the shared head once the writers-only read left the non-writer's approval out = %+v, want #1 and #2 Free on alice's", v)
+	}
+
+	h.Open(3, "ACME-3", lower, "three", "main")
+	h.Approve(3, lower)
+	h.Settle(3, lower)
+	posted("#3 beside a ready #1", lower, "failure", "Held by #1")
+
+	// alice approves #1 again: GitHub holds her new review, and its event overwrites the row the
+	// writers-only read wrote; the refresh it wakes has not run yet.
+	at := time.Now().UTC().Add(time.Minute)
+	h.GitHub.Edit(1, func(p *mergewindowtest.Pull) {
+		p.Approvals = []mergewindowtest.Review{{Reviewer: "alice", Commit: head, WriteAccess: true, ID: 99, SubmittedAt: at}}
+	})
+	h.Deliver(map[string]any{"kind": "review", "action": "submitted", "number": "1", "author": "alice", "review_id": "99",
+		"state": "approved", "commit_id": head, "head_sha": head, "submitted_at": at.Format(time.RFC3339Nano)})
+	read, err := delivery.ReadWindow(t.Context(), h.Store.Pool, mergewindowtest.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(read.PullRequests, func(p delivery.WindowPullRequest) bool { return p.Head.Number == 1 })
+	if i < 0 {
+		t.Fatalf("ReadWindow after the re-approval answered no #1: %+v", read.PullRequests)
+	}
+	if f := read.PullRequests[i].Facts; f == nil || !slices.Contains(f.Unread, mergewindow.UnreadReviews) {
+		t.Fatalf("#1's facts after the re-approval = %+v, want its reviews unread", f)
+	}
+	if v := judge("re-approved"); v.Conclusion == "success" || kinds(v)[1] != mergewindow.NotJudged {
+		t.Fatalf("the shared head after the re-approval = %+v, want #1 Not judged and no success", v)
+	}
+	posted("#3 while #1's re-approval is not read", lower, "failure", "Not judged: the state of #1")
+
+	refresh("the re-approval")
+	if v := judge("read again"); v.Conclusion != "success" || kinds(v)[1] != mergewindow.Free || kinds(v)[2] != mergewindow.Free {
+		t.Fatalf("the shared head once the writers-only read returned the approval = %+v, want #1 and #2 Free", v)
+	}
+	posted("#3 once #1's re-approval is read", lower, "failure", "Held by #1")
 }

@@ -158,6 +158,37 @@ func TestRenameIssueRepositoryWritesTheNewNameOnEveryColumnThatHoldsTheOld(t *te
 	})
 }
 
+func TestARenameMovesTheRepositoryOfEachCheckRowOfAnIssue(t *testing.T) {
+	ctx := t.Context()
+	st := migratedStore(t)
+	const from, to = "acme/old", "acme/new"
+	issue := closedIssueFixture("ACME-1", 1)
+	issue.Repo, issue.GitHubRepo = from, from
+	at := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	records := NewStore()
+	inTx(t, st, func(tx pgx.Tx) {
+		must(t, records.PutIssue(ctx, tx, issue))
+		for i := range 2 {
+			must(t, records.PutProductionCheck(ctx, tx, ProductionCheck{Issue: issue.Key, Project: issue.Project,
+				Tree: issue.Tree, Repo: from, Number: 11 + i, OpenedAt: at.Add(time.Duration(i) * time.Minute),
+				BoundAt: at.Add(time.Hour), Generation: issue.Generation}))
+		}
+		if count := renameLeft(t, ctx, tx, issue.Project, from)[RenameTableProductionChecks]; count != 2 {
+			t.Fatalf("rename finds %d production check rows, want 2", count)
+		}
+		written, err := RenameIssueRepository(ctx, tx, issue.Key, from, to)
+		must(t, err)
+		if count := written.Rows[RenameTableProductionChecks]; count != 2 {
+			t.Fatalf("rename moves %d production check rows, want 2", count)
+		}
+		checks, err := records.OpenProductionChecksOfTree(ctx, tx, issue.Tree)
+		must(t, err)
+		if len(checks) != 2 || checks[0].Repo != to || checks[1].Repo != to {
+			t.Fatalf("checks after rename = %+v, want both on %s", checks, to)
+		}
+	})
+}
+
 // Where the new name would give pull_requests_repo_branch one repository and branch twice — another
 // issue's pull request already holds the branch under the new name, in any spelling — the issue's
 // row under the old name is deleted and the other's stays, and the deletion names both issues; the

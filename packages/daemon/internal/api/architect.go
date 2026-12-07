@@ -74,11 +74,14 @@ type WaveReleaseRequest struct {
 // the mirror (blockers.UnfinishedOf) — the same list the child's own todo event carries — not from
 // the child's record.
 //
-// started names the children whose first phase this request started, and held each child the
-// request did not start because it waits on an unfinished issue, with the issues it waits on. A
-// child the tree's closed design gate withholds is in released alone: the gate, not a blocker,
-// holds it, its phase starts when the gate opens, and calling it started would be a lie. Both
-// lists follow the request's own order.
+// started names children whose first phase began since the request's first read. held names
+// children that did not start because they wait on unfinished issues, and names those issues.
+// A child withheld by a closed design gate is in released alone until the gate opens.
+// If a child joins a line the last rank decision does not cover, the daemon reads the next
+// decision outside the request's transaction. The pass that applies it can start the child
+// when a slot is free. The response lists the child in started only if that start commits
+// before the request reads the child again. Otherwise the child is in released alone.
+// The lists follow the request's order.
 type WaveReleaseResponse struct {
 	Released []string    `json:"released"`
 	Started  []string    `json:"started"`
@@ -1437,10 +1440,9 @@ func underTodoChild(children []releasedChild) map[string]bool {
 // (a parent outside the wave that the daemon does not record), whose write's event, when the
 // consumer delivers it, enters it on that same wait.
 //
-// A child in neither list is one this request started nothing for and that waits on nothing — its
-// tree's closed design gate holds it until the gate's opening starts it, or the workflow could not
-// record it yet and its write's event is still to start it — or one already running a phase before
-// the request, which holds nothing back.
+// A child in neither started nor held can be waiting for its design gate, its written event,
+// a decision that covers its line, or a free slot. A child already running before this request
+// is also in neither list.
 func (s *server) releaseOutcome(ctx context.Context, children []releasedChild) ([]string, []HeldChild, error) {
 	if s.pool == nil {
 		return nil, nil, errors.New("record dependencies are unavailable")

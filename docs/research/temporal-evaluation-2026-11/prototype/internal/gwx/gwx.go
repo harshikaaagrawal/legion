@@ -28,8 +28,6 @@ import (
 // the schema_migrations table golang-migrate keeps its own version in.
 var Tables = []string{"instances", "pending_events", "history", "activities", "attributes"}
 
-// Options is one process's view of the library: the schema its state lives in, the
-// name it locks rows under, and the two lock timeouts the experiments shorten.
 type Options struct {
 	// WorkerName is what the library writes into instances.worker and
 	// activities.worker when this process locks a task. Pinned by the experiment so
@@ -80,10 +78,7 @@ func Backend(db *sql.DB, o Options) backend.Backend {
 	)
 }
 
-// Instance is one row of the instances table: where a workflow instance stands, who
-// holds it and until when.
 type Instance struct {
-	// Found is false when no row exists for the instance at all.
 	Found bool
 	// InstanceID and ExecutionID are the instance's identity.
 	InstanceID  string
@@ -101,7 +96,6 @@ type Instance struct {
 	CompletedAt *time.Time
 }
 
-// String is the one-line form a fact prints.
 func (i Instance) String() string {
 	if !i.Found {
 		return "no row"
@@ -110,7 +104,6 @@ func (i Instance) String() string {
 		StateName(i.State), i.Queue, stamp(i.LockedUntil), stamp(i.StickyUntil), orNone(i.Worker), stamp(i.CompletedAt))
 }
 
-// StateName is what an instances.state integer means.
 func StateName(state int) string {
 	switch core.WorkflowInstanceState(state) {
 	case core.WorkflowInstanceStateActive:
@@ -129,7 +122,6 @@ func (i Instance) Finished() bool {
 	return i.Found && core.WorkflowInstanceState(i.State) == core.WorkflowInstanceStateFinished
 }
 
-// ReadInstance reads one instances row with SQL.
 func ReadInstance(ctx context.Context, db *sql.DB, instanceID string) (Instance, error) {
 	var i Instance
 	err := db.QueryRowContext(ctx, `SELECT instance_id, execution_id, state, queue,
@@ -162,14 +154,12 @@ type Activity struct {
 	Worker      *string
 }
 
-// String is the one-line form a fact prints.
 func (a Activity) String() string {
 	return fmt.Sprintf("activity_id=%s event_type=%s queue=%s schedule_event_id=%d locked_until=%s worker=%s visible_at=%s",
 		a.ActivityID, history.EventType(a.EventType), a.Queue, a.ScheduleEventID,
 		stamp(a.LockedUntil), orNone(a.Worker), stamp(a.VisibleAt))
 }
 
-// ReadActivities reads every activities row of one instance with SQL.
 func ReadActivities(ctx context.Context, db *sql.DB, instanceID string) ([]Activity, error) {
 	rows, err := db.QueryContext(ctx, `SELECT activity_id, event_type, queue, schedule_event_id,
 		visible_at, locked_until, worker FROM activities WHERE instance_id = $1 ORDER BY id`, instanceID)
@@ -199,8 +189,6 @@ func ReadHistory(ctx context.Context, db *sql.DB, instanceID string) ([]string, 
 	return readEventTypes(ctx, db, "history", instanceID)
 }
 
-// ReadPendingEvents is the same for the pending_events table: what is waiting to be
-// delivered to the instance.
 func ReadPendingEvents(ctx context.Context, db *sql.DB, instanceID string) ([]string, error) {
 	return readEventTypes(ctx, db, "pending_events", instanceID)
 }
@@ -277,7 +265,6 @@ func readEventTypes(ctx context.Context, db *sql.DB, table, instanceID string) (
 	return types, nil
 }
 
-// Events is a list of event type names as one line, for a fact.
 func Events(types []string) string {
 	if len(types) == 0 {
 		return "none"
@@ -285,7 +272,6 @@ func Events(types []string) string {
 	return fmt.Sprintf("%d: %s", len(types), strings.Join(types, " "))
 }
 
-// CountEvents is how many of one event type the list holds.
 func CountEvents(types []string, name string) int {
 	n := 0
 	for _, t := range types {
@@ -296,8 +282,6 @@ func CountEvents(types []string, name string) int {
 	return n
 }
 
-// WaitForInstance polls the instances row until pass accepts it, and fails with the
-// last row it saw when the timeout passes first.
 func WaitForInstance(ctx context.Context, db *sql.DB, instanceID string, timeout time.Duration, pass func(Instance) bool) (Instance, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -317,8 +301,6 @@ func WaitForInstance(ctx context.Context, db *sql.DB, instanceID string, timeout
 	}
 }
 
-// Result is what an experiment's activity reports: which performance of the side
-// effect this was, and the process that performed it.
 type Result struct {
 	Attempt int `json:"attempt"`
 	PID     int `json:"pid"`

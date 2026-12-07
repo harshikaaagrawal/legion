@@ -74,16 +74,19 @@ the branch added to the first three into the gate files and //ci: lines,
 refuses to load while it still binds one of those names.
 """
 
+import atexit
 import dataclasses
 import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from ci_filter_coverage import CACHE_WORKFLOW, TEST_SUFFIX, Read, TagRun, exact, gotestsum_prefix, repo_files, run
+from ci_filter_coverage import CACHE_WORKFLOW, TEST_SUFFIX, Read, TagRun, exact, gotestsum_prefix, model_test_specs, repo_files, run
 from ci_filter_coverage import at as at_in, gate as gate_in, load_repository_yaml, workflow_callers, REPO
 # Rule 10 of check-workflow-files.sh requires this wrapper for each bun test step of ci.yaml's
 # run and this upload action for each such job. bun_test_record.py defines both paths.
@@ -106,6 +109,9 @@ DOCS_SITE = ".github/workflows/docs-site.yaml"
 BROWSER_SITE = ".github/workflows/dispatch-browser.yaml"
 BROWSER_NIGHTLY = ".github/workflows/dispatch-browser-nightly.yaml"
 BUILD_TAGS = ".github/scripts/go_build_tags.py"
+# The pool a job's steps queue independent commands through, each step's command running beside
+# the others on the runner's cores (.github/ci-notes/ci.md#the-harness-pool).
+HARNESS_POOL = ".github/scripts/harness-pool.sh"
 
 
 # A ci.yaml job's `uses:` is the one place that says which file holds its steps: the halves of a
@@ -185,19 +191,24 @@ def pinned_step(job, step, workdir, script, runs, workflow=""):
                                          for where, pkgs, what, options in runs])
 
 
+def from_dir(workdir, path):
+    """`path`, a path from the repository root, as a step whose working directory is `workdir`
+    names it: one `..` per part of `workdir` before it, and for the root `path` itself."""
+    return "/".join([".."] * len(Path(workdir).parts) + [path])
+
+
 def darwin_vet_script(workdir):
     """The run of a darwin vet step in `workdir`: the tag sets BUILD_TAGS prints for the module,
     each as a whole `-tags=` flag so no line is empty, taken into a variable first so a failure
     of the script fails the step before go runs, then one vet of every package per set."""
-    up = "/".join([".."] * len(Path(workdir).parts))
-    return (f"flags=$(python3 {up}/{BUILD_TAGS} . darwin arm64)\n"
+    return (f"flags=$(python3 {from_dir(workdir, BUILD_TAGS)} . darwin arm64)\n"
             "while IFS= read -r flag; do\n"
             '  echo "Vetting for darwin with $flag"\n'
             '  GOOS=darwin GOARCH=arm64 go vet "$flag" ./...\n'
             'done <<< "$flags"')
 
 
-def darwin_vet(job, step, workdir):
+def darwin_vet(job, step, workdir, pool=None):
     """A step that vets every package of a module, its tests and every tagged file included, as
     darwin/arm64 compiles them: the vet each Go module's job runs so that a file compiling on
     linux alone fails the pull request, not a Mac. The step loops over the tag sets BUILD_TAGS
@@ -205,11 +216,15 @@ def darwin_vet(job, step, workdir):
     GOARCH in front of the go command put it outside the simple form: it is pinned whole, with
     one Run per set the script prints for the module now, each carrying the platform and that
     set, which makes the closure the one darwin compiles. check-ci-filters.sh's rule 20 then asks
-    go list whether those vets between them pass over any file darwin builds under some tags.
+    go list whether those vets between them pass over any file darwin builds under some tags. When
+    `pool` names a harness-pool entry, the pinned script is wrapped with pooled_script.
 
     The gate reads BUILD_TAGS and every .go file of the module, whose constraints it scans;
     darwin_vet_reads names both for the gate's `reads`."""
-    return pinned_step(job, step, workdir, darwin_vet_script(workdir), [
+    script = darwin_vet_script(workdir)
+    if pool is not None:
+        script = pooled_script(workdir, pool, script)
+    return pinned_step(job, step, workdir, script, [
         (workdir, ["./..."], f"GOOS=darwin GOARCH=arm64 go vet -tags {','.join(tags) or '(none)'} ./...",
          {"tags": ",".join(tags), "mode": "vet", "env": {"GOOS": "darwin", "GOARCH": "arm64"}})
         for tags in tag_sets(Path(workdir), "darwin", "arm64")
@@ -428,9 +443,9 @@ def install_gotestsum(job, workflow=""):
     )
 
 
-def install_model_tools(job, workflow=""):
+def install_model_tools(job, workflow="", step="Install pinned Quint for model replay"):
     return reads(
-        (".github/actions/install-model-tools/**", at(job, "Install pinned Quint for model replay", workflow)),
+        (".github/actions/install-model-tools/**", at(job, step, workflow)),
         (".github/ci-tools.yaml", "`.github/actions/install-model-tools/install.sh#ci_tools_field` reads the Quint and evaluator pins"),
         (".github/scripts/ci-tools.sh", "`.github/actions/install-model-tools/install.sh#source` loads ci_tools_fetch to fetch and verify the assets"),
     )
@@ -628,11 +643,9 @@ CLAUDE_ENVOY_JOB = CLAUDE_ENVOY_BUILD + reads(
                                           "packed tarball passes a listing longer than a pipe holds\" runs it for the repository "
                                           "url, and copies it beside the release's check, which runs it, and release-manifest-repository.test.ts "
                                           "and codex-packed.test.ts copy it beside the scripts that run it"),
-        (".github/actions/private-names-packed-plugin/**",
-         at("private-names", "./.github/actions/private-names-packed-plugin", job_file("claude-envoy"))),
+        (".github/actions/private-names-packed-plugin/**", at("claude-envoy", "./.github/actions/private-names-packed-plugin")),
         (".github/scripts/check-private-names.sh", ".github/actions/private-names-packed-plugin/action.yml runs it, "
-                                                   "called by " + at("private-names", "./.github/actions/private-names-packed-plugin",
-                                                                     job_file("claude-envoy"))),
+                                                   "called by " + at("claude-envoy", "./.github/actions/private-names-packed-plugin")),
         (f"{FIX}/session-grant.json", "packages/claude-envoy/tests/agent-stream-reply-grant.test.ts runs sessionGrantConfig, and "
                                       "`packages/envoy-client/test/nats-server.ts#sessionGrantConfig` and `packages/envoy-client/test/nats-server.ts#sessionGrantFixture` builds that grant "
                                       "from this file, which it imports as sessionGrantFixture"),
@@ -720,24 +733,41 @@ def legion_release_paths_runs():
     return out
 
 
-# lint's boundary step: golangci-lint, at the version the quality report installs
-# (`tools/quality/internal/tools/golangci.go#GolangciVersion`, the one pin), with the envoy
-# module's boundary configuration, over Dispatch's server
-# (.github/ci-notes/ci.md#dispatch-reaches-envoy-through-public-packages). Its version read, its
-# install and its run are outside the simple form, so .github/ci-gates/lint.go_notices.py pins the
-# step whole. The install names a version, so go builds golangci-lint outside the workspace and
-# reads no file of this repository. It installs into the directory the quality report later in
-# the job installs that version into (`tools/quality/internal/tools/golangci.go#golangciInstall`),
-# so the report finds the binary there and builds none. The run loads BOUNDARY_PACKAGES without
-# their tests: BOUNDARY_CONFIG sets run.tests to false.
+# lint's boundary step (.github/ci-notes/ci.md#dispatch-reaches-envoy-through-public-packages):
+# from packages/envoy it reads golangci-lint's version from
+# `tools/quality/internal/tools/golangci.go#GolangciVersion`, the one pin, and installs that
+# release; DISPATCH_MODULES_MODE picks `check` or `check --exact`, and the step runs
+# `go run ./cmd/dispatch-modules` with it, its `prove` with the golangci-lint it installed, and
+# that golangci-lint with the envoy module's boundary configuration over the patterns of
+# BOUNDARY_PACKAGE_FILE that `patterns` prints. Its version read, its install and its run are
+# outside the simple form, so .github/ci-gates/lint.go_notices.py pins the step whole: one Run for
+# the dispatch-modules command, and one for what golangci-lint loads, BOUNDARY_PACKAGES without
+# their tests, since BOUNDARY_CONFIG sets run.tests to false. `patterns` prints the list's patterns
+# that cover a package, so those load no package the whole list does not. The install names a
+# version, so go builds golangci-lint outside the workspace and reads no file of this repository.
+# It installs into the directory the quality report later in the job installs that version into
+# (`tools/quality/internal/tools/golangci.go#golangciInstall`), so the report finds the binary
+# there and builds none.
 BOUNDARY_STEP = "Dispatch reaches Envoy through public packages"
 BOUNDARY_CONFIG = f"{ENVOY}/.golangci-boundaries.yml"
+BOUNDARY_PACKAGE_FILE = "internal/dispatch/tables/lint-packages.txt"
+BOUNDARY_PACKAGES = (REPO / ENVOY / BOUNDARY_PACKAGE_FILE).read_text().split()
 GOLANGCI_PIN = "tools/quality/internal/tools/golangci.go"
-BOUNDARY_PACKAGES = ["./internal/dispatch/...", "./cmd/dispatch/..."]
-BOUNDARY_SCRIPT = r"""version=$(sed -n 's/^const GolangciVersion = "\(v[0-9][0-9.]*\)"$/\1/p' ../../tools/quality/internal/tools/golangci.go) || true
+DISPATCH_MODULES_MODE = ".github/scripts/dispatch-modules-mode.sh"
+BOUNDARY_SCRIPT = r'''
+version=$(sed -n 's/^const GolangciVersion = "\(v[0-9][0-9.]*\)"$/\1/p' ../../tools/quality/internal/tools/golangci.go) || true
 [ -n "$version" ] || { echo "::error file=tools/quality/internal/tools/golangci.go::this step reads golangci-lint's version from the line const GolangciVersion = \"v<version>\" of this file, and found none"; exit 1; }
-GOBIN="$RUNNER_TEMP/quality-cache/golangci-lint-$version" go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$version"
-"$RUNNER_TEMP/quality-cache/golangci-lint-$version/golangci-lint" run -c .golangci-boundaries.yml """ + " ".join(BOUNDARY_PACKAGES)
+golangci_dir="$RUNNER_TEMP/quality-cache/golangci-lint-$version"
+GOBIN="$golangci_dir" go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$version"
+golangci="$golangci_dir/golangci-lint"
+mode=$(../../.github/scripts/dispatch-modules-mode.sh)
+status=0
+go run ./cmd/dispatch-modules $mode || status=1
+go run ./cmd/dispatch-modules prove --golangci-lint "$golangci" || status=1
+patterns=$(go run ./cmd/dispatch-modules patterns) || status=1
+if [ -n "$patterns" ]; then "$golangci" run -c .golangci-boundaries.yml $patterns || status=1; else echo "::error::go run ./cmd/dispatch-modules patterns printed no pattern, so the lint would load nothing"; status=1; fi
+exit "$status"
+'''.strip()
 
 
 # The steps whose go commands are not in the simple form, pinned whole: envoy-go-build's
@@ -795,9 +825,11 @@ MEMORY_SCRIPT = f"""\
 pattern=$(../../{TAGGED_TESTS} memory ./cmd/dispatch)
 {gotestsum_prefix('dispatch-memory', verbose=True)} -tags memory -count=1 -timeout 60m -v -run "$pattern" ./cmd/dispatch"""
 CISTORE_MEMORY_STEP = "Memory tests of the CI store"
+# The job of ci-job-dispatch-memory.yaml, beside dispatch-memory, that runs that step.
+CISTORE_MEMORY_JOB = "dispatch-memory-cistore"
 CISTORE_MEMORY_SCRIPT = f"""\
 pattern=$(../../{TAGGED_TESTS} memory ./internal/cistore)
-{gotestsum_prefix('dispatch-memory-cistore', verbose=True)} -tags memory -count=1 -timeout 40m -v -run "$pattern" ./internal/cistore"""
+{gotestsum_prefix(CISTORE_MEMORY_JOB, verbose=True)} -tags memory -count=1 -timeout 40m -v -run "$pattern" ./internal/cistore"""
 DISPATCH_MP_STEP = "Two-process tests of the Dispatch server"
 DISPATCH_MP_SCRIPT = f"""\
 pattern=$(../../{TAGGED_TESTS} multiprocess ./cmd/dispatch)
@@ -824,20 +856,6 @@ SOAK_STEP = "Server-change soak of the listener"
 SOAK_SCRIPT = f"""\
 pattern=$(../../{TAGGED_TESTS} serverchange ./cmd/listener)
 {gotestsum_prefix('listener-server-change', verbose=True)} -tags serverchange -count=1 -timeout 15m -v -run "$pattern" ./cmd/listener"""
-# The airlock-lean job's two runs of the model comparison. `-run`, `-fuzz` and `-fuzztime` are no
-# flags the simple form reduces, so each step is pinned whole; they move no closure, since both
-# runs compile the proxyrules package's tests, whichever cases they then drive.
-AIRLOCK_JOB = "airlock-lean"
-AIRLOCK_LEAN = f"{ENVOY}/internal/cipher/proxyrules/lean"
-AIRLOCK_PKGS = ["./internal/cipher/proxyrules/"]
-AIRLOCK_SEED_STEP = "Compare the Go airlock with the model over the seed corpus"
-AIRLOCK_SEED_SCRIPT = (f"{gotestsum_prefix('airlock-seed', verbose=True)} "
-                       "-v -run '^(FuzzAirlock|TestModelAgreesOnHostShapes|TestTheModelRefusesAHostlessEntry)$' ./internal/cipher/proxyrules/")
-AIRLOCK_FUZZ_STEP = "Fuzz the Go airlock against the model"
-AIRLOCK_FUZZ_SCRIPT = f"{gotestsum_prefix('airlock-fuzz')} -fuzz FuzzAirlock -fuzztime=120s -run FuzzAirlock ./internal/cipher/proxyrules/"
-AIRLOCK_BUILD_STEP = "Build the Lean model"
-AIRLOCK_AXIOMS_STEP = "Print the theorems' axioms"
-AIRLOCK_AXIOMS_SCRIPT = f"{ENVOY}/scripts/airlock-lean-axioms.sh"
 # Go's cleanup detector: at each collection the runtime reports a cleanup or a finalizer whose
 # closure or argument reaches the object it is attached to. internal/dispatch/docs is the only
 # package of the repository that registers a cleanup (runtime.AddCleanup in roomcursor.go and
@@ -876,9 +894,8 @@ def legs_script(module, job, command):
     build = "".join(" -race" if word in ("-race", "--race") else f" {word}"
                     for word in words if word in ("-race", "--race") or word.startswith("-tags="))
     build += "".join(f" -tags={words[i + 1]}" for i, word in enumerate(words[:-1]) if word == "-tags")
-    up = "/".join([".."] * len(Path(module).parts))
     return ("set -o pipefail\n"
-            f"python3 {up}/{GO_LEGS_SCRIPT} {module} {job} ${{{{ matrix.leg }}}} ${{{{ strategy.job-total }}}}{build} "
+            f"python3 {from_dir(module, GO_LEGS_SCRIPT)} {module} {job} ${{{{ matrix.leg }}}} ${{{{ strategy.job-total }}}}{build} "
             f"| xargs -r {command}")
 
 
@@ -1752,7 +1769,6 @@ NOTE_AND_SPEC_PACKAGES = ["internal/dispatch/architecture/notes", "internal/runn
                           "cmd/architecture-check", "cmd/spec-check", "cmd/ci-report"]
 NOTE_AND_SPEC_STEP = "Test the architecture-note and spec-file rules and their commands"
 NOTE_AND_SPEC_PKGS = [f"./{p}/" for p in NOTE_AND_SPEC_PACKAGES]
-NOTE_AND_SPEC_TEXT = "go test -count=1 " + " ".join(NOTE_AND_SPEC_PKGS)
 
 # listenerwire's tests and wirecheck's, the tool its clients test runs, which envoy-go-build runs
 # in a step of their own, their one run. clients_test.go type-checks the daemon's listener clients
@@ -1763,7 +1779,6 @@ NOTE_AND_SPEC_TEXT = "go test -count=1 " + " ".join(NOTE_AND_SPEC_PKGS)
 LISTENERWIRE_PACKAGES = ["listenerwire", "internal/wirecheck"]
 LISTENERWIRE_STEP = "Test the listener's wire package, its clients and wirecheck"
 LISTENERWIRE_PKGS = [f"./{p}/" for p in LISTENERWIRE_PACKAGES]
-LISTENERWIRE_TEXT = "go test -count=1 " + " ".join(LISTENERWIRE_PKGS)
 
 # The route adopter, cmd/dispatch-route-adopt, runs its rows under git and under jj, so
 # envoy-go-skips installs jj (./.github/actions/install-jj) and tests the package in a step of its
@@ -1934,7 +1949,8 @@ def hold_envoy_legs(entry: dict, root=ENVOY) -> None:
     `elsewhere` is exactly the
     packages other jobs' steps are built here to run, each with that job: envoy-go-natslive's
     integration suite, the text checks, envoy-go-build's (NOTE_AND_SPEC_PACKAGES,
-    LISTENERWIRE_PACKAGES) and envoy-go-skips' route adopter (ADOPTER_PACKAGES). With go_legs.py's
+    LISTENERWIRE_PACKAGES), envoy-go-skips' route adopter (ADOPTER_PACKAGES), and the fixture
+    replay in formal-models. With go_legs.py's
     own check, every package of the module then runs
     once in the job it is built for, and every package of the counter's table in a plain leg,
     which counts its skips. check-ci-filters.sh imports this table in the changes and ci-filters
@@ -1985,6 +2001,7 @@ def hold_envoy_legs(entry: dict, root=ENVOY) -> None:
     elsewhere = {ENVOY_INTEGRATION_PACKAGE: ENVOY_NATSLIVE_JOB, TEXT_CHECK_PACKAGE: "text-checks"}
     elsewhere.update({p: "envoy-go-build" for p in NOTE_AND_SPEC_PACKAGES + LISTENERWIRE_PACKAGES})
     elsewhere.update({p: ENVOY_SKIPS_JOB for p in ADOPTER_PACKAGES})
+    elsewhere["modelreplay/fixturelock"] = "formal-models"
     if (entry.get(go_legs.ELSEWHERE) or {}) != elsewhere:
         problems.append(f"it runs packages elsewhere as {entry.get(go_legs.ELSEWHERE)}, and the packages other jobs' "
                         f"steps are built here to run are {elsewhere}")
@@ -2019,6 +2036,56 @@ RACE_API_LEGS_JOB = "envoy-go-race-api-legs"
 RACE_API_SCRIPT = legs_script(ENVOY, RACE_API.job,
                               "scripts/database-skips.sh --var DISPATCH_TEST_DATABASE_URL "
                               f"--var BROKER_TEST_DATABASE_URL --race --timeout {RACE_API.timeout}")
+
+# The API's restore test,
+# `packages/envoy/internal/dispatch/api/search_text_versions_rule_test.go#TestAPastTimeSearchAnswersTheSameWithTheSpecVectorStoredOnce`,
+# dumps a database of the service with pg_dump and restores it with pg_restore, the two PATH gives
+# where both are of the service's major or later, else the two of the newest
+# /usr/lib/postgresql/<major>/bin that are, and fails where neither gives both. The legs job's step
+# RACE_API_CLIENT_STEP installs a client of the service's major in one leg alone,
+# RACE_API_RESTORE_LEG (its `if: matrix.leg == 2`), the leg whose group of the package's tests
+# (.github/go-legs/packages/envoy/internal/dispatch/api.yaml) names the test. The three are held to
+# each other here rather than by a reader noticing: a rebalance that moved the test to another
+# group, a rename that left its old name in the group (go_legs.py then places the new name by its
+# hash, with a warning alone), or the step moved to another leg would each run the test in a leg
+# with no such client, where it fails.
+RACE_API_RESTORE_TEST = "TestAPastTimeSearchAnswersTheSameWithTheSpecVectorStoredOnce"
+RACE_API_RESTORE_LEG = 2
+RACE_API_CLIENT_STEP = "Install the PostgreSQL 18 client (the API's restore test)"
+
+
+def hold_race_api_restore_leg():
+    """Refuse a RACE_API_RESTORE_TEST that the group leg RACE_API_RESTORE_LEG of the API's legs runs
+    does not name, or that no file of the package declares as a test in the build the legs' runner
+    (ubuntu-24.04-arm, arm64) compiles with no -tags, as the legs' go test passes none
+    (declared_tests); and refuse a RACE_API_CLIENT_STEP that is not one step of the legs job whose
+    `if:` names that leg alone."""
+    package = RACE_API.packages[0].name
+    groups = [p.group for p in go_legs.places(ENVOY_LEGS)[0]
+              if p.job == RACE_API.job and str(p.leg) == str(RACE_API_RESTORE_LEG) and p.package == package]
+    named = sorted(group for group, names in go_legs.read_groups(ENVOY, package).items() if RACE_API_RESTORE_TEST in names)
+    problems = []
+    if len(groups) != 1 or named != groups:
+        problems.append(f"leg {RACE_API_RESTORE_LEG} of {RACE_API.job} in {GO_LEGS} runs group(s) {groups} of {package}, "
+                        f"and {go_legs.groups_path(ENVOY, package)} names {RACE_API_RESTORE_TEST} in group(s) {named}: put the "
+                        f"test in the one group that leg runs, or move RACE_API_RESTORE_LEG and the step's `if:` to the leg "
+                        f"whose group holds it")
+    files = declared_tests(ENVOY, [f"{ENVOY}/{package}"], [RACE_API_RESTORE_TEST], (ARM64,))
+    if not any(RACE_API_RESTORE_TEST in names for names in files.values()):
+        problems.append(f"no file of {ENVOY}/{package} that the legs' linux/arm64 build compiles declares "
+                        f"{RACE_API_RESTORE_TEST} as a test: follow the rename in RACE_API_RESTORE_TEST and in the group")
+    workflow = job_file(RACE_API.job)
+    steps = (((load_repository_yaml(REPO / workflow) or {}).get("jobs") or {}).get(RACE_API_LEGS_JOB) or {}).get("steps") or []
+    conditions = [str(step.get("if", "")) for step in steps if isinstance(step, dict) and step.get("name") == RACE_API_CLIENT_STEP]
+    if conditions != [f"matrix.leg == {RACE_API_RESTORE_LEG}"]:
+        problems.append(f"{workflow}'s job {RACE_API_LEGS_JOB} holds the step \"{RACE_API_CLIENT_STEP}\" with the "
+                        f"conditions {conditions}, and the restore test runs in leg {RACE_API_RESTORE_LEG} alone: give the "
+                        f"job one such step, with `if: matrix.leg == {RACE_API_RESTORE_LEG}`")
+    if problems:
+        raise ValueError(f"the API's restore test and the step that installs its PostgreSQL client: {'; '.join(problems)}")
+
+
+hold_race_api_restore_leg()
 
 
 # ---------------------------------------------------------------- the web app's display fixture
@@ -2614,7 +2681,7 @@ RACE_IMPOSSIBLE_PACKAGES = {under: {n for n in names if not race_impossible_alon
                             if any(not race_impossible_alone(under, n) for n in names)}
 RACE_IMPOSSIBLE_SCRIPT = race_impossible_script(
     RACE_IMPOSSIBLE_PACKAGES, pg_stat_statements_packages(),
-    pool=f"{'/'.join(['..'] * len(Path(ENVOY).parts))}/.github/scripts/harness-pool.sh",
+    pool=from_dir(ENVOY, HARNESS_POOL),
 )
 RACE_IMPOSSIBLE_ALONE_SCRIPT = race_impossible_script(RACE_IMPOSSIBLE_ALONE_RUN)
 
@@ -2667,11 +2734,12 @@ DAEMON_STAMPED_GATE_SCRIPT = (
 # neither, so a cached pass would say nothing about the text as it now stands.
 TEXT_CHECK_JOB = "text-checks"
 TEXT_CHECK_PKG = f"./{TEXT_CHECK_PACKAGE}/"
-TEXT_CHECK_TEXT = f"go test -count=1 {TEXT_CHECK_PKG}"
-# The modules whose text checks the job runs, in the order its steps run them: each step's
-# name carries the module path, so the path is written once and the name is built from it.
+# The modules whose text checks the job runs, in the order its steps queue them: each step's
+# name carries the module path and each pool entry's name the path's last part, so the path is
+# written once and both names are built from it.
 TEXT_CHECK_MODULES = (ENVOY, INFRA, DAEMON)
 TEXT_CHECK_STEPS = {module: f"Check the text {module} pins" for module in TEXT_CHECK_MODULES}
+TEXT_CHECK_ENTRIES = {module: f"text-{module.rsplit('/', 1)[-1]}" for module in TEXT_CHECK_MODULES}
 # The tools module (tools/, its own workspace tools/go.work, outside the root go.work): this job
 # runs its unit tests in one step (.github/ci-gates/text-checks.py), and the lint job builds the
 # quality report's command from it in another (.github/ci-gates/lint.go_notices.py).
@@ -2801,9 +2869,55 @@ LOADTEST_CLUSTER = "Test loadtest/cluster/cluster.sh (fakes kubectl, gh and curl
 # The step of envoy-go-checks that runs the scan tests of approve-check's session, which spawn
 # scripts/approve/scan.ts.
 SCAN_TESTS_STEP = "Scan tests of approve-check's session (bun; a stand-in Dispatch, no stack)"
-# The step that waits for the script harnesses a job queued through .github/scripts/harness-pool.sh
-# and is the verdict on them; envoy-go-checks, the test job and envoy-session-stall each have one.
+# The step that waits for the commands a job queued through HARNESS_POOL and is the verdict on
+# them; envoy-go-checks, the test job, envoy-session-stall, text-checks, envoy-go-build and lint
+# each have one.
 HARNESS_POOL_WAIT_STEP = "Wait for the script harnesses and judge them"
+
+
+def pooled(workdir, name, command, minutes=None):
+    """The run: of a step in `workdir` that queues `command` in the job's pool as the entry `name`:
+    HARNESS_POOL's path from that directory (from_dir), `start`, `--minutes <n>` where the command
+    has a bound of its own, the name and the command. The name is one word with no quote, so a
+    reader cuts it off the line at its spaces (go-test-step-expansion.py's go_command); a gotestsum
+    command's entry is the name of its jsonl file. A pooled go command is outside the simple form
+    check-ci-filters.sh reduces, so its step is pinned whole (pinned_step) to this text."""
+    if not re.fullmatch(r"[^\s'\"\\]+", name):
+        raise ValueError(f"the pool entry name {name!r} is not one word with no quote")
+    bound = f"--minutes {minutes} " if minutes is not None else ""
+    return f"{from_dir(workdir, HARNESS_POOL)} start {bound}{name} {command}"
+
+
+def pooled_script(workdir, name, script):
+    """The run: of a pooled step whose command is a multi-line script: the script as the body of
+    a shell function, pooled_<name> with each `-` of the name a `_`, which the step exports and
+    queues as `bash -e -c pooled_<name>`. ShellCheck reads a function body as code, where it reads
+    a here-document's body as data, so actionlint's ShellCheck lints the script as it lints a
+    step's own run:. `export -f` hands the function to the pooled `bash` through the environment,
+    which the pool's own processes pass on unchanged; `bash -e`, as GitHub runs a step's own run:
+    script; and the `pooled_` prefix keeps the function from shadowing a command it runs (`gofmt`)
+    or a function of HARNESS_POOL."""
+    function = "pooled_" + name.replace("-", "_")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", function):
+        raise ValueError(f"pooled_script: the pool entry name {name!r} does not make a bash identifier")
+    body = "\n".join(f"  {line}" if line else "" for line in script.splitlines())
+    command = f"bash -e -c {function}"
+    return f"{function}() {{\n{body}\n}}\nexport -f {function}\n{pooled(workdir, name, command)}"
+
+
+def harness_pool_reads(job):
+    """What every gate of a job that queues commands through HARNESS_POOL reads: the pool, whose
+    wait step is the verdict on them, the stamper it starts beside each, and the action that keeps
+    the stamper's record. A change to any of them must start the job."""
+    wait = at(job, HARNESS_POOL_WAIT_STEP)
+    return reads(
+        (HARNESS_POOL, f"{wait}, the verdict on each command a step above it queues through it"),
+        (".github/scripts/harness_line_times.py",
+         f"{wait}: {HARNESS_POOL} starts it beside each command it runs, on that command's log"),
+        (".github/actions/harness-times-upload/**", at(job, "Upload the harness case times")),
+    )
+
+
 # The two steps that open and close a job's CPU record, in each Go job of ENVOY_GO_FILE and in
 # envoy-go-checks (.github/ci-notes/ci.md#the-cpu-time-of-each-envoy-go-test-binary).
 GO_CPU_START = "Record the runner's facts and start its CPU sample"
@@ -2821,16 +2935,16 @@ def go_cpu_reads(job, workflow=""):
 
 
 # The check that no migration a database may have run is edited without its replaces line: a
-# script that builds the command with `go build` and runs the binary, so pinned whole, and the Run
-# stands for the command it compiles. EDITED_MIGRATIONS_BASE, which the step runs first, picks the
-# base and starts no go command.
+# pooled script that builds the command with `go build` and runs the binary against BASE, so
+# pinned whole, and the Run stands for the command it compiles. MIGRATION_BASE_STEP runs
+# EDITED_MIGRATIONS_BASE synchronously first, picks and fetches the base, and writes it to
+# GITHUB_OUTPUT for this check and the pmdoc differential.
+MIGRATION_BASE_STEP = "Write the migration base the edited-migrations check and the pmdoc differential compare with"
 EDITED_MIGRATIONS_STEP = "Check that no migration a database may have run is edited without its replaces line"
 EDITED_MIGRATIONS_BASE = ".github/scripts/edited-migrations-base.sh"
 EDITED_MIGRATIONS_SCRIPT = "\n".join([
-    f'base=$(../../{EDITED_MIGRATIONS_BASE})',
-    'echo "base=$base" >> "$GITHUB_OUTPUT"',
     'go build -o "$RUNNER_TEMP/edited-migrations" ./internal/pgmigrate/cmd/edited-migrations',
-    '"$RUNNER_TEMP/edited-migrations" --base "$base"',
+    '"$RUNNER_TEMP/edited-migrations" --base "$BASE"',
 ])
 SMOKE_IMAGE_STEP = "Build the listener image the smoke test runs against"
 BASE_IMAGES_STEP = "Read the smoke image's base images"
@@ -3181,6 +3295,129 @@ def model_validation_reads(why):
         # A malformed list must not hide any input. The Go test reports the stale list.
         return [Read("**", why)]
     return found
+
+
+def model_go_workspaces(root, modules):
+    """Temporary workspaces and preparation errors, keyed by model test module."""
+    # The file editors only parse directives; unlike go work use they need not run on the
+    # toolchain the members require.
+    env = dict(os.environ, GOWORK="off", GOFLAGS="", GOPROXY="off", GOTOOLCHAIN="local")
+
+    def go_file(kind, path):
+        args = (kind, "edit", "-json", str(path))
+        result = subprocess.run(["go", *args], cwd=root, env=env, capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(f"go {' '.join(args)}: {result.stderr.strip()}")
+        return json.loads(result.stdout)
+
+    def quote(path):
+        return json.dumps(str(path), ensure_ascii=False)
+
+    def version_key(version):
+        match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+)|([a-z]+)(\d+))?", version)
+        if not match:
+            raise ValueError(f"invalid Go version {version!r}")
+        major, minor, patch, kind, pre = match.groups()
+        minor = int(minor)
+        # Since Go 1.21, the language version sorts before prereleases and the first patch.
+        if patch is None and kind is None and minor < 21:
+            patch = "0"
+        return int(major), minor, int(patch or -1), kind or "", int(pre or 0)
+
+    @functools.cache
+    def module_info(directory):
+        path = directory / "go.mod"
+        info = go_file("mod", path)
+        if not info["Module"]["Path"]:
+            raise ValueError(f"{path} has no module directive")
+        return info
+
+    modules = dict.fromkeys(modules)
+    root_work = root / "go.work"
+    try:
+        work = go_file("work", root_work) if root_work.is_file() else {}
+        members = dict.fromkeys((root / use["DiskPath"]).resolve() for use in work.get("Use") or ())
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {}, dict.fromkeys(modules, str(exc))
+
+    scratch = None
+    workspaces, failures = {}, {}
+    for index, module in enumerate(modules):
+        try:
+            directory = (root / module).resolve()
+            if directory in members:
+                continue
+            tools = (root / "tools").resolve()
+            added = [directory]
+            if tools not in members and directory != tools and (tools / "go.mod").is_file():
+                added.append(tools)
+            used = (*members, *added)
+            versions = [work.get("Go") or "1.21"]
+            for path in used:
+                if version := module_info(path).get("Go"):
+                    versions.append(version)
+            lines = [f"go {max(versions, key=version_key)}"]
+            # Keep the root's use order.
+            lines.extend(f"use {quote(path)}" for path in used)
+            for entry in work.get("Replace") or ():
+                old, new = entry["Old"], entry["New"]
+                target, version = new["Path"], new.get("Version")
+                if not version:
+                    resolved = (root / target).resolve()
+                    # The runner omits a local replace of an added member by its own directory.
+                    if not old.get("Version") and resolved in added and module_info(resolved)["Module"]["Path"] == old["Path"]:
+                        continue
+                    if not os.path.isabs(target):
+                        target = os.path.abspath(root / target)
+                lines.append(" ".join(filter(None, ("replace", quote(old["Path"]), old.get("Version"),
+                                                    "=>", quote(target), version))))
+            if scratch is None:
+                # Listings may start as soon as a Run is declared; keep the workspaces through the walk.
+                scratch = TemporaryDirectory(prefix="model-go-work-")
+                atexit.register(scratch.cleanup)
+            workdir = Path(scratch.name) / str(index)
+            workdir.mkdir()
+            gowork = workdir / "go.work"
+            gowork.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            try:
+                shutil.copyfile(root / "go.work.sum", workdir / "go.work.sum")
+            except FileNotFoundError:
+                pass
+        except (OSError, ValueError, RuntimeError) as exc:
+            failures[module] = str(exc)
+        else:
+            workspaces[module] = gowork
+    return workspaces, failures
+
+
+def formal_model_runs(workflow, legs):
+    """The manifest's property-linked Go test package closures, each listed in the root go.work where
+    it uses the test's module, and otherwise in a workspace that adds that module and tools.
+    Keep tests with an unreadable workspace in the gate so closure() can report the failure.
+
+    The runner's own test workspace also adds tools where the root uses the module. No model package
+    imports tools, so that adds no repository path to the closure: it can change only the versions
+    of modules outside the repository, which the module pins this listing reads already decide.
+    """
+    try:
+        tests = model_test_specs(Path("."))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        # The model tree still selects validate, which reports the bad manifest.
+        return []
+    if not tests:
+        return []
+    root = Path.cwd()
+    # Use the root workspace when it uses the test's module; otherwise add the module and tools.
+    workspaces, failures = model_go_workspaces(root, (module for _, module, _, _, _ in tests))
+    return [
+        script_run("tools/models/internal/runner/go.go",
+                   'argv := goTestCommand(test, "-json", "-run", pattern)',
+                   at(legs, "Run the formal models", workflow), module, [package],
+                   tags=",".join(tags), env={"GOWORK": str(workspaces.get(module, root / "go.work")),
+                                            "GOOS": "linux", "GOARCH": "arm64"},
+                   workspace_error=failures.get(module, ""))
+        for _, module, package, _, tags in tests
+    ]
 
 
 # The sets a //ci:reads-set line of a test file names: each computed from the tree, or shared

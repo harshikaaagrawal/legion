@@ -1,20 +1,16 @@
 /**
- * The part of Claude Code's mod API that `./mod.ts` uses, hand-written from the declarations
- * Claude Code 2.1.310 ships (`@anthropic-ai/claude-code`'s `index.d.ts`, 17k lines), measured on
- * that release.
+ * The part of Claude Code's mod API that `./mod.ts` uses, hand-written from the 17k-line
+ * declarations Claude Code 2.1.310 exports through `/plugin-authoring`
+ * (`.claude-plugin/types/claude-code/index.d.ts`), measured on that release.
  *
- * Hand-written on purpose: taking the package as a devDependency for those 17k lines would move
- * `bun.lock`, and `bun.lock` is an input of claude-envoy's build (`scripts/build-inputs.txt`), so
- * every change to it rebuilds and re-commits `dist/` and `legion/`. The mod ships from source and
- * imports nothing of the package at run time, so nothing but type-checking needs it.
+ * Kept here because the npm archive does not include those declarations. The mod ships from
+ * source and imports nothing of the package at run time, so this file serves type-checking alone.
  *
- * What is here is what the mod uses, copied faithfully, with two reductions, both safe because
- * the mod only reads or relays the values:
- *   - a type the mod receives and passes on whole (`TurnStepResult`) declares the fields the mod
- *     reads, not every field Claude Code puts on it;
- *   - a string union the mod never branches on (`ModelForkResult`'s `reason`) is declared `string`.
- * `on(...)` really answers a `Registration` whose `catch` sets a handler; the mod sets none, so
- * the overloads here answer `void`.
+ * Received or relayed types declare only the fields the mod reads. Runtime objects pass through
+ * whole, including fields omitted here. A string union the mod never branches on may be declared
+ * `string`, as with `ModelForkResult`'s `reason`.
+ * `on(...)` answers a `Registration` whose `catch` sets a handler. The prompt guard uses it
+ * below; overloads for hooks that set no handler answer `void`.
  *
  * When this plugin is built against a newer Claude Code, check this file against that release's
  * declarations: nothing else does.
@@ -258,6 +254,16 @@ declare module "claude-code" {
     | { readonly text: string; readonly drop?: undefined }
     | { readonly drop: string; readonly text?: undefined }
 
+  export type PromptBox = { readonly text: string; readonly cursor: number }
+  export type PromptFilled = PromptBox & { readonly isFilled: boolean }
+  export type PromptSubmitInput = {
+    readonly text: string
+    readonly origin: { readonly kind: string }
+    readonly turnId?: string
+    readonly command?: unknown
+    readonly attachments?: readonly unknown[]
+  }
+
   export type CommandRunArgs = {
     readonly command: string
     /** Everything after the name, as the person would type it; left out, `""`. */
@@ -269,6 +275,12 @@ declare module "claude-code" {
     readonly text?: string
     /** What the model reads after the output and the person never sees. */
     readonly context?: readonly string[]
+  }
+
+  export type CommandRunInput = {
+    readonly command: string
+    readonly args: string
+    readonly origin: { readonly kind: string }
   }
 
   export type CommandSource = "builtin" | "plugin" | "user" | "mcp"
@@ -366,6 +378,8 @@ declare module "claude-code" {
     readonly prompt: {
       /** Submits a prompt; resolves once its turn ended. */
       submit: (input: PromptSubmitArgs) => Promise<PromptSubmitResult>
+      read: () => Promise<PromptBox>
+      fill: (input: PromptBox) => Promise<PromptFilled>
     }
     readonly command: {
       list: () => Promise<CommandInfo[]>
@@ -448,6 +462,32 @@ declare module "claude-code" {
         e: TurnStepInput,
         next: (e: TurnStepInput) => HookStream<TurnStepChunk, TurnStepResult>,
       ) => AsyncGenerator<TurnStepChunk, TurnStepResult | undefined>,
+    ): void
+    (
+      pattern: "prompt.submit",
+      hook: (
+        $: EngineInterface,
+        e: PromptSubmitInput,
+        next: (e: PromptSubmitInput) => Promise<PromptSubmitResult>,
+      ) => Promise<PromptSubmitResult>,
+    ): {
+      catch: (
+        hook: (
+          $: EngineInterface,
+          e: PromptSubmitInput,
+          next: ((e: PromptSubmitInput) => Promise<PromptSubmitResult>) & {
+            readonly called: boolean
+          },
+        ) => Promise<PromptSubmitResult> | PromptSubmitResult,
+      ) => void
+    }
+    (
+      pattern: "command.run",
+      hook: (
+        $: EngineInterface,
+        e: CommandRunInput,
+        next: (e: CommandRunInput) => Promise<CommandRunResult>,
+      ) => Promise<CommandRunResult>,
     ): void
     (
       pattern: "session.append",

@@ -81,18 +81,41 @@ func newRelayRigUnowned(t *testing.T, first, max time.Duration, sessionOptions .
 	return newRelayRigUnownedAs(t, first, max, nil, sessionOptions...)
 }
 
+// newRelayRigUnownedWith is newRelayRigUnowned with options on the listener's client
+// (newRelayRigUnownedAsWith).
+func newRelayRigUnownedWith(t *testing.T, first, max time.Duration, options ...bus.ConnectOption) *relayRig {
+	t.Helper()
+	return newRelayRigUnownedAsWith(t, first, max, nil, options...)
+}
+
 // newRelayRigUnownedAs is newRelayRigUnowned whose relay is an edge listener's when edge is set,
 // as main starts it in edge mode (listenerDeliveryHandlerConfig.edge): its receipts arrive under
 // its machine's receipt family (natsgrant.EdgeRelayReplyPrefix, under bus.RelayReplyPrefix).
 func newRelayRigUnownedAs(t *testing.T, first, max time.Duration, edge *edgeGrant, sessionOptions ...session.SessionRegistryOption) *relayRig {
 	t.Helper()
 	url := testnats.URL(t)
-	client, err := bus.ConnectOwningStream([]string{url}, bus.WithReplicas(1))
+	return newRelayRigUnownedOnAs(t, relayRigClient(t, url), url, first, max, edge, sessionOptions...)
+}
+
+// newRelayRigUnownedAsWith is newRelayRigUnownedAs with options on the listener's client
+// (relayRigClient).
+func newRelayRigUnownedAsWith(t *testing.T, first, max time.Duration, edge *edgeGrant, options ...bus.ConnectOption) *relayRig {
+	t.Helper()
+	url := testnats.URL(t)
+	return newRelayRigUnownedOnAs(t, relayRigClient(t, url, options...), url, first, max, edge)
+}
+
+// relayRigClient is a relay rig's listener client of the server at url, closed with t, with
+// options on it: its JetStream requests wait to the shared give-up (answeredRequests) unless
+// options set a wait of their own.
+func relayRigClient(t *testing.T, url string, options ...bus.ConnectOption) *bus.Client {
+	t.Helper()
+	client, err := bus.ConnectOwningStream([]string{url}, append([]bus.ConnectOption{bus.WithReplicas(1), answeredRequests(t)}, options...)...)
 	if err != nil {
 		t.Fatalf("connect the listener: %v", err)
 	}
 	t.Cleanup(client.Close)
-	return newRelayRigUnownedOnAs(t, client, url, first, max, edge, sessionOptions...)
+	return client
 }
 
 // newRelayRigUnownedOn is newRelayRigUnowned over client, the listener's main connection, which
@@ -184,10 +207,13 @@ func (f relayedFrame) listener() string {
 // probe's reply subject is kept in probeReply. Once it is closed (close), by its test's cleanup or
 // by a test that stops the session early, it reports no answer the closed connection cut short: a
 // frame the listener delivers just as the test ends meets that close, and its reply has no session
-// left to reach (closedUnder).
+// left to reach (closedUnder). Its flushes, its subscription's and each reply's, wait for the
+// server's answer up to the shared give-up (flushes, testnats.Context), made once on the test's
+// goroutine since the replies run on the subscription's.
 type sessionStandIn struct {
 	t          *testing.T
 	conn       *natsgo.Conn
+	flushes    context.Context
 	frames     chan relayedFrame
 	silent     atomic.Bool
 	closed     atomic.Bool
@@ -207,7 +233,7 @@ func startSessionStandIn(t *testing.T, url, sessionID string, answer func(relaye
 // a proxy it can cut, or one a server whose users are granted authenticates.
 func startSessionStandInOn(t *testing.T, conn *natsgo.Conn, sessionID string, answer func(relayedFrame) []string) *sessionStandIn {
 	t.Helper()
-	standIn := &sessionStandIn{t: t, conn: conn, frames: make(chan relayedFrame, 256)}
+	standIn := &sessionStandIn{t: t, conn: conn, flushes: testnats.Context(t), frames: make(chan relayedFrame, 256)}
 	t.Cleanup(standIn.close)
 	if _, err := standIn.conn.Subscribe(bus.DeliverSubject(sessionID), func(msg *natsgo.Msg) {
 		if msg.Header.Get(bus.ConnectionProbeHeader) == "1" {
@@ -239,7 +265,7 @@ func startSessionStandInOn(t *testing.T, conn *natsgo.Conn, sessionID string, an
 	}); err != nil {
 		t.Fatalf("subscribe the stand-in of %s to its relay subject: %v", sessionID, err)
 	}
-	if err := standIn.conn.Flush(); err != nil {
+	if err := standIn.conn.FlushWithContext(standIn.flushes); err != nil {
 		t.Fatalf("flush the stand-in's subscription: %v", err)
 	}
 	return standIn
@@ -266,7 +292,7 @@ func (s *sessionStandIn) reply(frame relayedFrame, word string) {
 	if err := s.conn.Publish(frame.msg.Reply, []byte(word)); err != nil && !s.closedUnder(err) {
 		s.t.Errorf("reply %s to a frame: %v", word, err)
 	}
-	if err := s.conn.Flush(); err != nil && !s.closedUnder(err) {
+	if err := s.conn.FlushWithContext(s.flushes); err != nil && !s.closedUnder(err) {
 		s.t.Errorf("flush the reply %s: %v", word, err)
 	}
 }
@@ -2107,10 +2133,11 @@ func TestSessionConsumerOwnershipMovesWithTheSessionToOneRelayer(t *testing.T) {
 	}
 }
 
-// observeConsumers opens the test's own view of the session consumers on uri.
+// observeConsumers opens the test's own view of the session consumers on uri, whose JetStream
+// requests wait to the shared give-up (answeredRequests).
 func observeConsumers(t *testing.T, uri string) *bus.SessionConsumers {
 	t.Helper()
-	consumers, err := bus.ConnectSessionConsumers([]string{uri}, 0, nil)
+	consumers, err := bus.ConnectSessionConsumers([]string{uri}, 0, nil, answeredRequests(t))
 	if err != nil {
 		t.Fatalf("connect the test's view of the session consumers: %v", err)
 	}

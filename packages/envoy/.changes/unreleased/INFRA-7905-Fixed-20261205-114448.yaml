@@ -1,0 +1,53 @@
+kind: Fixed
+body: |-
+  The merge window keeps judging a repository when GitHub limits another repository's App
+  installation: a rate limit, or any other failed read, ends only that repository's part of a
+  complete reconcile pass or a refresh, and the pass's error names each repository that failed.
+  A GraphQL rate limit is held for the installation whose token met it
+  (`graphql:installation:<id>` in `github_rate_limits`), as GitHub counts GraphQL points per
+  installation; a limit met with a token that names no installation still holds every query
+  (`graphql`). Past its hourly cap the window posts failures first among new runs, then merge
+  groups, then the verdicts of the highest delivery rank, in one order across every repository on
+  an App installation, which share its caps, so a burst delays lower-ranked new runs only; every
+  repository's summary patches post after the new runs, as before. An installation's new runs
+  wait for its own repositories and for the installations judged before it in the pass.
+  While a retry backoff holds back one of
+  its repositories, or the pass cannot read one, or one's own judgement in the pass fails (its
+  posted verdicts cannot be read, its pending input cannot be written, or its check token
+  cannot be minted), no success of another is posted until that one is planned again.
+  A held repository with a cached check token is judged once with the others, its failures first;
+  one without a token waits and defers sibling successes. A repository whose check-token mint
+  fails stays with the installation GitHub named before the failure, and only one whose
+  installation lookup fails holds back nothing. A refused mint stores its own retry time, which
+  every replica reads (migration `20261206125702`): the wait GitHub's refusal names, else the pass
+  backoff, counted from the refusal's return. A replica with no cached token mints nothing before
+  it, changed input included, while one with a cached token still posts changed input; input that
+  changed after a refused post is minted and posted at once, and the give-way bound lets one mint
+  through for each unread gap. A held, unread or current repository is never minted. When any
+  repository is due, a held or unread repository's installation comes from its cached token, an
+  unexpired remembered scoped mint failure, or the App's cached installation lookup, without
+  minting; a failed lookup is bounded by the replica's pass backoff too. An App without Checks
+  write is tried again at the pass backoff. Every GitHub call of the window made with an
+  installation token, the reads that confirm the conflict worker's token mints included, is
+  counted in the GitHub rate reading under the caller `merge_window`. The window
+  gives way at the first moment the last completed repository read's start time, stored as
+  `read_at`, is more than 15 minutes old, since the evaluator's pass is due then.
+  Partial reads do not renew it. Before any complete read, the window uses persistent
+  `merge_window_passes.watched_at`. The first pass write that inserts the repository's row stores
+  that time, and later writes preserve it.
+  If a later classification read fails, the evaluator keeps the give-way moment already known:
+  from the last complete read, or from `watched_at` for a repository never read whole.
+  The deferred count includes withheld successes and posts stopped by the cap.
+  When the window gives way, each head it would hold gets a success titled
+  `Could not judge, holds nothing: <why>`.
+  Posting it requires a running evaluator with database and GitHub access.
+  Existing checks stay while all Dispatch processes are down.
+  Holds can apply again after a complete read stores a `read_at` within the 15-minute bound, and
+  a queue cap then applies again too: the give-way judges before the cap, so no head waits for a
+  place in the read gap, and a new entry waits while the queue is at its cap.
+  Migrations `20261205120502` and `20261206125702` are additive: the release before ignores
+  their columns, an existing row gets the first one's time, which only delays a give-way, and
+  the second one's columns start null.
+time: 2026-12-05T11:44:48Z
+custom:
+    Issue: INFRA-7905

@@ -61,7 +61,7 @@
 -- this header, its last paragraph (migrations.WayBack), run with every project's daemon on that
 -- database stopped, before the earlier image is pinned. Which blocks run depends on the release
 -- the rollback goes to, and so does which ways back run before them:
--- git ls-tree --name-only <tag> packages/daemon/internal/store/migrations, with <tag> that
+-- git ls-tree -r --name-only <tag> packages/daemon/internal/store/migrations, with <tag> that
 -- release's tag, lists the migrations it holds, to compare with the versions the store recorded
 -- (select version from schema_version order by version desc). A rollback runs the way back of each
 -- migration that the store recorded and that release does not hold, newest first, whatever its

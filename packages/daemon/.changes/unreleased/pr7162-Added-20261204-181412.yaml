@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+    Deployments can replace planner, implementer, tester and reviewer job text with
+    `role_prompt_files` without changing Legion's worker protocol. Edits apply on the
+    next launch. If a source file becomes unreadable or blank, the next launch uses
+    the last valid copy.
+time: 2026-12-04T18:14:12Z
+custom:
+    Issue: pr7162

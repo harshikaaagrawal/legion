@@ -42,6 +42,7 @@ func failWorkerClaim(t *testing.T, pool *pgxpool.Pool, key string, role claim.Ro
 // 20261205174728_release_cyber_policy_holds wrote it after a rollback past that migration; this
 // release reads no held_for. The control is the same fixture with held_for empty.
 func TestTheRepairStartsAWorkerAnEarlierDaemonHeldForCyberPolicy(t *testing.T) {
+	t.Parallel()
 	const root, member = "LEGION-240", "LEGION-241"
 	failed := func(t *testing.T, heldFor string) *pgxpool.Pool {
 		t.Helper()

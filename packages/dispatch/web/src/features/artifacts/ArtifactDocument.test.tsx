@@ -258,7 +258,9 @@ test("a `?comment=` that writes its id whole selects the comment with nothing re
   const { view } = renderDocument({ path: `/issues/CORE-1/spec?comment=${WHOLE_COMMENT}` });
 
   try {
-    await waitFor(() => expect(listComments).toHaveBeenCalledWith("CORE-1", specArtifact.id));
+    await waitFor(() =>
+      expect(listComments.mock.calls[0]?.slice(0, 2)).toEqual(["CORE-1", specArtifact.id])
+    );
     await screen.findByLabelText("Document editor");
     // The one read the whole id makes is the document's own comment list: nothing is resolved
     // for it and the address is left as the reader wrote it.
@@ -283,7 +285,7 @@ test("a `?ask=` that writes its id whole reads the ask under it with nothing res
   });
 
   try {
-    await waitFor(() => expect(getAsk.mock.calls).toEqual([[WHOLE_ASK]]));
+    await waitFor(() => expect(getAsk.mock.calls.map(([id]) => id)).toEqual([WHOLE_ASK]));
     expect(getReferences).not.toHaveBeenCalled();
     expect(route()).toBe(`/projects/CORE/documents/plan-md?ask=${WHOLE_ASK}`);
   } finally {
@@ -355,7 +357,7 @@ test("a project document's `?ask=` written short reads the ask under its whole i
     await waitFor(() => expect(route()).toBe(`/projects/CORE/documents/plan-md?ask=${WHOLE_ASK}`));
     expect(getReferences).toHaveBeenCalledWith(reference);
     // The ask is read under the whole id alone: a prefix is no key anything is cached under.
-    await waitFor(() => expect(getAsk.mock.calls).toEqual([[WHOLE_ASK]]));
+    await waitFor(() => expect(getAsk.mock.calls.map(([id]) => id)).toEqual([WHOLE_ASK]));
   } finally {
     view.unmount();
     getAsk.mockRestore();

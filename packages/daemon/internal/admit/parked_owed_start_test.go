@@ -23,6 +23,7 @@ import (
 // line's first part with the old row's created_at, ahead of its own root in the second part, and
 // took the first free slot before the tree was opened or its architect started.
 func TestAStartOwedBeforeAParkIsFinishedRatherThanCarriedAcrossIt(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 	const root, member = "LEGION-400", "LEGION-401"

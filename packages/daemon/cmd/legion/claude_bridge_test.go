@@ -238,7 +238,19 @@ func startClaudeBridge(t *testing.T, script string, stdout *os.File, env ...stri
 	p := &claudeBridgeProcess{t: t, tmp: testtmp.Dir(t, claudebridge.InboxLongestPath),
 		stderr: filepath.Join(dir, "stderr"), exited: make(chan struct{})}
 	claude := filepath.Join(dir, "claude")
-	if err := execfile.Write(claude, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+	// Every stand-in is resumed. Reply before the script takes a prompt, writes its own
+	// turn, or deliberately stops reading to exercise a blocked bridge write.
+	const initialize = `IFS= read -r initialize || exit 3
+case "$initialize" in
+  *'"subtype":"initialize"'*'"request_id":"'*)
+    request_id=${initialize#*\"request_id\":\"}
+    request_id=${request_id%%\"*}
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$request_id"
+    ;;
+  *) exit 3 ;;
+esac
+`
+	if err := execfile.Write(claude, []byte("#!/bin/sh\n"+initialize+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stderr, err := os.Create(p.stderr)

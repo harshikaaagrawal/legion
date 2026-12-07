@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
@@ -17,12 +18,25 @@ import (
 
 var deployProgram = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 
+// deployImageDigest is the shape of a deploy's image_digest: an OCI sha256 digest.
+var deployImageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// deployFingerprintMax is the longest config_fingerprint a deploy takes: a SHA-512 in hexadecimal.
+const deployFingerprintMax = 128
+
 type deployInput struct {
 	Repo       string     `json:"repo" required:"true"`
 	Program    string     `json:"program" required:"true"`
 	Commit     string     `json:"commit" required:"true"`
 	DeployedAt *time.Time `json:"deployed_at"`
 	URL        string     `json:"url"`
+	// Generation is the roll's number, 1 or more: a deploy that names one is keyed by its program
+	// and its generation (delivery.RecordDeploy).
+	Generation *int64 `json:"generation"`
+	// ImageDigest is the deployed image's digest, sha256: and 64 lower-case hexadecimal characters.
+	ImageDigest *string `json:"image_digest"`
+	// ConfigFingerprint is a fingerprint of the deployed configuration, 1 to 128 characters.
+	ConfigFingerprint *string `json:"config_fingerprint"`
 }
 type deployResponse struct {
 	Deploy model.Deploy `json:"deploy"`
@@ -115,9 +129,10 @@ func deployStatus(created bool) int {
 
 // recordDeploy records input as a program's deployed build, writer the credential's own identity
 // (deployWriterOf), and answers the deploy and whether it is new. Both versions of POST deploys
-// make it. It refuses 400 DEPLOY_INPUT for a repository, program, commit or deployed_at it does not
-// take, 400 DEPLOY_COMMIT_UNKNOWN where GitHub proves the repository holds no such commit, and 409
-// DEPLOY_NOT_NEWEST for a deploy older than the program's current one.
+// make it. It refuses 400 DEPLOY_INPUT for a repository, program, commit, deployed_at, generation,
+// image_digest or config_fingerprint it does not take, 400 DEPLOY_COMMIT_UNKNOWN where GitHub proves
+// the repository holds no such commit, and 409 DEPLOY_NOT_NEWEST for a deploy older than the
+// program's current one, or a generation below the program's newest.
 func (s *server) recordDeploy(ctx context.Context, actor model.Actor, input deployInput) (model.Deploy, bool, error) {
 	repo, err := s.deployRepository(input.Repo)
 	if err != nil {
@@ -125,6 +140,17 @@ func (s *server) recordDeploy(ctx context.Context, actor model.Actor, input depl
 	}
 	if !deployProgram.MatchString(input.Program) || !resultCommitSHA.MatchString(input.Commit) {
 		return model.Deploy{}, false, errorf(apicode.DeployInput, "program must be 1 to 64 lowercase letters, digits or hyphens, and commit must be 40 lowercase hexadecimal characters")
+	}
+	if input.Generation != nil && *input.Generation < 1 {
+		return model.Deploy{}, false, errorf(apicode.DeployInput, "generation must be an integer of 1 or more")
+	}
+	if input.ImageDigest != nil && !deployImageDigest.MatchString(*input.ImageDigest) {
+		return model.Deploy{}, false, errorf(apicode.DeployInput, "image_digest must be sha256: and 64 lowercase hexadecimal characters")
+	}
+	if input.ConfigFingerprint != nil {
+		if length := utf8.RuneCountInString(*input.ConfigFingerprint); length < 1 || length > deployFingerprintMax {
+			return model.Deploy{}, false, errorf(apicode.DeployInput, "config_fingerprint must be 1 to %d characters", deployFingerprintMax)
+		}
 	}
 	now := s.clock().Now().UTC()
 	deployedAt := now
@@ -145,9 +171,10 @@ func (s *server) recordDeploy(ctx context.Context, actor model.Actor, input depl
 	if s.deps.Store == nil || s.deps.Store.Pool == nil {
 		return model.Deploy{}, false, errorf(apicode.DatabaseUnavailable, "database unavailable")
 	}
-	deploy, created, err := delivery.RecordDeploy(ctx, s.deps.Store.Pool, s.deps.Events, model.Deploy{
+	deploy, created, err := delivery.RecordDeploy(ctx, s.deps.Store.Pool, model.Deploy{
 		Repo: repo, Program: input.Program, Commit: input.Commit, DeployedAt: deployedAt,
 		Source: "route", URL: input.URL, RecordedBy: deployWriterOf(actor),
+		Generation: input.Generation, ImageDigest: input.ImageDigest, ConfigFingerprint: input.ConfigFingerprint,
 	})
 	if late := (*delivery.DeployNotNewest)(nil); errors.As(err, &late) {
 		return model.Deploy{}, false, errorf(apicode.DeployNotNewest, "%s", late.Error())

@@ -2673,7 +2673,7 @@ test("Open page of a decision block's Reply thread opens the thread's own page w
   const { view } = renderThread(askThread(talkDecisionAsk()));
 
   try {
-    await waitFor(() => expect(getAsk).toHaveBeenCalledWith("ask-a"));
+    await waitFor(() => expect(getAsk.mock.calls.map(([id]) => id)).toContain("ask-a"));
     expect(openPage()).toHaveAttribute("href", "/issues/CORE-1/asks/ask-a");
   } finally {
     view.unmount();
@@ -3031,7 +3031,9 @@ test("an issue message conversation reads the issue's messages", async () => {
   try {
     expect(await paneBody()).toHaveAttribute("data-inbox-pane-body", "issue");
     expect(openPage()).toHaveAttribute("href", "/issues/CORE-1?comment=comment-1");
-    await waitFor(() => expect(listIssueMessages).toHaveBeenCalledWith("CORE-1"));
+    await waitFor(() =>
+      expect(listIssueMessages.mock.calls.map(([key]) => key)).toContain("CORE-1")
+    );
   } finally {
     view.unmount();
     listIssueMessages.mockRestore();
@@ -3052,7 +3054,9 @@ test("an Agent row shows the session's name and reads that session's messages", 
       "href",
       "/agents/planner/live"
     );
-    await waitFor(() => expect(listAgentMessages).toHaveBeenCalledWith("planner"));
+    await waitFor(() =>
+      expect(listAgentMessages.mock.calls.map(([id]) => id)).toContain("planner")
+    );
   } finally {
     view.unmount();
     listAgentMessages.mockRestore();
@@ -3074,7 +3078,7 @@ test("an ask's thread shows the ask's own card", async () => {
   try {
     expect(await paneBody()).toHaveAttribute("data-inbox-pane-body", "ask");
     await waitFor(() => expect(screen.getByTestId("ask-ask-a")).toBeTruthy());
-    expect(getAsk).toHaveBeenCalledWith("ask-a");
+    expect(getAsk.mock.calls.map(([id]) => id)).toContain("ask-a");
   } finally {
     view.unmount();
     getAsk.mockRestore();

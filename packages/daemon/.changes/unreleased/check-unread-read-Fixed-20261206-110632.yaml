@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+    A production check's look no longer tells its checking agent that the Verification document
+    names no check when the daemon holds no usable read of it: none stored, a read that failed, or
+    an answer that does not decode. The look's task now names that cause and tells the agent to read
+    the checks with `dispatch results --issue <KEY>`, run each after_merge or default_branch check
+    that names no ci_check, and record each result at the commit the task names for it. The look
+    also asks for a fresh read of the checks, as does the new task the boot gives an open look. A
+    read that decodes and names no check a look runs is still told so.
+time: 2026-12-06T11:06:32Z
+custom:
+    Issue: check-unread-read

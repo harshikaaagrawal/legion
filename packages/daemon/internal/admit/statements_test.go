@@ -70,6 +70,7 @@ func slottedKey(i int) string { return fmt.Sprintf("LEGION-%d", 1000+i) }
 // was told, for the document version, so the smaller of the two stalled runs holds two roots: one
 // that stays stalled beside it.
 func TestAFactAsksAsManyStatementsWhateverNumberOfSlotsIsHeld(t *testing.T) {
+	t.Parallel()
 	facts := []struct {
 		name string
 		fact intake.Fact
@@ -95,7 +96,7 @@ func TestAFactAsksAsManyStatementsWhateverNumberOfSlotsIsHeld(t *testing.T) {
 			if _, err := pool.Exec(context.Background(), `update slots set admitted_at = $1`, fixedNow.Add(-pastTheGate)); err != nil {
 				t.Fatalf("age the slots of %d roots past the gate arm's bound: %v", held, err)
 			}
-			if _, err := intake.ApplyFact(context.Background(), pool, "entry-sweep", "tell-the-stalls", intake.EntrySweep{}, handlers...); err != nil {
+			if _, err := applyRankedFact(t, context.Background(), pool, "entry-sweep", "tell-the-stalls", intake.EntrySweep{}, handlers...); err != nil {
 				t.Fatalf("apply the fact that tells the controller of %d stalled roots: %v", held, err)
 			}
 			for i := range held {
@@ -158,7 +159,7 @@ func TestAFactAsksAsManyStatementsWhateverNumberOfSlotsIsHeld(t *testing.T) {
 	})
 	var logged bytes.Buffer
 	admission := newAdmission(t, 2*slotsHeld+2, slog.New(slog.NewTextHandler(&logged, nil)))
-	if _, err := intake.ApplyFact(context.Background(), pool, "controller", "after-the-close", intake.ControllerTick{},
+	if _, err := applyRankedFact(t, context.Background(), pool, "controller", "after-the-close", intake.ControllerTick{},
 		blockers.NewMirror(record.NewStore(), testProject), admission.engine, admission); err != nil {
 		t.Fatalf("apply the tick after %s and LEGION-100 finished: %v", slottedKey(7), err)
 	}

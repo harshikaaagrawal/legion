@@ -65,5 +65,5 @@ func (s *server) blockLinksDocument(ctx context.Context, who model.Actor, param,
 	if !ok || ref.Kind != "artifact" || ref.Session != "" {
 		return model.GraphNode{}, false, errorf(apicode.InvalidReference, "%s must name a document: dispatch://KEY/spec, dispatch://KEY/artifact/<slug> or dispatch://PROJECT/artifact/<slug>", param)
 	}
-	return s.documentAtAddress(ctx, who, text.TargetID(ref))
+	return documentAtAddress(ctx, s.deps.Store.Pool, who, text.TargetID(ref))
 }

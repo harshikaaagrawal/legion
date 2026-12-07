@@ -1,0 +1,50 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose workflow.Engine has no StartArchitect, the start of
+// a root's architect the head's seed takes, and points the copied seed's call at
+// versionNewsStartArchitect. It starts the architect as the base's admission does when it admits
+// a root (internal/admit's admission at that commit): the architect's task is the decisions parked
+// for the root's tree (ParkedDecisionTask), and its start is a supervise request of the root's
+// architect at the root's generation, enqueued with the decisions that task names
+// (EnqueueNaming). At that base a fresh root's architect was told nothing and raised no entry,
+// and the seed waits for each start's task to be taken at an entry of 1 or more. So, as the head's
+// StartArchitect does, the task is a fresh tree's first act where nothing is parked
+// (workflow's ArchitectStartTask), and the start raises the architect's entry on that task
+// (EnterArchitect), written as the base's own entry raise writes it (workflow's enter).
+package daemon
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/sjawhar/legion/daemon/internal/claim"
+	"github.com/sjawhar/legion/daemon/internal/record"
+	"github.com/sjawhar/legion/daemon/internal/workflow"
+)
+
+func versionNewsStartArchitect(engine *workflow.Engine, ctx context.Context, tx pgx.Tx, root record.Issue) error {
+	task, kept, err := engine.ParkedDecisionTask(ctx, tx, root)
+	if err != nil {
+		return err
+	}
+	if task == "" {
+		task = root.Key + " is yours and a fresh tree. Take it up in this turn, as your role says: claim it in Dispatch, have its root spec written and decompose it."
+	}
+	records := record.NewStore()
+	rows, err := records.Phases(ctx, tx, root.Key)
+	if err != nil {
+		return err
+	}
+	row := record.PhaseRowOf(rows, claim.RoleArchitect)
+	row.Issue, row.Role = root.Key, claim.RoleArchitect
+	row.Entry++
+	row.EntryTask, row.EntryRaisedAt = task, time.Now()
+	if err := records.PutPhase(ctx, tx, row); err != nil {
+		return err
+	}
+	return engine.EnqueueNaming(ctx, tx, root.Key, root.Key, record.SuperviseRequest{Op: "start", Tree: root.Tree,
+		Role: claim.RoleArchitect, Generation: root.Generation, Task: task, Entry: row.Entry, Kept: kept}, kept, time.Now())
+}

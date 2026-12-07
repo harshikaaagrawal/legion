@@ -1,0 +1,5 @@
+kind: Fixed
+body: 'The leak guard of `legion leak-check pre-push` now reads what a push publishes beside its commits. An annotated tag is read along its chain of tags, each tag''s name, tagger, other headers and message; a blob or a tree that a ref or a tag names is read, a blob as the lines of an added file and a tree as a root commit''s files; and every header of a pushed commit is read, so a private name in the `mergetag` header that `git merge` of a signed tag writes refuses the push. A tag, a blob or a tree the destination advertises at a ref is not read again. A text blob, or a text file of a tree, above 32 MiB refuses the push as a setup failure (exit 2), and a setup failure of that read now says "what the push adds could not be read" in place of "the push''s commits could not be read".'
+time: 2026-12-04T09:58:02.908051682Z
+custom:
+    Issue: INFRA-6705

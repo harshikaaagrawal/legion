@@ -44,38 +44,6 @@ func roleDescendants(self int) ([]descendant, error) {
 	return descendantsIn(read, self), nil
 }
 
-// exitedState reports whether a /proc stat's state is a task that has exited: a zombie (Z), or
-// one being reaped (X).
-func exitedState(state string) bool { return state == "Z" || state == "X" }
-
-// liveTask is a task of the process at pid, in the /proc mounted at root, that has not exited, 0
-// when none has not: pid itself where its own stat's state, leader, says it runs, and else the
-// first other thread of its thread group whose /proc/<pid>/task/<tid>/stat says it runs. A
-// process lives while any of its threads does, and Linux shows its thread-group leader as a
-// zombie from the leader's own exit until its last thread's, so a leader's state alone would read
-// a process whose other threads still run as gone: a drain would end early, and a kill and a
-// sweep would pass it over.
-func liveTask(root string, pid int, leader string) int {
-	if !exitedState(leader) {
-		return pid
-	}
-	tasks := root + "/" + strconv.Itoa(pid) + "/task"
-	entries, err := os.ReadDir(tasks)
-	if err != nil {
-		return 0
-	}
-	for _, entry := range entries {
-		tid, err := strconv.Atoi(entry.Name())
-		if err != nil || tid == pid {
-			continue
-		}
-		if state, _, _, ok := statStateParentAndGroup(tasks, tid); ok && !exitedState(state) {
-			return tid
-		}
-	}
-	return 0
-}
-
 // descendantsIn is every process of read, one listing by pid, whose parent chain reaches self,
 // each with its depth below self, ordered by depth and then by pid, so every process comes after
 // all of its ancestors. A chain is followed for at most as many steps as the listing holds

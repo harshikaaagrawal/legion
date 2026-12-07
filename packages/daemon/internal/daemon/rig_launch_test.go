@@ -566,7 +566,12 @@ func rigPublishKept(ctx context.Context, envoyURL, envoyToken, topic, message st
 	if envoyToken != "" {
 		request.Header.Set("Authorization", "Bearer "+envoyToken)
 	}
-	answer, err := (&http.Client{Timeout: time.Minute}).Do(request)
+	// A transport of its own: httptest.Server.Close closes http.DefaultTransport's idle
+	// connections, and the listeners of TestRigLaunch's parallel subtests close beside this
+	// publish (docs/testing/a-request-on-httpdefaulttransport-beside-other-tests-servers.md).
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	answer, err := (&http.Client{Timeout: time.Minute, Transport: transport}).Do(request)
 	if err != nil {
 		return fmt.Errorf("publish %s: %w", topic, err)
 	}

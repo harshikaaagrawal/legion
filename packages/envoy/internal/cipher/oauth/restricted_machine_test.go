@@ -14,6 +14,8 @@ import (
 	"github.com/sjawhar/envoy/internal/cipher/oauth"
 	"github.com/sjawhar/envoy/internal/cipher/oauthwire"
 	"github.com/sjawhar/envoy/internal/cipher/projectaccess"
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
+	"github.com/sjawhar/envoy/internal/testwait"
 	"github.com/sjawhar/envoy/lockwaittest"
 )
 
@@ -29,6 +31,7 @@ const edgeLiveCheck = 25 * time.Second
 //
 // Control: RestrictedLifetime at five minutes, and the sum is 5m55s and the row fails naming it.
 func TestARestrictedTokenEndsWithinTheBound(t *testing.T) {
+	t.Parallel()
 	if sum := projectaccess.CacheTTL + exchange.RestrictedLifetime + edgeLiveCheck; sum > 325*time.Second {
 		t.Fatalf("the cache (%s), the restricted lifetime (%s) and the edge's check (%s) sum to %s, want at most 5m25s",
 			projectaccess.CacheTTL, exchange.RestrictedLifetime, edgeLiveCheck, sum)
@@ -88,6 +91,7 @@ func (f *exchangeFixture) introspectedLifetime(t *testing.T, token string) time.
 // naming the scope; drop the lifetime cap with BROKER_ACCESS_TOKEN_SECONDS at 3600, and the
 // lifetime row fails naming the hour.
 func TestARestrictedMembersMachineTradeIsNamedToItsOneProject(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		lifetime time.Duration
@@ -139,20 +143,24 @@ func TestARestrictedMembersMachineTradeIsNamedToItsOneProject(t *testing.T) {
 // TestARestrictedTokensLifetimeCountsFromItsProjectCheck: a restricted member's token lives at most
 // exchange.RestrictedLifetime from the moment the trade's check of its project against Dispatch
 // returned, not from its mint, so the bound on a removal (TestARestrictedTokenEndsWithinTheBound)
-// holds however long the trade's transaction takes after that check. Here the trade waits on its
-// launcher credential's row lock, which another transaction holds; the row reads the moment the
-// trade is seen waiting there, after its check, and holds the lock five seconds more. The token
-// minted once the lock is let go expires no later than the lifetime counted from that moment, and
-// its answer's expires_in is the lifetime less the wait.
+// holds however long the trade's transaction takes after that check. The fake clock models five
+// seconds of waiting for the launcher credential's row lock after the check. The test sets the
+// clock back by five seconds before the trade and advances it by five seconds while holding the
+// lock. The token expires no later than the lifetime from the check, and its expires_in is the
+// lifetime less the wait.
 //
-// Control: exchangeGrant without its StartAccessLifetime, and the token expires the lifetime after
-// its mint, five seconds past the bound, named.
+// Control: exchangeGrant reading time.Now() for StartAccessLifetime, or calling it after
+// liveCredential returns, and the token expires about five seconds past the bound, named.
 func TestARestrictedTokensLifetimeCountsFromItsProjectCheck(t *testing.T) {
+	t.Parallel()
 	const hold = 5 * time.Second
+	fake := clocktest.Held()
+	fake.Set(fake.Now().Add(-hold))
 	access := newFakeAccess()
 	access.kinds[person] = projectaccess.MemberRestricted
 	f := newExchangeFixture(t, func(cfg *oauth.Config) {
 		cfg.Exchange.Projects = access
+		cfg.Exchange.Clock = fake
 		cfg.AccessLifetime = time.Hour
 	})
 	key := newKey(t)
@@ -195,26 +203,21 @@ func TestARestrictedTokensLifetimeCountsFromItsProjectCheck(t *testing.T) {
 
 	// The trade waits on the lock only after its project check returned: the check runs before its
 	// transaction opens (exchangeGrant).
-	waiting := func() bool {
+	testwait.Until(t, "the trade to wait on its launcher credential's row lock", func() (int, bool) {
 		var n int
 		if err := f.pool.QueryRow(ctx, `select count(*) from pg_stat_activity
 			where datname = current_database() and pid <> pg_backend_pid() and `+lockwaittest.Waiting+`
 			and query like '%from launcher_credentials%'`).Scan(&n); err != nil {
 			t.Fatalf("read whether the trade waits on the lock: %v", err)
 		}
-		return n > 0
-	}
-	for giveUp := time.Now().Add(30 * time.Second); !waiting(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(giveUp) {
-			t.Fatalf("the trade did not wait on its launcher credential's row lock within 30 s")
-		}
-	}
-	checked := time.Now()
-	time.Sleep(hold)
+		return n, n > 0
+	})
+	checked := fake.Now()
+	fake.Advance(hold)
 	if err := holder.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	result := <-answered
+	result := testwait.Receive(t, "the trade's answer", answered)
 	if result.err != nil {
 		t.Fatalf("the trade: %v", result.err)
 	}
@@ -237,6 +240,7 @@ func TestARestrictedTokensLifetimeCountsFromItsProjectCheck(t *testing.T) {
 // as they always have, a token acting as its person that names the projects it asked for, none
 // or several, living the broker's own BROKER_ACCESS_TOKEN_SECONDS.
 func TestAMachineTradeOfAPersonNotRestrictedKeepsThePersonScope(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{projectaccess.MemberFull, projectaccess.MemberNone} {
 		t.Run(kind, func(t *testing.T) {
 			access := newFakeAccess()
@@ -274,6 +278,7 @@ func TestAMachineTradeOfAPersonNotRestrictedKeepsThePersonScope(t *testing.T) {
 // K3 table's cannot-be-reached cells (TestK3TradesByDispatchState) and
 // TestAK3OutageRefusesAMachineTradeWhoeverApprovedIt.
 func TestARestrictedMembersTradeIsRefusedWhenDispatchRefusesOrNamesAnUnknownKind(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.kinds[person] = projectaccess.MemberRestricted
 	f := newExchangeFixture(t, func(cfg *oauth.Config) { cfg.Exchange.Projects = access })

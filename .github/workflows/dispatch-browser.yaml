@@ -127,7 +127,7 @@ jobs:
     runs-on: ubuntu-24.04
     # why: .github/ci-notes/dispatch-browser.md#the-shard-job-its-stacks-and-its-container
     container:
-      image: ghcr.io/cybermonklabs/legion/ci@sha256:dfe68b2002b6c4d0e53dd51c89646ce058343f56b191a439559c0980b225d850
+      image: ghcr.io/cybermonklabs/legion/ci@sha256:c903a3236aec9166c21608023cb1a3eacd5d44627c6c35d2e67ed51c5ad05bf1
       options: --user 1001 --ipc=host --init
     # why: .github/ci-notes/dispatch-browser.md#the-shard-jobs-shell-rule-its-measured-steps-and-its-budget
     # 2,040 + 120 + 120 + 120 + 120 + 486 + 180 + 120 = 3,306 s, 55 min 6 s, rounded up to the 56 minutes below.
@@ -266,7 +266,7 @@ jobs:
     runs-on: ubuntu-24.04
     # why: .github/ci-notes/dispatch-browser.md#the-alone-job-and-what-it-keeps-the-same-as-the-shard-job
     container:
-      image: ghcr.io/cybermonklabs/legion/ci@sha256:dfe68b2002b6c4d0e53dd51c89646ce058343f56b191a439559c0980b225d850
+      image: ghcr.io/cybermonklabs/legion/ci@sha256:c903a3236aec9166c21608023cb1a3eacd5d44627c6c35d2e67ed51c5ad05bf1
       options: --user 1001 --ipc=host --init
     # why: .github/ci-notes/dispatch-browser.md#the-alone-jobs-measured-steps-and-its-budget
     # 180 + 120 + 120 + 120 + 120 + 408 = 1,068 s, 17 min 48 s, rounded up to the 18 minutes below.

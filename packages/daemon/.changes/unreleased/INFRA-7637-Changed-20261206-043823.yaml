@@ -1,0 +1,11 @@
+kind: Changed
+body: |-
+    The root architect's and the sub-architect's first step reads the worker skill's reference on a
+    repository's guides, as each phase worker's does. Before, an architect's first step read only
+    its `<skills>` list and the root `AGENTS.md`, and an architect that wrote a later version of a
+    running plan read a reference that named no guide. The reviewer's prompt also reads the
+    repository's form of the pull request body from the base branch and requests changes for each
+    section or line of it that the body leaves out.
+time: 2026-12-06T04:38:23Z
+custom:
+    Issue: INFRA-7637

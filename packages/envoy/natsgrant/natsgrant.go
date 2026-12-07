@@ -661,6 +661,12 @@ func DispatchDurables() []string {
 // listener_ready on the wake topic (cmd/listener/wake.go). It keeps every session's agent subject
 // too (contracts.LegacyAgentSubject): Dispatch queues a person's targeted message there for a
 // session no store of the listener's holds (internal/dispatch/api/message_queue_publish.go).
+//
+// Dispatch may publish and subscribe on the document-room subjects (bus.RoomSubjectPrefix).
+// Replies stay under that prefix, so Dispatch needs neither allow_responses nor publish
+// access to _INBOX.>. No other grant in this package reaches the room subjects. A user
+// whose permissions a deployment writes itself (the hub components' permissions input)
+// has the deployment's grant and is outside this rule.
 func Dispatch(machineID string) Permissions {
 	listener := publishing(listenerGrant(machineID), dispatchLane)
 	publish := listener.Publish
@@ -673,10 +679,10 @@ func Dispatch(machineID string) Permissions {
 		)
 	}
 	publish = append(publish, KVWrite(bus.WebhookRedeliveryBucket)...)
-	publish = append(publish, contracts.AgentStreamControlSubject("*"))
+	publish = append(publish, contracts.AgentStreamControlSubject("*"), bus.RoomSubjectPrefix+">")
 	return Permissions{
 		Publish:     publish,
-		Subscribe:   append(listener.Subscribe, contracts.AgentStreamFramesSubject("*")),
+		Subscribe:   append(listener.Subscribe, contracts.AgentStreamFramesSubject("*"), bus.RoomSubjectPrefix+">"),
 		PublishDeny: append(listener.PublishDeny, resumeLane),
 	}
 }

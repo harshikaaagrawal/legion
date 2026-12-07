@@ -33,7 +33,7 @@ var (
 
 // countedKeyValue is a bucket's legacy handle with every Get counted, and every Get or Update
 // failing while the test says so. The count is what says which reads an act made of the bucket
-// it wraps, so it wraps the handle the registry reads through and nothing else. bus.Bounded runs
+// it wraps, so it wraps the handle the registry reads through and nothing else. bus.BoundedOn runs
 // each call on a goroutine of its own, so the count and the switches are atomic. A role bucket's
 // handle also answers the leader's read of a claim (leaderReader, which a controller notice lane's
 // decision makes, Registry.roleClaimFromLeader) through leader, counted and failed as a Get is.

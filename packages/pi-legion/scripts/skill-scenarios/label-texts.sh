@@ -21,8 +21,9 @@
 #
 # RIG_TEXTS_BIN, which every verb needs, is the directory the binaries are built in: an absolute
 # path outside the label's checkout, so that the build leaves the checkout as it was (git lists
-# nothing new, and jj snapshots nothing). The rig gives each label a directory of its own under its
-# work directory (rig.sh load_label), as it builds every other output there.
+# nothing new, and jj snapshots nothing). The rig gives each checkout a directory of its own under
+# its work directory (rig.sh load_label), as it builds every other output there, so the labels of
+# one checkout share its builds.
 #
 # Exit codes:
 #   0  the verb did what it says.

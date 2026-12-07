@@ -1,0 +1,112 @@
+{
+  "about": "c-replay's storage fixture, written and computed by hand: four objects written at known times inside the window, one of them overwritten half-way through by a smaller one, one written before the window's start, and one that a lifecycle rule expires inside the window. The rules are the spec's lifecycle configuration (bytehours/lifecycle.json): a key under ac/ tagged legion-expire=yes expires 30 days after its creation, cas/ 31, index/ 45 and scratch/ 7, each rounded up to the next midnight UTC; a key with no tag matches no rule. The writes are the upload jobs' write records; the listings are the bucket's at the window's start and end, each object with its tags.",
+  "computation": [
+    "The window is 2026-11-28T00:00Z to 2026-12-05T00:00Z, 168 hours: 72 of them in November (a month of 720 hours) and 96 in December (744 hours). 1 GiB is 1,073,741,824 bytes, S3's GB.",
+    "cas/aa/aaaa: 1 GiB, tagged, written 2026-11-29T00:00Z; its rule ends it 2026-12-30T00:00Z, after the window. From its write to the end, 144 h x 1 GiB = 144 GiB-hours (48 in November, 96 in December).",
+    "ac/bb/bbbb: a 2 GiB pass entry, tagged, written 2026-11-28T12:00Z, overwritten half-way through the window, 2026-12-01T12:00Z, by a 0.5 GiB failure entry with no tag. The pass: 72 h x 2 GiB = 144 GiB-hours (60 h in November, 120; 12 h in December, 24). The failure matches no rule, so it runs to the end: 84 h x 0.5 GiB = 42 GiB-hours (December).",
+    "index/v1/cccc: 4 GiB, with no tag (a failure's row), written 2026-12-04T00:00Z: 24 h x 4 GiB = 96 GiB-hours (December).",
+    "scratch/cas/ff/ffff: 1 GiB, tagged, written 2026-12-02T06:00Z; the scratch/ rule ends it 2026-12-10T00:00Z (2026-12-09T06:00Z rounded up), after the window: 66 h x 1 GiB = 66 GiB-hours (December).",
+    "cas/dd/dddd: 1 GiB, tagged, written 2026-11-20T00:00Z, before the window; its rule ends it 2026-12-21T00:00Z, after the window. The whole window: 168 h x 1 GiB = 168 GiB-hours (72 in November, 96 in December).",
+    "ac/ee/eeee: 2 GiB, tagged, written 2026-10-30T15:30Z, before the window. The ac/ rule expires it at 2026-11-29T15:30Z rounded up to the next midnight, 2026-11-30T00:00Z, inside the window, and the end listing no longer holds it. From the window's start to its expiration: 48 h x 2 GiB = 96 GiB-hours (November).",
+    "Total: 144 + 144 + 42 + 96 + 66 + 168 + 96 = 756 GiB-hours = 811,748,818,944 byte-hours over 7 objects. November: 48 + 120 + 72 + 96 = 336 GiB-hours; December: 96 + 24 + 42 + 96 + 66 + 96 = 420 GiB-hours.",
+    "GB-months, each month's GiB-hours over the month's hours: 336/720 + 420/744 = 7/15 + 35/62 = 959/930 = 1.0311827956989247. At $0.023 a GB-month: $0.023717204301075.",
+    "The wrong readings of c-replay's negative control: each object held for the whole window, (1 + 2 + 0.5 + 4 + 1 + 1 + 2) GiB x 168 h = 1,932 GiB-hours; the overwritten object's first size kept after the overwrite, 756 + (2 - 0.5) x 84 = 882 GiB-hours; the expired object held past its expiration to the window's end, 756 + 2 x (168 - 48) = 996 GiB-hours; its expiration not rounded up to midnight (39.5 h in place of 48), 756 - 2 x 8.5 = 739 GiB-hours."
+  ],
+  "window": { "start": "2026-11-28T00:00:00Z", "end": "2026-12-05T00:00:00Z" },
+  "price_per_gb_month": 0.023,
+  "start_listing": {
+    "Contents": [
+      {
+        "Key": "cas/dd/dddd",
+        "LastModified": "2026-11-20T00:00:00.000Z",
+        "Size": 1073741824,
+        "StorageClass": "STANDARD",
+        "TagSet": [{ "Key": "legion-expire", "Value": "yes" }]
+      },
+      {
+        "Key": "ac/ee/eeee",
+        "LastModified": "2026-10-30T15:30:00.000Z",
+        "Size": 2147483648,
+        "StorageClass": "STANDARD",
+        "TagSet": [{ "Key": "legion-expire", "Value": "yes" }]
+      }
+    ]
+  },
+  "writes": [
+    {
+      "op": "put",
+      "key": "ac/bb/bbbb",
+      "time": "2026-11-28T12:00:00Z",
+      "size": 2147483648,
+      "tags": { "legion-expire": "yes" }
+    },
+    {
+      "op": "put",
+      "key": "cas/aa/aaaa",
+      "time": "2026-11-29T00:00:00Z",
+      "size": 1073741824,
+      "tags": { "legion-expire": "yes" }
+    },
+    { "op": "put", "key": "ac/bb/bbbb", "time": "2026-12-01T12:00:00Z", "size": 536870912 },
+    {
+      "op": "put",
+      "key": "scratch/cas/ff/ffff",
+      "time": "2026-12-02T06:00:00Z",
+      "size": 1073741824,
+      "tags": { "legion-expire": "yes" }
+    },
+    { "op": "put", "key": "index/v1/cccc", "time": "2026-12-04T00:00:00Z", "size": 4294967296 }
+  ],
+  "end_listing": {
+    "Contents": [
+      {
+        "Key": "ac/bb/bbbb",
+        "LastModified": "2026-12-01T12:00:00.000Z",
+        "Size": 536870912,
+        "StorageClass": "STANDARD",
+        "TagSet": []
+      },
+      {
+        "Key": "cas/aa/aaaa",
+        "LastModified": "2026-11-29T00:00:00.000Z",
+        "Size": 1073741824,
+        "StorageClass": "STANDARD",
+        "TagSet": [{ "Key": "legion-expire", "Value": "yes" }]
+      },
+      {
+        "Key": "cas/dd/dddd",
+        "LastModified": "2026-11-20T00:00:00.000Z",
+        "Size": 1073741824,
+        "StorageClass": "STANDARD",
+        "TagSet": [{ "Key": "legion-expire", "Value": "yes" }]
+      },
+      {
+        "Key": "index/v1/cccc",
+        "LastModified": "2026-12-04T00:00:00.000Z",
+        "Size": 4294967296,
+        "StorageClass": "STANDARD",
+        "TagSet": []
+      },
+      {
+        "Key": "scratch/cas/ff/ffff",
+        "LastModified": "2026-12-02T06:00:00.000Z",
+        "Size": 1073741824,
+        "StorageClass": "STANDARD",
+        "TagSet": [{ "Key": "legion-expire", "Value": "yes" }]
+      }
+    ]
+  },
+  "want": {
+    "byte_hours": 811748818944,
+    "gb_months": 1.0311827956989247,
+    "dollars": 0.023717204301075,
+    "objects": 7,
+    "expired": 1
+  },
+  "wrong": {
+    "each object held for the whole window": 2074469203968,
+    "the overwritten object's first size kept after the overwrite": 947040288768,
+    "the expired object held past its expiration": 1069446856704,
+    "the expiration not rounded up to midnight": 793495207936
+  }
+}

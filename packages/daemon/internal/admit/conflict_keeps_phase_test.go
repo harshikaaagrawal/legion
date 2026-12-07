@@ -30,6 +30,7 @@ import (
 // grant it a slot. None does. The active set in projection.Project's Admission.Active agrees with
 // the slot rows.
 func TestAConflictKeepsPhaseAndTakesNoSlot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	ctx := context.Background()
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories,
@@ -63,7 +64,7 @@ func TestAConflictKeepsPhaseAndTakesNoSlot(t *testing.T) {
 			read := intake.PullRequestMergeability{Repo: "acme/widgets", Number: tc.number, Base: "main", HeadSHA: "head",
 				Mergeable: record.MergeabilityConflicting, MergeState: record.MergeStateDirty, ReadAt: fixedNow.Add(after),
 				Rules: &record.BaseRules{Required: []string{"ci"}, Strict: true}}
-			if result, err := intake.ApplyFact(ctx, pool, "github", "conflict-"+tc.row.key+"-"+after.String(), read, engine, admission); err != nil || result.Refusal != nil {
+			if result, err := applyRankedFact(t, ctx, pool, "github", "conflict-"+tc.row.key+"-"+after.String(), read, engine, admission); err != nil || result.Refusal != nil {
 				t.Fatalf("apply the conflicting read of %s %s after the first = %+v, %v", tc.row.key, after, result.Refusal, err)
 			}
 		}

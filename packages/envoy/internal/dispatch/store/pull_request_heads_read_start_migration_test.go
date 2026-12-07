@@ -18,13 +18,12 @@ const pullRequestHeadsReadStartVersion = 20261130131126
 // the mark as it was. The control is the set through pullRequestHeadsOlderReadVersion, where the
 // earlier read's answer applies.
 func TestMigrationKeepsTheAnswerOfItsSecondWhoseReadBeganLater(t *testing.T) {
+	t.Parallel()
 	for _, through := range []int{pullRequestHeadsOlderReadVersion, pullRequestHeadsReadStartVersion} {
 		t.Run(map[int]string{pullRequestHeadsOlderReadVersion: "before", pullRequestHeadsReadStartVersion: "after"}[through], func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
-			store := openEmptyTestStore(t)
-			if err := store.migrate(ctx, migrationsThrough(t, through)); err != nil {
-				t.Fatalf("migrate to %d: %v", through, err)
-			}
+			store := openMigratedTestStore(t, through)
 			second := time.Now().UTC().Truncate(time.Second)
 			began := second.Add(-time.Minute)
 			insert := func(number int, readAt time.Time) {

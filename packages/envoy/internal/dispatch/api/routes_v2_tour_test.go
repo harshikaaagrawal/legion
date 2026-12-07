@@ -341,11 +341,12 @@ func TestV2RouteTour(t *testing.T) {
 
 	t.Run("replays", func(t *testing.T) {
 		for _, step := range steps {
-			if step.Method == http.MethodGet {
+			route := tour.stepRoute(t, step)
+			// A route that does not accept an Idempotency-Key has no replay to check.
+			if !keyedMethod(route) {
 				continue
 			}
 			t.Run(step.name(), func(t *testing.T) {
-				route := tour.stepRoute(t, step)
 				request := step.Setup(t, tour)
 				key := uuid.NewString()
 				first := tour.send(t, route, request, key)

@@ -1,0 +1,14 @@
+kind: Fixed
+body: |-
+  A slow pass of Dispatch's Legion facts consumer (`legionfacts`) no longer freezes the stamp of
+  its observations cursor. The pass read its clock once, at its start, and held every observation
+  observed after that moment, so a pass that took minutes held each observation that arrived while
+  it ran, and the stamp, which moves only with a pass that ends holding none, stood still: the
+  Legion board's `facts_cursor_age_seconds` grew without bound. Each page of a pass now reads its
+  own moment right before it reads the observations, holds only an observation stamped after that
+  moment, and computes its rows as of it. The events cursor keeps the moment the pass began. A
+  pass asks for a retry for an observation only where its last page still holds it: a row that one
+  page held and a later page of the same pass read asks for none.
+time: 2026-12-05T12:34:00Z
+custom:
+  Issue: pr7257

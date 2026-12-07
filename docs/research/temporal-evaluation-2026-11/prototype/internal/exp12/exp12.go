@@ -44,8 +44,6 @@ const (
 	StepImplement = "implement"
 	StepDeliver   = "deliver"
 
-	// VariantRecorded is the code as it stood before the change, and VariantChanged
-	// the code after it.
 	VariantRecorded = "recorded"
 	VariantChanged  = "changed"
 
@@ -54,8 +52,6 @@ const (
 	Hold = 45 * time.Second
 )
 
-// variants are the durable steps each version of the code runs before it delivers.
-// The change is the ordinary one: a review inserted between planning and implementing.
 var variants = map[string][]string{
 	VariantRecorded: {StepPlan, StepImplement},
 	VariantChanged:  {StepPlan, StepReview, StepImplement},
@@ -84,8 +80,6 @@ type Params struct {
 	HoldMillis  int64  `json:"holdMillis"`
 }
 
-// Result is what the attempt that finished reported: the steps it believes it ran, and
-// the variant and process that ran them.
 type Result struct {
 	Run     string   `json:"run"`
 	Variant string   `json:"variant"`
@@ -129,7 +123,6 @@ func phase(ctx restate.Context, p Params, variant string, steps []string) (Resul
 	return Result{Run: p.Run, Variant: variant, Steps: append(ran, line), PID: os.Getpid()}, nil
 }
 
-// runStep is one durable step: it writes its line and returns what it wrote.
 func runStep(ctx restate.Context, p Params, variant, invocation, name string) (string, error) {
 	return restate.Run(ctx, func(restate.RunContext) (string, error) {
 		line := fmt.Sprintf("run=%s step=%s variant=%s invocation=%s pid=%d at=%s",
@@ -155,7 +148,6 @@ func deliver(ctx restate.Context, p Params, variant, invocation string) (string,
 	}, restate.WithName(StepDeliver))
 }
 
-// NewParams is the input one run of this experiment's handler is given.
 func NewParams(workDir, run string) Params {
 	return Params{
 		Run:         run,

@@ -424,12 +424,13 @@ func (q *readWindowQueryer) Query(ctx context.Context, sql string, args ...any) 
 	return q.Queryer.Query(ctx, sql, args...)
 }
 
-// ReadWindow reads the open head rows and their reviews in two statements, each with a snapshot
-// of its own. #8, whose approval Dispatch kept while it was closed, reopens between them, so its
-// review is in the second read and its head row is not in the first: the review is left out with
-// #8, never filed under another pull request. Beside #7 open in the first read, #7 reads its own
-// approval alone; with no pull request open in the first read, the read answers none rather than
-// failing.
+// ReadWindow reads the open head rows and their reviews in two statements. The test reads
+// through a pool, outside the production callers' REPEATABLE READ transaction, so each
+// statement has a snapshot of its own. #8, whose approval Dispatch kept while it was closed,
+// reopens between them, so its review is in the second read and its head row is not in the
+// first: the review is left out with #8, never filed under another pull request. Beside #7 open
+// in the first read, #7 reads its own approval alone; with no pull request open in the first
+// read, the read answers none rather than failing.
 func TestReadWindowFilesEachReviewUnderItsOwnPullRequest(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -470,6 +471,62 @@ func TestReadWindowFilesEachReviewUnderItsOwnPullRequest(t *testing.T) {
 			}
 			if q.queries < 2 {
 				t.Fatalf("ReadWindow made %d queries, so #8 never reopened between the head rows and the reviews", q.queries)
+			}
+		})
+	}
+}
+
+// ReadWindow reads the head rows and the reviews in two statements. The test reads through a
+// pool, outside the production callers' REPEATABLE READ transaction, so each statement has a
+// snapshot of its own. Before the hook, #7 has either alice's confirmed approval and a facts
+// row, or neither. Between the statements, a review event records her later approval, which
+// proves no write access. The head-row statement reads no reviews and can miss the facts row the
+// event writes. The review statement classifies the approval from its own snapshot. ReadWindow
+// answers #7 with her approval counted or with its reviews unread, never with neither, which
+// would leave #7 out of the window. Each row first checks the stored state before the hook and
+// that the replacement came between the two statements.
+// Negative control: a ReadWindow that marks an unconfirmed approval in the head rows' statement
+// alone, and leaves it out of the reviews' statement, answers no #7.
+func TestReadWindowKeepsAnApprovalReplacedBetweenItsReads(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name   string
+		facts  bool   // whether #7 has a facts row and alice's counted approval before the hook
+		before string // #7's stored review rows before the hook
+	}{
+		{"over an approval a writers-only read returned", true, "review alice 7 APPROVED head-7 writer"},
+		{"with no facts row in the first read", false, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			pool, ctx := deliveryTestPool(t)
+			if row.facts {
+				seedApprovedSeven(t, ctx, pool, "head-7")
+			} else if err := UpsertPullRequestHead(ctx, pool, nil, PullRequestHead{Repo: "acme/widgets", Number: 7, HeadSHA: "head-7", HeadRef: "feature", BaseRef: "main", State: "open"}); err != nil {
+				t.Fatal(err)
+			}
+			var factsBefore bool
+			var reviewsBefore, reviewsAfter string
+			q := &readWindowQueryer{Queryer: pool, between: func() {
+				factsBefore = strings.Contains(windowRows(t, ctx, pool), "facts head=")
+				reviewsBefore = windowReviewRows(t, ctx, pool)
+				recordWindowPayload(t, ctx, pool, map[string]any{"kind": "review", "action": "submitted", "number": "7", "author": "alice", "review_id": "99",
+					"state": "approved", "commit_id": "head-7", "head_sha": "head-7", "submitted_at": "2026-01-02T00:00:00Z"})
+				reviewsAfter = windowReviewRows(t, ctx, pool)
+			}}
+			read, err := ReadWindow(ctx, q, "acme/widgets")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if q.queries < 2 || factsBefore != row.facts || reviewsBefore != row.before || reviewsAfter != "review alice 99 APPROVED head-7" {
+				t.Fatalf("the replacement did not come between ReadWindow's reads as planned: %d queries, a stored facts row before the hook %t, reviews %q before and %q after",
+					q.queries, factsBefore, reviewsBefore, reviewsAfter)
+			}
+			i := slices.IndexFunc(read.PullRequests, func(p WindowPullRequest) bool { return p.Head.Number == 7 })
+			counted := i >= 0 && slices.ContainsFunc(read.PullRequests[i].Reviews, func(r PullRequestReview) bool { return r.Reviewer == "alice" && r.State == "APPROVED" })
+			unread := i >= 0 && read.PullRequests[i].Facts != nil && slices.Contains(read.PullRequests[i].Facts.Unread, mergewindow.UnreadReviews)
+			if !counted && !unread {
+				t.Fatalf("ReadWindow with alice's approval of #7 replaced between its reads answered %+v, want #7 with her approval counted or its reviews unread", read.PullRequests)
 			}
 		})
 	}

@@ -29,6 +29,7 @@ import (
 // fixture the repair never reached would give that run no start either, and the retired run would
 // prove nothing.
 func TestARetiredWorkersSlotIsNotRepaired(t *testing.T) {
+	t.Parallel()
 	const root, member = "LEGION-240", "LEGION-241"
 	// stopped records the fixture every row of slot_repair_test.go's first group is written from
 	// (seedSlotRepairRow), so the slot this test reads and the slots that hold the repair's rule

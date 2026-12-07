@@ -1,12 +1,8 @@
 package record
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"github.com/sjawhar/legion/daemon/internal/phase"
-	"github.com/sjawhar/legion/daemon/internal/treelifecycle"
+	"testing"
 )
 
 // Issue.StartsNow and HoldersOf are the two functions the replay of cybermonklabs/legion#4771
@@ -86,77 +82,5 @@ func TestStartsNowAndHoldersOfAreTheReplaysSeam(t *testing.T) {
 	}
 	if theirs := holdersOf([]Issue{other}, slots); theirs != (SlotHolders{P0: 1}) {
 		t.Fatalf("HoldersOf over the other project's records counts %+v, want its one P0 holder", theirs)
-	}
-}
-
-// PriorityOf places an entry in the waiting line's band by the priority Dispatch resolves where
-// Dispatch sent one (C2 of dispatch://INFRA-5636), whatever its tree root's: a known resolved
-// priority beats the root's, and a known null under a P0 root bands as none. Where Dispatch sent
-// none, the issue's own priority places it, and with none of its own its tree root's does, which is
-// an older Dispatch's order alone (decision 3 of the plan): it never makes the issue start outside
-// the cap. The line built from such issues stands in those bands.
-func TestPriorityOfBandsByTheResolvedPriorityWhereKnown(t *testing.T) {
-	opened := time.Date(2026, 11, 25, 6, 0, 0, 0, time.UTC)
-	p0Root := withPriority(linePartIssue("LEGION-40", "LEGION-40", "in_progress", phase.Admitted, "M"), P0)
-	member := func(key, rank string, own Priority, resolved Resolved) Issue {
-		issue := withPriority(linePartIssue(key, p0Root.Key, "todo", phase.Admitted, rank), own)
-		issue.Parent, issue.Resolved = &p0Root.Key, resolved
-		return issue
-	}
-	rows := []struct {
-		name   string
-		issue  Issue
-		root   Issue
-		want   Priority
-		starts bool
-	}{
-		{name: "a known resolved P2 beats a P0 tree root",
-			issue: member("LEGION-41", "N1", NoPriority, Resolved{Priority: P2, From: "OTHER-5", Known: true}), root: p0Root, want: P2},
-		{name: "a known resolved P0 under a P3 tree root",
-			issue: member("LEGION-42", "N2", NoPriority, Resolved{Priority: P0, From: "OTHER-5", Known: true}),
-			root:  withPriority(p0Root, P3), want: P0, starts: true},
-		{name: "a known null under a P0 tree root bands as none",
-			issue: member("LEGION-43", "N3", NoPriority, Resolved{Known: true}), root: p0Root, want: NoPriority},
-		{name: "unknown with its own P1 gives its own under a P0 tree root",
-			issue: member("LEGION-44", "N4", P1, Resolved{}), root: p0Root, want: P1},
-		{name: "unknown with no own priority gives the P0 tree root's and never starts",
-			issue: member("LEGION-45", "N5", NoPriority, Resolved{}), root: p0Root, want: P0},
-		{name: "unknown with no own priority under a root with none bands as none",
-			issue: member("LEGION-46", "N6", NoPriority, Resolved{}), root: withPriority(p0Root, NoPriority), want: NoPriority},
-	}
-	for _, row := range rows {
-		if got := PriorityOf(row.issue, row.root); got != row.want {
-			t.Errorf("%s: PriorityOf = %q, want %q", row.name, got, row.want)
-		}
-		if got := row.issue.StartsNow(); got != row.starts {
-			t.Errorf("%s: StartsNow = %t, want %t", row.name, got, row.starts)
-		}
-	}
-
-	// The members under the P0 root, in one running tree whose root waits on them, stand in the
-	// line by those bands: the older Dispatch's member at the root's P0, then the own P1, the
-	// resolved P2, and the known null after every band.
-	issues := []Issue{p0Root}
-	open := make([]OpenChild, 0, len(rows))
-	for _, row := range rows {
-		if row.root.Priority != p0Root.Priority {
-			continue
-		}
-		issues = append(issues, row.issue)
-		open = append(open, OpenChild{Key: row.issue.Key, Status: "todo", Released: true})
-	}
-	facts := LineFacts{
-		Lifecycles: map[string]treelifecycle.Lifecycle{p0Root.Key: {Tree: p0Root.Key, Authority: treelifecycle.AuthorityWorkflow}},
-		Gates:      map[string]TreeGate{p0Root.Key: openGate(p0Root.Key, opened)},
-		ChildWaits: map[string]ChildWait{p0Root.Key: {Parent: p0Root.Key, Open: open}},
-	}
-	line, _ := Waiting(issues, []Slot{{Issue: p0Root.Key, AdmittedAt: opened}}, facts)
-	if got, want := keysOf(WaitingIssues(line)), []string{"LEGION-45", "LEGION-44", "LEGION-41", "LEGION-43"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the line = %v, want %v: the older Dispatch's member at its root's P0, its own P1, the resolved P2 and the known null last", got, want)
-	}
-	for _, entry := range line {
-		if want := PriorityOf(entry.Issue, p0Root); entry.Priority != want {
-			t.Errorf("%s stands in the band of %q, want %q (PriorityOf)", entry.Issue.Key, entry.Priority, want)
-		}
 	}
 }

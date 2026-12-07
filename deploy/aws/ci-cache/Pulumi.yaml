@@ -1,0 +1,380 @@
+# The S3 bucket behind Legion CI's Bazel remote cache, the roles that GitHub Actions jobs and
+# Legion's check pods assume to reach it, and the four Actions secrets that name them.
+# README.md in this directory says how to run it.
+name: legion-ci-cache
+runtime: yaml
+description: Legion CI's Bazel remote cache bucket, its IAM roles and its Actions secrets.
+
+# State lives in an S3 bucket of the owner's AWS account, named by PULUMI_BACKEND_URL (README.md,
+# "State and secrets"), so this public file names no bucket of that account.
+
+config:
+  # Values this public repository does not show, each an encrypted leaf of Pulumi.prod.yaml:
+  #   awsAccount: the AWS account that holds the cache; the provider refuses to run against any
+  #     other.
+  #   bucket: the cache bucket's name.
+  #   writerRole, readerRole, checkRole: the three roles' names.
+  #   checkRoleGoogleSubject: the unique id of the Google service account that Legion's check pods
+  #     read AWS with; the check role trusts Google ID tokens of that account alone.
+  # They sit in an object because Pulumi YAML reads a top-level value that looks like a number as a
+  # float64, whatever its declared type, and would round the 21-digit Google id; an object's leaf
+  # stays a string.
+  unpublished:
+    type: object
+
+variables:
+  region: us-east-1
+  repository: legion
+  # GitHub's OIDC subject for this repository: it holds the owner's and the repository's numeric
+  # ids, since the repository sets use_immutable_subject
+  # (GET /repos/cybermonklabs/legion/actions/oidc/customization/sub).
+  subjectPrefix: repo:cybermonklabs@351170127/legion@1146927990
+  repositoryId: "1146927990"
+  ownerId: "351170127"
+  # The check role may delete objects until then, for the drills of the daily run.
+  checkDeleteUntil: "2027-01-31T00:00:00Z"
+
+resources:
+  aws:
+    type: pulumi:providers:aws
+    properties:
+      region: ${region}
+      profile: personal
+      allowedAccountIds:
+        - ${unpublished.awsAccount}
+      defaultTags:
+        tags:
+          repository: cybermonklabs/legion
+          managed-by: pulumi/legion-ci-cache
+    options:
+      version: 7.55.0
+
+  github:
+    type: pulumi:providers:github
+    properties:
+      owner: cybermonklabs
+    options:
+      version: 6.15.1
+
+  # The bucket. Versioning stays off and it has no bucket policy: each reader and writer gets in
+  # through a role below.
+  cache:
+    type: aws:s3:Bucket
+    properties:
+      bucket: ${unpublished.bucket}
+    options:
+      provider: ${aws}
+      protect: true
+
+  cache-public-access:
+    type: aws:s3:BucketPublicAccessBlock
+    properties:
+      bucket: ${cache.id}
+      blockPublicAcls: true
+      ignorePublicAcls: true
+      blockPublicPolicy: true
+      restrictPublicBuckets: true
+    options:
+      provider: ${aws}
+
+  cache-ownership:
+    type: aws:s3:BucketOwnershipControls
+    properties:
+      bucket: ${cache.id}
+      rule:
+        objectOwnership: BucketOwnerEnforced
+    options:
+      provider: ${aws}
+
+  cache-encryption:
+    type: aws:s3:BucketServerSideEncryptionConfiguration
+    properties:
+      bucket: ${cache.id}
+      rules:
+        - applyServerSideEncryptionByDefault:
+            sseAlgorithm: AES256
+    options:
+      provider: ${aws}
+
+  # A rule deletes an object only when the upload job tagged it legion-expire=yes, so no rule
+  # deletes a failure entry or its index row. Days count from an object's creation.
+  cache-lifecycle:
+    type: aws:s3:BucketLifecycleConfiguration
+    properties:
+      bucket: ${cache.id}
+      rules:
+        - id: expire-ac-pass
+          status: Enabled
+          filter:
+            and:
+              prefix: ac/
+              tags:
+                legion-expire: "yes"
+          expiration:
+            days: 30
+        - id: expire-cas
+          status: Enabled
+          filter:
+            and:
+              prefix: cas/
+              tags:
+                legion-expire: "yes"
+          expiration:
+            days: 31
+        - id: expire-index-pass
+          status: Enabled
+          filter:
+            and:
+              prefix: index/
+              tags:
+                legion-expire: "yes"
+          expiration:
+            days: 45
+        - id: expire-scratch
+          status: Enabled
+          filter:
+            and:
+              prefix: scratch/
+              tags:
+                legion-expire: "yes"
+          expiration:
+            days: 7
+        - id: abort-multipart
+          status: Enabled
+          filter:
+            prefix: ""
+          abortIncompleteMultipartUpload:
+            daysAfterInitiation: 1
+    options:
+      provider: ${aws}
+
+  github-actions-oidc:
+    type: aws:iam:OpenIdConnectProvider
+    properties:
+      url: https://token.actions.githubusercontent.com
+      clientIdLists:
+        - sts.amazonaws.com
+    options:
+      provider: ${aws}
+
+  # Only the upload workflow at main can write. AWS cannot test event_name, so cache-upload.yaml
+  # keeps only the workflow_run and workflow_dispatch triggers.
+  writer:
+    type: aws:iam:Role
+    properties:
+      name: ${unpublished.writerRole}
+      maxSessionDuration: 3600
+      assumeRolePolicy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: ${github-actions-oidc.arn}
+              Action: sts:AssumeRoleWithWebIdentity
+              Condition:
+                StringEquals:
+                  "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                  "token.actions.githubusercontent.com:sub": ${subjectPrefix}:ref:refs/heads/main
+                  "token.actions.githubusercontent.com:repository_id": ${repositoryId}
+                  "token.actions.githubusercontent.com:repository_owner_id": ${ownerId}
+                  "token.actions.githubusercontent.com:ref": refs/heads/main
+                  "token.actions.githubusercontent.com:job_workflow_ref": cybermonklabs/legion/.github/workflows/cache-upload.yaml@refs/heads/main
+    options:
+      provider: ${aws}
+
+  writer-policy:
+    type: aws:iam:RolePolicy
+    properties:
+      role: ${writer.id}
+      name: cache-write
+      policy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:AbortMultipartUpload
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+              Resource: ${cache.arn}/*
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: ${cache.arn}
+    options:
+      provider: ${aws}
+
+  # The jobs of ci.yaml, and of the ci-job-*.yaml workflows it calls, read on this repository's pull
+  # requests, merge groups, main and scratch/ branches. A job inside a called workflow carries the
+  # called file's job_workflow_ref, and ci.yaml keeps its shards in called files to stay under
+  # GitHub's size limit for a workflow file. A fork's run gets no OIDC token.
+  reader:
+    type: aws:iam:Role
+    properties:
+      name: ${unpublished.readerRole}
+      maxSessionDuration: 3600
+      assumeRolePolicy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: ${github-actions-oidc.arn}
+              Action: sts:AssumeRoleWithWebIdentity
+              Condition:
+                StringEquals:
+                  "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                  "token.actions.githubusercontent.com:repository_id": ${repositoryId}
+                  "token.actions.githubusercontent.com:repository_owner_id": ${ownerId}
+                StringLike:
+                  "token.actions.githubusercontent.com:sub":
+                    - ${subjectPrefix}:pull_request
+                    - ${subjectPrefix}:ref:refs/heads/gh-readonly-queue/main/*
+                    - ${subjectPrefix}:ref:refs/heads/main
+                    - ${subjectPrefix}:ref:refs/heads/scratch/*
+                  "token.actions.githubusercontent.com:job_workflow_ref":
+                    - cybermonklabs/legion/.github/workflows/ci.yaml@*
+                    - cybermonklabs/legion/.github/workflows/ci-job-*.yaml@*
+    options:
+      provider: ${aws}
+
+  # Read and list, never write: without s3:ListBucket, S3 answers a missing key with 403, which
+  # bazel-remote's S3 proxy takes as an error rather than a miss.
+  reader-policy:
+    type: aws:iam:RolePolicy
+    properties:
+      role: ${reader.id}
+      name: cache-read
+      policy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: ${cache.arn}/*
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: ${cache.arn}
+    options:
+      provider: ${aws}
+
+  # Legion's check pods assume this role with a Google ID token. accounts.google.com is built into
+  # AWS, so it needs no identity provider. For a service account's token, AWS's
+  # accounts.google.com:aud is the token's azp and :sub its sub, both the account's unique id;
+  # :oaud is the token's aud.
+  check:
+    type: aws:iam:Role
+    properties:
+      name: ${unpublished.checkRole}
+      maxSessionDuration: 3600
+      assumeRolePolicy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Federated: accounts.google.com
+              Action: sts:AssumeRoleWithWebIdentity
+              Condition:
+                StringEquals:
+                  "accounts.google.com:aud": ${unpublished.checkRoleGoogleSubject}
+                  "accounts.google.com:sub": ${unpublished.checkRoleGoogleSubject}
+                  "accounts.google.com:oaud": sts.amazonaws.com
+    options:
+      provider: ${aws}
+
+  # Reads the bucket, its settings, the three roles and the OIDC provider, and may delete objects
+  # until checkDeleteUntil.
+  check-policy:
+    type: aws:iam:RolePolicy
+    properties:
+      role: ${check.id}
+      name: cache-check
+      policy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+                - s3:GetBucketPublicAccessBlock
+                - s3:GetBucketOwnershipControls
+                - s3:GetLifecycleConfiguration
+                - s3:GetBucketPolicyStatus
+                - s3:GetEncryptionConfiguration
+                - s3:GetBucketVersioning
+              Resource: ${cache.arn}
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:GetObjectTagging
+              Resource: ${cache.arn}/*
+            - Effect: Allow
+              Action: s3:DeleteObject
+              Resource: ${cache.arn}/*
+              Condition:
+                DateLessThan:
+                  "aws:CurrentTime": ${checkDeleteUntil}
+            - Effect: Allow
+              Action:
+                - iam:GetRole
+                - iam:ListRolePolicies
+                - iam:GetRolePolicy
+                - iam:ListAttachedRolePolicies
+              Resource:
+                - ${writer.arn}
+                - ${reader.arn}
+                - ${check.arn}
+            - Effect: Allow
+              Action: iam:GetOpenIDConnectProvider
+              Resource: ${github-actions-oidc.arn}
+    options:
+      provider: ${aws}
+
+  # The Actions secrets that ci.yaml and cache-upload.yaml read. They are secrets, not variables:
+  # GitHub masks a secret's value in this public repository's run logs and prints a variable's in
+  # plain text, and these values name the account, the bucket and the roles.
+  secret-bucket:
+    type: github:ActionsSecret
+    properties:
+      repository: ${repository}
+      secretName: LEGION_CACHE_BUCKET
+      value: ${cache.bucket}
+    options:
+      provider: ${github}
+
+  secret-region:
+    type: github:ActionsSecret
+    properties:
+      repository: ${repository}
+      secretName: LEGION_CACHE_REGION
+      value: ${region}
+    options:
+      provider: ${github}
+
+  secret-reader-role:
+    type: github:ActionsSecret
+    properties:
+      repository: ${repository}
+      secretName: LEGION_CACHE_READER_ROLE
+      value: ${reader.arn}
+    options:
+      provider: ${github}
+
+  secret-writer-role:
+    type: github:ActionsSecret
+    properties:
+      repository: ${repository}
+      secretName: LEGION_CACHE_WRITER_ROLE
+      value: ${writer.arn}
+    options:
+      provider: ${github}
+
+outputs:
+  bucket: ${cache.bucket}
+  region: ${region}
+  writerRoleArn: ${writer.arn}
+  readerRoleArn: ${reader.arn}
+  checkRoleArn: ${check.arn}

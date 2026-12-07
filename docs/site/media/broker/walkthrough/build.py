@@ -69,7 +69,6 @@ CAST_SLACK = 3.0  # how much shorter a cast may be than its section, which ends 
 # its cleared screen on its last frame or two (0.067 s).
 FAREWELL_GUARD = 0.2
 DEAD_AIR = 2.0
-# Silence is below SILENCE_DB; a sound shorter than BLIP (a breath, a click) does not end a silence.
 SILENCE_DB, BLIP = -45, 0.3
 # Every docs video's narration loudness, as docs/site/media/walkthrough.ts sets it
 # (`loudnorm=I=-16:TP=-1.5`): -16 LUFS integrated, with a true peak of at most -1.5 dBTP. loudnorm

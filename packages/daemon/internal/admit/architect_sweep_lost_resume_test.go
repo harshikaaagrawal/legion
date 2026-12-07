@@ -30,6 +30,7 @@ import (
 // Three waits are answered here: a question with no design gate rows, a question on a root whose
 // gate is registered and unanswered, and a gate wait answered by a person's changes request.
 func TestTheArchitectSweepResendsWhatALostResumeCarried(t *testing.T) {
+	t.Parallel()
 	const root = "LEGION-100"
 	changes := intake.DispatchArtifact{Key: root, ArtifactID: "artifact-root", Kind: intake.DispatchArtifactChangesRequested,
 		Version: 4, Reason: "name the rollback path", Mark: seqMark(11)}
@@ -111,6 +112,7 @@ func TestTheArchitectSweepResendsWhatALostResumeCarried(t *testing.T) {
 // The control is the same pass a second time, while the start it wrote is still queued: a start
 // on its way is not written twice (workflow.ArchitectStartPending).
 func TestTheArchitectSweepResendsALostResumeOfARootTheAnswerPromotedPastAdmitted(t *testing.T) {
+	t.Parallel()
 	const root = "LEGION-100"
 	pool := migratedPool(t)
 	admission := quiet(t, 1)

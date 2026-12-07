@@ -26,15 +26,6 @@ const (
 	completionWait      = 30 * time.Second
 )
 
-// Run is experiment 16. It starts a worker process, lets its activity perform a side
-// effect and block inside the activity, kills that process with SIGKILL, and then
-// measures what durabletask-go did: what its tables say at each stage, whether
-// anything re-ran the activity, and above all how many times the side effect
-// happened.
-//
-// suppressKill is the run's control: with it the driver sends no signal, so nothing
-// is interrupted and nothing is recovered, and the experiment must report that it
-// measured nothing.
 func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -86,7 +77,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("activity-lock-setting-read-from-the-library", "PostgresOptions.ActivityLockTimeout exists and v0.16.0's PostgreSQL backend never reads it: getActivityWorkItem computes NewTasks.LockExpiration from WorkflowLockTimeout, so an activity's lock is the workflow lock")
 	harness.Fact("heartbeat-while-an-activity-runs", "none: the PostgreSQL backend has no extend for a locked work item, so the lock is a fixed deadline from the moment it was taken, running whether the activity is working or dead")
 
-	// 1. The process that will be killed.
 	first, err := startWorker(ctx, "worker1", workerBinary, cfg, schema, instanceID, workDir, true)
 	if err != nil {
 		return err
@@ -119,7 +109,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("newtasks-dequeuecount-before-kill", dequeueCount(beforeKill))
 	harness.Fact("newtasks-lockedby-before-kill", lockedBy(beforeKill))
 
-	// 3. The kill itself, by the exact pid the driver recorded.
 	killSent := false
 	killedAt := time.Now()
 	switch {
@@ -145,8 +134,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("killed-process-still-alive", first.Alive())
 	}
 
-	// 4. What the model holds about an activity that ran and whose outcome nobody
-	// recorded.
 	if err := report(ctx, db, instanceID, "after-kill"); err != nil {
 		return err
 	}
@@ -155,7 +142,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("nearest-thing-to-an-attempt-counter-on-the-row",
 		"NewTasks.DequeueCount for an activity and NewEvents.DequeueCount for a workflow work item: both count hand-outs, not performances, and neither is visible to the workflow code")
 
-	// 5. The replacement process, and what the lock does while it waits.
 	effects := 1
 	if killSent {
 		second, err := startWorker(ctx, "worker2", workerBinary, cfg, schema, instanceID, workDir, false)
@@ -233,7 +219,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("sql-final-taskcompleted-events", dtx.CountEvents(finalHistory, "TaskCompleted"))
 	harness.Fact("sql-final-taskfailed-events", dtx.CountEvents(finalHistory, "TaskFailed"))
 
-	// 7. The number the experiment exists to produce.
 	lines, err = libx.ReadLines(sideEffects)
 	if err != nil {
 		return err
@@ -252,7 +237,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 			"nothing was interrupted, so this run saw only that an uninterrupted activity runs once; what an interrupted one does is what the kill measures")
 	}
 
-	// 8. What binding the work to one process would mean.
 	harness.Fact("can-the-activity-be-pinned-to-one-process",
 		"no: the PostgreSQL backend's getActivityWorkItem takes the first NewTasks row whose lock has lapsed, with no queue, no worker filter and no routing of any kind -- LockedBy is written when a worker takes the row rather than when the activity is scheduled")
 	harness.Fact("what-holds-the-work-to-the-dead-process", "NewTasks.LockExpiration alone, for as long as it is in the future")
@@ -261,8 +245,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 
 	harness.Fact("limit", "one instance, one activity, one kill, on one PostgreSQL, with the lock shortened from two minutes to "+WorkflowLockTimeout.String()+": it shows what durabletask-go records and re-runs when the process inside an activity dies, not how a fleet of workers behaves, nor what happens when the database rather than the process is the thing that fails")
 
-	// 9. The verdict. A run that killed nothing measured nothing, whatever else it
-	// saw.
 	switch {
 	case !killSent:
 		return fmt.Errorf("no process was killed, so this run measured nothing about what durabletask-go does to an activity that was interrupted: the side effect happened %d time(s) and nothing re-ran it", effects)
@@ -276,8 +258,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	return nil
 }
 
-// report prints what the library's own tables say about the instance at one stage of
-// the run, every line read with SQL.
 func report(ctx context.Context, db *sql.DB, instanceID, stage string) error {
 	instance, err := dtx.ReadInstance(ctx, db, instanceID)
 	if err != nil {
@@ -328,7 +308,6 @@ func sameRow(before, after []dtx.Message) bool {
 	return len(before) == 1 && len(after) == 1 && before[0].SequenceNumber == after[0].SequenceNumber
 }
 
-// startWorker starts one cmd/dtworker process in experiment 16's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, instanceID, workDir string, start bool) (*libx.Child, error) {
 	args := []string{
 		"-mode", "exp16",

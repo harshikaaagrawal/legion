@@ -1,12 +1,14 @@
 package textversions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sjawhar/envoy/internal/clock"
@@ -108,18 +110,26 @@ type Config struct {
 	// StandbyRetry or standbyRetry, the bounds of its take and release of the hold, the hold's
 	// renewals and its loss deadline (duty.HoldOptions.Clock), the passes' waits (await), the check
 	// of the hold's loss deadline (lost), the caught-up line's pace, the filler's re-reads of the
-	// horizon and its rest after a batch, and the pause before each batch: the times it asks whether
-	// the answers reads are slow at and its waits between asks (newPauser), so any read Latency
-	// records must be timed on this clock too. Nil is the wall clock (clock.Real), and no deployment
-	// sets it: cmd/dispatch passes none, as it passes no Logger. A test sets a clocktest.Fake, so the
-	// waits it asserts come at the moments it moves the fake to.
+	// horizon and its rest after a batch, the spec vector pass's rest after a batch and the pace of
+	// its lines, and the pause before each batch: the times it asks whether the answers reads are
+	// slow at and its waits between asks (newPauser), so any read Latency records must be timed on
+	// this clock too. Nil is the wall clock (clock.Real), and no deployment sets it: cmd/dispatch
+	// passes none, as it passes no Logger. A test sets a clocktest.Fake, so the waits it asserts
+	// come at the moments it moves the fake to.
 	Clock clock.Clock
 	// waiting, when set, is called in await before it waits for the next pass, with the wait due
 	// then, zero for none, on the fill's own goroutine. awaitingServing, when set, is called in run
-	// before it waits for Serving. Nil, as every serving process leaves them, calls nothing; a test
-	// of this package reads the fill's state through them.
+	// before it waits for Serving. sweepRows and staleMarks, when set, bound a batch of the spec
+	// vector pass to that many rows, and its delete of the marks of a table a reset emptied to that
+	// many marks, in place of sweepRows and sweepStaleMarks, and sweepWritten is called in each
+	// batch of the pass once it has written, before it commits (filler.sweepWritten). Nil and zero,
+	// as every serving process leaves them, call nothing and keep the production bounds; a test of
+	// this package reads the fill's state and the pass's batches through them.
 	waiting         func(due time.Duration)
 	awaitingServing func()
+	sweepRows       int
+	staleMarks      int
+	sweepWritten    func(ctx context.Context, tx pgx.Tx, result sweepResult)
 }
 
 // releaseBound is how long the holder's release of its hold may take (runner.end): one renewal
@@ -141,10 +151,14 @@ func (c Config) releaseBound() time.Duration {
 // signalled, each up to one read of the horizon (filler.pass); while the horizon stands below an
 // id a read of it saw, it reads it again 1 s and then up to 8 s later, and otherwise it holds no
 // timer, so a fill caught up with nothing written sends no statement but its hold's renewal.
-// Before each batch it asks the answers reads' pause (pauser), and each batch checks in its own
-// transaction that the hold is still this holder's (filler.batch). Once the hold is lost it
-// writes nothing more and stands by again. A pass that fails is tried again 1 s later, doubling
-// to a minute, with its error logged each time.
+// After each pass that caught up it runs the spec vector pass (runner.specVectors): the first
+// sweep of the hold, its batches resting between them, and then the versions the fill's passes
+// replaced, from the keys of the issues they wrote; with neither left it arms no timer and sends
+// no statement either. Before each batch it asks the answers reads' pause (pauser), and each
+// batch checks in its own transaction that the hold is still this holder's (filler.batch,
+// filler.sweep). Once the hold is lost it writes nothing more and stands by again. A pass that
+// fails is tried again 1 s later, doubling to a minute, with its error logged each time; a batch of
+// the spec vector pass that fails is logged and tried again after the next pass.
 //
 // When ctx ends the batch in flight commits or rolls back, and the holder releases its hold, so
 // a standby takes it at once, before Run returns. Run answers an error only for a Config it cannot
@@ -193,6 +207,11 @@ func newRunner(cfg Config) (*runner, error) {
 	fill.logger = logger
 	fill.holder = uuid.New()
 	fill.pause = newPauser(cfg.Latency, logger, c).waitUntilFast
+	// The fill runs the spec vector pass, so it keeps the keys of the issues it writes for it.
+	fill.kept = map[string]struct{}{}
+	fill.maxSweepRows = cmp.Or(cfg.sweepRows, sweepRows)
+	fill.maxStaleMarks = cmp.Or(cfg.staleMarks, sweepStaleMarks)
+	fill.sweepWritten = cfg.sweepWritten
 	return &runner{cfg: cfg, fill: fill}, nil
 }
 
@@ -287,8 +306,12 @@ func (r *runner) tryHold(ctx context.Context) (*duty.Hold, error) {
 // then one each time cfg.Events is signalled, and while the horizon stands below an id a read of
 // it saw (filler.heldBelow) one 1 s later, doubling to 8 s, as FillToHorizon reads it. A pass that
 // fails is followed by another 1 s later, doubling to failRetryMax, and the events do not hurry
-// it. Everything runs on a context the hold's loss ends, so a batch in flight as the hold is lost
-// rolls back, and a pause or a rest ends there.
+// it. After each pass that caught up the spec vector pass runs (specVectors), on a state of this
+// hold's own, whose first sweep's first batch forgets the keys the fill kept before it, an earlier
+// hold's among them (runner.specVectors): it yields to a fill pass once cfg.Events is signalled
+// or the read of the horizon again is due, and a batch of it that fails is tried again after the
+// next pass. Everything runs on a context the hold's loss ends, so a batch in flight as the hold
+// is lost rolls back, and a pause or a rest ends there.
 func (r *runner) fillUnder(ctx context.Context, hold *duty.Hold) {
 	held, stop := context.WithCancel(ctx)
 	defer stop()
@@ -304,6 +327,7 @@ func (r *runner) fillUnder(ctx context.Context, hold *duty.Hold) {
 	case <-r.cfg.Events:
 	default:
 	}
+	pass := &specVectorPass{}
 	reread, failWait := rereadFirst, rereadFirst
 	for {
 		safe, err := r.fill.pass(held)
@@ -324,6 +348,26 @@ func (r *runner) fillUnder(ctx context.Context, hold *duty.Hold) {
 				reread = min(2*reread, rereadMax)
 			} else {
 				reread = rereadFirst
+			}
+			var until time.Time
+			if due > 0 {
+				until = r.fill.clock.Now().Add(due)
+			}
+			fillFirst, err := r.specVectors(held, pass, until)
+			if ctx.Err() != nil || r.lost(held, hold, err) {
+				return
+			}
+			if err != nil {
+				r.fill.logger.Error("dispatch: a batch of the keyword spec vector pass failed; it tries again after the fill's next pass", "error", err)
+			}
+			if fillFirst {
+				continue
+			}
+			// The read of the horizon again stays due at until, however long the pass ran.
+			if due > 0 {
+				if due = until.Sub(r.fill.clock.Now()); due <= 0 {
+					continue
+				}
 			}
 		}
 		if !r.await(held, due, woken) {

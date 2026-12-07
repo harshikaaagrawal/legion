@@ -25,7 +25,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/dbosx"
 )
 
-// The names this experiment's pieces are registered and recorded under.
 const (
 	WorkflowName    = "exp8HumanGateWorkflow"
 	AskStepName     = "ask-the-person"
@@ -49,14 +48,11 @@ func QuestionFile(workDir string) string {
 	return filepath.Join(workDir, "exp8-question.log")
 }
 
-// DecisionFile is where the step after the wait writes what the answer licensed.
 func DecisionFile(workDir string) string {
 	return filepath.Join(workDir, "exp8-decision.log")
 }
 
-// Params is one gate.
 type Params struct {
-	// IssueID is the issue whose question is waiting for a person.
 	IssueID string `json:"issueID"`
 	// QuestionFile and DecisionFile are where the two steps write their lines.
 	QuestionFile string `json:"questionFile"`
@@ -67,7 +63,6 @@ type Params struct {
 	Wait time.Duration `json:"wait"`
 }
 
-// Result is what the gate did.
 type Result struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
@@ -111,9 +106,6 @@ func HumanGateWorkflow(ctx dbos.Context, p Params) (Result, error) {
 	return Result{Question: question, Answer: answer, Decision: decision, WaitedSeconds: waited.Seconds()}, nil
 }
 
-// Worker is cmd/dbosworker's experiment 8 mode. It hosts the gate, reports how many
-// goroutines this process holds before the workflow exists and again once the workflow
-// is really waiting, and then waits to be stopped.
 func Worker(ctx context.Context, cfg dbosx.WorkerConfig, shutdown time.Duration) error {
 	dbosCtx, err := dbosx.Open(ctx, cfg.Options())
 	if err != nil {
@@ -167,7 +159,6 @@ func Worker(ctx context.Context, cfg dbosx.WorkerConfig, shutdown time.Duration)
 	return nil
 }
 
-// waitUntilWaiting blocks until this process's workflow is blocked in its Recv.
 func waitUntilWaiting(ctx context.Context, pool dbos.Pool, cfg dbosx.WorkerConfig) error {
 	for {
 		workflow, err := dbosx.ReadWorkflow(ctx, pool, cfg.Schema, cfg.WorkflowID)

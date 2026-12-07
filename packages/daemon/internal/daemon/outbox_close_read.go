@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/sjawhar/legion/daemon/internal/dispatch"
 	"github.com/sjawhar/legion/daemon/internal/intake"
 	"github.com/sjawhar/legion/daemon/internal/record"
-	"github.com/sjawhar/legion/daemon/internal/store"
 	"github.com/sjawhar/legion/daemon/internal/store/storetext"
 )
 
@@ -19,6 +16,12 @@ import (
 // (record.CloseRead) and carries them back as one intake.CloseChecksRead fact of the issue, which
 // the workflow stores as the issue's newest read and judges the close on. It never runs inside a
 // fact's transaction, as the merge-queue read does not.
+//
+// Where the issue's merge snapshot names its pull request and is not complete
+// (record.Merge.Complete), it first reads that pull request from GitHub and applies the answer
+// (completeSnapshotFromGitHub), which fills the fields the snapshot lacks, and reads the issue
+// again, so the read below is made at the merge's final head and the close judged on it can
+// count it. That step is not part of the read's time.
 //
 // The read's time is the moment the row begins its first Dispatch call, so a read in flight across
 // an entry into verifying is not taken as one after it. The read is:
@@ -39,19 +42,18 @@ func (r *outbox) closeRead(ctx context.Context, row record.OutboxRow, payload re
 	if r.dispatch == nil {
 		return errors.New("close read executor has no Dispatch client")
 	}
-	readAt := r.now().UTC()
-	var issue *record.Issue
-	if err := store.TransactWith(ctx, r.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		issue, err = r.records.Issue(ctx, tx, row.Issue)
-		return err
-	}); err != nil {
+	issue, err := r.recordedIssue(ctx, row.Issue)
+	if err == nil && issue != nil && issue.Merge.Merged() && !issue.Merge.Complete() && r.completeSnapshotFromGitHub(ctx, row, *issue) {
+		issue, err = r.recordedIssue(ctx, row.Issue)
+	}
+	if err != nil {
 		return fmt.Errorf("read the record of %s for the read of its checks: %w", row.Issue, err)
 	}
 	if issue == nil {
 		r.log.Warn("outbox close read found no record of its issue; the row finishes", "row", row.ID, "issue", row.Issue)
 		return nil
 	}
+	readAt := r.now().UTC()
 	answer, readErr := r.readCloseChecks(ctx, row.Issue, issue.Merge.Head)
 	fact := intake.CloseChecksRead{Issue: row.Issue, Generation: payload.Generation, ReadAt: readAt}
 	if readErr != nil {
@@ -63,6 +65,35 @@ func (r *outbox) closeRead(ctx context.Context, row record.OutboxRow, payload re
 		return errors.Join(readErr, fmt.Errorf("apply the read of the checks of %s: %w", row.Issue, err))
 	}
 	return readErr
+}
+
+// completeSnapshotFromGitHub reads from GitHub the pull request that issue's incomplete merge
+// snapshot names (record.Merge.Complete), as the implement App on the repository GitHub holds the
+// issue's under now (pullRequestOnGitHub), and applies the answer as one intake.MergeSnapshotRead
+// fact of the issue at the generation it was read at, with the head branch GitHub answers it from,
+// which fills the fields the snapshot lacks where GitHub answers that pull request merged, from a
+// branch of the issue, into no other issue's branch (workflow's mergeSnapshotRead). It answers
+// whether the fact applied, so the caller reads the issue again.
+// A read or an apply that fails is logged and answers false: the read of the checks goes on, with
+// the reads of the merge the incomplete snapshot leaves unread, and the close's own backoff reads
+// again (workflow's closeReadAgain), which makes this read again too.
+func (r *outbox) completeSnapshotFromGitHub(ctx context.Context, row record.OutboxRow, issue record.Issue) bool {
+	number := issue.Merge.Number
+	pull, repo, err := r.pullRequestOnGitHub(ctx, issue, number)
+	if err != nil {
+		r.log.Warn("outbox close read could not read the pull request of an incomplete merge snapshot from GitHub; the checks are read without it",
+			"row", row.ID, "issue", row.Issue, "pullRequest", number, "error", err)
+		return false
+	}
+	fact := intake.MergeSnapshotRead{Issue: row.Issue, Generation: issue.Generation, Merged: pull.Merged, Branch: pull.Head.Ref,
+		Merge: record.Merge{Number: number, Head: pull.Head.SHA, SHA: pull.MergeCommitSHA, Base: pull.Base.Ref, Repo: repo.String(),
+			MergedAt: pull.MergedAt.UTC()}}
+	if _, err := intake.ApplyFact(ctx, r.pool, "outbox", fmt.Sprintf("merge-snapshot-read:%s:%d:%d", row.Issue, row.ID, row.Attempts+1), fact, r.handlers...); err != nil {
+		r.log.Warn("outbox close read could not apply GitHub's answer for the pull request of an incomplete merge snapshot; the checks are read without it",
+			"row", row.ID, "issue", row.Issue, "pullRequest", number, "error", err)
+		return false
+	}
+	return true
 }
 
 // readCloseChecks makes the Dispatch reads of one close read of issue, whose newest merge's final

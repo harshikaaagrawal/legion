@@ -249,10 +249,11 @@ type sessionDelivery struct {
 	// registrationCallBudget bounds a registration's own consumer call (consumerFor), timed from
 	// before it waits for the session's lock, inside the registration's budget
 	// (listenerDeps.registrationBudget), which alone bounds the repair its confirm makes
-	// (confirmRegistered). Zero is sessionConsumerCallTimeout, which every listener main builds
-	// runs with. It is a seam for a test whose own work runs inside that bound, as a session's
-	// consumer lock it holds while it writes: such a test gives the call what is left of the test
-	// binary's deadline here, so the bound does not count the test's work.
+	// (confirmRegistered). Zero is sessionConsumerCallTimeout, which every deployed build runs
+	// with. It is a seam for a test whose own work runs inside that bound, as a session's consumer
+	// lock it holds while it writes: such a test gives the call what is left of the test binary's
+	// deadline here (budgetsUntilTheDeadline), so the bound does not count the test's work; a test
+	// build of the listener's binary sets it from storeRequestWaitBuild.
 	registrationCallBudget time.Duration
 	// locks keeps the consumer calls made for one session one at a time: a registration's create or
 	// filter update, an unsubscribe's filter update, the relay's restart at the ack floor, which

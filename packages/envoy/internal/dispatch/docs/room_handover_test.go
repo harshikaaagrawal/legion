@@ -525,7 +525,7 @@ func TestAnIssueCloseEndsItsRoomsSettlementFailures(t *testing.T) {
 // A failed room's record is replaced, and the updates its persistence has not taken yet go to the
 // record registered in its place, with the appends they count. ygo hands such an update on through
 // its stranded persistence, which can run after the eviction has cleared the failure, and the
-// service drops it only while the room is failed (StoreUpdateContext). An update whose class the
+// service drops it only while the room is failed (StoreUpdateStored). An update whose class the
 // record no longer holds is appended with no credit at all, so the person who typed it is on no
 // version and in no pending row - the loss this issue is about, on the one path that outlives the
 // record.

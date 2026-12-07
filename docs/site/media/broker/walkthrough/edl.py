@@ -48,7 +48,6 @@ NARRATION: dict[str, str] = json.loads((Path(__file__).parent / "narration.json"
 # time, to its end. The recorder sets `status-word` just before it sends the id's first character,
 # so the cut sits a few hundredths of a second before the mark.
 CLIPS: list[Clip] = [
-    # The payoff: the command's line, just after the key reached it.
     Clip("open", "t4-ran.cast", At("key", 0.05), At("key", 4.35), (("open", At("key", 0.1)),)),
     # The narration runs with the typing, so the cast's frozen tail after the code does not hold
     # the clip in silence.
@@ -66,12 +65,10 @@ CLIPS: list[Clip] = [
     Clip("approve", "b2-approve.webm", At("inbox"), At("result", 1.0),
          (("approve-inbox", At("inbox", 0.0)), ("approve-signin", At("record", -2.9)),
           ("approve-record", At("record", 1.75)), ("approve-click", At("approve", -1.1)))),
-    # The waiting command, still waiting just after the approval, gets the key and runs.
     Clip("ran", "t4-ran.cast", At("key", -1.5), At("key", 2.7), (("ran-runs", At("key", -1.3)),)),
     Clip("ran-status", "t4-ran.cast", At("status-typing", -0.2), At("status-word", -0.04)),
     Clip("ran-result", "t4-ran.cast", At("status-typed", -0.3), At("decided", 3.2),
          (("ran-status", At("decided", -0.1)),)),
-    # From the Settings click: the live grant's row, its approver, its Revoke button.
     Clip("grants", "b3-grants.webm", At("settings", -0.8), At("result", 1.4),
          (("grants-list", At("row", 0.0)), ("grants-revoke", At("revoke", 1.7)))),
 ]

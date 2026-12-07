@@ -1,5 +1,5 @@
 // The rig's OpenAI completions endpoint. There is no upstream model or provider key.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { clearInterval, setInterval } from "node:timers";
 
 interface RequestMessage {
@@ -10,6 +10,9 @@ interface RequestMessage {
 const encoder = new TextEncoder();
 const portFile = process.argv[2];
 if (!portFile) throw new Error("the model requires a port file");
+const requestsFile = process.argv[3];
+if (!requestsFile) throw new Error("the model requires a request evidence file");
+writeFileSync(requestsFile, "");
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -53,6 +56,9 @@ const server = Bun.serve({
       id: `chatcmpl-${crypto.randomUUID()}`,
       model: input.model,
     };
+    // Keep the complete parsed POST, including fields outside the shape used above, before
+    // sending any answer. RPC evidence truncates long lines and is not a model-request oracle.
+    appendFileSync(requestsFile, `${JSON.stringify({ at: Date.now(), id: common.id, input })}\n`);
     const usage = { completion_tokens: 5, prompt_tokens: 10, total_tokens: 15 };
     console.log(`${new Date().toISOString()} ${common.id} ${mode}`);
 

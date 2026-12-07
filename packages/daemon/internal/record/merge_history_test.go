@@ -117,6 +117,41 @@ func TestMergeHistoryOfUsesOnlyEvidence(t *testing.T) {
 	}
 }
 
+func TestTheMergeHistoryOfAnIssueWithTwoCheckRowsReadsTheNewestMergesCheck(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := migratedStore(t)
+	records := NewStore()
+	at := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	issue := closedIssueFixture("ACME-1", 2)
+	sha := strings.Repeat("a", 40)
+	inTx(t, st, func(tx pgx.Tx) {
+		must(t, records.PutIssue(ctx, tx, issue))
+		for i, commit := range []string{sha, strings.Repeat("b", 40)} {
+			must(t, records.PutProductionCheck(ctx, tx, ProductionCheck{Issue: issue.Key, Project: issue.Project,
+				Tree: issue.Tree, Repo: issue.Repo, Number: 11 + i, MergeSHA: commit, Generation: issue.Generation,
+				OpenedAt: at.Add(time.Duration(i) * time.Hour), BoundAt: at.Add(3 * time.Hour)}))
+		}
+	})
+	inTx(t, st, func(tx pgx.Tx) {
+		assert := func(want int) {
+			t.Helper()
+			row, err := records.MergeHistoryOf(ctx, tx, issue.Key)
+			must(t, err)
+			rows, err := records.MergeHistoryRows(ctx, tx, issue.Project, []string{issue.Repo})
+			must(t, err)
+			if row.Evidence.Check == nil || row.Evidence.Check.Number != want ||
+				len(rows) != 1 || !reflect.DeepEqual(rows[0], row) {
+				t.Fatalf("history check = %+v, batch = %+v, want one row showing check #%d", row.Evidence.Check, rows, want)
+			}
+		}
+		assert(12)
+		_, err := records.PutMergeSnapshot(ctx, tx, issue.Key, Merge{Number: 11, SHA: sha, Base: "main", Repo: issue.Repo, MergedAt: at})
+		must(t, err)
+		assert(11)
+	})
+}
+
 // A merge into another issue's branch (PullRequest.MergedIntoIssueBase) is no merge of the issue,
 // at each site of the record that would take a merged row as the issue's merge. Each odd issue
 // holds such a merge and the even issue after it the same merge into main, its control. ACME-1 and

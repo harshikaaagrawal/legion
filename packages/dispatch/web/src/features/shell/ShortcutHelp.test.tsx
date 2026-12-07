@@ -24,6 +24,7 @@ test("? lists the Architecture section between Project and Board, with its bindi
       "Global",
       "Project",
       "Architecture",
+      "Writing",
     ]);
     expect(
       within(screen.getByRole("region", { name: "Architecture" })).getByText("Next component")

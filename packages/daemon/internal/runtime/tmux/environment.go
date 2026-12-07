@@ -78,7 +78,8 @@ func resolveLeakCheck(environ []string) (string, error) {
 // (internal/shim/config.go:59-98), so either would open panes whose OMP lacks the key. A composed
 // name (composed) is carried by every pane as surely as a runtime-owned one — panePairs sets it
 // whatever the operator wrote — so a provider key of that name is refused here as well, at boot,
-// rather than at each pane's shim.
+// rather than at each pane's shim. A name only a pod's launcher sets (launcherOwned) is refused
+// too: the shim would export it into the agent's environment, where the pane's guard reads it.
 // It also refuses, with runtime.PaneVariableRefusal's reason, every name that function refuses
 // with no value, since the shim exports a provider key into the agent's environment, where it acts
 // as the pane variable of that name; the shim of a pane told such a name itself would also refuse
@@ -107,6 +108,8 @@ func readProviderKeyNames(dir string, dispatchConfigured bool) ([]string, error)
 			return nil, fmt.Errorf("tmux runtime: provider-env entry %q is not named for an environment variable", name)
 		case carried[name] || owned(name):
 			return nil, fmt.Errorf("tmux runtime: provider key %s is a variable every pane already carries", name)
+		case launcherOwned[name]:
+			return nil, fmt.Errorf("tmux runtime: provider key %s is one only a pod's launcher sets, which no pane is told", name)
 		case why != "":
 			return nil, fmt.Errorf("tmux runtime: provider key %s: %s", name, why)
 		case owned(name + "_FILE"):
@@ -119,7 +122,8 @@ func readProviderKeyNames(dir string, dispatchConfigured bool) ([]string, error)
 
 // checkPaneEnv refuses an operator's pane variable (Options.PaneEnv, `runtime.tmux.pane_env`) that
 // would change what a pane is told by anything but the operator: a name the runtime sets on a tree
-// or controller pane itself, PATH, which the runtime composes, the git identity each launch sets for
+// or controller pane itself, PATH, which the runtime composes, a name only a pod's launcher sets
+// (launcherOwned), the git identity each launch sets for
 // its role (runtime.GitIdentity.Env), a credential-shaped name, since a secret reaches a pane as a
 // file and never as a value on tmux's command line, every variable runtime.PaneVariableRefusal
 // refuses, and a provider key or its pointer, which the shim would then refuse to start over or
@@ -138,6 +142,8 @@ func checkPaneEnv(env map[string]string, providerKeys []string) error {
 			return fmt.Errorf("tmux runtime: pane variable %q is not an environment variable name", name)
 		case name == "PATH" || runtimeOwned[name] || controllerOwned[name]:
 			return fmt.Errorf("tmux runtime: pane variable %s is one the runtime sets on every pane itself", name)
+		case launcherOwned[name]:
+			return fmt.Errorf("tmux runtime: pane variable %s is one only a pod's launcher sets, which no pane is told", name)
 		case isIdentity:
 			return fmt.Errorf("tmux runtime: pane variable %s is part of the git identity each launch sets for its role", name)
 		case runtime.HoldsSecretValue(name):

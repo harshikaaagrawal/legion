@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  The merge window can mark a stale merge group destroyed when GitHub holds a headless
+  `QUEUED` or `UNMERGEABLE` entry with a read pull request. This removes stale groups
+  whose destroyed webhook was missed. Other headless states, including unknown states,
+  and headless incomplete entries still keep groups open. A present head remains protected.
+time: 2026-12-06T05:04:41Z
+custom:
+  Issue: merge-window-prune-queued

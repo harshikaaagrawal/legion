@@ -386,7 +386,7 @@ export function AgentConversationPage({
     request: ({ request, session }) => agentMessageRequest(session, switchMessageInput(request)),
   });
   // MountedLiveViews keys the page by session. A replay can replace the thread, but not this
-  // press or its outcome. An undefined result is still pending; null means no session answer.
+  // press or its outcome. An undefined result is still pending; null means an uncertain stop.
   const [stopPress, setStopPress] = useState<{
     turnId: string;
     ended: boolean;
@@ -438,7 +438,9 @@ export function AgentConversationPage({
     } catch (error) {
       result =
         error instanceof ApiError && error.status === 409 && error.code === "AGENT_NO_ANSWER"
-          ? null
+          ? error.stopNoAnswerCause === "no_responder"
+            ? "The stop reached no session. Nothing stopped."
+            : null
           : apiErrorMessage(error, "Could not stop the turn.");
     } finally {
       stopping.current = false;
@@ -470,14 +472,14 @@ export function AgentConversationPage({
   // A Send again from the live view is a live-view send too, so both paths name the live view as
   // the message's source.
   const onSend = useCallback(
-    (body: string, again?: string) => {
+    (body: string, again?: string, press?: Event) => {
       setStopPress((press) => (press?.result === undefined ? press : null));
       if (again === undefined) {
-        sends.send(["agent-live", sessionId], body, mode, {
+        sends.send(["agent-live", sessionId], body, mode, press, {
           messageSource: DISPATCH_LIVE_VIEW_MESSAGE_SOURCE,
         });
       } else {
-        sends.send(["agent-live", sessionId, "send-again", again], body, mode, {
+        sends.send(["agent-live", sessionId, "send-again", again], body, mode, press, {
           messageSource: DISPATCH_LIVE_VIEW_MESSAGE_SOURCE,
           singleFlight: true,
         });
@@ -618,6 +620,7 @@ export function AgentConversationPage({
           commands={commands}
           conversation={conversation}
           empty={texts?.empty ?? NOTHING_YET_TEXT}
+          firstScreenReady={replays > 0 || status === "not-answering" || status === "unavailable"}
           front={front}
           modes={modes}
           notice={texts?.notice}

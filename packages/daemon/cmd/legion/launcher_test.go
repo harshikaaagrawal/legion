@@ -457,13 +457,14 @@ func TestTheLaunchersCommandLineForRoleInitIsOneRoleInitReads(t *testing.T) {
 
 // The command line the launcher runs its workspace read with is read by `legion launcher
 // workspace-read` whole (launcher.WorkspaceReadArgv, which answers what workspaceReadLaunch
-// builds): the cover, in a microVM pod --microvm, the all-head scope, the issue, the workspace and
-// the budget all reach the refusal of a process run by hand, exit 1: a gVisor pod's read is not the
-// init of a PID namespace of its own, and a microVM pod's refuses naming the launcher, which it does
-// only once it has read --microvm. A flag the command did not register would end it with its usage.
-// `legion launcher --help` does not offer it. The control is a workspace given as a relative path
-// and a budget of none, each refused by name before that check, so the flags are read and not
-// merely parsed past.
+// builds): the cover, in a microVM pod --microvm, the all-head scope, each merged head the read
+// leaves out, the issue, the workspace and the budget all reach the refusal of a process run by
+// hand, exit 1: a gVisor pod's read is not the init of a PID namespace of its own, and a microVM
+// pod's refuses naming the launcher, which it does only once it has read --microvm. A flag the
+// command did not register would end it with its usage. `legion launcher --help` does not offer it.
+// The control is a workspace given as a relative path, a budget of none and a merged head that is
+// no commit id, each refused by name before that check, so the flags are read and not merely
+// parsed past.
 func TestTheLaunchersCommandLineForItsWorkspaceReadIsOneWorkspaceReadReads(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
@@ -474,6 +475,7 @@ func TestTheLaunchersCommandLineForItsWorkspaceReadIsOneWorkspaceReadReads(t *te
 		RolesDir: "/var/run/legion/roles", Home: "/home/legion",
 		HomeMounts: "/var/run/legion/home", FixedRoot: "/var/run/legion",
 	}
+	mergedHeads := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
 	for _, mode := range []struct {
 		name    string
 		microVM bool
@@ -483,12 +485,17 @@ func TestTheLaunchersCommandLineForItsWorkspaceReadIsOneWorkspaceReadReads(t *te
 		{"a microVM pod", true, "workspace-read: runs only under the launcher"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			argv, err := launcher.WorkspaceReadArgv(cover, mode.microVM, "/legion/workspaces/acme/widgets/acme-4", "ACME-4", 2*time.Minute, true)
+			argv, err := launcher.WorkspaceReadArgv(cover, mode.microVM, "/legion/workspaces/acme/widgets/acme-4", "ACME-4", 2*time.Minute, true, mergedHeads)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(argv) < 3 || argv[1] != "launcher" || argv[2] != launcher.WorkspaceReadSubcommand {
 				t.Fatalf("the launcher runs its workspace read as %q, want this binary's launcher %s", argv, launcher.WorkspaceReadSubcommand)
+			}
+			for _, head := range mergedHeads {
+				if !slices.Contains(argv, head) {
+					t.Fatalf("the launcher runs its workspace read as %q, which names no merged head %s", argv, head)
+				}
 			}
 			for _, tc := range []struct {
 				name, says string
@@ -499,6 +506,8 @@ func TestTheLaunchersCommandLineForItsWorkspaceReadIsOneWorkspaceReadReads(t *te
 					append(slices.Clone(argv[3:len(argv)-4]), "--workspace", "acme-4", "--budget-ms", "1000")},
 				{"no budget", "workspace-read: the budget 0s is no budget",
 					append(slices.Clone(argv[3:len(argv)-4]), "--workspace", "/legion/workspaces/acme/widgets/acme-4")},
+				{"a merged head that is no commit id", `workspace-read: the merged head "main" is not a commit id`,
+					append(slices.Clone(argv[3:]), "--"+launcher.MergedHeadFlag, "main")},
 			} {
 				var stdout, stderr bytes.Buffer
 				code := run(context.Background(), append([]string{"legion", "launcher", launcher.WorkspaceReadSubcommand}, tc.args...), &stdout, &stderr)
@@ -507,6 +516,61 @@ func TestTheLaunchersCommandLineForItsWorkspaceReadIsOneWorkspaceReadReads(t *te
 				}
 			}
 		})
+	}
+}
+
+// The command line the launcher runs its pack's init with is read by `legion launcher pack-refs`
+// whole (launcher.PackRefsArgv, which answers what packLaunch builds): the cover, the reviews
+// directory, the clone, the status descriptor and git's argv after -- all reach the refusal of a
+// process that is not the init of a PID namespace of its own, where a flag the command did not
+// register would end it with its usage, and a microVM pod's, with --microvm, reaches the refusal
+// naming the launcher, which it makes only once it has read --microvm. Every refusal is a failure
+// before git started, so each exits launcher.PackRefsSetupFailedExit, the one status the launcher
+// reads as a pack that did not start. `legion launcher --help` does not offer it. The controls are
+// the launcher's own command lines for a reviews directory or a clone given as a relative path, a
+// status descriptor of none and no git argv, each refused by name before that check, so every flag
+// and the argv are read and not merely parsed past.
+func TestTheLaunchersCommandLineForItsPackIsOnePackRefsReads(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"legion", "launcher", "--help"}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String()+stderr.String(), launcher.PackRefsSubcommand) {
+		t.Fatalf("launcher --help: exit %d, stdout %q, stderr %q; want its usage without the hidden %s", code, stdout.String(), stderr.String(), launcher.PackRefsSubcommand)
+	}
+	pack := launcher.PackRefsConfig{
+		RoleCover: launcher.RoleCover{
+			RolesDir: "/var/run/legion/roles", Home: "/home/legion",
+			HomeMounts: "/var/run/legion/home", FixedRoot: "/var/run/legion",
+		},
+		ReviewsDir: "/legion/reviews",
+		Clone:      "/legion/repos/github.com/acme/widgets", StatusFD: 3,
+		Argv: []string{"git", "--git-dir=/legion/repos/github.com/acme/widgets/.git", "--no-pager", "pack-refs", "--include", "refs/jj/*"},
+	}
+	relativeReviews, relativeClone, noStatus, noGit, microVM := pack, pack, pack, pack, pack
+	relativeReviews.ReviewsDir, relativeClone.Clone, noStatus.StatusFD, noGit.Argv, microVM.MicroVM = "reviews", "widgets", 0, nil, true
+	for _, tc := range []struct {
+		name, says string
+		cfg        launcher.PackRefsConfig
+	}{
+		{"the launcher's own command line", "pack-refs: not the init of a PID namespace of its own", pack},
+		{"a microVM pod's command line", "pack-refs: runs only under the launcher", microVM},
+		{"a relative reviews directory", `pack-refs: the reviews directory "reviews" is no absolute path`, relativeReviews},
+		{"a relative clone", `pack-refs: the clone "widgets" is no absolute path`, relativeClone},
+		{"no status descriptor", "pack-refs: status descriptor 0 is not one the launcher passes", noStatus},
+		{"no git argv", "usage: legion launcher pack-refs", noGit},
+	} {
+		argv, err := launcher.PackRefsArgv(tc.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(argv) < 3 || argv[1] != "launcher" || argv[2] != launcher.PackRefsSubcommand {
+			t.Fatalf("the launcher runs its pack's init as %q, want this binary's launcher %s", argv, launcher.PackRefsSubcommand)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		code := run(context.Background(), append([]string{"legion", "launcher", launcher.PackRefsSubcommand}, argv[3:]...), &stdout, &stderr)
+		if code != launcher.PackRefsSetupFailedExit || !strings.Contains(stderr.String(), tc.says) || stdout.Len() != 0 {
+			t.Errorf("%s (%q): exit %d, stdout %q, stderr %q; want exit %d, %q and nothing on stdout", tc.name, argv[3:], code, stdout.String(), stderr.String(), launcher.PackRefsSetupFailedExit, tc.says)
+		}
 	}
 }
 

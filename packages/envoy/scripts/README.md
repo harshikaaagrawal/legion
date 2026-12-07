@@ -951,12 +951,9 @@ the refusal's text is proved in process only. It needs uv, curl, python3 and go.
 
 ## airlock-lean-axioms.sh
 
-Holds the airlock model's theorems to the axioms Lean's own kernel admits, and is the
-one copy of that check: `ci.yaml`'s `airlock-lean` job runs it, and so does `k15` of
-`airlock-check.sh`, so what the model must rest on is written once, in this script.
-How many theorems there are is written nowhere: this script and `k15` both count the
-`#print axioms` lines of `Axioms.lean`, so a theorem added there is one both hold the
-model to.
+This script holds the airlock model's theorems to the axioms Lean's own kernel admits.
+The `formal-models` job and `k15` of `airlock-check.sh` both run it.
+Both count the `#print axioms` lines of `Axioms.lean`, so both check each theorem added there.
 
 ```bash
 packages/envoy/scripts/airlock-lean-axioms.sh packages/envoy/internal/cipher/proxyrules/lean
@@ -1235,7 +1232,8 @@ that key, deployment `dispatch/main.go`, and the listener runs no other image), 
 `listenerImage` when the deployment declares the VM hub, `gcp:NatsHub`, whose listener is that
 pin's only reader. It judges the Dispatch server's own `envoyImage` too, under the key
 `dispatch-server` and never in the listener's place: the server connects to the hub itself
-(`cmd/dispatch` `main.go`, its intakes and its agent conversation relay), and
+(`cmd/dispatch`: its intakes in `startup_delivery.go` and its agent conversation relay in
+`startup_message_bus.go`), and
 `legacy-subjects-gate.sh`'s fact (a3) maps each user of the hub that may publish a notification
 subject to one of these keys. The VM hub's removal deletes its pin with it, so the gate decides the
 hub from the deployment's program, never from the pin: it fetches the deployment repository as one archive at
@@ -2246,14 +2244,16 @@ and with 1 also when the test printed no `coverage-scale-database:` line, when t
 
 ## session-titles-scale.sh
 
-Times what the first boot of the release that carries `session_titles` does before it listens, on a store larger than production's (dispatch://INFRA-5573, R4):
-migrations `20261117100008`, `20261117100010`, `20261117100015` and `20261117100016`, applied by `store.Migrate` as the boot applies them, and `store.FillSessionTitles`, timed together as one span.
+Times what the first boot of the release that carries `session_titles` does before it listens, on a store larger than production's (R4 of that release's scale contract).
+That release is the one whose last migration is `20261117100016`, and the four migrations the timed span applies are `20261117100008`, `20261117100010`, `20261117100015` and `20261117100016`.
+The timed span applies those four with `store.MigrateThrough` at `20261117100016`, which runs the same internal runner as the boot's `store.Migrate`, stopped at that version, and then runs the unchanged `store.FillSessionTitles`.
 It runs `TestSessionTitlesBootScale` (`internal/dispatch/store`), one run for each session count, each on a database of its own, which it creates and drops.
-A run migrates its database with every shipped migration but those four, writes 15,000 issues across 22 projects (161 open and 540 done P0 issues among them, production's counts of 2026-11-23),
+A run migrates its database with every shipped migration up to `20261117100016` but those four, and with none of a later release, which may depend on them.
+It writes 15,000 issues across 22 projects (161 open and 540 done P0 issues among them, production's counts of 2026-11-23),
 and writes the floor of events: the larger of 1,500,000 and 1.25 times production's newest event id, every one a `comment.created` event by a session actor that stamps a title, spread evenly over the run's sessions.
 Each event's payload is about 1.7 KB of JSON that does not compress, so each heap row stays as wide as a row Postgres keeps whole, under its 2 KB TOAST threshold; production's mean payload is about 2 KB.
-It then vacuums and analyzes `events` and `issues`, checkpoints, and times `Migrate` and the fill.
-A run fails when its store holds fewer events than the floor, when `Migrate` applied anything but the four, when the fill left a session without its title, or when the span took more than 60 s,
+It then vacuums and analyzes `events` and `issues`, checkpoints, and times `MigrateThrough` and the fill.
+A run fails when its store holds fewer events than the floor, when the span's runner applied anything but the four (its failure still reads `Migrate applied <n> of the slice's 4 migrations`), when the fill left a session without its title, or when the span took more than 60 s,
 the bound that, with the boot's 30 s database probe and its other steps before `/healthz`, keeps the boot inside the compose deployer's 90 s (`wait_for_health` in `deploy/scripts/autodeploy.sh`).
 
 It runs as a Job in the cluster's `builds` namespace, beside a Postgres of the Job's own, never against a server that holds anything of value.
@@ -2268,7 +2268,7 @@ cd packages/envoy && DISPATCH_SESSION_TITLES_SCALE_URL=postgres://postgres:<pass
 `DISPATCH_SESSION_TITLES_SCALE_SESSIONS` (default `110000 11000`) lists the session counts, space-separated.
 `DISPATCH_SESSION_TITLES_SCALE_LOAD` is the negative control's alone: each run loads that many events instead of the floor, and must fail its count check.
 `SESSION_TITLES_SCALE_SCRATCH` (default `/scratch`) holds `GOCACHE`, `GOTMPDIR` and the test's log, `session-titles-scale.log`.
-A run needs about 3.5 GB of the server's disk for its database and write-ahead log.
+A run needs room on the server's disk for its database and write-ahead log at the event floor it loads, and that grows with the floor; size the disk from a measurement at that input, not from a fixed figure.
 
 It prints the server's version and the settings the times depend on, then the test's output, then each run's line that starts `session-titles-scale:` again, last.
 That line names the verdict, the node (`NODE_NAME`), the CPUs, the server's version, production's newest event id, the floor, the event count, the heap's and the TOAST table's sizes, the mean payload, the sessions and the issues,

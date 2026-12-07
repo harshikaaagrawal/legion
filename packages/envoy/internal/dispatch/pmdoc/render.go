@@ -582,11 +582,12 @@ func (r *renderer) list(n *Node, prefix string) {
 		}
 		marker := listItemMarker(n.Type == "ordered_list", start+index, other)
 		r.writeSyntax(marker)
-		// A task item holding only an empty paragraph is written as an empty item, as the browser
-		// editor writes it: no form of the marker alone reads back as a task, and `- [ ]` reads back
-		// as an item holding the text `[ ]`.
-		emptyTask := holdsOnlyAnEmptyParagraph(item)
-		if checked, ok := item.Attrs["checked"].(bool); ok && !emptyTask {
+		// A task item whose first paragraph is empty is written as the plain item, checked or not:
+		// the same list with the emptied item's box removed. No form of the marker alone reads back
+		// as a task, `- [ ]` reads back as an item holding the text `[ ]`, and a box before another
+		// block on the marker's line would read back as that block's text. The blocks after it keep
+		// their own boxes.
+		if checked, ok := item.Attrs["checked"].(bool); ok && !opensWithEmptyParagraph(item) {
 			if checked {
 				r.writeSyntax("[x] ")
 			} else {
@@ -599,16 +600,10 @@ func (r *renderer) list(n *Node, prefix string) {
 		// a blank line after an empty marker line would end the item, and both parsers read an item
 		// that opens with another block as holding an empty paragraph first (`- # h`). A rule there
 		// is written with the other character from the marker's, since `- ---` and `* ***` are
-		// thematic breaks at the list's level: `***`, and `---` after `* `. A task item cannot
-		// be written so: its marker's line would carry the next block as the task's text, and the
-		// browser editor reads no other form of it as a task.
+		// thematic breaks at the list's level: `***`, and `---` after `* `.
 		children := item.Children
 		skipped := opensWithUnwrittenParagraph(item)
 		if skipped {
-			if _, task := item.Attrs["checked"].(bool); task {
-				r.err = fmt.Errorf("%w: a task item whose first paragraph is empty cannot hold another block after it; the browser editor reads no such item as a task", ErrSchema)
-				return
-			}
 			children = children[1:]
 		}
 		r.enterItem(item, indent, readsLoose)
@@ -644,8 +639,15 @@ func itemWritesOnly(item, block *Node) bool {
 }
 
 func opensWithUnwrittenParagraph(item *Node) bool {
+	return len(item.Children) > 1 && opensWithEmptyParagraph(item)
+}
+
+// opensWithEmptyParagraph reports whether list item item's first paragraph is empty, alone or
+// before other blocks: a task item that does is written as a plain item (list), so it counts as
+// no task (CountTasks).
+func opensWithEmptyParagraph(item *Node) bool {
 	children := item.Children
-	return len(children) > 1 && children[0].Type == "paragraph" && len(children[0].Children) == 0
+	return len(children) > 0 && children[0].Type == "paragraph" && len(children[0].Children) == 0
 }
 
 // itemBlocks writes blocks the browser editor's parser reads as a list item's lines - the item's

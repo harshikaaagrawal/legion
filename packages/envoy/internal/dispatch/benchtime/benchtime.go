@@ -52,7 +52,9 @@
 // explain rolls back, so one database holds both sides and the two differ by that setup rather
 // than by their text alone.
 // AfterSeries measures a series alone and bounds nothing, as After does, for a read's new work
-// that no before text did and so has nothing to be measured against.
+// that no before text did and so has nothing to be measured against. AfterOnce measures one
+// statement as After does in one run rather than a median, for an update so large that twelve
+// runs would not measure one.
 //
 // The timing lane is the package's other gate: a service level the product promises about time
 // that no database statement carries, read on the machine's clock. Timing skips a row unless
@@ -342,8 +344,8 @@ func (r *Runner) bothSides(t *testing.T, name string, before, after []Statement)
 	}
 	beforeMedian := median(beforeRuns[discarded:])
 	afterMedian := median(afterRuns[discarded:])
-	logSide(t, name, beforeSide, beforeMedian)
-	logSide(t, name, afterSide, afterMedian)
+	logSide(t, name, beforeSide, beforeMedian, runs)
+	logSide(t, name, afterSide, afterMedian, runs)
 	return beforeMedian, afterMedian
 }
 
@@ -372,6 +374,16 @@ func (r *Runner) AfterSeries(t *testing.T, name string, after []Statement) {
 	r.oneSide(t, name, afterSide, after)
 }
 
+// AfterOnce measures after as After does, in one run rather than the median of runs 2 to 12, for
+// a statement so large that twelve runs would not measure one: each rolled-back run of an update
+// leaves a dead row version of every row it set, so a later run reads a larger table.
+func (r *Runner) AfterOnce(t *testing.T, name string, after Statement) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		logSide(t, name, afterSide, r.explain(t, afterSide, []Statement{after}), 1)
+	})
+}
+
 func (r *Runner) oneSide(t *testing.T, name, side string, series []Statement) {
 	t.Helper()
 	t.Run(name, func(t *testing.T) {
@@ -380,7 +392,7 @@ func (r *Runner) oneSide(t *testing.T, name, side string, series []Statement) {
 		for range runs {
 			readings = append(readings, r.explain(t, side, series))
 		}
-		logSide(t, name, side, median(readings[discarded:]))
+		logSide(t, name, side, median(readings[discarded:]), runs)
 	})
 }
 
@@ -394,11 +406,17 @@ func requireStatements(t *testing.T, name, side string, series []Statement) {
 }
 
 // logSide is the one line every measurement is reported in, so that a reading can never reach a
-// log without the side it was read from.
-func logSide(t *testing.T, name, side string, taken reading) {
+// log without the side it was read from, nor without the runs it was read over. made is how many
+// runs the measurement made: a reading of one run is that run's, and its line says one run and its
+// plan; a reading of more is their median with the first discarded of them left out (median), and
+// its line names the runs that median was taken over and its median run's plan.
+func logSide(t *testing.T, name, side string, taken reading, made int) {
 	t.Helper()
-	t.Logf("%s: %s, planning plus execution %v (median of runs %d to %d), its median run's plan:\n%s",
-		name, side, taken.took, discarded+1, runs, taken.plan)
+	runsRead, plan := fmt.Sprintf("median of runs %d to %d", discarded+1, made), "its median run's plan"
+	if made == 1 {
+		runsRead, plan = "one run", "its plan"
+	}
+	t.Logf("%s: %s, planning plus execution %v (%s), %s:\n%s", name, side, taken.took, runsRead, plan, taken.plan)
 }
 
 // reading is one run of a side under EXPLAIN (ANALYZE, BUFFERS): planning plus execution as that

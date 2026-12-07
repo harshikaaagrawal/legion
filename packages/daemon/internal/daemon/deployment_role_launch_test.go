@@ -36,7 +36,7 @@ func bootedChecker(t *testing.T) (specs, string) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	s := launchSpecs(cfg, &p, quietLogger(), false, nil)
+	s := launchSpecs(cfg, &p, quietLogger(), false, nil, nil)
 	return s, promptFile
 }
 

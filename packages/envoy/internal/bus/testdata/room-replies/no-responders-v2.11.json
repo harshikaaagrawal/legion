@@ -1,0 +1,5 @@
+{
+  "source": "nats-server v2.11.12 server/client.go:4256",
+  "subject": "dispatch.rooms.doc-1.query.CrTrSCWZi3mOIiR4gTSzNz",
+  "header_block": "NATS/1.0 503\r\n\r\n"
+}

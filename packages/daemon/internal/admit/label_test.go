@@ -30,6 +30,7 @@ import (
 // without the label is someone else's and wakes nobody. The stream's redelivery of an event adds
 // nothing, and the root is not recorded.
 func TestAnUnrecordedRootInTriageWakesTheControllerWhenItCarriesTheLabel(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -58,6 +59,7 @@ func TestAnUnrecordedRootInTriageWakesTheControllerWhenItCarriesTheLabel(t *test
 // daemon's own todo, once Dispatch echoes it, records it as any labelled todo root. The queue is
 // logged once, as the event's.
 func TestAPersonsLabelOnAnUnrecordedRootInTriageIsQueuedByTheDaemon(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 1, slog.New(slog.NewJSONHandler(&logged, nil)))
@@ -103,6 +105,7 @@ func personHandoverLines(t *testing.T, logged *bytes.Buffer, issue, source strin
 // person's label on either queues nothing — a child runs in its tree, and a recorded root a person
 // moved back to triage is never queued again.
 func TestNoTriageWakeForAChildOrARecordedRoot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		run  func(t *testing.T, pool *pgxpool.Pool, admission *Admission)
@@ -135,6 +138,7 @@ func TestNoTriageWakeForAChildOrARecordedRoot(t *testing.T) {
 // issue in triage queues its todo as the person's handover, as it does for a root. An issue under a
 // parent of its own project is a child, and a person's label on it queues nothing.
 func TestAPersonsLabelQueuesATriageRootUnderAParentOfAnotherProject(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		parent string
@@ -164,6 +168,7 @@ func TestAPersonsLabelQueuesATriageRootUnderAParentOfAnotherProject(t *testing.T
 // The stream can redeliver a NAK'd issue.created after a later event, under another event id,
 // recorded the root: by then the root is the daemon's, so the late creation wakes nobody.
 func TestALateCreationOfARecordedRootWakesNobody(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	apply(t, pool, admission, "todo", intake.DispatchIssue{Key: "LEGION-304", ResolvedRepo: "acme/widgets", Seq: 2, Type: "issue.updated", Status: "todo", Title: "New", Rank: "A", HandedOver: handed}, engineStub{})
@@ -179,6 +184,7 @@ func TestALateCreationOfARecordedRootWakesNobody(t *testing.T) {
 // someone else's work in a project Legion shares: it is not recorded, takes no slot, and nothing is
 // written or started for it. The label, in any case and among any others, hands it over.
 func TestOnlyAnIssueCarryingTheLegionLabelIsAdmitted(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -205,6 +211,7 @@ func TestOnlyAnIssueCarryingTheLegionLabelIsAdmitted(t *testing.T) {
 // Among the roots handed to Legion the waiting line is Dispatch rank order, as it was; an unlabeled
 // root ranked above them all has no place in it and takes no slot when one frees.
 func TestTheWaitingLineRanksOnlyLabeledRootsInDispatchOrder(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedSlotted(t, pool, "LEGION-ACTIVE", "A")
@@ -226,6 +233,7 @@ func TestTheWaitingLineRanksOnlyLabeledRootsInDispatchOrder(t *testing.T) {
 // A child is its tree's: under a root handed to Legion, a child needs no label of its own. It joins
 // the root's tree and takes no slot, as every child does.
 func TestAnUnlabeledChildOfAnAdmittedRootRunsInItsTree(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Clock: func() time.Time { return fixedNow }}, nil)
@@ -243,6 +251,7 @@ func TestAnUnlabeledChildOfAnAdmittedRootRunsInItsTree(t *testing.T) {
 // putting the label back queues it again. Taking it off a root already running changes nothing: the
 // label hands work to Legion, and taking it off gives back no slot of a tree it is running.
 func TestTakingTheLabelOffAWaitingRootDequeuesItButStopsNoRunningTree(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedSlotted(t, pool, "LEGION-ACTIVE", "A")
@@ -270,6 +279,7 @@ func TestTakingTheLabelOffAWaitingRootDequeuesItButStopsNoRunningTree(t *testing
 // labeled one is admitted, a waiting root whose label was taken off while the daemon was down leaves
 // the line, and a lingering root set back to todo without the label is not re-admitted.
 func TestReconcileAdmitsOnlyLabeledRoots(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedWaiting(t, pool, "LEGION-GONE", "0")
@@ -299,6 +309,7 @@ func TestReconcileAdmitsOnlyLabeledRoots(t *testing.T) {
 // start triages it. A second boot while the row is still pending — the delivery not yet made —
 // queues no second row and logs no second line.
 func TestReconcileQueuesAPersonsLabelOnAnUnrecordedRootInTriage(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 1, slog.New(slog.NewJSONHandler(&logged, nil)))
@@ -319,6 +330,7 @@ func TestReconcileQueuesAPersonsLabelOnAnUnrecordedRootInTriage(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("Reconcile: %v", err)
 		}
+		drainRank(t, pool, admission)
 	}
 
 	boot()
@@ -347,6 +359,7 @@ func TestReconcileQueuesAPersonsLabelOnAnUnrecordedRootInTriage(t *testing.T) {
 // its tree keeps lingering, so the linger still closes it. The label, added while the root stays in
 // todo, re-admits it.
 func TestReadmissionWaitsForTheLabel(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Clock: func() time.Time { return fixedNow }}, nil)
@@ -373,6 +386,7 @@ func TestReadmissionWaitsForTheLabel(t *testing.T) {
 // in todo, admits it then. A child waiting in a live tree gains nothing from the label: it runs under
 // its tree, as before.
 func TestALabelAddedToAReopenedChildOfALingeringTreeAdmitsItAsAnOrphan(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		lingering bool
@@ -439,6 +453,7 @@ func TestALabelAddedToAReopenedChildOfALingeringTreeAdmitsItAsAnOrphan(t *testin
 // too, not only the ones a live tree's own todo observation reaches — the child keeps its old
 // tree's key, not become an orphan root of its own, since it never carried the label itself.
 func TestReadmissionReentersAChildStrandedTodoWithoutTheLabel(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Clock: func() time.Time { return fixedNow }}, nil)
@@ -471,6 +486,7 @@ func TestReadmissionReentersAChildStrandedTodoWithoutTheLabel(t *testing.T) {
 // re-enters one stranded under a re-admitted lingering root: promote's reenterStrandedChildren does
 // not care why the tree was not live before, only that the candidate it is promoting now makes it so.
 func TestPromotingAWaitingRootReentersAChildStrandedWhileItsLabelWasOff(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Repositories: testRepositories, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Clock: func() time.Time { return fixedNow }}, nil)

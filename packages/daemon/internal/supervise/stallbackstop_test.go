@@ -1136,10 +1136,12 @@ func TestTheStallRecoveriesLogAClaimThatRecordsNoProcess(t *testing.T) {
 // insideDecision runs step where one of the machine's own decisions would run it: under the
 // lock Handle takes, and with the publish its return makes (Machine.Handle, unlock). It is for
 // a case over a shape no event of the table reaches, whose machine is built from a claim the
-// case constructs.
+// case constructs. It decides no event, so it names itself as a locked section outside Handle does
+// (Machine.section), and a wake step drops names insideDecision as its cause.
 func (h *harness) insideDecision(m *Machine, step func() error) error {
 	h.t.Helper()
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "insideDecision"
 	return step()
 }

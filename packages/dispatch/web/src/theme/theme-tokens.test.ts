@@ -45,9 +45,10 @@ const LITERAL_EXEMPT_FILES: ReadonlySet<string> = new Set([
   "theme/css-colors.ts",
 ]);
 
-/** A `dark:` variant: not part of a longer word (`not-dark:` is a variant too), and not a
- *  TypeScript key or parameter (`dark: Swatch`), which a space follows. */
-const DARK_VARIANT = /(?<!\w)dark:(?!\s)/g;
+/** A `dark:` variant: not part of a longer word (`not-dark:` is a variant too) or of a CSS custom
+ *  property (`--code-dark:`), and not a TypeScript key or parameter (`dark: Swatch`), which a
+ *  space follows. */
+const DARK_VARIANT = /(?<!\w|--[\w-]*)dark:(?!\s)/g;
 
 /** A literal colour value: a 3-, 4-, 6- or 8-digit hex colour that no word, `#`, `&`, `.`, `$` or
  *  backslash goes before (an issue reference `legion#2519`, a private field `this.#x`, an entity)
@@ -480,6 +481,8 @@ describe("the dark: matcher", () => {
     'registerText("primary", { dark: P.WHITE, light: P.WHITE }, SURFACE);',
     "const CHART_COLORS = { dark: { axis: axisColour } };",
     'const comment = "bg-white"; // dark:bg-slate-900',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text, whose template literal this is.
+    "const style = `--code-light:${a};--code-dark:${b}`;",
   ])("reads no variant in %s", (source) => {
     expect(found("dark", source)).toEqual([]);
   });

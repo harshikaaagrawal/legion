@@ -9,10 +9,11 @@ import (
 
 // The workspace read: the shim of one role answers whether the workspace every role of its issue
 // shares holds work that no branch or tag on origin holds (workspace.ReadWork, which counts
-// workspace.WorkRevset). A pod update round that replaces the pod without waiting for every role
-// reads it to name what goes with the pod, and the idle release reads it to take the pod only when
-// it holds no work. The shim runs the jj of the workspace it already works in; where no role
-// process runs, the pod's launcher makes the same read (internal/launcher's readWorkspace).
+// workspace.WorkRevset less the issue's merged heads the daemon names). A pod update round that
+// replaces the pod without waiting for every role reads it to name what goes with the pod, and the
+// idle release reads it to take the pod only when it holds no work. The shim runs the jj of the
+// workspace it already works in; where no role process runs, the pod's launcher makes the same read
+// (internal/launcher's readWorkspace).
 
 // workspaceWork answers `workspace-work`: the read of the work the workspace this shim runs in
 // holds that origin does not, answered as the pod's launcher answers the same read
@@ -35,9 +36,11 @@ func (s *shim) workspaceWork(request shimwire.WorkspaceWork) {
 // does (openWorkspace). It first records the working copy of each task of the issue beside it
 // (workspace.SnapshotTaskWorkingCopies), each command run in the working copy it names, so the
 // read, which counts the working copy of every workspace of the clone, counts an edit a task's
-// agent left there as well. It answers the working copy's commit, whether that commit holds a
-// change, and every work commit (workspace.WorkRevset), newest first; the one thing it writes is
-// jj's snapshot of each working copy.
+// agent left there as well. The read leaves out the request's merged heads and their ancestors
+// (shimwire.WorkspaceWork.MergedHeads), the commits of the issue's merged pull requests that a
+// squash merge left on no branch of origin. It answers the working copy's commit, whether that
+// commit holds a change, and every work commit (workspace.WorkRevset less those heads), newest
+// first; the one thing it writes is jj's snapshot of each working copy.
 func (s *shim) readWorkspaceWork(request shimwire.WorkspaceWork) (head string, changed bool, work []string, err error) {
 	opened, done, err := s.openWorkspace("read", s.cfg.Env, time.Duration(request.TimeoutMs)*time.Millisecond)
 	if err != nil {
@@ -49,5 +52,5 @@ func (s *shim) readWorkspaceWork(request shimwire.WorkspaceWork) (head string, c
 		return "", false, nil, err
 	}
 	run := func(args ...string) (string, error) { return runIn(opened.dir, args...) }
-	return workspace.ReadWork(run, opened.jj, opened.dir)
+	return workspace.ReadWork(run, opened.jj, opened.dir, request.MergedHeads)
 }

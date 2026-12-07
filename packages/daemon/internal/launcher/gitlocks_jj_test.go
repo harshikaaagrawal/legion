@@ -61,12 +61,20 @@ type jjClone struct {
 // run for a sweep nothing had driven.
 func newJJClone(t *testing.T) *jjClone {
 	t.Helper()
+	return newJJCloneUnder(t, t.TempDir())
+}
+
+// newJJCloneUnder is that clone under a directory the row names, for the rows whose pack runs git
+// in a namespace of its own: that namespace covers the machine's /tmp, which would hide a clone
+// kept under it from the pack's git, so those rows build theirs under namespaceScratch instead
+// (newPackClone).
+func newJJCloneUnder(t *testing.T, root string) *jjClone {
+	t.Helper()
 	for _, tool := range []string{"git", "jj"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("this row drives the real %s, which the worker image and CI both install: %v", tool, err)
 		}
 	}
-	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)

@@ -24,6 +24,7 @@ import (
 // resting root that has left the workflow is not named. The ancestor may be one the daemon never
 // recorded, or one a person moved to the backlog and then moves back to todo.
 func TestAnAncestorsStartTaskAtItsAdmissionNamesTheRootsRestingOnIt(t *testing.T) {
+	t.Parallel()
 	const (
 		ancestor = "LEGION-ROOT"
 		resting  = "LEGION-RESTS"

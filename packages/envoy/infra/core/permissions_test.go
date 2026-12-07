@@ -2,10 +2,12 @@ package core_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sjawhar/envoy/infra/core"
@@ -381,15 +383,88 @@ func TestDispatchPermissions(t *testing.T) {
 		"$JS.API.CONSUMER.DELETE.KV_envoy_webhook_redelivery.>",
 		"$JS.FC.KV_envoy_webhook_redelivery.>",
 		"agentstream.*.control",
+		"dispatch.rooms.>",
 	)
 	want := core.Permissions{
 		Publish: core.Rules{Allow: dispatchPublish, Deny: []string{"notifications.github.>", "notifications.envoy.resume.>"}},
 		Subscribe: core.Rules{Allow: append(append([]string{}, listenerSubscribe...),
 			"agentstream.*.frames",
+			"dispatch.rooms.>",
 		)},
 	}
 	got := core.DispatchPermissions("example-host-a")
 	require.Equal(t, want, got)
+}
+
+func permissionSets(t *testing.T) map[string]core.Permissions {
+	t.Helper()
+	return map[string]core.Permissions{
+		"listener":              core.ListenerPermissions("example-host-a"),
+		"listener host":         core.ListenerHostPermissions("example-host-a"),
+		"webhook listener host": core.WebhookListenerHostPermissions("example-host-a"),
+		"session":               core.SessionPermissions(),
+		"host":                  core.HostPermissions("example-host-a"),
+		"daemon":                core.DaemonPermissions(),
+		"dispatch":              core.DispatchPermissions("example-host-a"),
+		"edge":                  edgePermissions(t, "example-host-a", "OTHER", "PRIV"),
+	}
+}
+
+func TestOnlyDispatchsSetReachesTheRoomSubjects(t *testing.T) {
+	for name, p := range permissionSets(t) {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, roomSetProblem(name, p, name == "dispatch"))
+		})
+	}
+
+	for _, row := range []struct {
+		name               string
+		publish, subscribe []string
+		direction          string
+	}{
+		{"empty publish", nil, []string{"_INBOX.>"}, "publish"},
+		{"empty subscribe", []string{"notifications.>"}, nil, "subscribe"},
+		{"blank entry", []string{"notifications.>"}, []string{"_INBOX.>", " \t"}, "subscribe"},
+	} {
+		t.Run("control/"+row.name, func(t *testing.T) {
+			p := core.Permissions{
+				Publish:   core.Rules{Allow: row.publish},
+				Subscribe: core.Rules{Allow: row.subscribe},
+			}
+			require.EqualError(t, roomSetProblem(row.name, p, false), row.name+": open "+row.direction+" direction")
+		})
+	}
+}
+
+func roomSetProblem(name string, p core.Permissions, dispatch bool) error {
+	if direction, open := natsgrant.OpenDirection(natsgrant.Permissions{Publish: p.Publish.Allow, Subscribe: p.Subscribe.Allow}); open {
+		return fmt.Errorf("%s: open %s direction", name, direction)
+	}
+	reaches := func(entry string) bool {
+		fields := strings.Fields(entry)
+		return len(fields) > 0 && natsserver.SubjectsCollide(fields[0], "dispatch.rooms.>")
+	}
+	for _, direction := range []struct {
+		name  string
+		rules core.Rules
+	}{
+		{"publish", p.Publish},
+		{"subscribe", p.Subscribe},
+	} {
+		for _, entry := range direction.rules.Deny {
+			if reaches(entry) {
+				return fmt.Errorf("%s: %s deny entry %q overlaps dispatch.rooms.>", name, direction.name, entry)
+			}
+		}
+		entry := slices.IndexFunc(direction.rules.Allow, reaches)
+		switch {
+		case dispatch && entry == -1:
+			return fmt.Errorf("%s: %s has no allow entry overlapping dispatch.rooms.>", name, direction.name)
+		case !dispatch && entry != -1:
+			return fmt.Errorf("%s: %s allow entry %q overlaps dispatch.rooms.>", name, direction.name, direction.rules.Allow[entry])
+		}
+	}
+	return nil
 }
 
 // The session consumers' calls belong to the sets of a user no session shares, the listener's, the
@@ -415,17 +490,7 @@ func TestOnlyTheListenersOwnSetsHoldTheSessionConsumersCalls(t *testing.T) {
 // nats-server takes a repeated entry, so a duplicate would be noise in every rendered block; none of
 // the sets holds one, the union included.
 func TestNoSetRepeatsAnEntry(t *testing.T) {
-	sets := map[string]core.Permissions{
-		"listener":              core.ListenerPermissions("example-host-a"),
-		"listener host":         core.ListenerHostPermissions("example-host-a"),
-		"webhook listener host": core.WebhookListenerHostPermissions("example-host-a"),
-		"session":               core.SessionPermissions(),
-		"host":                  core.HostPermissions("example-host-a"),
-		"daemon":                core.DaemonPermissions(),
-		"dispatch":              core.DispatchPermissions("example-host-a"),
-		"edge":                  edgePermissions(t, "example-host-a", "OTHER", "PRIV"),
-	}
-	for name, p := range sets {
+	for name, p := range permissionSets(t) {
 		for direction, entries := range map[string][]string{
 			"publish": p.Publish.Allow, "publish deny": p.Publish.Deny, "subscribe": p.Subscribe.Allow,
 		} {

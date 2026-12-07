@@ -11,8 +11,7 @@ import { endOfTask } from "../src/progressive-build";
 import { EditorUndoManager, sharedUndoBatchPlugin, sharedUndoKeyDown } from "../src/shared-undo";
 import { runTableAction } from "../src/table-commands";
 import { serverBlockSchema as blockSchema } from "./block-schema-fixture";
-import { keyEvent, typeText, withMarksEditor } from "./marks-editor";
-import { withDomGlobals } from "./paste";
+import { keyEvent, pressKey, typeText, withMarksEditor } from "./marks-editor";
 import { BLOCKS, everyBlockText, paragraph, paragraphs } from "./progressive-build-fixture";
 import {
   documentTable,
@@ -21,22 +20,14 @@ import {
   TABLE_DOCUMENT,
   tableContext,
 } from "./table-actions";
-import { endOfParagraph, type Room, withTwoEditors } from "./two-editors";
+import { endOfParagraph, type Room, SHARED_UNDO, withTwoEditors } from "./two-editors";
 
 const DOCUMENT = "Alpha\n\nBravo";
-const SHARED = { awareness: true, undo: "shared" } as const;
 
 function managerOf(view: EditorView): Y.UndoManager {
   const manager: Y.UndoManager | undefined = yUndoPluginKey.getState(view.state)?.undoManager;
   if (!manager) throw new Error("the editor is not bound to Yjs undo");
   return manager;
-}
-
-function press(view: EditorView, chord: Parameters<typeof keyEvent>[0]): KeyboardEvent {
-  const event = keyEvent(chord);
-  // The checkbox plugin checks the browser's global constructor during DOM dispatch.
-  withDomGlobals(["KeyboardEvent"], () => view.dispatchEvent(event));
-  return event;
 }
 
 function beforeInput(view: EditorView, inputType: "historyUndo" | "historyRedo"): InputEvent {
@@ -81,15 +72,15 @@ test("U1: shared Undo and Redo change only the reader's own typing", async () =>
       expectText(room, "AlphaXYZ", "WBravo");
 
       for (const redo of ["Mod-Shift-z", "Mod-y"] as const) {
-        expect(press(room.alice, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(room.alice, "Mod-z").defaultPrevented).toBe(true);
         room.sync();
         expectText(room, "Alpha", "WBravo");
-        expect(press(room.alice, redo).defaultPrevented).toBe(true);
+        expect(pressKey(room.alice, redo).defaultPrevented).toBe(true);
         room.sync();
         expectText(room, "AlphaXYZ", "WBravo");
       }
     },
-    { ...SHARED, observerAccess: "read" }
+    { ...SHARED_UNDO, observerAccess: "read" }
   );
 });
 
@@ -122,14 +113,14 @@ for (const action of TABLE_ACTIONS) {
         sync();
         peerWord(room, 0);
         expectDocument(room, withPeerWord(after));
-        expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, withPeerWord(before));
-        expect(press(alice, "Mod-Shift-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-Shift-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, withPeerWord(after));
       },
-      SHARED
+      SHARED_UNDO
     );
   });
 }
@@ -146,7 +137,7 @@ for (const item of ["delete-row", "delete-column"] as const) {
         expect(documentTable(alice.state.doc).textContent).not.toContain("A1 Q1");
         sync();
         peerWord(room, 0);
-        expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, withPeerWord(before));
         for (const view of [alice, bob]) {
@@ -164,7 +155,7 @@ for (const item of ["delete-row", "delete-column"] as const) {
           ]);
         }
       },
-      SHARED
+      SHARED_UNDO
     );
   });
 }
@@ -203,11 +194,11 @@ for (const landed of [false, true]) {
           EditorState.create({ doc }).tr.insertText("W", endOfParagraph(doc, 1) - "Bravo".length)
             .doc;
         expectDocument(room, withWord(after));
-        expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, withWord(before));
         if (!landed) expect(aliceHandle.resolvePendingPicture(pending, line)).toBe(false);
-        expect(press(alice, "Mod-Shift-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-Shift-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, withWord(after));
         expect(alice.state.doc.nodeAt(at)?.attrs).toEqual({
@@ -217,7 +208,7 @@ for (const landed of [false, true]) {
         });
         expect(addresses).toHaveLength(1);
       },
-      SHARED
+      SHARED_UNDO
     );
   });
 }
@@ -240,12 +231,12 @@ test("U6: two table actions and immediate typing undo in three separate steps", 
       alice.dispatch(alice.state.tr.insertText("X"));
       expect(managerOf(alice).undoStack).toHaveLength(3);
       for (const expected of then.reverse()) {
-        expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
         sync();
         expectDocument(room, expected);
       }
     },
-    SHARED
+    SHARED_UNDO
   );
 });
 
@@ -258,18 +249,18 @@ test("U7: a second Mod+Z falls through to the mapped-away ProseMirror event", as
       peerWord(room);
       expect(undoDepth(alice.state)).toBe(1);
 
-      expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+      expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
       sync();
       expectText(room, "Alpha", "WBravo");
       expect(managerOf(alice).undoStack).toHaveLength(0);
       expect(undoDepth(alice.state)).toBe(1);
 
-      expect(press(alice, "Mod-z").defaultPrevented).toBe(true);
+      expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
       sync();
       expectText(room, "Alpha", "WBravo");
       expect(undoDepth(alice.state)).toBe(0);
     },
-    SHARED
+    SHARED_UNDO
   );
 });
 
@@ -286,7 +277,7 @@ test("U8: beforeinput takes shared Undo and Redo and prevents the browser's edit
       room.sync();
       expectText(room, "AlphaXYZ", "WBravo");
     },
-    SHARED
+    SHARED_UNDO
   );
 });
 
@@ -305,13 +296,13 @@ test("U8: neither beforeinput nor Mod+Z edits a view given comment-only access",
       expect(alice.editable).toBe(false);
       expect(beforeInput(alice, "historyUndo").defaultPrevented).toBe(false);
       expect(beforeInput(alice, "historyRedo").defaultPrevented).toBe(false);
-      expect(press(alice, "Mod-z").defaultPrevented).toBe(false);
+      expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(false);
       sync();
       expectText(room, "AlphaXYZ", "WBravo");
       expect(manager.undoStack).toEqual([step]);
       expect(manager.redoStack).toHaveLength(0);
     },
-    SHARED
+    SHARED_UNDO
   );
 });
 
@@ -335,7 +326,7 @@ test("U10: before the binding connects, shared Undo declines and ProseMirror han
       view.dispatch(view.state.tr.insertText("Z"));
       expect(undoDepth(view.state)).toBe(1);
       expect(sharedUndoKeyDown(view, keyEvent("Mod-z"))).toBe(false);
-      expect(press(view, "Mod-z").defaultPrevented).toBe(true);
+      expect(pressKey(view, "Mod-z").defaultPrevented).toBe(true);
       expect(view.state.doc.textContent).toBe("");
       expect(undoDepth(view.state)).toBe(0);
     },
@@ -366,10 +357,10 @@ test("U11: the manager records through two reconfigures and stops recording on d
       expect(manager.undoStack).toHaveLength(2);
       peerWord(room);
 
-      press(alice, "Mod-z");
+      pressKey(alice, "Mod-z");
       sync();
       expectText(room, "AlphaXYZ", "WBravo");
-      press(alice, "Mod-z");
+      pressKey(alice, "Mod-z");
       sync();
       expectText(room, "Alpha", "WBravo");
       expect(manager.undoStack).toHaveLength(0);
@@ -418,16 +409,16 @@ test("U12: shared Undo takes the key before the guard of an ask with two option 
       expectText(room, "WIntro", "Which one?Option AAfterOption xB");
       putCaret("Which one?", 2);
       expect(undoDepth(alice.state)).toBe(1);
-      press(alice, "Mod-z");
+      pressKey(alice, "Mod-z");
       sync();
       expectText(room, "WIntro", "Which one?Option AAfterOption B");
       expect(undoDepth(alice.state)).toBe(1);
       putCaret("Which one?", 2);
-      press(alice, "Mod-Shift-z");
+      pressKey(alice, "Mod-Shift-z");
       sync();
       expectText(room, "WIntro", "Which one?Option AAfterOption xB");
     },
-    { ...SHARED, blockSchema }
+    { ...SHARED_UNDO, blockSchema }
   );
 });
 
@@ -447,14 +438,14 @@ for (const batchMarker of [true, false]) {
         const originalId = blockIdOf(alice.state.doc.child(0));
         expect(originalId).not.toBeNull();
         alice.dispatch(alice.state.tr.setSelection(TextSelection.create(alice.state.doc, 6)));
-        expect(press(alice, "Enter").defaultPrevented).toBe(true);
+        expect(pressKey(alice, "Enter").defaultPrevented).toBe(true);
         expect(blockIdOf(alice.state.doc.child(1))).not.toBeNull();
         expect(blockIdOf(alice.state.doc.child(1))).not.toBe(originalId);
         expect(managerOf(alice).undoStack).toHaveLength(batchMarker ? 1 : 0);
         sync();
         peerWord(room, 2);
         expectText(room, "Alpha", " Bravo", "WPeer");
-        press(alice, "Mod-z");
+        pressKey(alice, "Mod-z");
         sync();
         if (!batchMarker) {
           expectText(room, "Alpha", " Bravo", "WPeer");
@@ -463,11 +454,11 @@ for (const batchMarker of [true, false]) {
         expectText(room, "Alpha Bravo", "WPeer");
         expect(blockIdOf(alice.state.doc.child(0))).toBe(originalId);
         expect(blockIdOf(room.bob.state.doc.child(0))).toBe(originalId);
-        press(alice, "Mod-Shift-z");
+        pressKey(alice, "Mod-Shift-z");
         sync();
         expectText(room, "Alpha", " Bravo", "WPeer");
       },
-      SHARED
+      SHARED_UNDO
     );
   });
 }
@@ -490,16 +481,16 @@ for (const captureHeadingWord of [true, false]) {
         if (!captureHeadingWord) return;
         peerWord(room);
         expectText(room, "IntroTwo", "WBravo");
-        press(alice, "Mod-z");
+        pressKey(alice, "Mod-z");
         sync();
         expectText(room, "Intro", "WBravo");
         for (const view of [alice, bob])
           expect(view.state.doc.child(0).attrs.id).toBe(originalHeadingId);
-        press(alice, "Mod-Shift-z");
+        pressKey(alice, "Mod-Shift-z");
         sync();
         expectText(room, "IntroTwo", "WBravo");
       },
-      SHARED
+      SHARED_UNDO
     );
   });
 }
@@ -514,7 +505,7 @@ test("U15: Redo falls through to ProseMirror after Undo during the first build b
       expect(manager.undoStack).toHaveLength(0);
       expect(manager.redoStack).toHaveLength(0);
       expect(redoDepth(view.state)).toBe(1);
-      expect(press(view, "Mod-Shift-z").defaultPrevented).toBe(true);
+      expect(pressKey(view, "Mod-Shift-z").defaultPrevented).toBe(true);
       expect(view.state.doc.child(0).textContent).toBe(`${paragraph(0)}XYZ`);
       expect(everyBlockText(ydoc.getXmlFragment("prosemirror"))[0]).toBe(`${paragraph(0)}XYZ`);
       expect(manager).toBeInstanceOf(EditorUndoManager);
@@ -533,9 +524,44 @@ test("U15: Redo falls through to ProseMirror after Undo during the first build b
         expect(yUndoPluginKey.getState(building.state)).toBeUndefined();
         typeAtEnd(building, 0, "XYZ");
         expect(building.state.doc.child(0).textContent).toBe(`${paragraph(0)}XYZ`);
-        expect(press(building, "Mod-z").defaultPrevented).toBe(true);
+        expect(pressKey(building, "Mod-z").defaultPrevented).toBe(true);
         expect(building.state.doc.child(0).textContent).toBe(paragraph(0));
       },
     }
+  );
+});
+
+test("U16: Undo puts the caret where the step it takes back saved it, past a step a peer emptied", async () => {
+  await withTwoEditors(
+    "Alpha\n\nBravo\n\nCharlie",
+    (room) => {
+      const { alice, bob, sync } = room;
+      const manager = managerOf(alice) as EditorUndoManager;
+      const place = (index: number, offset: number) => {
+        const start =
+          endOfParagraph(alice.state.doc, index) - alice.state.doc.child(index).content.size;
+        alice.dispatch(
+          alice.state.tr.setSelection(TextSelection.create(alice.state.doc, start + offset))
+        );
+      };
+      place(0, 1);
+      alice.dispatch(alice.state.tr.insertText("X"));
+      manager.closeStep();
+      place(1, 2);
+      alice.dispatch(alice.state.tr.insertText("Y"));
+      manager.closeStep();
+      sync();
+      // The peer deletes the Y, so Undo skips that step and takes back the X.
+      const y = endOfParagraph(bob.state.doc, 1) - "Yavo".length;
+      bob.dispatch(bob.state.tr.delete(y, y + 1));
+      sync();
+      place(2, 3);
+      expect(pressKey(alice, "Mod-z").defaultPrevented).toBe(true);
+      sync();
+      expectText(room, "Alpha", "Bravo", "Charlie");
+      expect(alice.state.selection.$anchor.parent.textContent).toBe("Alpha");
+      expect(alice.state.selection.$anchor.parentOffset).toBe(1);
+    },
+    SHARED_UNDO
   );
 });

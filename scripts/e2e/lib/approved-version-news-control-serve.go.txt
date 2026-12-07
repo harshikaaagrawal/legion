@@ -1,0 +1,33 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose test shim has no serve and no serving, which the
+// head's driver runs a claim's reader on and counts that reader's goroutines with, and points the
+// copied driver's calls of the two at these. versionNewsServe runs answer on a goroutine of its
+// own, counted by the shim's one count (versionNewsServing), with no read deadline, as the head's
+// serve does. The base's shim closes its connection when the test ends (dialShim's cleanup),
+// which ends the reader's read.
+package daemon
+
+import (
+	"sync"
+	"time"
+)
+
+// versionNewsServed is each shim's count of the goroutines serving it.
+var versionNewsServed sync.Map
+
+func versionNewsServing(s *shim) *sync.WaitGroup {
+	counted, _ := versionNewsServed.LoadOrStore(s, &sync.WaitGroup{})
+	return counted.(*sync.WaitGroup)
+}
+
+func versionNewsServe(s *shim, answer func()) {
+	_ = s.conn.SetReadDeadline(time.Time{})
+	serving := versionNewsServing(s)
+	serving.Add(1)
+	go func() {
+		defer serving.Done()
+		answer()
+	}()
+}

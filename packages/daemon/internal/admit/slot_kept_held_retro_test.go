@@ -23,6 +23,7 @@ import (
 // through the line, and the second competitor takes the slot the child freed only where no
 // approval owes the parent one.
 func TestAHoldBeforeTheRetroTakesASlotOnlyWhereTheRetroMayStart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		bound bool

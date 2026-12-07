@@ -37,9 +37,6 @@ const (
 	metricTimeout  = 40 * time.Second
 )
 
-// Run is experiment 6: record a real run's history, replay it against a changed
-// workflow and against the same change behind GetVersion, then count the run's Actions
-// from the server's metric and from the history, and show the difference.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if cfg.MetricsURL == "" {
 		return fmt.Errorf("-metrics-url is required by experiment 6: without the server's own action metric there is only one count, and the experiment is a comparison of two")
@@ -55,7 +52,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	defer c.Close()
 
-	// 1. The run: the phase workflow of experiment 1, driven by the same script.
 	stamp := time.Now().UnixNano()
 	queue := fmt.Sprintf("exp6-%d", stamp)
 	w := worker.New(c, queue, worker.Options{})
@@ -103,7 +99,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("run-role-prompts", runPrompts)
 	harness.Fact("run-signals-sent", runSignals)
 
-	// 2. The history, written where the replay can read it back.
 	recorded := runs[0]
 	events, err := harness.History(ctx, c, recorded.GetID(), recorded.GetRunID())
 	if err != nil {
@@ -128,7 +123,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("history-events-read-back", len(replayed.GetEvents()))
 
-	// 3. The two replays.
 	changedErr := replay(ChangedPhaseWorkflow, replayed)
 	harness.Fact("replay-of-the-changed-workflow-failed", changedErr != nil)
 	harness.Fact("replay-of-the-changed-workflow-error", errorText(changedErr))
@@ -140,8 +134,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("replay-of-the-versioned-workflow-error", errorText(versionedErr))
 	harness.Fact("change-made-safe-by", "workflow.GetVersion("+VersionChangeID+")")
 
-	// 4. The first count: the mapping of the namespace's histories onto the published
-	// list of billable Actions.
 	executions, err := listExecutions(ctx, c, cfg.Namespace, runs, visibilityTimeout)
 	if err != nil {
 		return err
@@ -176,7 +168,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("actions-by-mapping-the-history", mapped.Actions)
 
-	// 5. The second count: the server's own action metric.
 	rows, metric, reads, err := AwaitStableActionFamily(ctx, cfg.MetricsURL, cfg.Namespace, metricInterval, metricTimeout)
 	if err != nil {
 		for _, row := range rows {
@@ -193,7 +184,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("action-metric-namespace-excluded", "temporal_system")
 	harness.Fact("actions-by-the-server-metric", metric)
 
-	// 6. The two counts side by side.
 	gap := metric - float64(mapped.Actions)
 	harness.Fact("action-count-difference-metric-minus-mapping", gap)
 	harness.Fact("action-count-ratio-metric-over-mapping", ratio(metric, float64(mapped.Actions)))
@@ -222,8 +212,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return nil
 }
 
-// replay runs one recorded history against one version of the workflow, registered
-// under the name the history was written by.
 func replay(fn any, history *historypb.History) error {
 	replayer := worker.NewWorkflowReplayer()
 	replayer.RegisterWorkflowWithOptions(fn, workflow.RegisterOptions{Name: exp1.WorkflowName})
@@ -243,7 +231,6 @@ func writeHistory(path string, events []*historypb.HistoryEvent) error {
 	return nil
 }
 
-// readHistory loads a history the run recorded.
 func readHistory(path string) (*historypb.History, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -308,8 +295,6 @@ func listExecutions(ctx context.Context, c client.Client, namespace string, runs
 	}
 }
 
-// contents is what one issue's history says the run contained: the phases the issue
-// entered and the role prompts it ran, taken from the result the workflow returned.
 func contents(events []*historypb.HistoryEvent) (int, int, error) {
 	for _, event := range events {
 		attrs := event.GetWorkflowExecutionCompletedEventAttributes()
@@ -325,7 +310,6 @@ func contents(events []*historypb.HistoryEvent) (int, int, error) {
 	return 0, 0, nil
 }
 
-// errorText is an error's message, or "none".
 func errorText(err error) string {
 	if err == nil {
 		return "none"
@@ -333,7 +317,6 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// ratio is a/b to two places, or "n/a" when b is zero.
 func ratio(a, b float64) string {
 	if b == 0 {
 		return "n/a"

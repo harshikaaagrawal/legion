@@ -1,25 +1,21 @@
-// Deploy containment (CONTRACT.md "Sources" > "Containment", ported from the delivery-timeline
-// prototype's collector/src/collector/containment.py). A population pull request in the
-// configured deploy repository ships with the earliest-completing successful production deploy
-// whose run GitHub created after the PR's merge (DeliveryRun.Created). Creation, not the head
-// commit's timestamp, decides it: a repository that merges through GitHub's merge queue writes the
-// merge commit before GitHub records the merge, so the run that shipped a pull request can have a
-// head commit timed before its merged_at, while a push run is created only once its push has landed.
-// Unlike the prototype, which matches alternate spellings of one job (APPLY_JOBS), this schema
-// configures a list of exact production job names (delivery_settings.production_job_names).
+// Production deploys (CONTRACT.md "Sources" > "Containment", ported from the delivery-timeline
+// prototype's collector/src/collector/containment.py): which deploy runs of the configured deploy
+// repository reached production, judged by their production jobs. Unlike the prototype, which
+// matches alternate spellings of one job (APPLY_JOBS), this schema configures a list of exact
+// production job names (delivery_settings.production_job_names). Which deploy shipped a pull
+// request is not decided here: it is the first deploy whose commit holds the pull request's merge
+// (pull_request_deploys, deploy_attribution.go).
 package delivery
 
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
 
 // Apply is one successful production deploy: the run that shipped it, when it completed, and when
-// GitHub created the run (DeliveryRun.Created: what FirstShippingApply compares a PR's merge time
-// against).
+// GitHub created the run (DeliveryRun.Created), which bounds the runs a window reads.
 type Apply struct {
 	RunID       int64
 	CompletedAt time.Time
@@ -135,7 +131,7 @@ func ProductionApplies(runs []DeliveryRun, jobsByRun map[int64][]DeliveryRunJob,
 
 // compareApplies orders applies by when each completed, then by run id. GitHub times a job's
 // completion to the second, so two production deploys can complete together; the run id tells them
-// apart, so neither the order nor FirstShippingApply rests on the order the runs were listed in,
+// apart, so the order does not rest on the order the runs were listed in,
 // which changes as the live hub narrows a window it read (narrowedTo) with no stored row changed.
 func compareApplies(a, b Apply) int {
 	return cmp.Or(a.CompletedAt.Compare(b.CompletedAt), cmp.Compare(a.RunID, b.RunID))
@@ -154,82 +150,18 @@ func skippedCaller(job DeliveryRunJob, productionJobName string) bool {
 		strings.HasPrefix(productionJobName, job.Name+" / ")
 }
 
-// FirstShippingApply is the earliest-completing apply (by CompletedAt, the lower run id among
-// applies completing together: compareApplies) among applies GitHub created strictly after
-// mergedAt, or nil if none qualifies. The boundary is exclusive: GitHub times both to the second,
-// and a run created in the merge's own second can be an earlier push's, whose head does not hold
-// the merge.
-func FirstShippingApply(mergedAt time.Time, applies []Apply) *Apply {
-	var best *Apply
-	for i, apply := range applies {
-		if !apply.CreatedAt.After(mergedAt) {
-			continue
-		}
-		if best == nil || compareApplies(apply, *best) < 0 {
-			best = &applies[i]
-		}
-	}
-	return best
-}
-
-// ContainingRun is FirstShippingApply, but only for PRs in the configured deploy repository --
-// a PR elsewhere has no deploy pipeline tracked at all and is always nil.
-func ContainingRun(pr DeliveryPullRequest, deployRepo string, applies []Apply) *Apply {
-	if pr.Repo != deployRepo {
-		return nil
-	}
-	if pr.MergedAt == nil {
-		return nil
-	}
-	return FirstShippingApply(*pr.MergedAt, applies)
-}
-
-// ShippingIndex answers ContainingRun over one list of applies for many pull requests, each in the
-// time of a binary search where FirstShippingApply reads every apply: the applies by creation, and
-// for each the earliest-completing (compareApplies) of it and every apply created after it, which
-// is FirstShippingApply's answer for a merge before that apply's creation and at or after the
-// creation of the one before it.
-type ShippingIndex struct {
-	byCreated []Apply
-	first     []int
-}
-
-// NewShippingIndex is the index of applies.
-func NewShippingIndex(applies []Apply) ShippingIndex {
-	byCreated := slices.Clone(applies)
-	slices.SortStableFunc(byCreated, func(a, b Apply) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	first := make([]int, len(byCreated))
-	for i := len(byCreated) - 1; i >= 0; i-- {
-		first[i] = i
-		if i+1 < len(byCreated) && compareApplies(byCreated[first[i+1]], byCreated[i]) < 0 {
-			first[i] = first[i+1]
-		}
-	}
-	return ShippingIndex{byCreated: byCreated, first: first}
-}
-
-// Containing is ContainingRun(pr, deployRepo, applies) of the applies the index was made of.
-func (x ShippingIndex) Containing(pr DeliveryPullRequest, deployRepo string) *Apply {
-	if pr.Repo != deployRepo || pr.MergedAt == nil {
-		return nil
-	}
-	at := sort.Search(len(x.byCreated), func(k int) bool { return x.byCreated[k].CreatedAt.After(*pr.MergedAt) })
-	if at == len(x.byCreated) {
-		return nil
-	}
-	return &x.byCreated[x.first[at]]
-}
-
-// ComputeDeployedStatus is the PR's deploy state: DeployedStatusNotTracked for any PR outside the
-// deploy repository (there is nothing watching it -- never "waiting", which would inflate a count
-// that should only ever shrink to zero as deploys catch up); DeployedStatusDeployed when apply is
-// non-nil; DeployedStatusWaiting otherwise. Named distinctly from the DeployedStatus type (model.go)
-// it returns, since Go does not allow a function and a type to share one identifier.
-func ComputeDeployedStatus(pr DeliveryPullRequest, deployRepo string, apply *Apply) DeployedStatus {
-	if pr.Repo != deployRepo {
+// ComputeDeployedStatus is the PR's deploy state: DeployedStatusNotTracked for a PR of a repository
+// that is neither the deploy repository nor one of deployedRepos, the repositories that have a deploy
+// (ReadDeployedRepositories): there is nothing watching it -- never "waiting", which would inflate a
+// count that should only ever shrink to zero as deploys catch up; DeployedStatusDeployed when a
+// deploy is attributed to it (pr.Deploy); DeployedStatusWaiting otherwise. Named distinctly from the
+// DeployedStatus type (model.go) it returns, since Go does not allow a function and a type to share
+// one identifier.
+func ComputeDeployedStatus(pr DeliveryPullRequest, deployRepo string, deployedRepos map[string]bool) DeployedStatus {
+	if pr.Repo != deployRepo && !deployedRepos[strings.ToLower(pr.Repo)] {
 		return DeployedStatusNotTracked
 	}
-	if apply != nil {
+	if pr.Deploy != nil {
 		return DeployedStatusDeployed
 	}
 	return DeployedStatusWaiting

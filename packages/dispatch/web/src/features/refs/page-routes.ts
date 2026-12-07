@@ -1,13 +1,11 @@
 /**
- * The addresses of the dashboard's pages as the shell reads them: the router's path patterns,
- * the parse and the build of an issue's and a project's path, and the tests the shell and the
- * rail make on a pathname. The Inbox's address grammar is `features/inbox/inbox-route.ts`'s.
+ * Helpers to parse and build dashboard page addresses and test a pathname for the shell and rail.
+ * Shared router patterns live in `app-route-paths.ts`. The Inbox's address grammar lives in
+ * `features/inbox/inbox-route.ts`.
  *
- * WHY A MODULE OF ITS OWN. The shell reads these addresses before it draws anything: the router,
- * the rail, the margin's column and the recent items. The grammar of `dispatch://` references and
- * the other addresses are in `routes.ts`, which imports this module, so a module that reads a
- * page's address imports these alone. This module reads one type from `routes.ts`
- * (`DocumentItem`), as a type only, so it imports no code of `routes.ts`.
+ * The shell, rail, margin and recent items use these helpers before the dashboard draws.
+ * `routes.ts` adds `dispatch://` references and imports these helpers. This module imports only
+ * the `DocumentItem` type from `routes.ts`, so it does not load that module.
  */
 import { hasControlCharacter, itemFromSearch } from "@legion/contracts/dispatch-href";
 import { PLAIN_ISSUE_TABS } from "@legion/contracts/dispatch-issue-tabs";
@@ -15,6 +13,14 @@ import { isSessionId } from "@legion/contracts/dispatch-text-rules";
 import { matchPath } from "react-router-dom";
 
 import type { Artifact } from "../../api/types";
+import {
+  // biome-ignore lint/style/noRestrictedImports: This module owns live-route parsing and building.
+  AGENT_LIVE_PATH,
+  AGENT_WORKSPACE_PATH,
+  CREDENTIALS_PATH,
+  INBOX_PATH,
+  MACHINE_LOGIN_PATH,
+} from "../../app-route-paths";
 import { issueProject } from "../../lib/issue-key";
 import { addressPath } from "../../lib/page-address";
 import type { BlockTarget } from "./block-reference";
@@ -127,9 +133,6 @@ const projectPathPattern = new RegExp(`^/projects/(${projectKeyPattern})(?:/(.*)
 const issueDocumentPathPattern = new RegExp(
   `^(?:${ISSUE_DOCUMENT_SEGMENTS.join("|")})/([^/?#\\s]+)$`
 );
-
-/** The page of an agent's artifact, the router's pattern for `AgentArtifactRoute`. */
-export const AGENT_ARTIFACT_PATH = "/agents/:sessionId/artifacts/:slug";
 
 export function isPrimaryDocumentArtifactRoute(
   route: IssueRoute,
@@ -452,26 +455,16 @@ export function routeHasMargin(pathname: string, search = ""): boolean {
  *  own, above that splat, as this does. */
 export function routeIsInbox(pathname: string): boolean {
   return (
-    pathname === "/" ||
-    (matchPath("/credentials/*", pathname) !== null &&
-      matchPath("/credentials/machine", pathname) === null)
+    pathname === INBOX_PATH ||
+    (matchPath(CREDENTIALS_PATH, pathname) !== null &&
+      matchPath(MACHINE_LOGIN_PATH, pathname) === null)
   );
 }
-
-/** The signed-in person's answers and ask replies (`AnswersPage`), linked from the Inbox page. */
-export const ANSWERS_PATH = "/answers";
-
-/** One person's page (`PersonPage`), linked from the signed-in login in the rail. */
-export const PERSON_PATH = "/people/:login";
 
 /** The page of the person this login names. */
 export function buildPersonPath(login: string): string {
   return `/people/${encodeURIComponent(login)}`;
 }
-
-/** The live agent view's route pattern, shared by the router and `routeFillsViewport`. */
-export const AGENT_LIVE_PATH = "/agents/:sessionId/live";
-export const AGENT_WORKSPACE_PATH = "/agents/workspace";
 
 export interface AgentLiveRoute {
   left: string | null;

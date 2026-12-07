@@ -309,6 +309,7 @@ export function MarginSheet({
               } xl:sticky xl:top-0 xl:block xl:h-dvh xl:max-h-dvh xl:w-full xl:overflow-y-auto xl:border-t-0 xl:border-l xl:p-4 xl:shadow-none`
         }
         data-expanded={sheet.expanded ? "true" : "false"}
+        data-margin-sheet=""
         data-testid="margin-sheet"
         id="review-margin"
         ref={(element) => {

@@ -24,10 +24,11 @@ import (
 
 // connectPublisher opens a bus client of the test's own, apart from the listener's: a publish
 // through it reaches NATS as one from any session holding its own connection does, core NATS for a
-// topic the stream does not store and JetStream for one it does (bus.Client.Publish).
+// topic the stream does not store and JetStream for one it does (bus.Client.Publish). Its JetStream
+// requests wait to the shared give-up (answeredRequests).
 func connectPublisher(t *testing.T, uri string) *bus.Client {
 	t.Helper()
-	client, err := bus.Connect([]string{uri}, bus.WithName("listener-test-publisher"))
+	client, err := bus.Connect([]string{uri}, bus.WithName("listener-test-publisher"), answeredRequests(t))
 	if err != nil {
 		t.Fatalf("connect the publisher: %v", err)
 	}
@@ -59,7 +60,7 @@ func publish(t *testing.T, client *bus.Client, item contracts.Envelope) {
 	if err := client.Publish(item); err != nil {
 		t.Fatalf("publish %s: %v", item.Topic, err)
 	}
-	if err := client.Conn.Flush(); err != nil {
+	if err := client.Conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the publish of %s: %v", item.Topic, err)
 	}
 }
@@ -123,9 +124,9 @@ func (p *listenerProcess) awaitSessionMachine(t *testing.T, sessionID, machineID
 // (listenerDeps.clock), and with them the registration consumer calls of the session-consumer
 // connection d holds, if any (sessionDelivery.clock): every budget and read bound timed on either
 // clock then stands still, so none of them ends a request because the machine is slow, the send
-// route's budget (listenerSendRequestBudget) among them. A bound a route times on the wall clock
-// (the publish route's role delivery window, publishDeliveryWindow, and GET /v1/sessions' read
-// bound) runs as it does in production. It is called before d serves its first request. A row
+// route's budget (listenerSendRequestBudget) and the publish route's role delivery window
+// (publishDeliveryWindow) among them. A bound a route times on the wall clock (GET /v1/sessions'
+// read bound) runs as it does in production. It is called before d serves its first request. A row
 // that waits one of the bounds on still out passes a fake of its own and moves it itself. It
 // answers d.
 func onStillClock(d *listenerDeps, still *clocktest.Fake) *listenerDeps {

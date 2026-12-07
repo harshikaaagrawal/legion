@@ -703,7 +703,9 @@ func newFleetDialed(t *testing.T, grace time.Duration, roles ...string) *fleet {
 // newFleetDialedOf starts a launcher that carries cfg's own fields (its stop grace, its
 // leak-check directory) besides the fields every fleet's launcher is given, over a roles
 // directory shaped as an issue pod's one container gives it — every role's launcher token, gh
-// bundle, private, state and agent-secrets directory — and takes every role's connection up to
+// bundle, private, state and agent-secrets directory, and the role homes volume's directory
+// (RoleHomesDir), which the pod mounts whatever roles it runs and under which the launcher's
+// install runs the shared check — and takes every role's connection up to
 // its hello, acknowledging none: a case that drives the pod's cache trimmer or its memory guard
 // answers each hello itself, since the answer to the first role's is what hands the trimmer its
 // settings (launcher.go's serveVolumeTrim) and each answer hands the guard its own (serve). A
@@ -730,6 +732,9 @@ func newFleetDialedOf(t *testing.T, cfg Config, roles ...string) *fleet {
 		written[role] = f.tokens[role] + "\n"
 	}
 	if err := layOutRoles(f.rolesDir, f.fixed, written); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.rolesDir, RoleHomesDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	useRoleLayout(t, f.home, filepath.Join(scratch, "home-mounts"), f.fixed)

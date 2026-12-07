@@ -27,6 +27,7 @@ import (
 // The cap is 2 and the one row held is this root's own, so a free row stands throughout: a pass
 // that leaves the tree closed cannot be the cap doing it.
 func TestACarriedRootHoldingItsRowStandsInTheLineAndOpensItsTree(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	const carried = "LEGION-200"
@@ -65,6 +66,7 @@ func TestACarriedRootHoldingItsRowStandsInTheLineAndOpensItsTree(t *testing.T) {
 // half of the same branch — a queued root holding no row — and its promotion opens its tree
 // whatever the cap says, which is the whole of what the rule costs such a root.
 func TestACarriedRootPastItsReviewHoldsNoRowAndStillOpensItsTree(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const carried = "LEGION-200"
@@ -98,6 +100,7 @@ func TestACarriedRootPastItsReviewHoldsNoRowAndStillOpensItsTree(t *testing.T) {
 // HandedOverFrom, which is empty here, so the line's skip of a queued root holding a row reads
 // that mark and this root keeps the skip.
 func TestAStartedRootSetBackToTodoHoldingItsRowIsNotPromotedAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	const root = "LEGION-300"

@@ -54,12 +54,13 @@ func bodyRawHTML(value string) string {
 // leaves is three characters wide, and the end of that buffer is where those three are read back
 // (htmlCommentOpenerKept), at a constant cost however many comments were dropped before them.
 // Every closer is searched for in the value from where its opener ends (htmlCommentEnd), so each
-// comment's characters are read once.
+// comment's characters are read once. ScanWork counts the bytes every search for an opener or a
+// closer reaches (indexHTMLComment), which coverage cannot see.
 //
 // Indexes are bytes where the browser's are UTF-16 code units. Every character the scan compares
 // is ASCII, and no byte of a multi-byte UTF-8 sequence is, so the two find the same characters.
 func withoutHTMLComments(value string) string {
-	if !strings.Contains(value, htmlCommentOpener) {
+	if indexHTMLComment(value, htmlCommentOpener) < 0 {
 		return value
 	}
 	kept := make([]byte, 0, len(value))
@@ -68,7 +69,7 @@ func withoutHTMLComments(value string) string {
 	for {
 		taken := htmlCommentOpenerKept(kept, value[at:])
 		if taken == 0 {
-			opener := strings.Index(value[at:], htmlCommentOpener)
+			opener := indexHTMLComment(value[at:], htmlCommentOpener)
 			if opener < 0 {
 				break
 			}
@@ -109,6 +110,7 @@ func htmlCommentOpenerKept(kept []byte, rest string) int {
 // the string `-->`, and `-->`". Otherwise the first `-->` or `--!>` closes it, both found by one
 // scan over the `--` either closer opens with rather than one search per closer, which would read
 // a value holding no `--!>` - almost every value - to its end once for each comment in it.
+// ScanWork counts each search for `--` through the match or to the end of the value on a miss.
 func htmlCommentEnd(value string, at int) int {
 	if strings.HasPrefix(value[at:], ">") {
 		return at + 1
@@ -117,7 +119,7 @@ func htmlCommentEnd(value string, at int) int {
 		return at + 2
 	}
 	for from := at; ; {
-		found := strings.Index(value[from:], htmlCommentDashes)
+		found := indexHTMLComment(value[from:], htmlCommentDashes)
 		if found < 0 {
 			return -1
 		}
@@ -130,6 +132,13 @@ func htmlCommentEnd(value string, at int) int {
 		}
 		from = dashes + 1
 	}
+}
+
+// indexHTMLComment counts what strings.Index reads when looking for a comment opener or closer.
+func indexHTMLComment(value, needle string) int {
+	found := strings.Index(value, needle)
+	scanWork.Add(indexWork(len(value), found, len(needle)))
+	return found
 }
 
 // readAsBody rewrites doc's raw HTML in place as a body shows it, the step DisplayBody adds to

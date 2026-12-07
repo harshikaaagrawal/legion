@@ -207,6 +207,7 @@ func assertRowHolders(t *testing.T, pool *pgxpool.Pool, want ...string) {
 // A row is accounting and nothing else: the pass suspends no claim, moves no phase and writes
 // no Dispatch status, which the three unchanged reads around each pass pin.
 func TestSlotPerPhase(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	// A cap far above the rows seeded here, so the cap holds nothing back: each issue below
 	// keeps or loses its row because the rule says so, and the two issues that start nothing
@@ -353,6 +354,7 @@ func TestSlotPerPhase(t *testing.T) {
 // row then, so it waits in the line among the issues whose work came back, and the row its own
 // release left free is the one it takes.
 func TestATreeHoldsOneRowForEachIssueTheDaemonHasStarted(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 	slotTree(t, pool, true)

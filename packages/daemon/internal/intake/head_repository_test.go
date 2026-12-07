@@ -59,7 +59,7 @@ func TestAPullRequestWithoutItsOwnHeadRepositoryIsNoFact(t *testing.T) {
 			t.Run(head.name+"/"+action, func(t *testing.T) {
 				subject := "notifications.github." + strings.ReplaceAll(head.repo, "/", ".") + ".pr.42"
 				decoded, err := decodeMessage(subject, "CAPTURE", transferred,
-					envelopeJSON(t, "head-repository", "github", string(headRepositoryPayload(t, head.repo, action, head.value))))
+					envelopeJSON(t, "head-repository", "github", string(headRepositoryPayload(t, head.repo, action, head.value))), nil)
 				if err != nil || decoded.Fact != nil {
 					t.Fatalf("%s of %s with head repository %v decoded to %T, %v; want no fact and no error", action, head.repo, head.value, decoded.Fact, err)
 				}
@@ -71,7 +71,7 @@ func TestAPullRequestWithoutItsOwnHeadRepositoryIsNoFact(t *testing.T) {
 	for _, action := range headRepositoryActions {
 		t.Run("own repository/"+action, func(t *testing.T) {
 			decoded, err := decodeMessage("notifications.github.sjawhar.legion.pr.42", "CAPTURE", capturedRepositories,
-				envelopeJSON(t, "head-repository", "github", string(headRepositoryPayload(t, "sjawhar/legion", action, "SJAWHAR/Legion"))))
+				envelopeJSON(t, "head-repository", "github", string(headRepositoryPayload(t, "sjawhar/legion", action, "SJAWHAR/Legion"))), nil)
 			if err != nil || (decoded.Fact == nil) != (action == "edited") {
 				t.Fatalf("%s with the event's own repository as head decoded to %T, %v; want a fact for every action but edited", action, decoded.Fact, err)
 			}
@@ -104,7 +104,7 @@ func TestAConsumedPullRequestWhoseHeadIsInAnotherRepositoryLogsItsDrop(t *testin
 			var acks atomic.Int64
 			message := deliveredMessage{unexpectedMessage: unexpectedMessage{t: t}, subject: "notifications.github.sjawhar.legion.pr.42",
 				data: envelopeJSON(t, "dropped-head", "github", string(headRepositoryPayload(t, "sjawhar/legion", "opened", tc.head))), acks: &acks}
-			if decoded, err := decodeMessage(message.subject, "CAPTURE", capturedRepositories, message.data); err != nil || decoded.Fact != nil {
+			if decoded, err := decodeMessage(message.subject, "CAPTURE", capturedRepositories, message.data, nil); err != nil || decoded.Fact != nil {
 				t.Fatalf("the pull request decoded to %T, %v; want no fact to acknowledge and log", decoded.Fact, err)
 			}
 			if !consumeDropped(ctx, message, spec, nil, names, dropped) || acks.Load() != 1 {

@@ -96,14 +96,25 @@ func sinceMergeBase(t *testing.T, base set, name string) set {
 	return base
 }
 
+// withRoomSubjects is dispatch, a Dispatch set of the merge-base fixture, with the document-room
+// subjects Dispatch gained after the merge base: dispatch.rooms.> as the last entry of its publish
+// list and of its subscribe list.
+func withRoomSubjects(dispatch set) set {
+	rooms := []string{"dispatch.rooms.>"}
+	return set{
+		Publish:   slices.Concat(dispatch.Publish, rooms),
+		Subscribe: slices.Concat(dispatch.Subscribe, rooms),
+	}
+}
+
 // Every set this package builds is, element for element and in order, the set infra/core built at
 // the merge base, so moving them here rewrites no hub's rendered authorization; the changes since
 // are the listener state and last-seen buckets' subjects (withStateBuckets) and the
 // known-session bucket's purge (sinceMergeBase), each added to every set built on listenerGrant,
-// the one grant Dispatch gained (withLegionStateDurable), added to the Dispatch set alone, and
-// the Legion daemons' task bucket: the listener's two sets end their publish list with the
-// bucket's reads (listenerTaskBucketReads), while Host, Dispatch, the session's set and the
-// daemon's gain nothing of it. So every row compares the full list.
+// the two grants Dispatch gained (withLegionStateDurable, withRoomSubjects), added to the Dispatch
+// set alone, and the Legion daemons' task bucket: the listener's two sets end their publish list
+// with the bucket's reads (listenerTaskBucketReads), while Host, Dispatch, the session's set and
+// the daemon's gain nothing of it. So every row compares the full list.
 func TestEachGrantMatchesTheSetItReplaces(t *testing.T) {
 	var base mergeBase
 	readJSON(t, "testdata/merge-base-grants.json", &base)
@@ -115,7 +126,7 @@ func TestEachGrantMatchesTheSetItReplaces(t *testing.T) {
 		}{
 			"Listener":     {withPublish(withStateBuckets(t, base.Listener[id], id), listenerTaskBucketReads), natsgrant.Listener(id)},
 			"ListenerHost": {withPublish(withStateBuckets(t, base.ListenerHost[id], id), listenerTaskBucketReads), natsgrant.ListenerHost(id)},
-			"Dispatch":     {withLegionStateDurable(t, withStateBuckets(t, base.Dispatch[id], id)), natsgrant.Dispatch(id)},
+			"Dispatch":     {withRoomSubjects(withLegionStateDurable(t, withStateBuckets(t, base.Dispatch[id], id))), natsgrant.Dispatch(id)},
 			"Host":         {withStateBuckets(t, base.Host[id], id), natsgrant.Host(id)},
 		} {
 			name := name + "(" + strconv.Quote(id) + ")"

@@ -7,6 +7,7 @@
 # .github/scripts/go_legs_groups.py, from a run of the package on the runner the legs run on.
 # Times: throwaway run 45782644966 on ubuntu-24.04-arm at main 3ebc542c (after #5634), the lane's go test -json -race: jobs 139781577470 and 139781577002, each test's longer of the two.
 # Modelled leg time, serial tests' sum plus parallel tests' sum over 8: group 1 357 s, group 2 357 s, group 3 357 s.
+# Added after that run: TestAPastTimeSearchAnswersTheSameWithTheSpecVectorStoredOnce in group 2, at its time in an issue pod without -race (its line), which models group 2 at 364 s. It is in group 2 because leg 2 alone installs the PostgreSQL client it runs (`.github/scripts/ci_job_reads.py#RACE_API_RESTORE_LEG`).
 1:
   - TestABearerMayReadTheSocket  # 0.3 s
   - TestABearersRequestIsNamedByItsSessionAndCarriesNoToken  # 0.2 s
@@ -1095,6 +1096,7 @@
   - TestAParentsResultsStandAtItsHeadThoughAChildRecordedOnTheSameCheck  # 1.3 s
   - TestAParkedLanesTimerStartsOnceNoGoroutineServesIt  # 0.4 s
   - TestAPassKeepsItsChecksWordsAcrossAnotherRenderersSpelling  # 0.5 s
+  - TestAPastTimeSearchAnswersTheSameWithTheSpecVectorStoredOnce  # 56.1 s, from an issue pod's run without -race, not from the run the Times line names
   - TestAPatchThatWaitedNeverMovesUpdatedAtBackward  # 1.1 s
   - TestAPersonAndTheirProvedSessionAreOneNodeAndSeeOnlyTheirOwn  # 2.1 s
   - TestAPersonPageDecidesAndListsInOneSnapshot  # 0.7 s

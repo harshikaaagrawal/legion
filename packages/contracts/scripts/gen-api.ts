@@ -45,6 +45,7 @@ const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 // name it moved, instead of leaving the split's reading quietly wrong.
 const OWNED_BY_THE_SPLIT: Record<string, true> = {
   ActorOrigin: true,
+  AgentInterruptNoAnswerResponse: true,
   Anchor: true,
   AskAnchorArtifact: true,
   AskApprovalDocument: true,

@@ -12,10 +12,9 @@ import (
 
 // instructionsCopies is the daemon's copy, under its state directory, of each instructions file
 // its configuration names: the deployment's own (`instructions`) and each declared arm's, the
-// `memory` block's among them, and of the prompt file of each role of `roles`. A launch's prompt
-// ends with the instructions' copies (runtime.ComposePrompt), and a launch of a role of `roles`
-// holds its prompt's copy among its role parts (prompts.Composer.ComposeStep), never the
-// operator's files, which a pod cannot read.
+// `memory` block's among them, and every configured role prompt file. A launch's prompt ends
+// with the instructions' copies (runtime.ComposePrompt) and holds its prompt's copy among its
+// role parts, never the operator's files, which a pod cannot read.
 //
 // Boot writes each copy from the file it read with its other refusals (writeInstructionsCopies),
 // and every launch reads each file again first (refresh), so an edit of one reaches the next
@@ -35,7 +34,7 @@ type instructionsCopies struct {
 
 // instructionsCopy is one operator's file and the daemon's copy of it.
 type instructionsCopy struct {
-	// source is the operator's file, as the configuration names it.
+	// source identifies the operator's file in logs.
 	source string
 	// read is source read with boot's refusal of it, and write the copy replaced whole, so a
 	// launch composing its prompt beside a refresh reads the old copy or the new one, never half
@@ -107,16 +106,13 @@ func writeInstructionsCopies(cfg config.Config, reads bootReads, log *slog.Logge
 		}
 	}
 	for _, prompt := range reads.rolePrompts {
-		role := prompt.role
+		name, stateDir := prompt.name, cfg.StateDir
 		if err := keep(instructionsCopy{
-			source:   role.PromptFile,
-			contents: []byte(prompt.words),
-			read: func() ([]byte, error) {
-				words, err := config.ReadRolePrompt(role)
-				return []byte(words), err
-			},
+			source:   prompt.source,
+			contents: prompt.words,
+			read:     prompt.read,
 			write: func(contents []byte) error {
-				return config.WriteRolePrompt(contents, cfg.StateDir, role.Name)
+				return config.WriteRolePrompt(contents, stateDir, name)
 			},
 		}); err != nil {
 			return nil, "", err
@@ -127,10 +123,10 @@ func writeInstructionsCopies(cfg config.Config, reads bootReads, log *slog.Logge
 
 // refresh reads each operator's file again and replaces the copy of each one that changed, so the
 // launch about to be built carries what the files hold now; SpawnSpec calls it first. Each edit it
-// reads is logged once, at INFO, naming the file. A file that no longer reads, which boot would
-// refuse (missing, unreadable or blank), keeps the copy last read: a mistake in an edit stops no
-// launch, and the daemon says so once for each refusal, at WARN, naming the file and the refusal;
-// a copy it cannot replace is the same, at ERROR. A file that reads again after a refusal is
+// reads is logged once, at INFO, naming the file. A file that boot would refuse (for example,
+// one that is missing or blank) keeps the copy last read. A mistake in an edit stops no launch,
+// and the daemon warns once for each refusal, naming the file and the refusal.
+// A copy it cannot replace is the same, at ERROR. A file that reads again after a refusal is
 // logged once at INFO, whether or not its text changed. A nil c, a test's specs literal,
 // refreshes nothing.
 func (c *instructionsCopies) refresh(ctx context.Context) {

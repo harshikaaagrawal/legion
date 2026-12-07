@@ -1,0 +1,13 @@
+kind: Fixed
+body: |-
+    The `legion` tool's `handoff_complete` no longer refuses an implementer's completion in
+    implementing when the daemon records the issue's pull request merged at a head, GitHub deleted
+    `legion/<issue>`, and both `@-` and the handoff record name that merged head. Where `@-` is
+    another commit, it refuses the completion naming the merged head, how to keep every change of
+    the workspace on a bookmark first, and how to stand on the merged head with no push. Where `@-`
+    is the merged head and the handoff record names another head, it asks for the record again at
+    the merged head, with no push. A completion whose `@-` is not on the branch and whose pull
+    request has not merged is refused as before.
+time: 2026-12-05T20:21:38Z
+custom:
+    Issue: INFRA-8046

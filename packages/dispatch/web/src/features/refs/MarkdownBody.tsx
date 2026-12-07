@@ -1,9 +1,10 @@
 import type { DispatchReadingSurface } from "@legion/contracts";
 import type { ProseMirrorNode } from "@legion/proof-editor/display";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useCallback, useRef } from "react";
 
 import type { DisplayTree } from "../../api/types";
 import { type MarkdownEngine, markdownClassName, type SoftBreaks } from "./markdown-engine";
+import { paintInlineMarkdown } from "./paint-inline-markdown";
 import { nodeCount, type SliceYield } from "./reconcile-markdown";
 import { hostDrawsMarkup, hostLinksReferences, useReferenceHost } from "./reference-host";
 import { RecordIssue } from "./role-holders";
@@ -12,70 +13,6 @@ import type { TextSource } from "./text-references";
 import { UnfurlRead } from "./Unfurl";
 import { ATTACH_BATCH, type PaintMarkdown, useRenderedMarkdown } from "./useRenderedMarkdown";
 import { useTextReferences } from "./useTextReferences";
-
-/** The first textblock's own inline content (marks intact), plus the flattened plain text of
- * every textblock after it, joined with a single space - see `flattenInline`. */
-interface InlineContent {
-  head: ProseMirrorNode;
-  extra: string;
-}
-
-/** A textblock's own text, skipping any code span or code block content — used only for the
- * "extra" (non-first) textblocks `flattenInline` yields, which flatten to plain text and so
- * would otherwise re-expose a code span's `dispatch://` ref as linkifiable bare text once its
- * `code` mark is gone. The first textblock keeps its marks (serialized, not flattened), so its
- * own code spans stay real `<code>` elements and need no such filtering. */
-function plainTextExcludingCode(node: ProseMirrorNode): string {
-  const parts: string[] = [];
-  node.descendants((child) => {
-    if (child.type.name === "code_block") {
-      return false;
-    }
-    if (child.isText) {
-      const hasCode = child.marks.some((mark) => mark.type.name === "inlineCode");
-      if (!hasCode) {
-        parts.push(child.text ?? "");
-      }
-    }
-    return true;
-  });
-  return parts.join("");
-}
-
-/** A parsed document collapsed onto one line: the first textblock's inline content verbatim
- * (marks intact) and every later textblock's plain text after it, space-joined, so a list or a
- * multi-paragraph body renders as one run of inline content instead of nesting a `<ul>` or a
- * second `<p>` inside a span. `undefined` for a document with no text at all. */
-function flattenInline(root: ProseMirrorNode): InlineContent | undefined {
-  let head: ProseMirrorNode | undefined;
-  const extra: string[] = [];
-  root.descendants((node) => {
-    if (!node.isTextblock) {
-      return true;
-    }
-    if (head === undefined) {
-      head = node;
-    } else {
-      const text = plainTextExcludingCode(node).trim();
-      if (text !== "") {
-        extra.push(text);
-      }
-    }
-    return false;
-  });
-  return head === undefined ? undefined : { extra: extra.join(" "), head };
-}
-
-const paintInline: PaintMarkdown = (element, parsed, serializer) => {
-  const flattened = flattenInline(parsed);
-  element.replaceChildren();
-  if (flattened !== undefined) {
-    element.appendChild(serializer.serializeFragment(flattened.head.content));
-    if (flattened.extra !== "") {
-      element.appendChild(document.createTextNode(` ${flattened.extra}`));
-    }
-  }
-};
 
 /** Draw task checkboxes and unwrap tight list paragraphs, on either paint path. */
 function finishBlock(element: HTMLElement): void {
@@ -88,9 +25,18 @@ function finishBlock(element: HTMLElement): void {
   }
 }
 
+// Chromium reports text paint for a layout container, not every ancestor of the text.
+// Use the first rendered Markdown block as well as the root (plain-text fallback).
+function markFirstTextBlock(root: HTMLElement, marker: string | null): void {
+  if (marker !== null) {
+    root.querySelector("p, li, pre, h1, h2, h3, h4, h5, h6")?.setAttribute("elementtiming", marker);
+  }
+}
+
 const paintBlock: PaintMarkdown = (element, parsed, serializer) => {
   element.replaceChildren(serializer.serializeFragment(parsed.content));
   finishBlock(element);
+  markFirstTextBlock(element, element.getAttribute("elementtiming"));
 };
 
 /**
@@ -190,6 +136,7 @@ function* replaceBlockInSlices(
   engine: MarkdownEngine
 ): Generator<SliceYield> {
   const built = yield* buildBlockInSlices(parsed, engine);
+  markFirstTextBlock(built, element.getAttribute("elementtiming"));
   yield;
   const held = document.createDocumentFragment();
   while (element.firstChild !== null) {
@@ -213,6 +160,7 @@ function* replaceBlockInSlices(
  *  surface drawing it says about it. One shape for the public body and for the painted one it
  *  hands its props to (`PaintedBody`). */
 interface MarkdownBodyProps {
+  elementTiming?: string | undefined;
   /** The text this body holds: parsed and drawn where it has no `tree`, and written into the
    *  element as its literal characters where formatting fails (`useRenderedMarkdown`).
    *  So it is this element's own text and no more of its field than that: a caller drawing one
@@ -256,13 +204,10 @@ interface MarkdownBodyProps {
  * comment, reply, and message formats identically to the document editor. `block` (the
  * default) renders the full parsed document, including lists and headings, inside a `<div>`;
  * there a task item (`- [x] done`) draws a disabled checkbox, ticked as its source is.
- * `inline` renders only inline marks (bold, code, links) inside a `<span>` with no wrapping
- * `<p>` or block spacing, for single-line contexts like an option label or a resolution reason
- * inside a metadata line:
- * it takes the first textblock's inline content verbatim (marks intact) and appends every
- * later textblock's plain text after it, space-joined, so a list or a multi-paragraph body
- * collapses onto one line instead of nesting a `<ul>`/second `<p>` inside the span. Both
- * variants inherit the surrounding text's size and color (`.dispatch-markdown` in styles.css
+ * `inline` uses `paintInlineMarkdown` to keep inline marks in every textblock inside a `<span>`.
+ * It joins blocks and hard breaks with spaces, without wrapping paragraphs or lists.
+ * This keeps multi-paragraph bodies on one line in option labels and metadata.
+ * Both variants inherit the surrounding text's size and color (`.dispatch-markdown` in styles.css
  * overrides Tailwind Typography's fixed palette, heading scale, and font size) so a heading
  * inside, say, an ask question reads as bold text at the card's own size rather than a
  * page-size h1, and a resolution reason inline in a `text-xs` line stays that size.
@@ -322,6 +267,7 @@ export function MarkdownBody(props: MarkdownBodyProps): ReactNode {
 /** The body as a host that draws markup draws it: painted, with its references linked where the
  *  host links them, and the card under a body that is one reference and nothing else. */
 function PaintedBody({
+  elementTiming,
   markdown,
   onRendered,
   preservePaintedNodes = false,
@@ -336,6 +282,12 @@ function PaintedBody({
   const blockRoot = useRef<HTMLDivElement>(null);
   const inlineRoot = useRef<HTMLSpanElement>(null);
   const inline = variant === "inline";
+  // Preserving paints build off-page, without the live root's timing attribute. Mark the built
+  // text block before reconciliation attaches it, on both the small and sliced build paths.
+  const markPreservedBlock = useCallback(
+    (element: HTMLElement) => markFirstTextBlock(element, elementTiming ?? null),
+    [elementTiming]
+  );
   const sliceOptions = inline
     ? {}
     : preservePaintedNodes
@@ -346,8 +298,9 @@ function PaintedBody({
     inline ? inlineRoot : blockRoot,
     markdown,
     tree,
-    inline ? paintInline : paintBlock,
+    inline ? paintInlineMarkdown : paintBlock,
     {
+      decorate: !inline && preservePaintedNodes ? markPreservedBlock : undefined,
       pictures: variant,
       onRendered,
       ...sliceOptions,
@@ -366,6 +319,7 @@ function PaintedBody({
         className={markdownClassName}
         data-markdown-fallback={isFallback || undefined}
         data-markdown-pending={isPending || undefined}
+        {...{ elementtiming: elementTiming }}
         ref={inlineRoot}
       >
         {links}
@@ -378,6 +332,7 @@ function PaintedBody({
         className={`${markdownClassName} max-w-none`}
         data-markdown-fallback={isFallback || undefined}
         data-markdown-pending={isPending || undefined}
+        {...{ elementtiming: elementTiming }}
         ref={blockRoot}
       >
         {links}

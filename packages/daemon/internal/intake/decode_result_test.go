@@ -32,18 +32,18 @@ func TestAResultEventIsAFactOfItsIssue(t *testing.T) {
 		payload: map[string]any{"result_id": "result-1", "issue": "LEGION-8", "check_issue": "LEGION-7",
 			"check_artifact_id": "verification-7", "check_block_id": "c-close", "check_version": 3, "when": "after_merge",
 			"verdict": "fail", "role": "tester", "commit_sha": commit},
-		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-1", Check: "c-close", Verdict: "fail"},
+		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-1", Check: "c-close", Verdict: "fail", Commit: commit},
 	}, {
 		name: "a recorded pass", eventType: "result.recorded", actor: tester,
 		payload: map[string]any{"result_id": "result-2", "issue": "LEGION-7", "check_issue": "LEGION-7",
 			"check_artifact_id": "verification-7", "check_block_id": "c-close", "check_version": 3, "when": "after_merge",
 			"verdict": "pass", "role": "tester", "commit_sha": commit},
-		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-2", Check: "c-close", Verdict: "pass"},
+		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-2", Check: "c-close", Verdict: "pass", Commit: commit},
 	}, {
 		name: "a retraction", eventType: "result.retracted", actor: person,
 		payload: map[string]any{"result_id": "result-2", "issue": "LEGION-7", "check_issue": "LEGION-7",
 			"check_block_id": "c-close", "commit_sha": commit, "reason": "the run read the wrong commit"},
-		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-2", Check: "c-close"},
+		want: DispatchResultChanged{Key: "LEGION-7", Seq: 12, ResultID: "result-2", Check: "c-close", Commit: commit},
 	}, {
 		name: "a pull request that reached the issue", eventType: "issue.pull_request_attribution_changed", actor: attribution,
 		payload: map[string]any{"repo": "acme/widgets", "number": 5, "url": "https://github.com/acme/widgets/pull/5",

@@ -66,7 +66,7 @@ func TestAnAskOfImplementingThatNoPhaseAsksAgainIsWithdrawn(t *testing.T) {
 		t.Fatalf("after the move back the issue is in %s, want planning", got)
 	}
 	why := record.ConflictCheckNotGreen
-	want := []record.MergeForwardMessage{implementerAsked(phase.Implementing, why), withdrawnIn(phase.Planning, why)}
+	want := []record.MergeForwardMessage{withChecks(implementerAsked(phase.Implementing, why), "ci"), withdrawnIn(phase.Planning, why)}
 	if got := mergeForwardMessages(t, pool); !reflect.DeepEqual(got, want) {
 		t.Errorf("the merge-forward messages are %+v, want %+v: the implementer is told once, and the planner is not held", got, want)
 	}
@@ -353,7 +353,7 @@ func TestAReadyAsksAgainOnlyWhileTheMergeIsOwed(t *testing.T) {
 			before := len(mergeForwardMessages(t, pool))
 			applyRefusingNothing(t, pool, readsAfter(5*time.Minute), implementerReady(2))
 			got := mergeForwardMessages(t, pool)[before:]
-			if !slices.Equal(got, tc.again) {
+			if !slices.EqualFunc(got, tc.again, func(x, y record.MergeForwardMessage) bool { return reflect.DeepEqual(x, y) }) {
 				t.Errorf("the ready of the implementer's launch 2 queued %+v, want %+v", got, tc.again)
 			}
 		})

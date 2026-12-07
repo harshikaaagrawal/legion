@@ -23,8 +23,6 @@ const (
 	maxAttempts = 3
 )
 
-// Run is experiment 4: an idempotent delivery that Temporal retries after it crashed
-// past its own write, and a delivery that can never succeed and must end somewhere.
 func Run(ctx context.Context, cfg harness.Config) error {
 	workDir, err := harness.WorkDir(cfg)
 	if err != nil {

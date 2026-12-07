@@ -693,10 +693,7 @@ func TestTheBinaryApprovesASecretOnItsOwnPage(t *testing.T) {
 			t.Fatalf("process #2's callback = %d to %q, want 303 to /approve/%s with a session:\n%s", res.Status, res.Header.Get("Location"), recordC, res.Body)
 		}
 		signedIn := map[string]any{"login": ada}
-		if len(recordsWith(second.Log(), "approval sign-in", signedIn)) == 0 || len(recordsWith(first.Log(), "approval sign-in", signedIn)) != 0 {
-			t.Fatalf("process #2 logged the sign-in %v, process #1 %v; want #2 alone",
-				recordsWith(second.Log(), "approval sign-in", signedIn), recordsWith(first.Log(), "approval sign-in", signedIn))
-		}
+		second.AwaitRecord(t, "approval sign-in", signedIn)
 
 		for _, process := range []*brokerProcess{first, second} {
 			process.Terminate(t)
@@ -704,12 +701,15 @@ func TestTheBinaryApprovesASecretOnItsOwnPage(t *testing.T) {
 				t.Fatalf("a broker exited with %v, want 0:\n%s", err, process.Log())
 			}
 		}
+		// After AwaitExit, the stderr copier has delivered all of process #1's output.
+		if lines := recordsWith(first.Log(), "approval sign-in", signedIn); len(lines) != 0 {
+			t.Fatalf("process #1 logged the sign-in %v; want #2 alone", lines)
+		}
+
 		third := f.start(t, shared, replicas.URL, f.signInEnv()...)
 		replicas.route(t, third)
 		b.Decide(t, recordC, true)
-		if decided := (map[string]any{"login": ada, "record": recordC}); len(recordsWith(third.Log(), "approval page decision", decided)) == 0 {
-			t.Fatalf("process #3 did not log ada's decision of %s:\n%s", recordC, third.Log())
-		}
+		third.AwaitRecord(t, "approval page decision", map[string]any{"login": ada, "record": recordC})
 		granted := pods.State(p, reply.RequestID)
 		if granted.State != "granted" || granted.GrantID == nil {
 			t.Fatalf("pod-c's request after ada's Approve on process #3 = %+v, want granted", granted)

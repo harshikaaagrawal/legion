@@ -174,11 +174,9 @@ func newBranchAdmission(t *testing.T, answer func() (int, string)) (*branchAdmis
 			return workspace.Workspace{Dir: t.TempDir(), Bookmark: "legion/LEGION-208"}, nil
 		},
 	}
-	if _, err := intake.ApplyFact(context.Background(), pool, "dispatch", "todo", intake.DispatchIssue{
+	applyFact(t, pool, "dispatch", "todo", intake.DispatchIssue{
 		Key: "LEGION-208", ResolvedRepo: "acme/widgets", Seq: 1, Type: "issue.created", Status: "todo", Title: "Workflow", Rank: "U", HandedOver: true,
-	}, engine, admission); err != nil {
-		t.Fatalf("admit LEGION-208: %v", err)
-	}
+	}, engine, admission)
 	clock = time.Now().Add(time.Minute)
 	return &branchAdmission{runner: runner, rt: rt, clock: &clock, logs: &logs}, github
 }

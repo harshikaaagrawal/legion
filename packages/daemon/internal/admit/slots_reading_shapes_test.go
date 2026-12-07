@@ -33,8 +33,12 @@ import (
 // ACME-2 and ACME-3 working and ACME-5 and ACME-6 person. ACME-1 holds no slot and stands in no
 // line, and it is started work without a slot in all (reading (b): a started issue before its
 // review that holds no slot, its wait on its children included) from the tick, the moment it
-// entered the wait (record.ChildrenWait.Since), and no wait only for a slot.
+// entered the wait (record.ChildrenWait.Since), and no wait only for a slot. The release changes
+// the holders the stored decision was read for, so no current decision orders the line: the
+// reading carries no belowFirstWaiting, and the slots line says the count of holders below the
+// first waiting issue waits for that decision.
 func TestTheSlotsReadingNamesAWaitingParentAndARootWaitingOnAPerson(t *testing.T) {
+	t.Parallel()
 	lastTurnEnd := fixedNow.Add(-2 * time.Hour)
 	turnStarts := map[string]time.Time{"ACME-2": fixedNow.Add(-40 * time.Minute), "ACME-3": fixedNow.Add(-25 * time.Minute)}
 	askSince, gateSince := fixedNow.Add(-6*time.Hour), fixedNow.Add(-2*time.Hour)

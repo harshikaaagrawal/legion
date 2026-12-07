@@ -28,7 +28,10 @@
 //
 // A file of this package that is not a test imports no seeder of the test rigs, so the loader
 // writes the history with code of its own (internal/textcheck's
-// TestTestSupportStaysInTestsAndEachServerPackageIsInAProgram).
+// TestTestSupportStaysInTestsAndEachServerPackageIsInAProgram), all but the attribution of its
+// delivery history's pull requests to their deploys, which linearhistory.ShipLinearly writes: the
+// one writer of a linear history's attribution, which the test rigs' seeders call too, in a
+// package that is no test support.
 package legionbench
 
 import (

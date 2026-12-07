@@ -1,6 +1,3 @@
-// Captures a set of declared screenshots against a freshly seeded harness. A set is a section's
-// `shots.config.ts` (Dispatch's is `docs/site/media/shots.config.ts`; another section's lives in
-// `docs/site/media/<section>/shots.config.ts`), and `shots.ts` runs them all.
 import { mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -25,7 +22,6 @@ export const SHOTS_ROOT = join(REPO, "docs/site/public/media");
 
 export interface Shot<Seeded> {
   readonly id: string;
-  /** The alt text a page embedding this shot gives it. */
   readonly alt: string;
   readonly route: string | ((seeded: Seeded) => string);
   readonly viewport: Viewport;
@@ -36,23 +32,17 @@ export interface Shot<Seeded> {
    *  opens. Shots run in the order declared, so a set can follow one record through a journey. */
   readonly prepare?: (seeded: Seeded) => Promise<void>;
   readonly theme: Theme;
-  /** Waits for the page's own readiness: the content the shot is of, on screen. */
   readonly ready: (page: Page, seeded: Seeded) => Promise<void>;
-  /** Brings the ready page to the state the shot shows, and waits for that state. */
   readonly steps?: (page: Page, seeded: Seeded) => Promise<void>;
-  /** Captures this one element rather than the viewport. */
   readonly element?: (page: Page, seeded: Seeded) => Locator;
   /** Empty states, by `aria-label`, this shot may show; any other one fails it. */
   readonly allowEmpty?: readonly string[];
 }
 
 export interface ShotSet<Seeded> {
-  /** The directory under `SHOTS_ROOT`, e.g. `dispatch`. */
   readonly set: string;
-  /** Seeds the freshly reset database; what it returns reaches every shot. */
   readonly seed: () => Promise<Seeded>;
   readonly shots: readonly Shot<Seeded>[];
-  /** Empty states, by `aria-label`, every shot in the set may show. */
   readonly allowEmpty?: readonly string[];
 }
 
@@ -143,11 +133,6 @@ async function recordTimeElements(
   );
 }
 
-/** Resets and seeds the harness, takes every shot in `set` (or those `only` names) in `browser`,
- *  and returns one line per shot that failed. A failed shot leaves what the page showed in
- *  `.work/`. Every shot's `prepare` runs, in order, whether or not the shot is taken. The reset
- *  and seed, and each shot, get STEP_TIMEOUT_MS; one that runs past it ends the run with a
- *  HarnessHang naming it and what it was doing. */
 export async function runShotSet<Seeded>(
   harness: Harness,
   browser: Browser,

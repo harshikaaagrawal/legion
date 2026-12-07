@@ -46,6 +46,7 @@ const movedIssue = "LEGION-208"
 // and runs the change's own migration over the rows written without it, which is the same
 // before-and-after the helper builds.
 func TestTheRecordKeepsWhenAnIssueLastMoved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 
@@ -668,7 +669,7 @@ func TestTheRecordKeepsWhenAnIssueLastMoved(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the scope of %s's implementer: %v", issueKey, err)
 			}
-			if _, err := engine.StartPromotedWorker(fact, tx, s, claim.RoleImplementer, false); err != nil {
+			if _, err := engine.StartPromotedWorker(fact, tx, s, claim.RoleImplementer, false, nil); err != nil {
 				t.Fatalf("start the implementer of %s again: %v", issueKey, err)
 			}
 			if err := engine.SettleFact(fact, tx); err != nil {
@@ -1009,7 +1010,7 @@ func movedAtMigration(t *testing.T) string {
 // sources alone.
 func applyMovement(t *testing.T, pool *pgxpool.Pool, admission *Admission, engine intake.Handler, source, eventID string, fact intake.Fact) {
 	t.Helper()
-	result, err := intake.ApplyFact(context.Background(), pool, source, eventID, fact, engine, admission)
+	result, err := applyRankedFact(t, context.Background(), pool, source, eventID, fact, engine, admission)
 	if err != nil {
 		t.Fatalf("ApplyFact %s: %v", eventID, err)
 	}

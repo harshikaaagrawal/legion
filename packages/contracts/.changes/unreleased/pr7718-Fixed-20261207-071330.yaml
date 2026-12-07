@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+  The OpenAPI descriptions of the document text, slug block and issue results routes
+  state their past-time refusal when the newest version stores no markdown, bytes
+  or hash: 500 FILE_MISSING, or 503 FILE_STORE_UNAVAILABLE without a file store.
+time: 2026-12-07T07:13:30Z
+custom:
+  Issue: pr7718

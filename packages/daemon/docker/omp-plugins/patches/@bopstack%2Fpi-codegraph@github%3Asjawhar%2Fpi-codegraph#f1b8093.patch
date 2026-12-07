@@ -1,0 +1,1057 @@
+diff --git a/src/help.ts b/src/help.ts
+index 29ca5e761976c7f7099f75f2fc4f10c156b5ba2b..81dab722b4984a2034afaf97cc5511afe1b9f110 100644
+--- a/src/help.ts
++++ b/src/help.ts
+@@ -8,6 +8,7 @@
+  */
+ 
+ import { type ActionDescriptor, DESCRIPTORS } from "./descriptors";
++import { LEGION_CODEGRAPH_RULE, MAINTENANCE_ACTIONS } from "./legion";
+ import { UNSUPPORTED } from "./unsupported";
+ 
+ // ---------------------------------------------------------------------------
+@@ -36,10 +37,6 @@ const ACTION_EXAMPLES: Record<string, string> = {
+ 	status: '`codegraph({ action: "status" })`',
+ 	impact: '`codegraph({ action: "impact", symbol: "render_help", depth: 2 })`',
+ 	affected: '`codegraph({ action: "affected", files: ["src/help.ts"] })`',
+-	init: '`codegraph({ action: "init", project_path: "/app" })`',
+-	index: '`codegraph({ action: "index", project_path: "/app" })`',
+-	sync: '`codegraph({ action: "sync" })`',
+-	unlock: '`codegraph({ action: "unlock" })`',
+ };
+ 
+ /** Builds a short example call for an action. */
+@@ -76,8 +73,8 @@ const decision_tree = (): string => {
+ 		"| Find outgoing callees? | `callees` |",
+ 		"| Estimate blast radius for a symbol? | `impact` |",
+ 		"| Find tests affected by changed files? | `affected` |",
+-		"| Check index health? | `status` |",
+-		"| Repair the index? | `init`, `index`, `sync`, or `unlock` depending on the error |",
++		"| Check index health? | Check the lease first, then use `status` if no build is running. |",
++		"| Is the index missing, stale, partial, or being built? | Read the source. |",
+ 		"| Unsure which action fits? | `help` |",
+ 		"",
+ 	].join("\n");
+@@ -93,9 +90,13 @@ const supported_reference = (): string => {
+ 	out += "|---|---|---|---|---|---|\n";
+ 
+ 	for (const desc of entries) {
+-		const cli = cli_preview(desc);
+ 		const req = required_list(desc);
+ 		const opt = optional_list(desc);
++		if (MAINTENANCE_ACTIONS.has(desc.action)) {
++			out += `| \`${desc.action}\` | — | ${req} | ${opt} | the launcher's warm-up only | — |\n`;
++			continue;
++		}
++		const cli = cli_preview(desc);
+ 		const safety = desc.safety === "caution" ? "⚠ caution" : "safe";
+ 		const ex = action_example(desc);
+ 		out += `| \`${desc.action}\` | ${cli} | ${req} | ${opt} | ${safety} | ${ex} |\n`;
+@@ -150,8 +151,9 @@ const workflow_examples = (): string => {
+ 		"",
+ 		"### 3. Find affected tests after edits",
+ 		"",
++		"Read any file changed since the build from the source.",
++		"",
+ 		"```",
+-		'codegraph({ action: "sync" })                        // Refresh index',
+ 		'codegraph({ action: "affected", files: ["src/..."])  // Find test files',
+ 		"```",
+ 		"",
+@@ -175,6 +177,8 @@ export const render_help = (): string => {
+ 	return [
+ 		"# CodeGraph Tool Help",
+ 		"",
++		LEGION_CODEGRAPH_RULE,
++		"",
+ 		"All `codegraph` calls require an `action` field.  This page helps you choose the right one.",
+ 		"",
+ 		decision_tree(),
+diff --git a/src/index.ts b/src/index.ts
+index ddf694b13fb47fa986d864fa5b478f9100f8a57e..cea24cbb520d24210c19540fb8f061cdce573fe4 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -4,6 +4,7 @@
+ 
+ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+ import { Type } from "typebox";
++import { LEGION_CODEGRAPH_RULE } from "./legion";
+ import { render_call, render_result } from "./render";
+ import { route_action } from "./router";
+ 
+@@ -12,15 +13,12 @@ const CODEGRAPH_GUIDELINES = [
+ 	'Use `codegraph` with `action: "node"` when you need exact symbol source or exact file content with line numbers; pass the file path as the node target for file mode and use `offset`/`limit` for slices.',
+ 	'Use `codegraph` with `action: "search"` to discover symbol names by name, natural language, or `kind`; this action renders/runs as CLI `codegraph query`.',
+ 	'Use `codegraph` with `action: "files"` to inspect the indexed project structure, optionally with `filter`, `pattern`, `format`, `max_depth`, or `no_metadata`-style fields before broad filesystem browsing.',
+-	'Use `codegraph` with `action: "status"` before relying on CodeGraph when the index may be stale, missing, built by an older engine, or unexpectedly empty.',
+ 	'Use `codegraph` with `action: "callers"` to find incoming dependencies: functions or methods that call a symbol.',
+ 	'Use `codegraph` with `action: "callees"` to find outgoing dependencies: functions or methods a symbol calls.',
+ 	'Use `codegraph` with `action: "impact"` before changing a symbol when you need symbol-level blast radius.',
+ 	'Use `codegraph` with `action: "affected"` after source file changes to identify likely test files; pass changed file paths and optional depth/filter.',
+-	'Use `codegraph` with `action: "init"` only when the project has no CodeGraph index; do not expose or use home/root `--force` initialization.',
+-	'Use `codegraph` with `action: "index"` when a full index is needed, including re-indexing an explicit project path after `status` reports an older engine.',
+-	'Use `codegraph` with `action: "sync"` after file changes or when incremental refresh is enough.',
+-	'Use `codegraph` with `action: "unlock"` only when CodeGraph reports a stale lock blocking indexing.',
++	LEGION_CODEGRAPH_RULE,
++	'Use `codegraph` with `action: "status"` to check whether the index is missing, partial, or behind the working copy. Check the lease first as described above.',
+ 	'Use `codegraph` with `action: "help"` when unsure which action fits; help lists supported actions, unsupported boundaries, and examples.',
+ 	"Do not use `codegraph` for setup/admin work such as installing MCP config for other agents, toggling telemetry, checking upgrades, package upgrades, daemon management, or destructive removal.",
+ ].join("\n");
+@@ -41,7 +39,7 @@ export default function register_codegraph_extension(pi: ExtensionAPI): void {
+ 			if (system_prompt.some((block) => block.includes("Use `codegraph`"))) {
+ 				return;
+ 			}
+-			return { systemPrompt: [...system_prompt, CODEGRAPH_GUIDELINES] };
++			return { systemPrompt: [...system_prompt, "\n\n" + CODEGRAPH_GUIDELINES] };
+ 		}
+ 		if (system_prompt.includes("Use `codegraph`")) {
+ 			return;
+@@ -53,9 +51,9 @@ export default function register_codegraph_extension(pi: ExtensionAPI): void {
+ 		name: "codegraph",
+ 		label: "CodeGraph",
+ 		description:
+-			"Code intelligence over an indexed knowledge graph. Explore source/call paths, read exact nodes/files, query symbols, inspect files, trace callers/callees/impact, find affected tests, and maintain the CodeGraph index.",
++			"Code intelligence over an indexed knowledge graph. Explore source/call paths, read exact nodes/files, query symbols, inspect files, trace callers/callees/impact, and find affected tests, over the index that the launcher's warm-up builds.",
+ 		promptSnippet:
+-			"Use codegraph for code intelligence: explore source/call paths, read exact nodes/files, query symbols, inspect files, trace callers/callees/impact, find affected tests, and maintain the CodeGraph index.",
++			"Use codegraph for code intelligence: explore source/call paths, read exact nodes/files, query symbols, inspect files, trace callers/callees/impact, and find affected tests, over the index that the launcher's warm-up builds.",
+ 		promptGuidelines: CODEGRAPH_GUIDELINES.split("\n"),
+ 		parameters: Type.Object({
+ 			action: Type.String({
+@@ -123,7 +121,8 @@ export default function register_codegraph_extension(pi: ExtensionAPI): void {
+ 			),
+ 			force: Type.Optional(
+ 				Type.Boolean({
+-					description: "Force re-index when status reports old engine",
++					description:
++						"Force flag for `init` and `index`. Only the launcher's warm-up runs those actions.",
+ 				}),
+ 			),
+ 		}),
+diff --git a/src/legion.ts b/src/legion.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4475bce2cd010c7762ae8c8aa10e01af71305bf
+--- /dev/null
++++ b/src/legion.ts
+@@ -0,0 +1,564 @@
++import { createReadStream } from "node:fs";
++
++export const LEGION_CODEGRAPH_RULE =
++	"In a Legion issue pod only the launcher's warm-up builds and updates this CodeGraph index; a session never does. Before a query or a `status` call, run `find <project>/.codegraph/legion-warm.lock -mmin -1 2>/dev/null`: while it prints the path, the warm-up is building, so read the source and make no `codegraph` call. Read a file changed since the build, and any project with no index, from the source with your usual tools.";
++
++export const MAINTENANCE_ACTIONS = new Set(["init", "index", "sync", "unlock"]);
++
++const ESC = "\x1b";
++const ANSI_RE = new RegExp(`${ESC}\\[[0-9;]*[a-zA-Z]`, "g");
++const OSC_RE = new RegExp(`${ESC}\\][^\\x07\\x1b]*(?:\\x07|${ESC}\\\\)`, "g");
++
++const without_ansi = (value: string): string =>
++	value.includes(ESC) ? value.replace(ANSI_RE, "").replace(OSC_RE, "") : value;
++
++const CHANGED_FILE =
++	"Read it from the source: only the launcher's warm-up updates the index.";
++const CHANGED_FILES =
++	"Read them from the source: only the launcher's warm-up updates the index.";
++const NO_INDEX =
++	"No CodeGraph index here: read the source with your usual tools; only the launcher's warm-up builds the index.";
++const EMPTY_INDEX =
++	"The index holds no file yet: read the source with your usual tools; only the launcher's warm-up fills the index.";
++const BUILD_RUNNING =
++	"An index build is running in another process: read the source, and make no `codegraph` call until it ends.";
++const INCOMPLETE_INDEX = "Read the source for what it lacks.";
++export const MAINTENANCE_ONLY =
++	"Only the launcher's warm-up builds and updates the index. Read the source with your usual tools.";
++
++type Stream = "stdout" | "stderr";
++type Scope = "diagnostic" | "stderr" | "plain" | "worktree" | "freshness";
++type Source = { file: string; fragment: string };
++type AdviceRule = {
++	pattern: RegExp;
++	replacement: string;
++	scope?: Scope;
++};
++type AdviceEntry = { source: Source | Source[]; rules: AdviceRule[] };
++
++const cli_source = (fragment: string): Source => ({ file: "bin/codegraph.js", fragment });
++const bundle_source = (file: string, fragment: string): Source => ({ file, fragment });
++
++// Anchors are relative to the message, after its diagnostic prefix. Plain
++// messages must match their own exact shape, not just contain advice words.
++// Use disjoint fields or independent lookaheads for delimiters and suffixes:
++// a failed suffix must not cause a new tail scan for every delimiter.
++export const ADVICE_ENTRIES: AdviceEntry[] = [
++	{ // E1: files changed on disk
++		source: [
++			cli_source('line numbers from it may be off. Run "codegraph sync"'),
++			cli_source('line numbers from them may be off. Run "codegraph sync"'),
++		],
++		rules: [
++			{
++				pattern: /^(.+ changed on disk after it was last indexed, so line numbers from it may be off\.) Run "codegraph sync" to update the index\.$/,
++				replacement: `$1 ${CHANGED_FILE}`,
++			},
++			{
++				pattern: /^(\d+ files changed on disk after they were last indexed \(.+\), so line numbers from them may be off\.) Run "codegraph sync" to update the index\.$/,
++				replacement: `$1 ${CHANGED_FILES}`,
++			},
++		],
++	},
++	{ // E2: status found pending changes
++		source: cli_source(`info('Run "codegraph sync" to update the index')`),
++		rules: [{
++			pattern: /^Run "codegraph sync" to update the index$/,
++			replacement: "Read the changed files from the source: only the launcher's warm-up updates the index.",
++		}],
++	},
++	{ // E3: project not initialized
++		source: [
++			cli_source('Run "codegraph init" to initialize'),
++			cli_source('Run "codegraph init" first'),
++		],
++		rules: [{ pattern: /^Run "codegraph init" (?:to initialize|first)$/, replacement: NO_INDEX }],
++	},
++	{ // E4: unfinished index
++		source: [
++			cli_source('the index is truncated. Re-run "codegraph index".'),
++			cli_source('the index is partial. Re-run "codegraph index".'),
++			cli_source('results may be incomplete. Re-run "codegraph index".'),
++		],
++		rules: [{
++			pattern: /^(The last index run (?:never finished \(killed mid-index\?\) — the index is truncated|silently dropped files — the index is partial|failed — results may be incomplete)\.) Re-run "codegraph index"\.$/,
++			replacement: `$1 ${INCOMPLETE_INDEX}`,
++		}],
++	},
++	{ // E5: build in another process
++		source: [
++			cli_source("this answer comes from the part of the index it has rebuilt so far"),
++			cli_source(`'An index rebuild ("codegraph index") is running in another process.'`),
++			cli_source("Another index rebuild is already in progress."),
++			cli_source("the statistics below are a snapshot of it"),
++			bundle_source("index.js", "Sync could not open the rebuilt index yet; retry when the rebuild finishes."),
++			bundle_source("index.js", "A rebuild of this index is in progress; retry when it finishes."),
++		],
++		rules: [
++			{
++				pattern: /^An index rebuild \("codegraph index"\) is running in another process\.$/,
++				replacement: BUILD_RUNNING,
++			},
++			{
++				pattern: /^An index rebuild \("codegraph index"\) is running in another process — this answer comes from the part of the index it has rebuilt so far\.$/,
++				replacement: `${BUILD_RUNNING} This answer comes from the part of the index it has rebuilt so far.`,
++			},
++			{
++				pattern: /^An index rebuild \("codegraph index"\) is running in another process — the statistics below are a snapshot of it\.$/,
++				replacement: `${BUILD_RUNNING} The statistics below are a snapshot of it.`,
++			},
++			{
++				pattern: /^(Failed to index: )?Another index rebuild is already in progress\.$/,
++				replacement: `$1${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Failed to sync: )?A rebuild of this index is in progress; retry when it finishes\.$/,
++				replacement: `$1${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Failed to sync: )?Sync could not open the rebuilt index yet; retry when the rebuild finishes\. (.+)$/,
++				replacement: `$1The sync command could not open the rebuilt index yet. ${BUILD_RUNNING} $2`,
++				scope: "stderr",
++			},
++		],
++	},
++	{ // E6: unresolved references
++		source: cli_source('some callers/impact edges are missing. Run "codegraph sync"'),
++		rules: [{
++			pattern: /^(.+ references from an interrupted run are awaiting resolution — some callers\/impact edges are missing\.) Run "codegraph sync" to resolve them\.$/,
++			replacement: `$1 ${INCOMPLETE_INDEX}`,
++		}],
++	},
++	{ // E7: oversized WAL
++		source: cli_source('The next "codegraph sync" reclaims it'),
++		rules: [{
++			pattern: /^The write-ahead log is larger than the database — killed sessions left it behind\. The next "codegraph sync" reclaims it; if it persists after that, another live CodeGraph process is holding it\.$/,
++			replacement: "The write-ahead log is larger than the database — killed sessions left it behind; if it persists after a reclamation attempt, another live CodeGraph process is holding it.",
++		}],
++	},
++	{ // E8: missing symbols
++		source: cli_source('run "codegraph sync" to re-index ${reindex'),
++		rules: [
++			{
++				pattern: /^([^ ]+ file is missing its symbols [—-]) run "codegraph sync" to re-index it: (.+)$/,
++				replacement: `$1 $2. ${CHANGED_FILE}`,
++			},
++			{
++				pattern: /^([^ ]+ files are missing their symbols [—-]) run "codegraph sync" to re-index them: (.+)$/,
++				replacement: `$1 $2. ${CHANGED_FILES}`,
++			},
++		],
++	},
++	{ // E9: older extraction engine
++		source: [
++			cli_source("re-index to pick up this engine's improvements"),
++			cli_source(`info('Run "codegraph index" for a full rebuild')`),
++			cli_source("This index was built by an older CodeGraph engine"),
++		],
++		rules: [
++			{
++				pattern: /^(Index was built by .+); re-index to pick up this engine's improvements\.$/,
++				replacement: `$1. ${INCOMPLETE_INDEX}`,
++			},
++			{ pattern: /^Run "codegraph index" for a full rebuild$/, replacement: "" },
++			{
++				pattern: /^(This index was built by an older CodeGraph engine, and sync only re-reads changed files\.) Run "codegraph index" for a full rebuild\.$/,
++				replacement: `$1 ${INCOMPLETE_INDEX}`,
++			},
++		],
++	},
++	{ // E10: framework changes
++		source: cli_source('Run "codegraph index" to re-index every file with them'),
++		rules: [{
++			pattern: /^Run "codegraph index" to re-index every file with them$/,
++			replacement: INCOMPLETE_INDEX,
++		}],
++	},
++	{ // E11: no index for explore or node
++		source: cli_source("The project owner can enable CodeGraph with 'codegraph init'"),
++		rules: [{
++			pattern: /^(CodeGraph isn't available here — no \.codegraph\/ index exists in .+\.) If you are an AI agent: continue with your usual tools; indexing is the user's decision, do not run it yourself\. \(The project owner can enable CodeGraph with 'codegraph init'\.\)$/,
++			replacement: `$1 ${NO_INDEX}`,
++			scope: "stderr",
++		}],
++	},
++	{ // E12: an index containing no files
++		source: [
++			cli_source('No files indexed. Run "codegraph index" first.'),
++			bundle_source("mcp/tools.js", "No files indexed. Run `codegraph index` first."),
++		],
++		rules: [
++			{
++				pattern: /^No files indexed\. Run "codegraph index" first\.$/,
++				replacement: `No files indexed. ${EMPTY_INDEX}`,
++			},
++			{
++				pattern: /^No files indexed\. Run `codegraph index` first\.$/,
++				replacement: `No files indexed. ${EMPTY_INDEX}`,
++				scope: "plain",
++			},
++		],
++	},
++	{ // E13: maintenance help, unsafe roots, and remediation suggestions
++		source: [
++			cli_source('Run this inside a specific project directory, or pass --force'),
++			cli_source('Use "codegraph index" to re-index or "codegraph sync" to update'),
++			cli_source('Move or delete that file, then run "codegraph init" again.'),
++			cli_source('Initialize CodeGraph in a project directory and build the initial index'),
++			cli_source('Rebuild the full index from scratch (same result as a fresh init)'),
++			cli_source('Pass --force to override.'),
++			cli_source('pass that path to rebuild it, or run "codegraph init"'),
++			cli_source('Sync changes since last index'),
++			cli_source('Remove a stale lock file that is blocking indexing'),
++			cli_source('You can now run indexing again.'),
++		],
++		rules: [
++			{
++				pattern: /^(?:Use "codegraph index" to re-index or "codegraph sync" to update|Run this inside a specific project directory, or pass --force if you really mean to index everything under it\.|Move or delete that file, then run "codegraph init" again\.)$/,
++				replacement: "",
++			},
++			{
++				pattern: /^(Refusing to index .+ — it looks like (?:the filesystem root|your home directory|a parent of your home directory)\.) Pass --force to override\.$/,
++				replacement: "$1",
++				scope: "stderr",
++			},
++			{
++				pattern: /^(The nearest initialized project is (?=.+ to index it on its own\.$).+) — pass that path to rebuild it, or run "codegraph init" in (.+) to index it on its own\.$/,
++				replacement: `$1. No index exists in $2. ${NO_INDEX}`,
++			},
++			{
++				pattern: /^Removed stale lock artifacts\. You can now run indexing again\.$/,
++				replacement: "Removed stale lock artifacts.",
++			},
++		],
++	},
++	{ // E14: watch fallback
++		source: [
++			bundle_source("installer/index.js", "Until you re-sync, the CodeGraph index stays frozen"),
++			bundle_source("installer/index.js", "Run `codegraph sync` after changing files to refresh the index."),
++			bundle_source("installer/index.js", "Git sync hooks are already installed"),
++			bundle_source("installer/index.js", "Skipped — run `codegraph sync` after changes to refresh the index."),
++			bundle_source("installer/index.js", "the index refreshes in the background after each."),
++			bundle_source("installer/index.js", "Run `codegraph sync` anytime to refresh immediately."),
++			bundle_source("installer/index.js", "Run `codegraph sync` after changes instead."),
++			bundle_source("installer/index.js", "to refresh the index there too."),
++		],
++		rules: [
++			{
++				pattern: /^Until you re-sync, the CodeGraph index stays frozen — it will not pick up edits on its own\.$/,
++				replacement: "The CodeGraph index does not pick up edits on its own. Read a file changed since the build from the source: only the launcher's warm-up updates the index.",
++			},
++			{
++				pattern: /^(?:Skipped — run `codegraph sync` after changes to refresh the index|Run `codegraph sync` (?:after changing files to refresh the index|anytime to refresh immediately|after changes instead)|Add `codegraph sync .+` to (?:it|them) to refresh the index there too)\.$/,
++				replacement: "",
++			},
++			{
++				pattern: /^(Could not install git hooks(?: \(.+\))?\.) Run `codegraph sync` after changes instead\.$/,
++				replacement: "$1",
++			},
++			{
++				pattern: /^(Left your [^—]+ unchanged — (?:they are|it is) not a shell script\.) Add `codegraph sync .+` to (?:it|them) to refresh the index there too\.$/,
++				replacement: "$1",
++			},
++			{
++				pattern: /^Git sync hooks are already installed — the index refreshes after commit \/ pull \/ checkout\.$/,
++				replacement: "Git sync hooks are already installed. They update the index after commit, pull, or checkout.",
++			},
++			{
++				pattern: /^(Installed git .+ hooks?) — the index refreshes in the background after each\.$/,
++				replacement: "$1. Each hook updates the index in the background.",
++			},
++		],
++	},
++	{ // E15: CLI answers from the shared query implementation
++		source: [
++			bundle_source("mcp/tools.js", "the user can run 'codegraph init' there to enable it"),
++			bundle_source("mcp/tools.js", "they can run 'codegraph init' in that project to enable it"),
++			bundle_source("mcp/tools.js", `for it again this session. Indexing is the user's decision`),
++			bundle_source("mcp/tools.js", "Retry after a successful codegraph sync, or narrow the query."),
++			bundle_source("mcp/tools.js", "until that project's next sync re-indexes"),
++			bundle_source("mcp/index-version-warning.js", "they can run `codegraph index` in the "),
++		],
++		rules: [
++			{
++				pattern: /^(Changed on disk after the last index sync: .+\. Line numbers referencing this file elsewhere in this response \(flow steps, blast radius, symbol lists\) may be shifted) until that project's next sync re-indexes it\.$/,
++				replacement: `$1. ${CHANGED_FILE}`,
++			},
++			{
++				pattern: /^(Changed on disk after the last index sync: .+\. Line numbers referencing these files elsewhere in this response \(flow steps, blast radius, symbol lists\) may be shifted) until that project's next sync re-indexes them\.$/,
++				replacement: `$1. ${CHANGED_FILES}`,
++			},
++			{
++				pattern: /^Retry after a successful codegraph sync, or narrow the query\.$/,
++				replacement: CHANGED_FILE,
++				scope: "freshness",
++			},
++			{
++				pattern: /^(This project's CodeGraph index predates the running extraction engine\. It was built with .+\. Answers can miss symbols and relationships this engine adds\.) Indexing is the user's decision: they can run `codegraph index` in the project to rebuild it\.$/,
++				replacement: `$1 ${INCOMPLETE_INDEX}`,
++			},
++			{
++				pattern: /^(The project at (?=.+ isn't indexed with codegraph(?: \(|: it is its own git repository ))(?=.+ to enable it\.$).+don't call codegraph for it again this session\.) Indexing is the user's decision — they can run 'codegraph init' in .+ to enable it\.$/,
++				replacement: `$1 ${NO_INDEX}`,
++				scope: "plain",
++			},
++			{
++				pattern: /^If a project simply has no index, use your built-in tools \(Read\/Grep\/Glob\) for THAT project \(the user can run 'codegraph init' there to enable it\) — you can still query other indexed projects by projectPath in the same session\.$/,
++				replacement: NO_INDEX,
++				scope: "plain",
++			},
++		],
++	},
++	{ // E16: errors and a different worktree
++		source: [
++			bundle_source("db/open-error.js", 'The database is damaged; run "codegraph index"'),
++			bundle_source("db/open-error.js", 'The file is not a SQLite database; move it aside and run "codegraph init"'),
++			bundle_source("index.js", "Could not rebuild the index — the database file is in use"),
++			bundle_source("index.js", 'directory and run "codegraph init".'),
++			bundle_source("index.js", "The index is PARTIAL — re-run"),
++			bundle_source("index.js", "Sync could not acquire the file lock; retry when the index is available."),
++			bundle_source("sync/worktree.js", 'The user can run "codegraph init" in this worktree'),
++			bundle_source("sync/worktree.js", 'Run "codegraph init" in this worktree'),
++			bundle_source("utils.js", "If this is stale, run 'codegraph unlock' or delete"),
++		],
++		rules: [
++			{
++				pattern: /^((?:Failed to get status: |Failed to sync: |Failed to index: |Failed to list files: |Failed: |Search failed: |Explore failed: |Node lookup failed: |[Cc]allers failed: |[Cc]allees failed: |impact failed: |Affected analysis failed: )?Could not open the CodeGraph database at (?=.+: ).+\. (?:The database is damaged|The file is not a SQLite database)); (?:run "codegraph index" to rebuild it|move it aside and run "codegraph init" to build a new index)\.$/,
++				replacement: `$1. ${INCOMPLETE_INDEX}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Index is missing \d+ of \d+ discovered files \(indexed \d+, skipped \d+, errored \d+\)\. The index is PARTIAL) — re-run `codegraph index`\.$/,
++				replacement: `$1. ${INCOMPLETE_INDEX}`,
++			},
++			{
++				pattern: /^(Failed to index: )?Could not rebuild the index — the database file is in use \((?=.+ directory and run "codegraph init"\.$)(.+)\)\. Stop any running CodeGraph MCP server\/daemon for this project and retry, or remove the (.+) directory and run "codegraph init"\.$/,
++				replacement: `$1The database file in $3 is in use ($2). ${INCOMPLETE_INDEX}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Failed to sync: )?(?:Sync could not acquire the file lock; retry when the index is available\. )?(CodeGraph database is locked by another process(?: \(PID \d+\))?\.) If this is stale, run 'codegraph unlock' or delete (.+)$/,
++				replacement: "$1$2 Lock file: $3.",
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Failed to sync: )?Sync could not acquire the file lock; retry when the index is available\. (.+)$/,
++				replacement: "$1Could not acquire the file lock. $2",
++				scope: "stderr",
++			},
++			{
++				pattern: /^(Results reflect that tree's code \(often a different branch\), not this worktree — symbols changed only here are missing\.) (?:Run|The user can run) "codegraph init" in this worktree for a worktree-local index\.$/,
++				replacement: `$1 ${NO_INDEX}`,
++				scope: "worktree",
++			},
++			{
++				pattern: /^(CodeGraph results below come from a different git worktree \((?=.+\), not where you're working \().+\) — they may reflect another branch, and symbols changed only here are missing\.) The user can run "codegraph init" in this worktree for a worktree-local index\.$/,
++				replacement: `$1 ${NO_INDEX}`,
++			},
++		],
++	},
++	{ // E17: missing index (including errors wrapped by CLI commands)
++		source: [
++			cli_source('error(`CodeGraph not initialized in ${projectPath}`)'),
++			bundle_source("index.js", "CodeGraph not initialized in ${resolvedRoot}. Run init() first."),
++		],
++		rules: [
++			{
++				pattern: /^((?:Failed to (?:get status|sync|index|list files|remove lock): |Failed: |(?:Search|Explore|Node lookup|[Cc]allers|[Cc]allees|impact|Affected analysis) failed: )?CodeGraph not initialized in .+\.) Run init\(\) first\.$/,
++				replacement: `$1 ${NO_INDEX}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^(CodeGraph not initialized in .+)$/,
++				replacement: `$1. ${NO_INDEX}`,
++				scope: "stderr",
++			},
++		],
++	},
++	{ // E18: excluded nested repositories
++		source: cli_source("to ${PROJECT_CONFIG_FILENAME} and re-index:"),
++		rules: [{
++			pattern: /^If (?:it's your code, add it|they're your code, add them) to codegraph\.json and re-index:$/,
++			replacement: "Read those excluded files from the source: only the launcher's warm-up builds the index.",
++		}],
++	},
++	{ // E19: failure to stop the project daemon
++		source: [
++			bundle_source("mcp/daemon-registry.js", "then retry `codegraph index`"),
++			bundle_source("mcp/daemon-registry.js", "was stopping the old one;"),
++			bundle_source("mcp/daemon-registry.js", "'retry `codegraph index`.'"),
++			bundle_source("mcp/daemon-registry.js", "Then retry `codegraph index`."),
++			bundle_source("mcp/daemon-registry.js", "daemon changed while `codegraph index` was stopping it"),
++		],
++		rules: [
++			{
++				pattern: /^((?:Failed to index: )?The CodeGraph daemon serving this project \(process \d+\) did not exit when asked to stop\.) Stop it with `[^`]+`, then retry `codegraph index`\.$/,
++				replacement: `$1 ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?A new CodeGraph daemon \(process \d+\) started for this project) while `codegraph index` was stopping the old one; retry `codegraph index`\.$/,
++				replacement: `$1 while the old one was stopping. ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?Process \d+ holds this project's daemon lock \((?=.+\. Then retry `codegraph index`\.$).+\) but did not answer as a CodeGraph daemon, and CodeGraph could not tell what it is, so it was left running\.) If it is a CodeGraph server, stop it with `[^`]+`; if it is not, delete .+\. Then retry `codegraph index`\.$/,
++				replacement: `$1 ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?The project's writer lock \((?=.+, then retry `codegraph index`\.$).+\) names process \d+, which is not a CodeGraph process, so it is stale): delete .+, then retry `codegraph index`\.$/,
++				replacement: `$1. ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?Process \d+ runs a CodeGraph server \(`codegraph serve --mcp`\) and holds this project's daemon lock, but did not answer as its daemon, so it was left running\. It is probably an older or stuck CodeGraph daemon): stop it with `[^`]+`, then retry `codegraph index`\.$/,
++				replacement: `$1. ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?Process \d+ is not a CodeGraph process, so this project's daemon lock is stale, but it could not be removed:) delete (.+), then retry `codegraph index`\.$/,
++				replacement: `$1 $2. ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++			{
++				pattern: /^((?:Failed to index: )?The project's CodeGraph daemon changed) while `codegraph index` was stopping it; retry `codegraph index`\.$/,
++				replacement: `$1 while it was being stopped. ${BUILD_RUNNING}`,
++				scope: "stderr",
++			},
++		],
++	},
++];
++
++const ADVICE_RULES = ADVICE_ENTRIES.flatMap(({ rules }) => rules);
++const DIAGNOSTIC_PREFIX =
++	/^[ \t]*(?:(?:> )?(?:[ℹ⚠✗✓●▲◆│•◇■!x*]\uFE0F?|\[(?:i|!|ERR|OK)\])[ \t]+|> )/;
++const WARNING_PREFIX = /^[ \t]*(?:⚠\uFE0F?|\[!\])[ \t]+/;
++const WORKTREE_START = "This CodeGraph index belongs to a different git working tree.";
++const FRESHNESS_START = "CodeGraph cannot answer from this index:";
++const FRESHNESS_LIST =
++	/^(?:These files changed or became unavailable after their last sync:|Freshness could not be verified within the validation budget for \d+ files:|- .+)$/;
++
++type LineFilter = (raw: string) => string | undefined;
++
++/** Filters a stream line by line, stripping terminal escapes but leaving other source and file data unchanged. */
++const create_advice_filter = (stream: Stream, action: string, warnings_only: boolean): LineFilter => {
++	let fence = "";
++	let worktree_line = 0;
++	let freshness = false;
++	let help = false;
++	const plain_output = stream === "stdout" && (action === "explore" || action === "node");
++	const usage = stream === "stdout" && MAINTENANCE_ACTIONS.has(action)
++		? `Usage: codegraph ${action} [options] [path]`
++		: undefined;
++
++	return (raw) => {
++		if (help) return undefined;
++		const clean = without_ansi(raw);
++		const fence_match = /^[ \t]*(`{3,}|~{3,})/.exec(clean);
++		if (fence || fence_match || /^\d+\t/.test(clean)) {
++			if (!fence && fence_match) fence = fence_match[1]!;
++			else if (fence_match?.[1]?.startsWith(fence) && !clean.slice(fence_match[0].length).trim()) fence = "";
++			worktree_line = 0;
++			freshness = false;
++			return warnings_only ? undefined : clean;
++		}
++
++		const prefix = DIAGNOSTIC_PREFIX.exec(clean)?.[0] ?? "";
++		const body = clean.slice(prefix.length);
++		const warning = WARNING_PREFIX.test(clean);
++		const active: Record<Scope, boolean> = {
++			diagnostic: prefix !== "",
++			stderr: stream === "stderr",
++			plain: plain_output,
++			worktree: worktree_line === 3,
++			freshness,
++		};
++		if (warning && body === WORKTREE_START) worktree_line = 1;
++		else if (worktree_line === 1 && /^  Running in: .+$/.test(clean)) worktree_line = 2;
++		else if (worktree_line === 2 && /^  Index from: .+$/.test(clean)) worktree_line = 3;
++		else worktree_line = 0;
++		freshness = (warning && body === FRESHNESS_START) || (freshness && FRESHNESS_LIST.test(clean));
++
++		if (warnings_only && !warning) return undefined;
++		if (clean === usage) {
++			help = true;
++			return MAINTENANCE_ONLY;
++		}
++		if (!Object.values(active).some(Boolean)) return clean;
++		for (const { pattern, replacement, scope = "diagnostic" } of ADVICE_RULES) {
++			if (!active[scope]) continue;
++			if (!pattern.test(body)) continue;
++			return replacement ? prefix + body.replace(pattern, replacement) : undefined;
++		}
++		return clean;
++	};
++};
++
++/** Appends complete lines and returns the unfinished tail, if any. */
++function filter_lines(
++	text: string,
++	out: string[],
++	filter: LineFilter,
++	newlines: "normalize" | "preserve",
++	first_newline_from = 0,
++): string {
++	let start = 0;
++	for (let end = text.indexOf("\n", first_newline_from); end !== -1; end = text.indexOf("\n", start)) {
++		const line_end = end > start && text[end - 1] === "\r" ? end - 1 : end;
++		const line = filter(text.slice(start, line_end));
++		if (line !== undefined) {
++			out.push(line, newlines === "preserve" && line_end !== end ? "\r\n" : "\n");
++		}
++		start = end + 1;
++	}
++	return text.slice(start);
++}
++
++function trim_blank_lines(text: string): string {
++	let start = 0;
++	for (let cursor = 0; cursor < text.length; cursor++) {
++		const ch = text[cursor];
++		if (ch === "\n") start = cursor + 1;
++		else if (ch !== " " && ch !== "\t") break;
++	}
++	let end = text.length;
++	while (end > start && text[end - 1] === "\n") end--;
++	const trimmed = text.slice(start, end);
++	return /\S/.test(trimmed) ? trimmed : "";
++}
++
++export const filter_text = (text: string, stream: Stream, action: string, warnings_only = false): string => {
++	const filter = create_advice_filter(stream, action, warnings_only);
++	const out: string[] = [];
++	const carry = filter_lines(text, out, filter, "normalize");
++	const tail = carry && filter(carry);
++	if (tail) out.push(tail);
++	return trim_blank_lines(out.join(""));
++};
++
++/** Streams filtered full output, preserving line endings and emitting stderr first. */
++export async function* filtered_output(stderr_path: string, stdout_path: string, action: string) {
++	let separate = false;
++	for (const [path, stream] of [[stderr_path, "stderr"], [stdout_path, "stdout"]] as const) {
++		const filter = create_advice_filter(stream, action, false);
++		let carry = "";
++		for await (const chunk of createReadStream(path, { encoding: "utf8" })) {
++			const out: string[] = [];
++			carry = filter_lines(carry + chunk, out, filter, "preserve", carry.length);
++			if (out.length > 0) {
++				yield (separate ? "\n" : "") + out.join("");
++				separate = false;
++			}
++		}
++		if (carry) {
++			const line = filter(carry);
++			if (line !== undefined) {
++				yield (separate ? "\n" : "") + line;
++				separate = true;
++			}
++		}
++	}
++}
+diff --git a/src/output.ts b/src/output.ts
+index 59a694e6dd12a654b32e005736c5b191b85ad4b2..7783541eb9cf8c993a9e0204b4880f0404bd5453 100644
+--- a/src/output.ts
++++ b/src/output.ts
+@@ -4,6 +4,7 @@
+  * Task 5: text-first output with local dual-runtime truncation helpers.
+  */
+ 
++import { filter_text } from "./legion";
+ import {
+ 	DEFAULT_MAX_BYTES,
+ 	DEFAULT_MAX_LINES,
+@@ -82,18 +83,17 @@ export const format_output = (
+ 	runner: RunnerResult,
+ 	meta: OutputMeta,
+ ): FormattedOutput => {
+-	let text = runner.stdout_head;
+-
+-	if (text.length === 0 && runner.stderr.length > 0) {
+-		text = runner.stderr;
+-	}
+-
+-	if (runner.exit_code !== 0 && runner.stderr.length > 0 && text.length > 0) {
+-		text += `\n\n[stderr]\n${strip_ansi(runner.stderr)}`;
++	const stdout = filter_text(runner.stdout_head, "stdout", meta.action);
++	let text = stdout;
++	if (!stdout || runner.exit_code !== 0) {
++		const stderr = filter_text(runner.stderr, "stderr", meta.action);
++		if (!stdout) text = stderr;
++		else if (stderr) text += `\n\n[stderr]\n${stderr}`;
++	} else if (runner.stderr) {
++		const warnings = filter_text(runner.stderr, "stderr", meta.action, true);
++		if (warnings) text = `${warnings}\n\n${stdout}`;
+ 	}
+ 
+-	text = strip_ansi(text);
+-
+ 	const trunc_result: TruncationResult = truncate_head(text, {
+ 		maxBytes: DEFAULT_MAX_BYTES,
+ 		maxLines: DEFAULT_MAX_LINES,
+diff --git a/src/router.ts b/src/router.ts
+index f6a77895481df7e95de7d17b707360d85331917e..f58d84f79fca4a1d5a45a2d5637309c30a2e6e11 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -12,6 +12,7 @@ import { resolve } from "node:path";
+ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+ import { DESCRIPTORS } from "./descriptors";
+ import { render_help } from "./help";
++import { MAINTENANCE_ACTIONS, MAINTENANCE_ONLY } from "./legion";
+ import { format_output } from "./output";
+ import { run_codegraph } from "./run";
+ import { render_unsupported, UNSUPPORTED } from "./unsupported";
+@@ -67,30 +68,26 @@ const force_guard = (
+ 		action === "init" &&
+ 		(project_path.length === 0 || is_home_or_root(project_path))
+ 	) {
+-		return (
+-			"init --force is not supported for home/root paths.\n\n" +
+-			"Run `codegraph init <project>` without force, or " +
+-			'`codegraph({ action: "init", project_path: "<path>" })`.'
+-		);
++		return "init --force is not supported for home/root paths.";
+ 	}
+ 
+ 	if (
+ 		action === "index" &&
+ 		(project_path.length === 0 || is_home_or_root(project_path))
+ 	) {
+-		return (
+-			"index --force requires an explicit project path that is not home or root.\n\n" +
+-			"Use --force only when re-indexing a specific project directory, e.g. " +
+-			'`codegraph({ action: "index", project_path: ".", force: true })`.'
+-		);
++		return "index --force requires an explicit project path that is not home or root.";
+ 	}
+ 
+ 	return null;
+ };
+ /**
+- * Returns friendly text naming a missing required field with an example call.
++ * Names the missing field. Only reader actions get an example call.
+  */
+ const missing_param_text = (action: string, name: string): string => {
++	const missing = `CodeGraph action "${action}" is missing the required "${name}" parameter.\n\n`;
++	if (MAINTENANCE_ACTIONS.has(action)) {
++		return missing + MAINTENANCE_ONLY;
++	}
+ 	const parts: Record<string, string> = {
+ 		query: 'query: "auth session"',
+ 		symbol: 'symbol: "main"',
+@@ -98,10 +95,7 @@ const missing_param_text = (action: string, name: string): string => {
+ 		file: 'file: "src/index.ts"',
+ 	};
+ 	const example = parts[name] ?? `${name}: "<value>"`;
+-	return (
+-		`CodeGraph action "${action}" is missing the required "${name}" parameter.\n\n` +
+-		`Example: codegraph({ action: "${action}", ${example} })`
+-	);
++	return missing + `Example: codegraph({ action: "${action}", ${example} })`;
+ };
+ 
+ /**
+diff --git a/src/run.ts b/src/run.ts
+index 7753a6bdc22824bec993b186b17ded773b7912e8..b131ae313da7b2977bffc184c98670e54b958f95 100644
+--- a/src/run.ts
++++ b/src/run.ts
+@@ -1,16 +1,19 @@
+ /**
+  * CodeGraph CLI runner — streaming spawn with temp-file capture.
+  *
+- * Task 5: replaces `execFileSync` (2 MiB cap) with `spawn` that captures
+- * full stdout and stderr to a temp file while keeping a bounded in-memory head.
+- * No shell interpolation. No 2 MiB cap.
++ * Spills each CLI stream to disk while keeping bounded in-memory heads.
+  */
+ 
+ import { spawn } from "node:child_process";
+ import { randomBytes } from "node:crypto";
+ import { createWriteStream } from "node:fs";
++import { rm } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
++import type { Readable } from "node:stream";
++import { pipeline } from "node:stream/promises";
++import { StringDecoder } from "node:string_decoder";
++import { filtered_output } from "./legion";
+ 
+ /** Shape returned by the streaming runner. */
+ export type RunnerResult = {
+@@ -20,29 +23,12 @@ export type RunnerResult = {
+ 	temp_file_path: string;
+ };
+ 
+-/** Minimal type shape for spawn() result so `as unknown as` avoids @types/node version-specific narrowing. */
+-type ChildProcessHandle = {
+-	stdout: OutputStream | null;
+-	stderr: OutputStream | null;
+-	exitCode: number | null;
+-	signalCode: NodeJS.Signals | null;
+-	kill: (signal?: NodeJS.Signals | number) => boolean;
+-	on: ((event: "error", cb: (err: NodeJS.ErrnoException) => void) => void) &
+-		((event: "close", cb: (code: number | null) => void) => void);
+-};
+-
+-type OutputStream = {
+-	on: (event: "data", cb: (chunk: Buffer) => void) => void;
+-	destroy: () => void;
+-};
+-
+ const READ_DEADLINE_MS = 10 * 60_000;
+ const INDEX_DEADLINE_MS = 30 * 60_000;
+ const STOP_GRACE_MS = 15_000;
+ 
+ /**
+- * Maximum in-memory head bytes (~3x SDK truncation limit of 50KB).
+- * The full output is always captured to the temp file.
++ * Maximum in-memory head (~3x SDK truncation limit of 50KB).
+  */
+ const MAX_HEAD_BYTES = 150_000;
+ 
+@@ -52,8 +38,8 @@ const RANDOM_BYTES_LENGTH = 4;
+ /**
+  * Runs the CodeGraph CLI via streaming `spawn` — no shell interpolation.
+  *
+- * Captures full stdout and stderr to a unique temp file under `os.tmpdir()` and
+- * accumulates a bounded in-memory stdout head for the returned text.
++ * After the child closes normally, saves the filtered full output, stderr
++ * before stdout.
+  *
+  * On spawn failure (binary missing), resolves with descriptive text and
+  * an empty temp_file_path so callers never see a thrown error.
+@@ -73,19 +59,26 @@ export const run_codegraph = (
+ 		const rand = randomBytes(RANDOM_BYTES_LENGTH).toString("hex");
+ 		const action =
+ 			args.length > 0 && typeof args[0] === "string" ? args[0] : "unknown";
+-		const temp_file_path = join(
+-			tmpdir(),
+-			`codegraph-${action}-${ts}-${rand}.txt`,
+-		);
+-
+-		let stdout_head = "";
+-		let stderr = "";
++		const temp_base = join(tmpdir(), `codegraph-${action}-${ts}-${rand}`);
++		const temp_file_path = `${temp_base}.txt`;
++		const stdout_path = `${temp_base}.out`;
++		const stderr_path = `${temp_base}.err`;
+ 		let stop_message: string | undefined;
+ 		let force_stop: NodeJS.Timeout | undefined;
+ 		let settled = false;
+ 
+-		const file_stream = createWriteStream(temp_file_path, { flags: "w" });
+-		const settle = (result: RunnerResult, forced = false): void => {
++		const child = spawn("codegraph", args as readonly string[], {
++			cwd: cwd ?? process.cwd(),
++			stdio: ["ignore", "pipe", "pipe"],
++		});
++		const stdout = capture_head(child.stdout, stdout_path);
++		const stderr = capture_head(child.stderr, stderr_path);
++		const raw_written = Promise.allSettled([stdout.written, stderr.written]);
++
++		const settle = async (
++			code: number | null,
++			spawn_error?: NodeJS.ErrnoException,
++		): Promise<void> => {
+ 			if (settled) {
+ 				return;
+ 			}
+@@ -93,28 +86,37 @@ export const run_codegraph = (
+ 			clearTimeout(deadline);
+ 			clearTimeout(force_stop);
+ 			signal?.removeEventListener("abort", on_abort);
+-			if (forced) {
+-				file_stream.end();
+-				resolve(result);
+-			} else {
+-				file_stream.end(() => resolve(result));
+-			}
+-		};
+ 
+-		const child = spawn("codegraph", args as readonly string[], {
+-			cwd: cwd ?? process.cwd(),
+-			stdio: ["ignore", "pipe", "pipe"],
+-		}) as unknown as ChildProcessHandle;
+-		const stopped = (message: string, forced = false): void => {
+-			settle(
+-				{
+-					stdout_head: message,
+-					stderr,
+-					exit_code: -1,
+-					temp_file_path: forced ? "" : temp_file_path,
+-				},
+-				forced,
+-			);
++			const writes = await raw_written;
++			let saved_path = "";
++			if (
++				!spawn_error &&
++				stop_message === undefined &&
++				writes.every(({ status }) => status === "fulfilled")
++			) {
++				try {
++					await pipeline(
++						filtered_output(stderr_path, stdout_path, action),
++						createWriteStream(temp_file_path, { flags: "w" }),
++					);
++					saved_path = temp_file_path;
++				} catch {
++					await Promise.allSettled([rm(temp_file_path, { force: true })]);
++				}
++			}
++			await Promise.allSettled([
++				rm(stdout_path, { force: true }),
++				rm(stderr_path, { force: true }),
++			]);
++
++			resolve({
++				stdout_head: spawn_error
++					? `CodeGraph CLI is unavailable on PATH: ${spawn_error.message}`
++					: (stop_message ?? stdout.head()),
++				stderr: spawn_error ? "" : stderr.head(),
++				exit_code: code ?? -1,
++				temp_file_path: saved_path,
++			});
+ 		};
+ 		const stop = (message: string): void => {
+ 			if (settled || stop_message !== undefined) {
+@@ -129,7 +131,7 @@ export const run_codegraph = (
+ 				// A descendant can keep a pipe open after the CLI exits.
+ 				child.stdout?.destroy();
+ 				child.stderr?.destroy();
+-				stopped(message, true);
++				void settle(null);
+ 			}, STOP_GRACE_MS);
+ 			if (child.exitCode === null && child.signalCode === null) {
+ 				child.kill("SIGTERM");
+@@ -146,59 +148,36 @@ export const run_codegraph = (
+ 		}, deadline_ms);
+ 		const on_abort = (): void => stop("CodeGraph execution was cancelled.");
+ 
+-		signal?.addEventListener("abort", on_abort, { once: true });
+-		if (signal?.aborted) {
+-			on_abort();
+-		}
+-
+-		child.stdout?.on("data", (chunk: Buffer) => {
+-			const str = chunk.toString("utf-8");
+-			stdout_head = append_bounded(stdout_head, str, MAX_HEAD_BYTES);
+-			file_stream.write(chunk);
+-		});
+-
+-		child.stderr?.on("data", (chunk: Buffer) => {
+-			stderr += chunk.toString("utf-8");
+-			file_stream.write(chunk);
+-		});
+-
+ 		child.on("error", (err: NodeJS.ErrnoException) => {
+ 			if (stop_message !== undefined) {
+ 				return;
+ 			}
+-			settle({
+-				stdout_head: `CodeGraph CLI is unavailable on PATH: ${err.message}`,
+-				stderr: "",
+-				exit_code: -1,
+-				temp_file_path: "",
+-			});
++			child.stdout.destroy();
++			child.stderr.destroy();
++			void settle(null, err);
+ 		});
+ 
+ 		child.on("close", (code: number | null) => {
+-			if (stop_message !== undefined) {
+-				stopped(stop_message);
+-				return;
+-			}
+-			settle({
+-				stdout_head,
+-				stderr,
+-				exit_code: code ?? -1,
+-				temp_file_path,
+-			});
++			void settle(stop_message === undefined ? code : null);
+ 		});
++
++		signal?.addEventListener("abort", on_abort, { once: true });
++		if (signal?.aborted) {
++			on_abort();
++		}
+ 	});
+ 
+-/**
+- * Appends `chunk` to `accum` without exceeding `max_bytes`.
+- */
+-const append_bounded = (
+-	accum: string,
+-	chunk: string,
+-	max_bytes: number,
+-): string => {
+-	const combined = accum + chunk;
+-	if (combined.length <= max_bytes) {
+-		return combined;
+-	}
+-	return combined.slice(0, max_bytes);
++/** Streams one pipe to disk with backpressure and retains only its head. */
++const capture_head = (stream: Readable, path: string) => {
++	let head = "";
++	const decoder = new StringDecoder("utf8");
++	stream.on("data", (chunk: Buffer) => {
++		if (head.length < MAX_HEAD_BYTES) {
++			head = (head + decoder.write(chunk)).slice(0, MAX_HEAD_BYTES);
++		}
++	});
++	return {
++		head: () => head.length < MAX_HEAD_BYTES ? head + decoder.end() : head,
++		written: pipeline(stream, createWriteStream(path, { flags: "w" })),
++	};
+ };

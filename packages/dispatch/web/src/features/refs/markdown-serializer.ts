@@ -31,7 +31,8 @@ import { SEARCH_HIGHLIGHT_ATTRIBUTE } from "./search-highlight";
  */
 
 /**
- * Proof's DOM serializer, except for a picture whose address is a Dispatch reference
+ * Proof's DOM serializer, except for a pending picture (`pendingPictureSpec`) and a picture
+ * whose address is a Dispatch reference
  * (`pictureReference` in `routes.ts`, the reading `pictureView` shares): the browser cannot fetch
  * `dispatch://`, so an `image` node naming an artifact, at a version or not
  * (`![shot.png](dispatch://KEY/artifact/shot-png@v1)`, the syntax a pasted picture is written in,
@@ -40,8 +41,7 @@ import { SEARCH_HIGHLIGHT_ATTRIBUTE } from "./search-highlight";
  * artifact's slug, for `collectPictureAnchors` to hand to a `DispatchPicture`
  * (`useRenderedMarkdown`). One that names something other than an artifact is a reference like
  * any other and becomes a link `collectReferenceAnchors` titles. A picture on another website, or
- * an address that is no reference, is serialized as Proof serializes it.
- * A pending picture instead draws its caption in a placeholder with no image source to load.
+ * another address that is neither pending nor a reference, is serialized as Proof serializes it.
  */
 function pictureSerializer(schema: Schema): DOMSerializer {
   const base = DOMSerializer.fromSchema(schema);

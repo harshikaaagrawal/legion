@@ -1473,6 +1473,20 @@ html:has([data-issue-page])
   --tw-prose-td-borders: var(--color-prose-td-borders);
 }
 
+/* Read-only surfaces need token colours even when no editor stylesheet has loaded. */
+.dispatch-markdown .proof-code-token {
+  color: var(--code-dark);
+}
+/* Only compact code uses a light surface. Every pre keeps its existing dark palette. */
+@media (prefers-color-scheme: light) {
+  .dispatch-markdown code[data-language]:not(:where(pre code)) .proof-code-token {
+    color: var(--code-light);
+  }
+}
+.dispatch-markdown mark[data-search-highlight] .proof-code-token {
+  color: inherit;
+}
+
 .dispatch-markdown :where(h1, h2, h3, h4, h5, h6) {
   font-size: inherit;
   font-weight: 600;

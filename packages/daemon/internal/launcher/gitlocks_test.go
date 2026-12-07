@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/legion/daemon/internal/ghrepo"
+	"github.com/sjawhar/legion/daemon/internal/procgroup"
 	"github.com/sjawhar/legion/daemon/internal/shimwire"
 	"github.com/sjawhar/legion/daemon/internal/testwait"
 	"github.com/sjawhar/legion/daemon/internal/workspace"
@@ -137,7 +138,13 @@ func (c *lockClone) plant(path, content string, age time.Duration) string {
 // before any role process exists (workspace.WorkspaceOf, gitLockSweep.ws), so every row of this
 // package drives a sweep over a workspace that derivation accepted. The numbers are the
 // package's, which a row changes on the sweep it was given rather than on the package, since
-// nothing but its own sweep reads them here.
+// nothing but its own sweep reads them here. Its pack's init is the test binary re-entered as
+// `legion launcher pack-refs` (packHelperLaunch), since a test binary is not `legion`, which
+// starts through procgroup.NoReaper, since no test of this package runs as PID 1, and runs the
+// real git, under the package's first pass's bound, which a zero field would end at once. It gives
+// the pack no cover, which that init refuses: the pack's rows build their sweep with
+// packClone.sweep, which gives it one laid out for it. A clone with no ref under refs/jj, which
+// newLockClone's is, starts no git at all.
 func (c *lockClone) sweep(log *lockedBuffer, proc string) *gitLockSweep {
 	c.t.Helper()
 	ws, err := workspace.WorkspaceOf(c.dir)
@@ -147,6 +154,7 @@ func (c *lockClone) sweep(log *lockedBuffer, proc string) *gitLockSweep {
 	return &gitLockSweep{
 		proc: proc, guard: gitLockGuard, interval: gitLockInterval, recheck: time.Millisecond,
 		remove: os.Remove, now: time.Now,
+		git: "git", start: procgroup.NoReaper, launch: packHelperLaunch(c.t), firstBound: gitLockFirstPassBound,
 		log: (&roleLog{stdout: log, stderr: log}).linef, ws: ws,
 	}
 }
@@ -171,19 +179,74 @@ func procRoot(t *testing.T, pids ...int) string {
 // with ENOTDIR whatever uid reads it: a directory with its permissions taken away would be read
 // by the root a pod's launcher runs as, and the row would prove nothing in a pod. comm is what
 // the row wants that process's name read as, the line a kernel writes there.
-func blindProc(t *testing.T, comm string) string {
+//
+// states, where the row gives any, is the process's stat as the kernel writes it
+// (fakeStatLine): the first is the state of the process's thread-group leader, in its stat and
+// its task/<pid>/stat, and each one after it the state of another thread of it, in a
+// task/<tid>/stat of its own. Each task's fd is a plain file too, so the open files of a live
+// thread the holder read turns to cannot be read either. A row that gives none writes no stat
+// and no task, which is a process whose stat cannot be read.
+func blindProc(t *testing.T, comm string, states ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	const unreadable = "no directory of open files\n"
+	files := map[string]string{"fd": unreadable, "comm": comm + "\n"}
+	for i, state := range states {
+		tid := 7 + i
+		task := "task/" + strconv.Itoa(tid)
+		if i == 0 {
+			files["stat"] = fakeStatLine(tid, comm, state)
+		}
+		files[task+"/stat"] = fakeStatLine(tid, comm, state)
+		files[task+"/fd"] = unreadable
+	}
+	writeProcFiles(t, filepath.Join(root, "7"), files)
+	return root
+}
+
+// threadedProc is a /proc root holding one git, pid 7, whose thread-group leader has exited ahead
+// of its other thread, 8, which runs and holds lock open. The leader's stat says Z and its fd is
+// an empty directory, as the kernel shows a zombie leader's to the machine's root; task/8/stat
+// says S and task/8/fd holds one descriptor, a symlink to lock, which os.Stat follows to the lock
+// file as it follows a real descriptor's link.
+func threadedProc(t *testing.T, lock string) string {
 	t.Helper()
 	root := t.TempDir()
 	process := filepath.Join(root, "7")
-	if err := os.MkdirAll(process, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{"fd": "no directory of open files\n", "comm": comm + "\n"} {
-		if err := os.WriteFile(filepath.Join(process, name), []byte(content), 0o644); err != nil {
+	writeProcFiles(t, process, map[string]string{
+		"comm": "git\n", "stat": fakeStatLine(7, "git", "Z"),
+		"task/7/stat": fakeStatLine(7, "git", "Z"), "task/8/stat": fakeStatLine(8, "git", "S"),
+	})
+	for _, dir := range []string{"fd", "task/7/fd", "task/8/fd"} {
+		if err := os.MkdirAll(filepath.Join(process, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Symlink(lock, filepath.Join(process, "task", "8", "fd", "3")); err != nil {
+		t.Fatal(err)
+	}
 	return root
+}
+
+// fakeStatLine is the line the kernel writes to /proc/7/stat, and to /proc/7/task/<tid>/stat, for
+// the task tid of the fake process 7 in state, as statStateParentAndGroup reads it.
+func fakeStatLine(tid int, comm, state string) string {
+	return fmt.Sprintf("%d (%s) %s 1 7 7 0 -1\n", tid, comm, state)
+}
+
+// writeProcFiles writes each of files at its slash-separated path under process, with the
+// directories it needs.
+func writeProcFiles(t *testing.T, process string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(process, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // gatedProc is a /proc root a row steps the sweep's two holder reads through. Beside one symlink
@@ -411,13 +474,15 @@ func shortGitLockClock(t *testing.T, interval, recheck time.Duration) {
 // memory guard too, so the guard is pointed at an empty pod of its own (useGuardPod), whose
 // reading is far below the mark and whose signal ends nothing of the machine's, and its sweep
 // reads a /proc of the row's own whose one process is the test's (useGitLockProc), rather than
-// either reading this machine's /proc, whose processes the row knows nothing of. It is called
-// before the launcher starts, so its restore runs after the launcher's own cleanup, which waits
-// for Run.
+// either reading this machine's /proc, whose processes the row knows nothing of. Its sweep packs
+// through the test binary re-entered as the pack's init (usePackHelper), over the cover the
+// launcher builds from the row's layout (useRoleLayout, which the fleet sets). It is called before
+// the launcher starts, so its restore runs after the launcher's own cleanup, which waits for Run.
 func useSweepingLauncher(t *testing.T) {
 	t.Helper()
 	useGuardPod(t, newGuardPod(t), nil)
 	useGitLockProc(t, procRoot(t, os.Getpid()))
+	usePackHelper(t)
 }
 
 // useGitLockProc points the sweep of every launcher this row starts (newGitLockSweep) at proc
@@ -823,6 +888,7 @@ func TestALearnWhoseDerivationFailedLearnsNothingFromALaterStart(t *testing.T) {
 	s := &gitLockSweep{
 		proc: procRoot(t, os.Getpid()), guard: gitLockGuard, interval: gitLockInterval,
 		recheck: time.Millisecond, remove: os.Remove, now: time.Now,
+		git: "git", start: procgroup.NoReaper, firstBound: gitLockFirstPassBound,
 		log: (&roleLog{stdout: log, stderr: log}).linef,
 	}
 	s.learn(context.Background(), broken.dir)
@@ -1182,7 +1248,8 @@ func TestAClockPassRemovesAnUnheldLockOfTheCloneAndTheWorktreeEntry(t *testing.T
 // The holder read decides a lock at either of a clock pass's two reads: a process that holds it
 // open at the first, and a writer that takes it between the two, which is the second half of the
 // third condition and the reason a pass reads twice at all. Two writers replacing one file is
-// what either read prevents.
+// what either read prevents. A process's open files are read through a live thread of it, so a
+// git whose thread-group leader has exited ahead of its other threads holds what they hold open.
 func TestAClockPassKeepsALockAProcessHoldsOpen(t *testing.T) {
 	t.Parallel()
 	t.Run("a process holds it open at the first read", func(t *testing.T) {
@@ -1230,6 +1297,23 @@ func TestAClockPassKeepsALockAProcessHoldsOpen(t *testing.T) {
 		awaitPass(t, done, log)
 		requireKept(t, log, taken, "a process of the container holds it open")
 	})
+
+	// Linux shows a thread-group leader that has exited ahead of its other threads as a zombie,
+	// whose own fd directory lists nothing (or cannot be read), while the threads still running
+	// share the one table of open files the leader held: the read goes through a live thread's
+	// task/<tid>/fd. A read of the leader's alone would find no holder and remove the lock.
+	t.Run("a live thread of it holds it open after its leader has exited", func(t *testing.T) {
+		c := newLockClone(t)
+		held := c.lock("index.lock", "held", time.Hour)
+		free := c.lock("refs/heads/legion.lock", "nobody's", time.Hour)
+		log := &lockedBuffer{}
+		s := c.sweep(log, threadedProc(t, held))
+		s.pass(context.Background(), false)
+		requireKept(t, log, held, "a process of the container holds it open")
+		// The other lock goes: the read answered about the one descriptor the thread holds, and
+		// did not take the process for one whose open files it cannot read.
+		requireRemoved(t, log, free)
+	})
 }
 
 // A role's git runs in the role's own user, mount and PID namespaces, where the launcher's sweep
@@ -1258,7 +1342,9 @@ func TestAClockPassKeepsALockAGitOfARoleNamespaceHoldsOpen(t *testing.T) {
 // A process whose open files cannot be read is the one case the holder read cannot decide, and a
 // git or jj is the kind of process that takes these locks: it counts as a holder of every lock of
 // the read, so the pass keeps them all. The alternative is a pass that removes a lock the one
-// process it could not read was writing.
+// process it could not read was writing. The first rows write no stat for that process, so the
+// read cannot tell whether it has exited; they are the control of
+// TestAClockPassRemovesALockWhoseUnreadableGitHasExited.
 func TestAClockPassKeepsALockWhoseGitHolderItCannotRead(t *testing.T) {
 	t.Parallel()
 	for _, comm := range []string{"git", "jj"} {
@@ -1273,6 +1359,56 @@ func TestAClockPassKeepsALockWhoseGitHolderItCannotRead(t *testing.T) {
 				requireKept(t, log, path, "a git or jj whose open files cannot be read is running")
 			}
 		})
+	}
+
+	// Linux shows a thread-group leader that has exited ahead of its other threads as a zombie
+	// until its last thread's exit, and the process runs while any thread of it does (liveTask):
+	// the files it holds are still open, so its leader's stat is no reason to pass it over. Its
+	// open files are read through that thread, whose fd here cannot be read either.
+	t.Run("a git whose leader has exited while another thread of it runs", func(t *testing.T) {
+		c := newLockClone(t)
+		index := c.lock("index.lock", "stale", time.Hour)
+		worktree := c.worktreeLock("HEAD.lock", "stale", time.Hour)
+		log := &lockedBuffer{}
+		s := c.sweep(log, blindProc(t, "git", "Z", "S"))
+		s.pass(context.Background(), false)
+		for _, path := range []string{index, worktree} {
+			requireKept(t, log, path, "a git or jj whose open files cannot be read is running")
+		}
+	})
+}
+
+// A git or jj none of whose threads runs has exited, and has closed every file it held, so the
+// holder read passes it over and the pass removes the lock, though that process's open files
+// cannot be read: Linux gives an exited task's fd directory to the machine's root alone
+// (task_dump_owner in fs/proc/base.c), so a launcher that is not that root, as in a test's microVM
+// stage, whose PID 1 reaps nothing, reads a git that a stop or a sweep ended as one whose files it
+// cannot read. Its stat says it has exited: Z, a zombie, or X, one being reaped, with no other
+// thread of it running. The same process with no stat to read keeps the lock
+// (TestAClockPassKeepsALockWhoseGitHolderItCannotRead).
+func TestAClockPassRemovesALockWhoseUnreadableGitHasExited(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		states []string
+	}{
+		{"a zombie", []string{"Z"}},
+		{"one being reaped", []string{"X"}},
+		{"a zombie whose other thread has exited too", []string{"Z", "Z"}},
+	} {
+		for _, comm := range []string{"git", "jj"} {
+			t.Run("a "+comm+" that is "+tc.name, func(t *testing.T) {
+				c := newLockClone(t)
+				index := c.lock("index.lock", "stale", time.Hour)
+				worktree := c.worktreeLock("HEAD.lock", "stale", time.Hour)
+				log := &lockedBuffer{}
+				s := c.sweep(log, blindProc(t, comm, tc.states...))
+				s.pass(context.Background(), false)
+				for _, path := range []string{index, worktree} {
+					requireRemoved(t, log, path)
+				}
+			})
+		}
 	}
 }
 
@@ -1460,7 +1596,7 @@ func TestTheSweepLeavesAnotherWorkspacesWorktreeEntryAlone(t *testing.T) {
 		mine := c.lock("packed-refs.lock", "ours", time.Hour)
 		t.Chdir(c.dir)
 		log := &lockedBuffer{}
-		s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+		s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 		s.proc = procRoot(t, os.Getpid())
 		s.recheck = time.Millisecond
 		s.pass(context.Background(), false)
@@ -1522,7 +1658,7 @@ func TestTheSweepLeavesAnotherWorkspacesWorktreeEntryAlone(t *testing.T) {
 			mine := d.lock("index.lock", "ours", time.Hour)
 			t.Chdir(d.dir)
 			log := &lockedBuffer{}
-			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 			s.proc = procRoot(t, os.Getpid())
 			s.pass(context.Background(), true)
 			// The sibling directory first: a reverted derivation empties it, and that is the
@@ -1536,7 +1672,7 @@ func TestTheSweepLeavesAnotherWorkspacesWorktreeEntryAlone(t *testing.T) {
 			mine := d.lock("index.lock", "ours", time.Hour)
 			t.Chdir(t.TempDir())
 			log := &lockedBuffer{}
-			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 			s.proc = procRoot(t, os.Getpid())
 			s.learn(context.Background(), d.dir)
 			untouched(t, d, log)
@@ -1696,7 +1832,7 @@ func TestTheSweepSkipsAWorktreeEntryWhoseGitdirIsNoFileGitWrote(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 				s.proc, s.recheck = proc, time.Millisecond
 				s.pass(context.Background(), false)
 			}()
@@ -1905,7 +2041,7 @@ func TestTheSweepNamesThisWorkspacesUnreadableWorktreeEntryOnceAndSweepsTheRest(
 			c := newLockClone(t)
 			t.Chdir(c.dir)
 			log := &lockedBuffer{}
-			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 			if s.ws.Dir == "" {
 				t.Fatalf("the launcher derived no workspace from a sound clone; its log:\n%s", log.String())
 			}
@@ -1968,7 +2104,7 @@ func TestTheDerivationNamesThisWorkspacesUnreadableWorktreeEntry(t *testing.T) {
 				entry := c.worktreeLock("index.lock", "ours", time.Hour)
 				t.Chdir(c.dir)
 				log := &lockedBuffer{}
-				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 				requireLine(t, log, fmt.Sprintf("launcher: the git lock sweep works the workspace %q, which is the launcher's own working directory, and its clone %q", c.dir, c.clone))
 				if s.ws.Dir != c.dir {
 					t.Fatalf("a launcher whose own worktree entry is unreadable gave its sweep the workspace %q, want %q; log:\n%s", s.ws.Dir, c.dir, log.String())
@@ -1996,7 +2132,7 @@ func TestTheDerivationNamesThisWorkspacesUnreadableWorktreeEntry(t *testing.T) {
 				stale := c.lock("refs/heads/main.lock", "stale", time.Hour)
 				t.Chdir(t.TempDir())
 				log := &lockedBuffer{}
-				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+				s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 				s.proc = procRoot(t, os.Getpid())
 				s.learn(context.Background(), c.dir)
 				requireLine(t, log, fmt.Sprintf("launcher: the git lock sweep works the workspace %q, which the first role start named, and its clone %q", c.dir, c.clone))
@@ -2175,7 +2311,7 @@ func TestTheDerivationRefusesAPointerThatNamesNoEntryItCanRead(t *testing.T) {
 			proc := procRoot(t, os.Getpid())
 			var s *gitLockSweep
 			withinBound(t, log, filepath.Join(c.dir, ".git"), unstick, func() {
-				s = newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+				s = newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 				s.proc, s.recheck = proc, time.Millisecond
 				s.learn(context.Background(), c.dir)
 			})
@@ -2206,7 +2342,7 @@ func TestTheSweepNamesAPointerThatNamesNoEntryOnceAndSweepsTheGitDirectory(t *te
 			c := newLockClone(t)
 			t.Chdir(c.dir)
 			log := &lockedBuffer{}
-			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 			if s.ws.Dir == "" {
 				t.Fatalf("the launcher derived no workspace from a sound clone; its log:\n%s", log.String())
 			}
@@ -2245,7 +2381,7 @@ func TestTheSweepKeepsTheLocksOfTheEntryItsPointerNamesWhenNoEntryIsItsOwn(t *te
 	c := newLockClone(t)
 	t.Chdir(c.dir)
 	log := &lockedBuffer{}
-	s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+	s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 	if s.ws.Dir == "" {
 		t.Fatalf("the launcher derived no workspace from a sound clone; its log:\n%s", log.String())
 	}
@@ -2313,7 +2449,7 @@ func TestTheSweepReadsNoPointerWhileThisWorkspacesEntryIsSound(t *testing.T) {
 			entry := c.worktreeLock("index.lock", "ours", time.Hour)
 			t.Chdir(c.dir)
 			log := &lockedBuffer{}
-			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+			s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 			s.proc, s.recheck = procRoot(t, os.Getpid()), time.Millisecond
 			s.pass(context.Background(), true)
 			requireRemoved(t, log, entry)
@@ -2350,7 +2486,7 @@ func TestTheSweepReadsNoPointerWhileThisWorkspacesEntryIsSound(t *testing.T) {
 			proc := procRoot(t, os.Getpid())
 			var s *gitLockSweep
 			withinBound(t, log, filepath.Join(c.dir, ".git"), unstick, func() {
-				s = newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+				s = newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 				s.proc, s.recheck = proc, time.Millisecond
 				s.pass(context.Background(), false)
 			})
@@ -2529,7 +2665,7 @@ func TestTheDerivationRefusesACloneThatIsASymlinkBeforeTheSweepStarts(t *testing
 	planted := filepath.Join(elsewhere, ".git", "refs", "heads", "main.lock")
 	t.Chdir(c.dir)
 	log := &lockedBuffer{}
-	s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef)
+	s := newGitLockSweep((&roleLog{stdout: log, stderr: log}).linef, procgroup.NoReaper, RoleCover{})
 	refusal := fmt.Sprintf("launcher: the git lock sweep's working directory %q is no jj workspace it can sweep (%q); it takes its workspace from the first role start",
 		c.dir, fmt.Sprintf("refusing workspace operation in %s: %s is a symlink, and no directory of the workspace layout below the state directory is one", c.dir, c.clone))
 	requireLine(t, log, refusal)

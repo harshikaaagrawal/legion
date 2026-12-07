@@ -119,8 +119,7 @@ import {
 import { z } from "zod"
 import { version as packageVersion } from "../package.json" with { type: "json" }
 import { claudeProjectDirectory, configuredValue } from "../src/claude-session"
-import { procStarted } from "../src/codex/codex-session-record"
-import { sessionHandoffFile, writeSessionHandoff } from "../src/session-identity"
+import { procStarted, sessionHandoffFile, writeSessionHandoff } from "../src/session-identity"
 import { recordChosenTitle } from "../src/session-state"
 import { endOnceWritten } from "./end-once-written"
 import { parseHookArguments } from "./hook-arguments"
@@ -321,8 +320,6 @@ async function openAsks(raw: unknown): Promise<void> {
     const stateDir = process.env["LEGION_STATE_DIR"]
     if (stateDir) {
       try {
-        // The pane's own key, the repository of its workspace and its role, by the rule both
-        // harnesses read those three variables by (`paneAttributionOptions`).
         const chain = await exportJjSessionAttribution(input.session_id, stateDir, {
           ...paneAttributionOptions(process.env),
           resolveBase: () => userConfigChain(JJ_BASE_CHAIN_TIMEOUT_MS),

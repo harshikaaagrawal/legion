@@ -26,8 +26,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/exp9"
 )
 
-// shutdownTimeout is how long a worker that was asked to stop gives DBOS to let go of
-// its database connections. A worker that is killed never reaches it.
 const shutdownTimeout = 5 * time.Second
 
 func main() {

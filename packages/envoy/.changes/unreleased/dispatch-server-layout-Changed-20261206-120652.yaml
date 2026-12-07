@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+    Dispatch keeps API server state, settings and startup stages in files for each concern. Settings output, startup order and shutdown behavior remain unchanged.
+time: 2026-12-06T12:06:52Z
+custom:
+    Issue: dispatch-server-layout

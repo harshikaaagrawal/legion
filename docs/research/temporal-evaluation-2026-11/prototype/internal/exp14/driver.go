@@ -32,10 +32,6 @@ const (
 	goroutineStackBytes = 8192
 )
 
-// Run is experiment 14: a workflow that waits for an answer only a person can give.
-// It measures what the wait holds while nobody answers, kills the process that is
-// waiting and lets a replacement take over, then delivers the answer and shows the
-// workflow going on from where it waited.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -91,7 +87,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("sticky-timeout-this-run-used", StickyTimeout.String())
 	harness.Fact("executor-cache-ttl-this-run-used", CacheTTL.String())
 
-	// 1. The process that holds the gate.
 	first, err := startWorker(ctx, "gate1", workerBinary, cfg, schema, worker1Name, instanceID, workDir, true)
 	if err != nil {
 		return err
@@ -112,7 +107,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 		return err
 	}
 
-	// 2. What the wait holds, read from the process and from the database.
 	idle, err := gwx.ReadInstance(ctx, db, instanceID)
 	if err != nil {
 		return err
@@ -169,7 +163,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("held-while-waiting-row-bytes", bytes)
 	harness.Fact("connection-model-read-from-the-library", "go-workflows holds one database/sql pool per process and polls it; there is no connection, no transaction and no listener per waiting instance")
 
-	// 3. Does the wait survive the process? The process is killed outright.
 	killedAt := time.Now()
 	if err := first.Signal(syscall.SIGKILL); err != nil {
 		return fmt.Errorf("kill gate1: %w", err)
@@ -196,7 +189,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("replacement-pid", second.PID())
 	harness.Fact("replacement-started-after-seconds", fmt.Sprintf("%.3f", time.Since(killedAt).Seconds()))
 
-	// 4. The person answers.
 	answeredAt := time.Now()
 	if err := c.SignalWorkflow(ctx, instanceID, AnswerSignal, "approved"); err != nil {
 		return fmt.Errorf("send the answer to %s: %w", instanceID, err)
@@ -237,8 +229,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("pending_events-rows-after-the-answer", leftover)
 
-	// 5. What a wait of days costs, split into what this run timed and what it
-	// reasons.
 	reportCost(bytes, before, waiting, settled, backends, locks, int64(len(idlePending)), answeredAt.Sub(askedAt))
 
 	harness.Fact("limit", "one gate on one PostgreSQL, waiting seconds rather than days, with one answer: it shows what a go-workflows wait holds in a process and in a database and that the wait survives the process dying, while the cost of a real multi-day wait is arithmetic on this run's bytes and goroutines, not a wait this pod sat through")
@@ -298,7 +288,6 @@ func reportCost(bytes int64, before, waiting, settled string, backends libx.Back
 		"this run waited seconds; the lines above extend its measured bytes and goroutines over days by arithmetic, and nothing here observed a gate that really stood for days")
 }
 
-// goroutineDelta is how many goroutines the one open wait added to its process.
 func goroutineDelta(before, after string) int {
 	b, errB := strconv.Atoi(before)
 	a, errA := strconv.Atoi(after)
@@ -308,7 +297,6 @@ func goroutineDelta(before, after string) int {
 	return a - b
 }
 
-// startWorker starts one cmd/gwworker process in experiment 14's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, workerName, instanceID, workDir string, start bool) (*libx.Child, error) {
 	args := []string{
 		"-mode", "exp14",

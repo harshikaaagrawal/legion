@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery/linearhistory"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
 
@@ -20,8 +21,11 @@ import (
 // about nineteen pull requests a day and runs of four and ten jobs, and one database holds one of
 // its histories, so it cannot hold this one. The pull requests are spread over the last runDays
 // days, as the runs are, so every deploy ships the pull requests merged since the one before it,
-// as in production. Containment (delivery/containment.go) ships a pull request of the deploy
-// repository with the first successful production job of a deploy run created after its merge.
+// as in production. Each deploy run whose production job succeeded is a deploy
+// (delivery.RecordProductionDeploys), and a pull request of the deploy repository is attributed to
+// the first deploy whose commit holds its merge (pull_request_deploys): main's history here is
+// linear, so that is the first deploy, by completion, whose run GitHub created after the merge
+// (linearhistory.ShipLinearly, writeDelivery).
 
 // The deploy workflow's eight jobs, in the order they run, and the PR-checks workflow's roll-up
 // job. The settings name the production apply, the staging apply and the staging end-to-end job.
@@ -505,6 +509,24 @@ func writeDelivery(ctx context.Context, pool *store.Pool, spec Spec, history inf
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit the delivery history: %w", err)
+	}
+	// A database a build before this one migrated holds no pull_request_deploys: its server ships a
+	// pull request by the time rule, from the runs alone, and has no deploy to record.
+	if held, err := existingTables(ctx, pool, []string{"pull_request_deploys"}); err != nil || len(held) == 0 {
+		return err
+	}
+	// The deploys are the rows production records (delivery.RecordProductionDeploys), so the first
+	// deploy a measurement records after the load records none of the history's again;
+	// linearhistory.ShipLinearly keeps them and attributes each merged pull request of the deploy
+	// repository to the deploy that ships it, as the reconcile's attribution step would over a
+	// linear main, where a deploy's commit holds every merge made before GitHub created its run. It
+	// logs one change for each pull request it attributes, as that step does, a few thousand at
+	// most, which no reader reads: Load starts each reader at the feed's head.
+	if _, err := delivery.RecordProductionDeploys(ctx, pool, Settings()); err != nil {
+		return fmt.Errorf("record the history's deploys: %w", err)
+	}
+	if _, err := linearhistory.ShipLinearly(ctx, pool, Settings()); err != nil {
+		return fmt.Errorf("attribute the history's pull requests to their deploys: %w", err)
 	}
 	return nil
 }

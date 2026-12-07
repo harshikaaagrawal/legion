@@ -161,9 +161,6 @@ ioc_env_refuse() {
     return 1
 }
 
-# ioc_env_hidden_run <command...>; runs the command, its output and error output read whole
-# and printed on stderr by ioc_env_hidden, so a line of git's that names the deployment
-# repository's address names the input, and returns the command's status.
 ioc_env_hidden_run() {
     local said status
     said="$("$@" 2>&1)"
@@ -321,10 +318,6 @@ ioc_env_github_auth() {
     done < <(ioc_env_github_table)
 }
 
-# Every tool cache, one line each: the variable the tool reads, the directory under
-# IOC_CACHE it names, and what the tool keeps there. This is the one list of them:
-# ioc_env_caches exports each, check.sh exports them by it when its fixture builds nothing,
-# and check.sh --help prints it.
 ioc_env_cache_table() {
     cat <<'TABLE'
 UV_CACHE_DIR|cache/uv|uv: every package it downloads or builds, and each environment uv run makes
@@ -397,8 +390,6 @@ ioc_env_enforce() {
         ioc_env_refuse "UV_BUILD_CONSTRAINT" "$UV_BUILD_CONSTRAINT, the hashed build constraint, is missing"
 }
 
-# ioc_env_stamp <commit> <file>...; the sha256 of each file and the clone commit a cache
-# was built from, one line, which the cache keeps beside it.
 ioc_env_stamp() {
     local commit="$1"
     shift
@@ -426,8 +417,6 @@ tc-corpus-1|corpus_floor|the least number of review bodies the corpus it fetches
 FIELDS
 }
 
-# ioc_env_row_field <row id> <field>; prints that field of the evidence of the row, or
-# nothing when no row of that id carries it.
 ioc_env_row_field() {
     ioc_env_claims | jq -r --arg id "$1" --arg field "$2" 'select(.id == $id) | .evidence[$field] // empty' | head -1
 }
@@ -488,7 +477,6 @@ PY
 # shellcheck disable=SC2016
 IOC_ENV_FROZEN='IOC_VENV:$IOC_VENV:ioc-venv.lock IOC_MASLAB_VENV:$IOC_MASLAB_VENV:tm-constraints.txt:mas-lab IOC_MASLAB_WHEEL_VENV:$IOC_MASLAB_WHEEL_VENV:tm-constraints.txt:mas-lab IOC_TC_WORK:$IOC_TC_WORK/venv:ioc-venv.lock:cognition-protocols'
 
-# ioc_env_frozen_labels; the label of each environment of IOC_ENV_FROZEN, one per line.
 ioc_env_frozen_labels() {
     local entry
     for entry in $IOC_ENV_FROZEN; do
@@ -496,10 +484,6 @@ ioc_env_frozen_labels() {
     done
 }
 
-# ioc_env_frozen_entry <label>; sets IOC_ENV_ENTRY_WRITTEN, IOC_ENV_ENTRY_LOCK and
-# IOC_ENV_ENTRY_CLONE to the fields of the entry <label> of IOC_ENV_FROZEN, and
-# IOC_ENV_ENTRY_DIR to its directory, empty when the variable it is written with is not
-# set. It returns non-zero when no entry has that label.
 ioc_env_frozen_entry() {
     local entry label variable
     for entry in $IOC_ENV_FROZEN; do
@@ -639,8 +623,6 @@ PY
     return "$status"
 }
 
-# ioc_env_check_frozen <label>; env.sh's own use of ioc_env_frozen, after it builds the
-# environment: each refusal is env.sh's refusal, and it stops the build.
 ioc_env_check_frozen() {
     local out kind text status
     out="$(ioc_env_frozen "$1" "$IOC_EVID")"
@@ -664,10 +646,6 @@ ioc_env_is_refusal() {
     head -1 "$1" | grep -qE '^(NOT_FOUND: )?(not found(; |$)|No block |document "[^"]*" not found|Dispatch at .* is unreachable|dispatch [a-z-]+ was not called)'
 }
 
-# ioc_env_record_command <ref>; the dispatch command that reads a record, an artifact by
-# doc-read and anything else by read --ref, printing what dispatch prints. env.sh reads a
-# record through ioc_env_read_record below; check.sh runs this same command through its
-# live_read, which tells a Dispatch that does not answer from one that answers no.
 ioc_env_record_command() {
     local ref="$1" rest="${1#dispatch://}"
     case "$ref" in
@@ -819,16 +797,11 @@ ioc_env_maslab() {
     [ -s "$build" ] ||
         ioc_env_refuse "IOC_MASLAB_VENV" "$build, the pinned build environment, is missing" || return 1
     want="$(ioc_env_stamp "$(git -C "$clone" rev-parse HEAD)" "$constraints" "$build")"
-    # A venv that imports mas.lab is reused only when its stamp says it was built from these
-    # same files and this same clone commit; any other, one of evidence/tm-load.sh's or one
-    # a row installed into since among them, is built again from nothing.
     if ! { ioc_env_built IOC_MASLAB_VENV "$want" && [ -x "$IOC_MASLAB_VENV/bin/mas-ctl" ] &&
         ioc_env_program "$IOC_MASLAB_VENV/bin/python" -c 'import mas.lab' >/dev/null 2>&1; }; then
         ioc_env_unstamp IOC_MASLAB_VENV
         uv venv --clear "$IOC_MASLAB_VENV" >&2 ||
             ioc_env_refuse "IOC_MASLAB_VENV" "uv venv --clear $IOC_MASLAB_VENV failed" || return 1
-        # The one install written with UV_REQUIRE_HASHES=0, as the header above reader_py in
-        # check.sh states it, as a row writes it.
         (
             cd "$clone" || exit 1
             UV_REQUIRE_HASHES=0 VIRTUAL_ENV="$IOC_MASLAB_VENV" uv pip install -c "$constraints" -b "$build" --require-build-hashes ./runtime ./ctl ./library-standard >&2 &&

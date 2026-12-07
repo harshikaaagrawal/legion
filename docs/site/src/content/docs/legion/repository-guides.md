@@ -87,11 +87,13 @@ It follows the instructions each file gives for its role.
 - The tester runs a guide's test itself if the evidence is missing or does not cover the part of
   the system the change affects.
 - The reviewer reads the root agent file, the guide list, the matched guides, the agent files for
-  the changed directories and their parents, and the review checks from the pull request's base
-  branch. A change cannot set the rules it is reviewed by. The reviewer judges any new or edited
-  rule as a proposal. It requests changes for a broken practice in a guide, missing evidence for a
-  test a guide requires, or a failed review check. It cites the rule in each finding and lists the
-  paths of the guides, agent files and review checks it applied on one line of the review.
+  the changed directories and their parents, the review checks and your pull request template from
+  the pull request's base branch. A change cannot set the rules it is reviewed by. The reviewer
+  judges any new or edited rule as a proposal. It requests changes for a broken practice in a
+  guide, missing evidence for a test a guide requires, a failed review check, or a section or line
+  of your pull request template that the body leaves out. It cites the rule in each finding and
+  lists the paths of the guides, agent files, review checks and template it applied on one line of
+  the review.
 
 A change to a guide governs pull requests after it merges into their base branch. Legion's reviewer
 applies the same repository rules to each pull request it reviews. You don't need a separate CI

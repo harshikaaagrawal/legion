@@ -1,0 +1,11 @@
+kind: Changed
+body: |-
+    A plain `agent-secrets renew` (neither `--sign-in` nor `--pod-token-file`) whose first identity
+    source is a person's sign-in now sends no renewal: it exits 1, naming the person, and says that
+    their own commands keep the sign-in renewed by starting `agent-secrets renew --sign-in`, and
+    that plain `renew` is for agent boxes and pods. Before, it renewed the sign-in's enrollment and
+    never traded the person's identity, which this release's broker refuses about an hour after the
+    last trade.
+time: 2026-12-01T06:44:39Z
+custom:
+    Issue: INFRA-5594

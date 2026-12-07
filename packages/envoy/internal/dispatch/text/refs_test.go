@@ -1,6 +1,7 @@
 package text
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -8,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestExtractRecognizesDispatchAndServerReferences(t *testing.T) {
@@ -724,27 +724,40 @@ func TestEveryReferenceIsBoundedByItsTargetID(t *testing.T) {
 
 // A body near the 1 MiB request cap that trails a reference with a run of closing parentheses,
 // alone or between the emphasis delimiters the trim also drops, or with a run of square brackets
-// after a dashboard URL, still cites that reference, in one pass over the run. The bound is
-// generous for a loaded machine; a trim that recounts the parentheses for every character it drops
-// takes tens of seconds on these bodies.
+// after a dashboard URL, still cites that reference, in one pass over the run: the trim reads the
+// body's bytes no more than three times over (trimWork), where a trim that recounts the
+// parentheses for every character it drops reads them once for each. It reads the reference it
+// trims more than once over too, its two parenthesis counts beside its walk back: a trim whose
+// counts went uncounted - strings.Count called in its loop for every byte it drops, which the upper
+// bound alone would pass - reads its walk back alone, about once over. The reference is the whole
+// body where the run continues it, and the dashboard URL alone where a square bracket ends it
+// (referenceEnd).
 func TestExtractTrimsALongClosingRunInLinearTime(t *testing.T) {
 	const server = "https://dispatch.example"
 	const size = 1 << 20
 	issue := []Ref{{Kind: "issue", IssueKey: "CORE-1", ID: "CORE-1"}}
 	for _, test := range []struct {
-		name string
-		body string
+		name      string
+		body      string
+		reference string
 	}{
-		{"parentheses", "dispatch://CORE-1" + strings.Repeat(")", size)},
-		{"parentheses and underscores", "dispatch://CORE-1" + strings.Repeat(")_", size/2)},
-		{"parentheses and asterisks after a dashboard URL", server + "/issues/CORE-1" + strings.Repeat(")*", size/2)},
-		{"square brackets after a dashboard URL", server + "/issues/CORE-1" + strings.Repeat("]", size)},
+		{"parentheses", "dispatch://CORE-1" + strings.Repeat(")", size), ""},
+		{"parentheses and underscores", "dispatch://CORE-1" + strings.Repeat(")_", size/2), ""},
+		{"parentheses and asterisks after a dashboard URL", server + "/issues/CORE-1" + strings.Repeat(")*", size/2), ""},
+		{"square brackets after a dashboard URL", server + "/issues/CORE-1" + strings.Repeat("]", size), server + "/issues/CORE-1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			start := time.Now()
+			trimmed := cmp.Or(test.reference, test.body)
+			before := trimWork()
 			got := Extract(test.body, NewOrigins(server))
-			if elapsed := time.Since(start); elapsed > 3*time.Second {
-				t.Errorf("Extract() took %s on a %d-byte body; want one pass", elapsed, len(test.body))
+			read := trimWork() - before
+			if read > 3*uint64(len(test.body)) {
+				t.Errorf("Extract() trimmed %d bytes of a %d-byte body; want one pass: two parenthesis counts and one walk back",
+					read, len(test.body))
+			}
+			if least := 3 * uint64(len(trimmed)) / 2; read < least {
+				t.Errorf("Extract() trimmed %d bytes of the %d-byte reference; want at least %d, its two parenthesis counts beside its walk back: a count the trim made is not counted",
+					read, len(trimmed), least)
 			}
 			if !reflect.DeepEqual(got, issue) {
 				t.Errorf("Extract() = %#v; want %#v", got, issue)
@@ -838,6 +851,70 @@ func TestExtractParsesAgentArtifactReferences(t *testing.T) {
 		for _, ref := range Extract(body, NewOrigins(server)) {
 			if ref.Kind != "url" {
 				t.Errorf("Extract(%q) cites %#v; want nothing", body, ref)
+			}
+		}
+	}
+}
+
+// A node the store addresses by its own id carries no issue key in its address (D7 of the
+// plan): `dispatch://interaction/<uuid>`, `dispatch://lens/<uuid>`,
+// `dispatch://risk/<uuid>` and `dispatch://constraint/<uuid>`, the uuid as the store writes it,
+// `dispatch://lens_kind/<slug>`, and a finding of a lens, `dispatch://lens/<uuid>#b-<id>`, which no
+// pin names. A request (ParseRef) and text (Extract) read each the same way, and each target id is
+// the one the store keys the node by: the uuid or the slug, and a finding's `lens/<uuid>#<id>`.
+// Anything else after the kind names nothing.
+func TestParseRefReadsTheStoreAddresses(t *testing.T) {
+	server := NewOrigins("https://dispatch.example")
+	const lens = "7c1e0000-0000-4000-8000-000000000002"
+	for _, test := range []struct {
+		reference string
+		want      Ref
+		target    string
+	}{
+		{"dispatch://interaction/7c1e0000-0000-4000-8000-000000000001",
+			Ref{Kind: "interaction", ID: "7c1e0000-0000-4000-8000-000000000001"}, "7c1e0000-0000-4000-8000-000000000001"},
+		{"dispatch://lens/" + lens, Ref{Kind: "lens", ID: lens}, lens},
+		{"dispatch://risk/7c1e0000-0000-4000-8000-000000000003",
+			Ref{Kind: "risk", ID: "7c1e0000-0000-4000-8000-000000000003"}, "7c1e0000-0000-4000-8000-000000000003"},
+		{"dispatch://constraint/7c1e0000-0000-4000-8000-000000000004",
+			Ref{Kind: "constraint", ID: "7c1e0000-0000-4000-8000-000000000004"}, "7c1e0000-0000-4000-8000-000000000004"},
+		{"dispatch://lens_kind/pre-mortem", Ref{Kind: "lens_kind", ID: "pre-mortem"}, "pre-mortem"},
+		{"dispatch://lens/" + lens + "#b-f%C3%A9-1", Ref{Kind: "block", Item: "lens", ID: lens, Block: "fé-1"}, "lens/" + lens + "#fé-1"},
+	} {
+		t.Run(test.reference, func(t *testing.T) {
+			got, ok := ParseRef(test.reference, server)
+			if !ok || got != test.want {
+				t.Fatalf("ParseRef(%q) = %#v, %t; want %#v", test.reference, got, ok, test.want)
+			}
+			if cited := Extract("See "+test.reference+".", server); len(cited) != 1 || cited[0] != test.want {
+				t.Fatalf("Extract() of %q cites %#v; want %#v", test.reference, cited, test.want)
+			}
+			if target := TargetID(got); target != test.target {
+				t.Fatalf("TargetID(%#v) = %q; want %q", got, target, test.target)
+			}
+		})
+	}
+	for _, reference := range []string{
+		"dispatch://lens/" + lens + "#b-x@v1",
+		"dispatch://lens/7C1E0000-0000-4000-8000-000000000002",
+		"dispatch://lens/7c1e0000",
+		"dispatch://lens/{" + lens + "}",
+		"dispatch://risk/7c1e0000-0000-4000-8000-000000000003/x",
+		"dispatch://risk/7c1e0000-0000-4000-8000-000000000003#b-x",
+		"dispatch://interaction/",
+		"dispatch://interaction",
+		"dispatch://lens_kind/Pre-mortem",
+		"dispatch://lens_kind/pre_mortem",
+		"dispatch://lens_kind/pre-mortem#b-x",
+		"dispatch://CORE-1/lens/" + lens,
+		"dispatch://CORE/lens/" + lens,
+	} {
+		if got, ok := ParseRef(reference, server); ok {
+			t.Errorf("ParseRef(%q) = %#v; want no reference", reference, got)
+		}
+		for _, ref := range Extract("See "+reference+".", server) {
+			if ref.Kind != "url" {
+				t.Errorf("Extract() of %q cites %#v; want nothing", reference, ref)
 			}
 		}
 	}

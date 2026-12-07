@@ -11,6 +11,7 @@ import {
   SPEC_CHECK_OBSERVED_START,
 } from "@legion/contracts";
 import { bunCacheOff } from "@legion/test-fixtures/bun-child-environment";
+import { captureEnvironment } from "@legion/test-fixtures/environment";
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { temporaryDirectories } from "@legion/test-fixtures/temporary-directories";
 import type { Socket } from "bun";
@@ -23,6 +24,9 @@ import { DISPATCH_TOKEN_CHECK_WAIT_MS, type ResultBound } from "../dispatch-comm
 import { DISPATCH_WRITE_RETRY } from "../dispatch-http";
 
 const makeDirectory = temporaryDirectories("dispatch-job-result");
+
+/** The variables that make Bun's fetch skip a proxy for the hosts they name. */
+const NO_PROXY_NAMES = ["NO_PROXY", "no_proxy"] as const;
 
 /** The row's folder: the job's HOME and the command's state directory. */
 let stateDir = "";
@@ -260,6 +264,9 @@ describe("dispatch result --project, as a CI job writes it", () => {
    * request (`arrived`), or the call has set the timer of a wait (`timerSet`). After `drive`, the
    * call has the event loop's turns to end in, and no time. `proxy`, where a row gives one, is the
    * proxy every request of the call goes through, as HTTPS_PROXY sends it in a process of its own.
+   * Bun's fetch skips a `proxy` for a host that this process's NO_PROXY or no_proxy names, and a
+   * pod or a runner may set either to `*`, so the call runs with both unset and puts them back
+   * after.
    */
   async function onFakeClock(
     argv: readonly string[],
@@ -268,6 +275,8 @@ describe("dispatch result --project, as a CI job writes it", () => {
     drive: (clock: FakeClock) => Promise<void> = (clock) => clock.ended,
     proxy?: string
   ): Promise<{ code: number; stdout: string; stderr: string; ms: number | undefined }> {
+    const restoreNoProxy = proxy === undefined ? () => {} : captureEnvironment(NO_PROXY_NAMES);
+    if (proxy !== undefined) for (const name of NO_PROXY_NAMES) delete process.env[name];
     jest.useFakeTimers();
     const faked = globalThis.setTimeout;
     const delays: number[] = [];
@@ -315,6 +324,7 @@ describe("dispatch result --project, as a CI job writes it", () => {
     } finally {
       globalThis.setTimeout = faked;
       jest.useRealTimers();
+      restoreNoProxy();
     }
   }
 

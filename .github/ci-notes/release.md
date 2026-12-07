@@ -329,24 +329,18 @@ and extract-built put into the package before the pack), and the changelog entri
 as legion_names says. A job of its own, because the check reads the deployment's term list
 (PRIVATE_NAME_TERMS) and no build job holds it: this one checks out the .github cone and runs
 .github/actions/private-names-packed-plugin, which downloads the tarball, lays its two
-directories out at their repository path and runs the check, and
-.github/actions/private-names-release-notes when the release rendered entries, and no
-dependency code (.github/scripts/check-release-credentials.sh reads the actions' steps). The
-check fails a push's run without the list. publish needs this job, and its claude-envoy steps
-run only when it succeeded.
+directories out at their repository path under a directory of its own, and runs the check with
+that directory as the scan root, and .github/actions/private-names-release-notes when the
+release rendered entries, and no dependency code (.github/scripts/check-release-credentials.sh
+reads the actions' steps). The check fails a push's run without the list. publish needs this
+job, and its claude-envoy steps run only when it succeeded.
 
 ## Why the jobs that read a secret run on the release Environment
 
-DEPLOY_KEY and PRIVATE_NAME_TERMS are secrets of the `release` GitHub Environment, not of the
-repository, and the Environment's branch policy admits runs from main alone. A push or a
-dispatched run of any other branch runs that branch's own workflow files, and a pull request's
-jobs run its own, so a repository secret could be printed by any change that edits a workflow
-before a person reviews it; an Environment secret reaches a job only when the run is on main,
-whose workflow files came through review and the merge queue.
-Each names and publish job that reads a stored secret names `environment: release` itself,
-with `deployment: false`. The names jobs call the scanner action from their own steps:
-an Environment secret resolves to an empty string in a reusable workflow if the caller does
-not pass it. .github/scripts/check-workflow-secrets.py disallows forwarding stored secrets.
+DEPLOY_KEY and PRIVATE_NAME_TERMS are secrets of the `release` GitHub Environment, not of the repository, and the Environment's branch policy admits runs from main alone.
+A push or a dispatched run of any other branch runs that branch's own workflow files, and a pull request's jobs run its own, so a repository secret could be printed by any change that edits a workflow before a person reviews it; an Environment secret reaches a job only when the run is on main, whose workflow files came through review and the merge queue.
+Each names and publish job that reads a stored secret names `environment: release` itself, with `deployment: false`.
+The names jobs call the scanner action from their own steps: an Environment secret resolves to an empty string in a reusable workflow if the caller does not pass it.
 The Environment and its branch policy are repository settings.
 
 ## What the publish job runs, and why one job publishes all four packages
@@ -510,7 +504,8 @@ No `secrets:`: the called workflow reads only GITHUB_TOKEN, which it receives au
 `inherit` would hand every secret the run can read to a job that runs a
 PR-authored Dockerfile. This job's permissions must cover every scope `.github/workflows/worker-image.yaml#permissions:` blocks declare, even for the `attest` job this call skips: its workflow-level
 block (the build, with actions: read and checks: write for the ci-ok report its build runs
-only on ci.yaml's pull_request call) and its `attest` job's (id-token and attestations:
+only on ci.yaml's merge_group call,
+.github/ci-notes/ci-job-worker-image.md#why-the-job-runs-on-merge-groups-only) and its `attest` job's (id-token and attestations:
 write, for the image's GitHub attestation). The release note, which needs contents: write,
 and the legion version tag on ghcr.io, which needs packages: write, are the worker_image_release job's.
 

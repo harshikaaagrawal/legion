@@ -192,12 +192,13 @@ type LiveEventFrame struct {
 }
 
 // LiveAgentFrame is one message of a session's agent stream: Event names it ("responder",
-// "replay" or "frame"), and Data is the session's own JSON, which Dispatch relays and never parses.
+// "replay" or "frame"), and Data is the session's own JSON. Only live output gets a relay stamp.
 type LiveAgentFrame struct {
-	Type  string          `json:"type"`
-	Sub   string          `json:"sub"`
-	Event string          `json:"event"`
-	Data  json.RawMessage `json:"data"`
+	Type   string          `json:"type"`
+	Sub    string          `json:"sub"`
+	Event  string          `json:"event"`
+	Data   json.RawMessage `json:"data"`
+	timing agentFrameTiming
 }
 
 // LiveEnded says Dispatch ended the subscription Sub: it fell behind ("behind"), or the relay
@@ -235,14 +236,14 @@ type LiveError struct {
 	Message string `json:"message"`
 }
 
-// LiveHeartbeat goes out every StreamHeartbeat beside the socket's control ping and carries
-// nothing: a browser never shows a ping to the page's script, so this frame is how an open page
-// tells a quiet socket from a dead one.
+// LiveHeartbeat goes out beside the socket's control ping, which the browser does not expose to
+// the page. Once Dispatch has measured a round trip, the frame carries the latest positive sample.
 type LiveHeartbeat struct {
-	Type string `json:"type"`
+	Type        string  `json:"type"`
+	RoundTripMS float64 `json:"round_trip_ms,omitempty"`
 }
 
-// liveHeartbeat is the one heartbeat frame.
+// liveHeartbeat is the heartbeat frame before the socket has sampled a round trip.
 var liveHeartbeat = LiveHeartbeat{Type: "heartbeat"}
 
 // viewReads is what a view kind's answer is read from, and the hub derives from it everything that

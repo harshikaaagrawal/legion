@@ -39,18 +39,32 @@ Other blocks that follow the nested list keep their indent and follow the moved 
 
 Bullet and numbered items keep their text and formatting.
 Numbered lists count on without gaps.
-A numbered sublist created by `Tab` starts at 1.
+A numbered sublist created by `Tab` or `Shift+Tab` starts at 1.
 If the item above ends in a sublist of the same kind, `Tab` adds the moved items to that sublist.
 
 `Tab` leaves the first item of a list in place but can indent the items selected after it.
 `Shift+Tab` leaves top-level items in place but can outdent selected nested items.
-If no item moves, the key moves focus instead.
+If no item can move, the text, caret and focus stay in place.
 Decision options stay flat.
 In a table, the keys move to the next or previous cell when there is one.
 In a heading, quoted paragraph, code block or other paragraph outside a list item, the keys move focus without changing the text.
 
-The same list keys work in a priority description and in a list you edit in an issue's Conversation row.
-In a comment draft, an answer to an ask, or the live composer, both keys move focus without changing the draft when the reference picker is closed.
+The same list keys work in a priority description, an issue's Conversation row, and every writing box.
+In a textarea, put the caret on a bullet, numbered or task item's marker line.
+The item and its descendants move together.
+`Shift+Tab` also changes the indentation and numbers of later siblings to keep them as its children.
+Other lines stay unchanged.
+Dispatch uses the parent item's marker and following whitespace to set the Markdown indentation.
+A standard `- ` marker adds two spaces.
+Tab stops are four columns apart.
+One undo restores the text before one indent or outdent.
+
+To leave a list with the keyboard, press `Control+M`, then immediately `Tab` or `Shift+Tab`.
+Use the Control key on a Mac too, not Command.
+Another key or leaving the box cancels that exit.
+The keyboard shortcuts list (`?`) names these list keys under **Writing**.
+Outside a list, both keys move focus as before.
+The existing send and close keys do not change.
 
 ## Versions
 

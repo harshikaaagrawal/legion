@@ -1,0 +1,5 @@
+kind: Fixed
+body: The callout cluster test waits for the server's refusal without retrying a connection or counting it twice.
+time: 2026-12-01T06:46:14Z
+custom:
+    Issue: pr6651

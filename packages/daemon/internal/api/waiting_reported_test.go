@@ -159,9 +159,9 @@ type waitingIssue struct {
 // promotion, a child held at admitted is not in the line at all and stands in `admission.held`,
 // under whichever word the ladder gives it. An issue a person moved to backlog is in none of the four lists,
 // since nothing of it is waiting for Legion. An issue at work on nothing is in
-// `admission.active` alone. And the `admission` object carries the keys it carries without this
-// change, no more and no fewer: a reader of the state — the controller, the plugin, `legion
-// state` — reads the same object.
+// `admission.active` alone. The `admission` object carries the existing keys and the delivery
+// rank state: every current reader (the controller, the plugin, and `legion state`) reads the
+// same object.
 func TestAWaitingIssueIsReportedWaitingAndBlocked(t *testing.T) {
 	const (
 		startedLink  = "LEGION-210"
@@ -264,8 +264,8 @@ func TestAWaitingIssueIsReportedWaitingAndBlocked(t *testing.T) {
 	}
 	// The projection gives `p0Holders` on every state (the P0 start's entry); `p0Bound` is the daemon's
 	// source's, which this test's source is not.
-	if got, want := slices.Sorted(maps.Keys(served.Admission)), []string{"active", "blocked", "cap", "held", "p0Holders", "slots", "trees", "waiting"}; !slices.Equal(got, want) {
-		t.Fatalf("the admission object carries %v, want %v: a reader of the state reads the object it read before the change, and the P0 holders", got, want)
+	if got, want := slices.Sorted(maps.Keys(served.Admission)), []string{"active", "blocked", "cap", "held", "p0Holders", "rank", "slots", "trees", "waiting"}; !slices.Equal(got, want) {
+		t.Fatalf("the admission object carries %v, want %v, including the delivery rank state and the slots reading", got, want)
 	}
 
 	var state api.State

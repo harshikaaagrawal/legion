@@ -88,8 +88,13 @@ export interface UserTurnState {
   command(key: string): CommandReceipt | undefined
   /** Records a confirmed command before the channel releases the next accept. */
   queueCommand(key: string): Promise<void>
-  /** Checks the relay, records the start, and invokes the handoff in one synchronous step. */
-  startCommand(key: string, checkRecipient: () => void, handoff: () => void): Promise<void>
+  /** Waits for `guardStart`, then checks the relay, records the start and hands off without yielding. */
+  startCommand(
+    key: string,
+    checkRecipient: () => void,
+    handoff: () => void,
+    guardStart: (start: () => void) => Promise<void>,
+  ): Promise<void>
   /** Resolves true for a started or answered command, or once Dispatch confirms the refusal of
    *  a queued one and the file records that fact. A replay can retry the same first reply. */
   settleCommand(key: string, reply: () => Promise<boolean>): Promise<boolean>
@@ -104,7 +109,8 @@ export function userTurnState(file: string, restored: UserTurnStateFile): UserTu
   const commands = new Map(restored.commands.slice(-HANDLED_ATTEMPTS_MAX))
   const refusing = new Map<string, Promise<boolean>>()
   const rows = new Map(restored.rows.map(({ row, message_id }) => [row, message_id]))
-  let writing: Promise<void> = Promise.resolve()
+  let lastWrite: Promise<void> = Promise.resolve()
+  let settled = lastWrite
 
   const snapshot = (): string => {
     const state: UserTurnStateFile = {
@@ -116,8 +122,9 @@ export function userTurnState(file: string, restored: UserTurnStateFile): UserTu
   }
 
   const afterWrites = (persist: () => void | Promise<void>): Promise<void> => {
-    const run = writing.then(persist)
-    writing = run.catch(() => undefined)
+    const run = settled.then(persist)
+    lastWrite = run
+    settled = run.catch(() => undefined)
     return run
   }
   const write = (): Promise<void> => afterWrites(() => writeAtomicStateFile(file, snapshot()))
@@ -133,20 +140,21 @@ export function userTurnState(file: string, restored: UserTurnStateFile): UserTu
       rememberBoundedEntry(commands, key, "queued", HANDLED_ATTEMPTS_MAX)
       return write()
     },
-    startCommand(key, checkRecipient, handoff) {
-      return afterWrites(() => {
-        checkRecipient()
-        rememberBoundedEntry(commands, key, "started", HANDLED_ATTEMPTS_MAX)
-        try {
-          // The queued receipt already created the directory. A stop before this step leaves
-          // it queued. Do not yield between the rename and handing the command to the host.
-          writeAtomically(file, snapshot())
-        } catch (error) {
-          commands.set(key, "queued")
-          throw error
-        }
-        handoff()
-      })
+    startCommand(key, checkRecipient, handoff, guardStart) {
+      return afterWrites(() =>
+        guardStart(() => {
+          checkRecipient()
+          rememberBoundedEntry(commands, key, "started", HANDLED_ATTEMPTS_MAX)
+          try {
+            // Do not yield between recording the start and handing the command to the host.
+            writeAtomically(file, snapshot())
+          } catch (error) {
+            commands.set(key, "queued")
+            throw error
+          }
+          handoff()
+        }),
+      )
     },
     settleCommand(key, reply) {
       const pending = refusing.get(key)
@@ -174,12 +182,12 @@ export function userTurnState(file: string, restored: UserTurnStateFile): UserTu
     delivered(row, messageId) {
       // The router records the same pair twice by design - the append event the session reported
       // and the call that delivered it, whichever wins - and the second call has nothing to add.
-      // The write already running is the one putting this pair in place, so it is what resolves.
-      if (rows.get(row) === messageId) return writing
+      // Both callers see the actual write result, including a failure to persist the row.
+      if (rows.get(row) === messageId) return lastWrite
       rememberBoundedEntry(rows, row, messageId, DELIVERED_ROWS_MAX)
       return write()
     },
-    idle: () => writing,
+    idle: () => settled,
   }
 }
 

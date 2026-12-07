@@ -300,7 +300,7 @@ func (s *server) writeDecisionKeep(
 
 // keepDecisionHeading is the Keep of decision, a section of the issue's decisions document opened
 // by its heading block, in tx: the decision_keeps row of that block, which no node projects, and
-// the decision.kept that records it. It takes the issue's owner row first, as keepDecisionNode does
+// the decision.kept that records it. It takes the issue's owner lock first, as keepDecisionNode does
 // and as the decisions step takes it for the whole of its write of the issue, and reads the
 // heading's section again under it, as keptDecision read it (docs' DecisionHeading): a Keep that
 // waited behind the step's conversion of the section, or of the whole document and its
@@ -481,12 +481,12 @@ func (s *server) keptDecision(ctx context.Context, who model.Actor, document mod
 }
 
 // readDecisionNode is the agent's decision whose node is block blockID of document, a document
-// of an issue, as who reads it, and whether the store holds such a node: a live node of the
-// `decision` supertag at that block's address. It is read through decisionread.Decisions, the one
-// reader every read of a decision node answers from, so the Keep compares a posted sum with the
-// sum the Decisions read served, and writes the version its words last changed in: its words
-// are its own (refs.DecisionWords), and no reading it closes with moves its text, its sum or that
-// version.
+// of an issue, as who reads it, and whether the store holds such a node: a node of the `decision`
+// supertag at that block's address, at any state but gone. It is read through
+// decisionread.Decisions, the one reader every read of a decision node answers from, so the Keep
+// compares a posted sum with the sum the Decisions read served, and writes the version its words
+// last changed in: its words are its own (refs.DecisionWords), and no reading it closes with
+// moves its text, its sum or that version.
 func (s *server) readDecisionNode(ctx context.Context, q queryer, who model.Actor, document model.Artifact, blockID string) (model.Decision, bool, error) {
 	if document.IssueKey == nil || document.Kind != "doc" {
 		return model.Decision{}, false, nil

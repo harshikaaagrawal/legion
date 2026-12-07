@@ -46,12 +46,15 @@
  * do; the server's block index gives them their nodes and their blocks from those events
  * (`docs/block_index_roll.go`), and the seed waits for it (`awaitBlockIndexDrained`). The block
  * index reads only the events after its own cursor (`readEventsAfterCursor`), which it writes on
- * its first tick whose horizon has proven an event, at that horizon, and which never moves back. So
- * the seed waits for that cursor before its first comment (`awaitBlockIndexCursor`), else the
- * cursor would start past the events, and each transaction moves `events_id_seq` past the cursor
- * before it inserts, as the release before lands its events after the index's cursor: a row's
- * reset (`resetDatabase`, `e2e/seed.ts`) empties the events and restarts their ids, but keeps the
- * cursor where the last row left it, so the ids a row after the first draws are behind it. After
+ * its first tick whose horizon has proven an event, at that horizon, and which never moves back
+ * but where a tick finds the event log reset under it. So the seed waits for that cursor before
+ * its first comment (`awaitBlockIndexCursor`), else the cursor would start past the events, and
+ * each transaction moves `events_id_seq` past every build's cursor before it inserts, as the
+ * release before lands its events after the index's cursor. Reset handling is defined by
+ * `docs/block_index_roll.go`'s `startAgainIfTheEventLogWasReset`: `checkTheEventLogUnderTheCursor`
+ * checks the persisted pair through the pool or transaction, and `startAgainFromTheFirstEvent`
+ * recovers outside the transaction, across processes and restarts. The sequence move stays for
+ * older nullable cursor rows until their timestamps are bootstrapped. After
  * each transaction the seed reads back through the API what it wrote, and it stops where a count, a
  * `seq` or an event's comment differs, rather than let the row read a copy it did not write.
  */

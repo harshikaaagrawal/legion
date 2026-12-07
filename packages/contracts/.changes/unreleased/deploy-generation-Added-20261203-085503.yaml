@@ -1,0 +1,12 @@
+kind: Added
+body: |-
+  The Dispatch OpenAPI documents name the optional `generation` (an integer of 1 or more),
+  `image_digest` (`sha256:` and 64 lowercase hexadecimal characters) and `config_fingerprint` (1 to
+  128 characters) of a deploy, in the bodies of `POST /api/v1/deploys` and `POST /api/v2/deploys`
+  and in each deploy that the deploy routes answer, and state that a deploy with a generation is
+  refused `409 DEPLOY_NOT_NEWEST` where its generation is below the program's newest or it was
+  deployed before the program's current deploy. A deploy that its sender gave none of them answers
+  as before.
+time: 2026-12-03T08:55:03Z
+custom:
+    Issue: deploy-generation

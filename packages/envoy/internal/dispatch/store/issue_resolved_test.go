@@ -46,11 +46,12 @@ func TestTheIssueResolvedMigrationsTakeNoAccessExclusiveLockOnReadTables(t *test
 	requireMigrationsTakeNoAccessExclusiveLock(t, issueResolvedTableVersion, issueResolvedFillVersion, issueResolvedMigrationFiles, nil)
 }
 
-// TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders applies the three
-// issue_resolved migrations, each in one attempt as the runner applies it (applyMigrationOnce),
-// while two writes that lock issue_components and issues in opposite orders are open, as
-// TestThePriorityMembersMigrationsApplyBesideWritesInBothLockOrders does for priority_members'
-// (requireMigrationsApplyBesideWritesInBothLockOrders says how):
+// TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders proves that the three
+// issue_resolved migrations apply beside two writes that lock issue_components and issues in
+// opposite orders, that neither write ever waits on a session that waits on it, and that no
+// migration of the set locks both tables, as
+// TestThePriorityMembersMigrationsApplyBesideWritesInBothLockOrders proves of priority_members'
+// (requireMigrationsApplyBesideWritesInBothLockOrders says how). The two writes:
 //
 //   - a component write, which inserts an issue's issue_components row and then appends the
 //     issue's event, whose append runs `update issues … where issues.key = $1` (events/broker.go);
@@ -60,22 +61,28 @@ func TestTheIssueResolvedMigrationsTakeNoAccessExclusiveLockOnReadTables(t *test
 // 20261205103100 takes SHARE ROW EXCLUSIVE on issues and 20261205103101 on issue_components, each
 // in a migration of its own, so neither holds one table while it waits for the other: once the
 // issue write commits, the first applies and lets the component write's event through, and the
-// second waits only for that write's commit. A write then waits behind a migration for at most the
-// migration's own wait, which the test bounds below the 500 ms lock_timeout each trigger migration
-// sets (priorityWriteWaitBound), as R4 of dispatch://INFRA-5609 holds the deploy of #7255 to.
+// second waits only for that write's commit. That is the structure the deploy of these migrations
+// needs: each migration locks at most one existing table, so a write waits behind a migration for
+// at most the runner's lock_timeout. This test's two-table check holds it, and so does
+// TestTheIssueResolvedMigrationsTakeNoAccessExclusiveLockOnReadTables.
 //
 // Negative control: one migration that creates the triggers on both tables, 20261205103101's
-// function and triggers moved into 20261205103100 and 20261205103101 removed. Its attempt takes
-// SHARE ROW EXCLUSIVE on issues and then waits for issue_components behind the component write,
-// which waits for issues behind it, and the attempt gives up after 500 ms with 55P03.
+// function and triggers moved into 20261205103100, 20261205103101 removed with its census, and
+// its entry removed from issueResolvedMigrationFiles. The two-table check fails it on every
+// machine, naming 20261205103100, issues and issue_components, since it reads the migration's
+// statements and no timing. The cycle read fails it only when the cycle forms before the
+// migration's 500 ms lock_timeout ends its first attempt, reading the component write waiting on
+// the migration's backend while that backend waits on the component write; where that attempt
+// gives up first, the second applies with no write open and no cycle forms.
 func TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders(t *testing.T) {
-	// Not parallel: it holds the span from a write's statement to its commit to priorityWriteWaitBound, a wall-clock bound that other tests' load on the same server could stretch.
+	t.Parallel()
 	const insertComponents = `insert into issue_components (issue_key, mode, reason) values ($1, 'none', 'Lock order')`
 	requireMigrationsApplyBesideWritesInBothLockOrders(t, migrationLockOrder{
 		projection: "issue_resolved",
 		first:      issueResolvedTableVersion,
 		last:       issueResolvedFillVersion,
 		count:      len(issueResolvedMigrationFiles),
+		tables:     [2]string{"issues", "issue_components"},
 		setup: []lockOrderStatement{
 			{"the project", `insert into projects (key, name, default_assignee) values ('IRLO', 'Lock order', 'alice@d.example')`, nil},
 			{"the parent issue", `
@@ -83,13 +90,15 @@ func TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders(t *testing.
 		values ('IRLO-1', 'IRLO', 1, 'Parent', '{"kind":"user","id":"alice"}', '00000001')`, nil},
 		},
 		held: lockOrderWrite{name: "component write",
-			first:  lockOrderStatement{"attachment", insertComponents, []any{"IRLO-1"}},
-			second: lockOrderStatement{"event", `update issues set last_seq = last_seq + 1 where issues.key = $1`, []any{"IRLO-1"}}},
+			first:     lockOrderStatement{"attachment", insertComponents, []any{"IRLO-1"}},
+			second:    lockOrderStatement{"event", `update issues set last_seq = last_seq + 1 where issues.key = $1`, []any{"IRLO-1"}},
+			committed: `select exists (select from issue_components where issue_key = 'IRLO-1')`},
 		other: lockOrderWrite{name: "issue write",
 			first: lockOrderStatement{"issue", `
 		insert into issues (key, project_key, number, title, parent_key, created_by, rank)
 		values ('IRLO-2', 'IRLO', 2, 'Child', 'IRLO-1', '{"kind":"user","id":"alice"}', '00000002')`, nil},
-			second: lockOrderStatement{"attachment", insertComponents, []any{"IRLO-2"}}},
+			second:    lockOrderStatement{"attachment", insertComponents, []any{"IRLO-2"}},
+			committed: `select exists (select from issues where key = 'IRLO-2') and exists (select from issue_components where issue_key = 'IRLO-2')`},
 	})
 }
 
@@ -159,7 +168,7 @@ func TestTheIssueResolvedFillLogsItsStartItsProgressAndItsFinish(t *testing.T) {
 	// Not parallel: it swaps the default logger (logtest.SetDefault) and the package's batch size
 	// and progress period, which every fill of this package reads.
 	ctx := context.Background()
-	database := migratedEmptyStore(t)
+	database := openMigratedTestStore(t, latestVersion)
 
 	const issueCount = 12
 	if _, err := database.Pool.Exec(ctx, `insert into projects (key, name, default_assignee) values ('IRFL', 'Resolved Fill', 'alice@d.example')`); err != nil {

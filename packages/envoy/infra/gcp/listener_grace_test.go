@@ -30,6 +30,7 @@ const listenerDurableBindDeadlineSeconds = 135.0
 // (terminationGracePeriodSeconds unset), coupled to stopGrace in
 // packages/envoy/cmd/dispatch/shutdown.go, so a change that moves every grace at once fails here.
 func TestDispatchAndClusteredHubListenerPodsStopInsideTheirGrace(t *testing.T) {
+	t.Parallel()
 	hub := runClusteredHub(t, clusteredArgs())
 	dispatch, err := runDispatch(t, dispatchArgs(), true)
 	require.NoError(t, err)

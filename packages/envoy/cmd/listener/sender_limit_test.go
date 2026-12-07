@@ -22,12 +22,14 @@ import (
 
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/bus/bustest"
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/id"
 	"github.com/sjawhar/envoy/internal/logging"
 	"github.com/sjawhar/envoy/internal/session"
 	"github.com/sjawhar/envoy/internal/store"
 	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // senderLimitEnv is an environment holding values and nothing else, as os.Getenv reads one.
@@ -67,6 +69,9 @@ func requireSenderLimit(t *testing.T, limit *senderLimit, perMinute, burst int) 
 // they are a burst that any limit taking fewer at once would refuse part of. The time they
 // took is logged and not held to a bound: with no limit no clock is read, so the time cannot
 // change an answer, and a bound would fail a slow run (the race detector's) rather than a limit.
+// It waits for the answers through the shared wait (testwait.Returns): its callers' routes and
+// bus clients are held to the give-up (heldToTheGiveUp), so no bound of theirs ends a publish
+// before the give-up, where this wait names what it waited for.
 func requireOneSenderAccepted(t *testing.T, deps *listenerDeps, messages int) {
 	t.Helper()
 	handler := publishHandler(deps, logging.NewWithWriter("test", io.Discard))
@@ -80,7 +85,7 @@ func requireOneSenderAccepted(t *testing.T, deps *listenerDeps, messages int) {
 		recorders[i] = httptest.NewRecorder()
 		sent.Go(func() { handler.ServeHTTP(recorders[i], request) })
 	}
-	sent.Wait()
+	testwait.Returns(t, fmt.Sprintf("the %d messages from one sender to be answered", messages), sent.Wait)
 	elapsed := time.Since(started)
 	for i, recorder := range recorders {
 		if recorder.Code != http.StatusOK {
@@ -88,6 +93,27 @@ func requireOneSenderAccepted(t *testing.T, deps *listenerDeps, messages int) {
 		}
 	}
 	t.Logf("%d messages from one sender, sent at once, all taken in %s", messages, elapsed)
+}
+
+// heldSessionStores is answeredSessionStores on a bus client whose own timers are held to the
+// give-up (bus.WithClock(heldToTheGiveUp(t))): the interest and session registries' opens,
+// their caches' first reads and every read a message makes of them end when the server answers,
+// not at the bus's RequestTimeout on the machine's clock. Their requests wait to the shared
+// give-up (untilGiveUp), as answeredSessionStores's do.
+func heldSessionStores(t *testing.T) (*store.Registry, *session.SessionRegistry) {
+	t.Helper()
+	client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)))
+	registry, err := store.Open(t.Context(), client.Conn, store.WithReplicas(1), store.WithRequestWait(untilGiveUp(t)))
+	if err != nil {
+		t.Fatalf("open the interest registry: %v", err)
+	}
+	waitForRegistry(t, registry)
+	sessions, err := session.OpenSessionRegistry(t.Context(), client.Conn, session.WithSessionReplicas(1), session.WithSessionRequestWait(untilGiveUp(t)))
+	if err != nil {
+		t.Fatalf("open the session registry: %v", err)
+	}
+	waitForSessions(t, sessions)
+	return registry, sessions
 }
 
 func TestSenderLimitSettings(t *testing.T) {
@@ -195,15 +221,21 @@ func TestSenderLimitSettings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("refused: %v", err)
 		}
-		client := setupPublishTestClient(t)
-		registry, sessions := setupSessionsTest(t, nil, nil)
-		requireOneSenderAccepted(t, &listenerDeps{client: client, registry: registry, sessions: sessions, senderLimit: limit}, 100)
+		// The routes, their client's own timers and its bound on an acknowledgement, and the stores'
+		// client's own timers are held to the give-up (heldToTheGiveUp), so no publish of the burst
+		// ends at a bound on the machine's clock.
+		client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		registry, sessions := heldSessionStores(t)
+		requireOneSenderAccepted(t, &listenerDeps{client: client, registry: registry, sessions: sessions, senderLimit: limit, clock: heldToTheGiveUp(t)}, 100)
 	})
 
 	t.Run("listenerDeps with a zero senderLimit accepts 100 messages from one sender in one second", func(t *testing.T) {
-		client := setupPublishTestClient(t)
-		registry, sessions := setupSessionsTest(t, nil, nil)
-		requireOneSenderAccepted(t, &listenerDeps{client: client, registry: registry, sessions: sessions}, 100)
+		// The routes, their client's own timers and its bound on an acknowledgement, and the stores'
+		// client's own timers are held to the give-up (heldToTheGiveUp), so no publish of the burst
+		// ends at a bound on the machine's clock.
+		client := setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		registry, sessions := heldSessionStores(t)
+		requireOneSenderAccepted(t, &listenerDeps{client: client, registry: registry, sessions: sessions, clock: heldToTheGiveUp(t)}, 100)
 	})
 }
 
@@ -230,7 +262,7 @@ func senderLimitSentence(perMinute, burst, seconds int) string {
 }
 
 // senderLimitRig is a listener's /v1 routes over one bus with every store open
-// (knownSessionRig), the wake reports its routes raise (newWakeReporter) read where they arrive,
+// (knownSessionRig), the wake reports its routes raise (newRigWakeReporter) read where they arrive,
 // as send_state_test.go reads them, and a sender limit read at the rig's own clock, now.
 type senderLimitRig struct {
 	*knownSessionRig
@@ -238,19 +270,22 @@ type senderLimitRig struct {
 	wakes *natsgo.Subscription
 }
 
-// newSenderLimitRig is a senderLimitRig on the package's shared server.
-func newSenderLimitRig(t *testing.T) *senderLimitRig {
+// newSenderLimitRig is a senderLimitRig on the package's shared server, with options on the
+// listener's client (setupPublishTestClient).
+func newSenderLimitRig(t *testing.T, options ...bus.ConnectOption) *senderLimitRig {
 	t.Helper()
-	return newSenderLimitRigOn(t, setupPublishTestClient(t), testnats.URL(t))
+	return newSenderLimitRigOn(t, setupPublishTestClient(t, options...), testnats.URL(t))
 }
 
 // newSenderLimitRigOnServer is a senderLimitRig on a server of its own, which the test can stop
-// answering under live connections (testnats.Server.Freeze). options are added to the listener
-// connection's own (bus.WithReplicas(1)).
+// answering under live connections (testnats.Server.Freeze), or whose answers it can hold while
+// the server goes on storing what it is sent (testnats.Server.FreezeReplies). options are added to
+// the listener connection's own (bus.WithReplicas(1), and a JetStream request wait of the time
+// left to the shared give-up, answeredRequests, which options may set again).
 func newSenderLimitRigOnServer(t *testing.T, options ...bus.ConnectOption) (*senderLimitRig, *testnats.Server) {
 	t.Helper()
 	server, url := testnats.Start(t)
-	client, err := bus.ConnectOwningStream([]string{url}, append([]bus.ConnectOption{bus.WithReplicas(1)}, options...)...)
+	client, err := bus.ConnectOwningStream([]string{url}, append([]bus.ConnectOption{bus.WithReplicas(1), answeredRequests(t)}, options...)...)
 	if err != nil {
 		t.Fatalf("connect the listener: %v", err)
 	}
@@ -259,20 +294,18 @@ func newSenderLimitRigOnServer(t *testing.T, options ...bus.ConnectOption) (*sen
 }
 
 // newSenderLimitRigOn is a senderLimitRig over client, a listener's connection to the server url
-// names.
-func newSenderLimitRigOn(t *testing.T, client *bus.Client, url string) *senderLimitRig {
+// names, with stores on the Open of its interest and role claim registry (newKnownSessionRigWith).
+func newSenderLimitRigOn(t *testing.T, client *bus.Client, url string, stores ...store.OpenOption) *senderLimitRig {
 	t.Helper()
-	rig := &senderLimitRig{knownSessionRig: newKnownSessionRigOn(t, client, url), now: senderLimitStart}
-	wakesCtx, stopWakes := context.WithCancel(context.Background())
-	t.Cleanup(stopWakes)
-	rig.deps.wakes = newWakeReporter(wakesCtx, client)
+	rig := &senderLimitRig{knownSessionRig: newKnownSessionRigWith(t, client, url, nil, stores...), now: senderLimitStart}
+	rig.deps.wakes = newRigWakeReporter(t, url)
 	conn := testnats.Connect(t, url)
 	t.Cleanup(conn.Close)
 	wakes, err := conn.SubscribeSync(bus.LegionWakeTopic)
 	if err != nil {
 		t.Fatalf("subscribe to %s: %v", bus.LegionWakeTopic, err)
 	}
-	if err := conn.Flush(); err != nil {
+	if err := conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the wake subscription: %v", err)
 	}
 	rig.wakes = wakes
@@ -300,28 +333,99 @@ func (rig *senderLimitRig) live(t *testing.T, sessionID string, capabilities []s
 // session that stopped leaves behind: a send to it reports a wake before anything else is decided.
 func (rig *senderLimitRig) recorded(t *testing.T, sessionID string, capabilities []string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := rig.known.RecordWithin(ctx, session.KnownSession{SessionID: sessionID, Title: "a stopped target", Capabilities: capabilities}); err != nil {
+	if err := rig.known.RecordWithin(testwait.Context(t), session.KnownSession{SessionID: sessionID, Title: "a stopped target", Capabilities: capabilities}); err != nil {
 		t.Fatalf("record %s: %v", sessionID, err)
 	}
 	rig.record(t, sessionID)
 }
 
-// sendFrom sends a message from sender to target through the rig's routes. fields override or add
-// to the body's, and a nil value removes a field.
-func (rig *senderLimitRig) sendFrom(t *testing.T, sender, target string, fields map[string]any) limitedAnswer {
+// knownSender registers sender through the rig's routes and waits until this listener's caches
+// hold its interest row and its session entry, so the sender stamp of a message it sends reads
+// both from memory (senderStamp) and asks the bus nothing before the message's own publish.
+func (rig *senderLimitRig) knownSender(t *testing.T, sender string) {
 	t.Helper()
-	body := map[string]any{"target_session": target, "source_session": sender, "message": countedMessage}
-	return serveLimited(t, rig.mux, rig.harness.logs.String, postJSON("/v1/messages/send", messageJSON(t, body, fields)))
+	rig.register(t, sender, nil)
+	testwait.Eventually(t, "the listener's caches to hold "+sender+"'s interest row and session entry", func() bool {
+		_, interest := rig.deps.registry.Cached(sender)
+		_, err := rig.deps.sessions.Get(sender)
+		return interest && err == nil
+	})
 }
 
-// publishFrom publishes a message from sender to topic through the rig's routes, with fields as
-// sendFrom takes them.
-func (rig *senderLimitRig) publishFrom(t *testing.T, sender, topic string, fields map[string]any) limitedAnswer {
+// sendRequestFrom is a send of a message from sender to target through the rig's routes. fields
+// override or add to the body's, and a nil value removes a field.
+func (rig *senderLimitRig) sendRequestFrom(t *testing.T, sender, target string, fields map[string]any) *http.Request {
+	t.Helper()
+	body := map[string]any{"target_session": target, "source_session": sender, "message": countedMessage}
+	return postJSON("/v1/messages/send", messageJSON(t, body, fields))
+}
+
+// publishRequestFrom is a publish of a message from sender to topic through the rig's routes,
+// with fields as sendRequestFrom takes them.
+func (rig *senderLimitRig) publishRequestFrom(t *testing.T, sender, topic string, fields map[string]any) *http.Request {
 	t.Helper()
 	body := map[string]any{"topic": topic, "source_session": sender, "message": countedMessage}
-	return serveLimited(t, rig.mux, rig.harness.logs.String, postJSON("/v1/messages/publish", messageJSON(t, body, fields)))
+	return postJSON("/v1/messages/publish", messageJSON(t, body, fields))
+}
+
+// sendFrom sends a message from sender to target through the rig's routes (sendRequestFrom).
+func (rig *senderLimitRig) sendFrom(t *testing.T, sender, target string, fields map[string]any) limitedAnswer {
+	t.Helper()
+	return serveLimited(t, rig.mux, rig.harness.logs.String, rig.sendRequestFrom(t, sender, target, fields))
+}
+
+// publishFrom publishes a message from sender to topic through the rig's routes
+// (publishRequestFrom).
+func (rig *senderLimitRig) publishFrom(t *testing.T, sender, topic string, fields map[string]any) limitedAnswer {
+	t.Helper()
+	return serveLimited(t, rig.mux, rig.harness.logs.String, rig.publishRequestFrom(t, sender, topic, fields))
+}
+
+// start serves request through the rig's routes on a goroutine of its own, so the row can act on
+// what the request has done so far before it reads the answer (pendingAnswer.answer).
+func (rig *senderLimitRig) start(request *http.Request) pendingAnswer {
+	return startLimited(rig.mux, rig.harness.logs.String, request)
+}
+
+// endableRequest is a context for a request that ends, with context.DeadlineExceeded as a
+// caller's deadline ends one, when the row calls end, and at no moment of the wall clock: its
+// deadline is on a fake clock of the row's own, which end moves past it. A route derives its own
+// budget from the request's context, so the request's end ends the route's work as the budget's
+// end would. A row stands it in for a route budget (listenerSendRequestBudget, on the routes'
+// clock) that nothing else ends in time where the row's verdict is the same wherever the request
+// ends, or ends it only once the fact it reads is in.
+func endableRequest(t *testing.T) (ctx context.Context, end func()) {
+	t.Helper()
+	clock := clocktest.New(senderLimitStart)
+	ctx, cancel := clock.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	return ctx, func() { clock.Advance(time.Minute) }
+}
+
+// awaitServerStored waits until server itself, read beside its relay (testnats.Server.StoredOn),
+// holds one message on subject: a message the listener sent while the relay held the server's
+// answers (testnats.Server.FreezeReplies) has reached the stream, and its acknowledgement waits in
+// the relay. It fails at once should pending answer first.
+func (p pendingAnswer) awaitServerStored(t *testing.T, server *testnats.Server, subject string) {
+	t.Helper()
+	ctx := testwait.Context(t)
+	what := "the server itself to store the message on " + subject + " whose acknowledgement its relay holds"
+	testwait.Until(t, what, func() (uint64, bool) {
+		p.requireUnanswered(t, what)
+		stored := server.StoredOn(t, ctx, bus.Stream, subject)
+		return stored, stored == 1
+	})
+}
+
+// requireUnanswered fails the test when the request has answered already: the route ended before
+// what, which the row waits for, and that wait would otherwise run on to its give-up.
+func (p pendingAnswer) requireUnanswered(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case recorder := <-p.answered:
+		t.Fatalf("%s %s answered %d before %s: %s", p.request.Method, p.request.URL.Path, recorder.Code, what, recorder.Body.String())
+	default:
+	}
 }
 
 // spend takes n messages of sender's count, each a publish to a team topic of its own that the
@@ -352,16 +456,35 @@ func (rig *senderLimitRig) requireCount(t *testing.T, sender string, has bool) {
 // forward's number among them, from 1, and the forward itself, which intercept makes or does not,
 // and answers in its place. It answers the count of the forwards the routes made so far.
 func (rig *senderLimitRig) interceptForwards(intercept func(n int, forward func() (func() (bus.StoredAck, error), error)) (func() (bus.StoredAck, error), error)) *int {
+	return rig.interceptForwardWaits(func(n int, window time.Duration, forward func(time.Duration) (func() (bus.StoredAck, error), error)) (func() (bus.StoredAck, error), error) {
+		return intercept(n, func() (func() (bus.StoredAck, error), error) { return forward(window) })
+	})
+}
+
+// interceptForwardWaits is interceptForwards with the forward's wait for the stream's
+// acknowledgement in intercept's hands: it is handed the wait the route gave the forward
+// (forwardWindow), and makes the forward with whatever wait it passes.
+func (rig *senderLimitRig) interceptForwardWaits(intercept func(n int, window time.Duration, forward func(time.Duration) (func() (bus.StoredAck, error), error)) (func() (bus.StoredAck, error), error)) *int {
 	forwards := 0
 	delivery := *rig.deps.delivery
 	forwardRole := delivery.forwardRole
 	delivery.forwardRole = func(subject string, item contracts.Envelope, msgID string, timeout time.Duration) (func() (bus.StoredAck, error), error) {
 		forwards++
-		return intercept(forwards, func() (func() (bus.StoredAck, error), error) { return forwardRole(subject, item, msgID, timeout) })
+		return intercept(forwards, timeout, func(wait time.Duration) (func() (bus.StoredAck, error), error) {
+			return forwardRole(subject, item, msgID, wait)
+		})
 	}
 	rig.deps.delivery = &delivery
 	return &forwards
 }
+
+// frozenForwardWait is the wait for the stream's acknowledgement a row gives a role forward it
+// makes into a server that answers nothing (interceptForwardWaits), in place of the route's own
+// (forwardWindow: the client's request wait, the time left to the shared give-up, where the rig's
+// client sets one, else up to roleForwardTimeout). It ends the forward's own wait, nats.go's, which
+// no module clock reaches, and no acknowledgement can come whatever its length, so the forward ends
+// unacknowledged wherever the wait ends.
+const frozenForwardWait = 50 * time.Millisecond
 
 // loseFirstForwardAck has the stream store the first role forward the rig's routes make and its
 // acknowledgement lost on the way back: once the stream stored it, then runs, and the forward's
@@ -422,22 +545,52 @@ type limitedAnswer struct {
 }
 
 // serveLimited serves request through handler and reads its answer, with the one record line the
-// route wrote for it: the line of the route's name among those logs gained while it was served. A
-// route writes that line as it answers, so it is there once ServeHTTP returns.
+// route wrote for it (readLimited) among those logs gained while it was served.
 func serveLimited(t *testing.T, handler http.Handler, logs func() string, request *http.Request) limitedAnswer {
+	t.Helper()
+	before := len(logs())
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return readLimited(t, request, recorder, logs()[before:])
+}
+
+// pendingAnswer is a request a handler serves on a goroutine of its own (startLimited), whose
+// answer the row reads once it has acted on what the request has done so far.
+type pendingAnswer struct {
+	request  *http.Request
+	logs     func() string
+	before   int
+	answered <-chan *httptest.ResponseRecorder
+}
+
+// startLimited serves request through handler on a goroutine of its own.
+func startLimited(handler http.Handler, logs func() string, request *http.Request) pendingAnswer {
+	pending := pendingAnswer{request: request, logs: logs, before: len(logs())}
+	pending.answered = serveInBackground(handler, request)
+	return pending
+}
+
+// answer waits through the shared wait for the request's answer, and reads it as serveLimited
+// does, with the one record line the route wrote among those logs gained since the request began.
+func (p pendingAnswer) answer(t *testing.T) limitedAnswer {
+	t.Helper()
+	recorder := testwait.Receive(t, p.request.Method+" "+p.request.URL.Path+" to answer", p.answered)
+	return readLimited(t, p.request, recorder, p.logs()[p.before:])
+}
+
+// readLimited reads the answer recorder holds for request, with the one record line the route
+// wrote for it: the line of the route's name in written, the logs gained while it was served. A
+// route writes that line as it answers, so it is there once ServeHTTP returns.
+func readLimited(t *testing.T, request *http.Request, recorder *httptest.ResponseRecorder, written string) limitedAnswer {
 	t.Helper()
 	name := "listener publish"
 	if request.URL.Path == "/v1/messages/send" {
 		name = "listener send"
 	}
-	before := len(logs())
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
 	answer := limitedAnswer{status: recorder.Code, retryAfter: recorder.Header().Get("Retry-After"), raw: recorder.Body.String()}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil {
 		t.Fatalf("decode the answer %s: %v", answer.raw, err)
 	}
-	written := logs()[before:]
 	lines := linesIn(written, name, nil)
 	if len(lines) != 1 {
 		t.Fatalf("%s %s wrote %d %q lines, want one:\n%s", request.Method, request.URL.Path, len(lines), name, written)
@@ -526,7 +679,16 @@ func requireRoleSendLinesNameNoSender(t *testing.T, logs string) {
 // count.
 func TestSenderLimitRoutes(t *testing.T) {
 	t.Parallel()
-	rig := newSenderLimitRig(t)
+	// The listener client's own timers, its bound on an acknowledgement and the routes are held to
+	// the give-up (heldToTheGiveUp), so no answer a row reads ends at a bound on the machine's clock.
+	// The interest and role claim registry takes the routes' clock as its timer clock
+	// (store.WithTimerClock), so a claim the claim route makes reads and arms its tries' deadline on
+	// the clock that armed the route's budget.
+	routes := heldToTheGiveUp(t)
+	rig := newSenderLimitRigOn(t, setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t))),
+		testnats.URL(t), store.WithTimerClock(routes))
+	budgetsUntilTheDeadline(t, rig.deps)
+	rig.deps.clock = routes
 
 	t.Run("send after the burst: 429, Retry-After, body, sentence, line naming the sender, nothing stored", func(t *testing.T) {
 		rig.limit(4, 2)
@@ -575,7 +737,7 @@ func TestSenderLimitRoutes(t *testing.T) {
 		unkept := rig.publishFrom(t, other, contracts.RoleTopicPrefix+role, map[string]any{"keep": false})
 		unkept.requireStatus(t, "another sender's message with keep false", http.StatusNotFound)
 		awaitWake(t, rig.wakes, wakeKindRole, role)
-		requireNoWake(t, rig.wakes, wakeKindRole, role)
+		requireNoWake(t, rig.deps.wakes, rig.wakes, wakeKindRole, role)
 		assertNothingKept(t, rig.harness.client, role)
 
 		rig.register(t, claimant, nil)
@@ -585,9 +747,7 @@ func TestSenderLimitRoutes(t *testing.T) {
 		if delivered.Holder != claimant {
 			t.Fatalf("the message after the claim went to %q, want %s; body %s", delivered.Holder, claimant, delivered.raw)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		stored, err := readStored(ctx, rig.harness.client, contracts.LegacyAgentSubject(claimant))
+		stored, err := readStored(testwait.Context(t), rig.harness.client, contracts.LegacyAgentSubject(claimant))
 		if err != nil {
 			t.Fatalf("read what the stream holds for %s: %v", claimant, err)
 		}
@@ -615,7 +775,7 @@ func TestSenderLimitRoutes(t *testing.T) {
 		// rig is shown to read the session's wake reports, and that one is the only one.
 		rig.sendFrom(t, other, gone, nil).requireStatus(t, "another sender's send", http.StatusNotFound)
 		awaitWake(t, rig.wakes, wakeKindAgent, gone)
-		requireNoWake(t, rig.wakes, wakeKindAgent, gone)
+		requireNoWake(t, rig.deps.wakes, rig.wakes, wakeKindAgent, gone)
 		rig.requireCount(t, sender, false)
 	})
 
@@ -689,43 +849,83 @@ func TestSenderLimitRoutes(t *testing.T) {
 // sender's next message, and off the field sender on the message's own line.
 func TestSenderLimitCost(t *testing.T) {
 	t.Parallel()
-	rig := newSenderLimitRig(t)
+	// The listener client's own timers, its bound on an acknowledgement, the routes and the delivery
+	// configuration are held to the give-up (heldToTheGiveUp), so no answer a row reads ends at a
+	// bound on the machine's clock: a keep's window (roleKeepPublishWindow) and its read of the
+	// role's holder among them. A row on a rig of its own says which of those clocks it holds, moves
+	// or keeps real.
+	rig := newSenderLimitRig(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	budgetsUntilTheDeadline(t, rig.deps)
+	rig.deps.clock = heldToTheGiveUp(t)
+	rig.deps.delivery.clock = heldToTheGiveUp(t)
 	logs := rig.harness.logs.String
 	steer := map[string]any{"payload": `{"delivery":{"mode":"steer"}}`}
 
+	// The send's read of its target is bounded on the routes' clock (sendSessionReadTimeout,
+	// liveSessionEntry), so the row moves a fake past that bound once the read has armed it, and the
+	// frozen bucket's silence ends the send there rather than a second later.
 	t.Run("send while the bus is down before any wake report (503) costs nothing", func(t *testing.T) {
-		frozen, server := newSenderLimitRigOnServer(t)
+		// The freeze cuts no connection, so the listener client's own timers and its bound on an
+		// acknowledgement are held to the give-up (heldToTheGiveUp): the sender's next message, after
+		// the thaw, is answered when the stream answers it. The routes run on the row's own fake.
+		frozen, server := newSenderLimitRigOnServer(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
 		frozen.limit(4, 1)
+		routes := clocktest.New(senderLimitStart)
+		frozen.deps.clock = routes
 		const sender, target = "ses_cost_bus_down", "ses_cost_bus_down_target"
 		thaw := server.Freeze(t)
 		t.Cleanup(thaw)
-		down := frozen.sendFrom(t, sender, target, nil)
+		pending := frozen.start(frozen.sendRequestFrom(t, sender, target, nil))
+		readEnds := routes.Now().Add(sendSessionReadTimeout)
+		routes.AwaitArmedAt(t, "the send's read of its target from the frozen bucket", readEnds)
+		routes.Set(readEnds)
+		down := pending.answer(t)
 		thaw()
 		down.requireStatus(t, "the send while the bus is down", http.StatusServiceUnavailable)
 		down.requireOutcome(t, "the send while the bus is down", outcomeBusUnavailable)
 		down.requireUnnamed(t, "the send while the bus is down")
-		requireNoWake(t, frozen.wakes, wakeKindAgent, target)
+		requireNoWake(t, frozen.deps.wakes, frozen.wakes, wakeKindAgent, target)
 		frozen.requireCount(t, sender, true)
 	})
 
 	// A publish that waits for NATS to reconnect sends nothing: the bus answers the route's
 	// deadline before any send (bus.ErrUnacknowledged does not wrap it), so the stream cannot hold
-	// the message and the 503 gives the take back.
+	// the message and the 503 gives the take back. The sender's rows are in the listener's caches,
+	// so the sender stamp asks the bus nothing and the publish reaches the bus's wait for the
+	// connection, which arms the publish's acknowledgement bound on acks (a fake the row never
+	// moves): once that is armed, the request ends. The client redials at once after the cut
+	// (bus.WithPromptReconnect), so the row's wait for the reconnect after the restart is short.
 	t.Run("topic publish while the listener waits for NATS to reconnect, sending nothing (503) costs nothing", func(t *testing.T) {
-		down, server := newSenderLimitRigOnServer(t)
+		acks := clocktest.New(senderLimitStart)
+		down, server := newSenderLimitRigOnServer(t, startGuardAtGiveUp(t), bus.WithPromptReconnect(), bus.WithPublishAcknowledgementClock(acks), bus.WithBucketReadTimeout(untilGiveUp(t)))
+		budgetsUntilTheDeadline(t, down.deps)
+		// The routes are held to the give-up (heldToTheGiveUp), so the publish ends at the request's
+		// end below and at no budget of the route's. The client keeps its own clock: the row stops and
+		// starts its server, and the client must reconnect. So the bound the bus arms on that clock for
+		// each bucket read it bounds itself (RequestTimeout) takes the time left to the give-up
+		// instead (bus.WithBucketReadTimeout), and a read the server never answers ends there.
+		down.deps.clock = heldToTheGiveUp(t)
 		down.limit(4, 1)
 		const sender = "ses_cost_reconnecting"
+		down.knownSender(t, sender)
 		client := down.harness.client
 		server.Stop(t)
-		waitFor(t, "the listener's connection to reconnect after its server stopped", func() bool {
+		testwait.Eventually(t, "the listener's connection to reconnect after its server stopped", func() bool {
 			return !client.Connected() && client.Connection().IsReconnecting()
 		})
-		unsent := down.publishFrom(t, sender, "notifications.team.sender-limit-reconnecting-"+id.New(), nil)
+		// The request's end stands in for the route's budget (listenerSendRequestBudget, on the
+		// routes' clock, here held to the give-up): the same 503 that sent nothing wherever it lands.
+		ctx, end := endableRequest(t)
+		armed := len(acks.Armed())
+		pending := down.start(down.publishRequestFrom(t, sender, "notifications.team.sender-limit-reconnecting-"+id.New(), nil).WithContext(ctx))
+		acks.AwaitArmed(t, "the publish's acknowledgement bound, armed as the publish waits for the connection", armed+1)
+		end()
+		unsent := pending.answer(t)
 		unsent.requireStatus(t, "the publish while NATS reconnects", http.StatusServiceUnavailable)
 		unsent.requireOutcome(t, "the publish while NATS reconnects", outcomeBusUnavailable)
 		unsent.requireUnnamed(t, "the publish while NATS reconnects")
 		server.Start(t)
-		waitFor(t, "the listener's bus to answer again after its server started", func() bool {
+		testwait.Eventually(t, "the listener's bus to answer again after its server started", func() bool {
 			if !client.Connected() {
 				return false
 			}
@@ -836,6 +1036,13 @@ func TestSenderLimitCost(t *testing.T) {
 
 	t.Run("409 for a target with an entry costs nothing", func(t *testing.T) {
 		rig.limit(4, 1)
+		// The routes are held to the give-up (heldToTheGiveUp), a fake of this row's own in place
+		// of the rig's, so the probe's bound (connectionProbeTimeout) never ends on its own and the
+		// send reads the no-responders answer however late it comes: a probe whose bound ended first
+		// would read connected.
+		routes := rig.deps.clock
+		rig.deps.clock = heldToTheGiveUp(t)
+		t.Cleanup(func() { rig.deps.clock = routes })
 		const sender, target = "ses_cost_entry_409", "ses_cost_entry_409_target"
 		// A registration in consumer mode that nothing holds the relay subject of: the probe meets
 		// no responders, so the entry reads stopped and no wake is reported for it.
@@ -844,7 +1051,7 @@ func TestSenderLimitCost(t *testing.T) {
 		stopped.requireStatus(t, "the connected_only send to a stopped entry", http.StatusConflict)
 		stopped.requireOutcome(t, "the connected_only send to a stopped entry", outcomeSessionStopped)
 		stopped.requireUnnamed(t, "the connected_only send to a stopped entry")
-		requireNoWake(t, rig.wakes, wakeKindAgent, target)
+		requireNoWake(t, rig.deps.wakes, rig.wakes, wakeKindAgent, target)
 		rig.requireCount(t, sender, true)
 	})
 
@@ -939,8 +1146,28 @@ func TestSenderLimitCost(t *testing.T) {
 			}
 			return ack, err
 		}
+		// The keep pauses inProcessPause after the stream's refusal before it sends again, on the
+		// delivery configuration's clock, here a fake of the row's own that the row moves past the
+		// pause once the keep has armed it. The keep's window (roleKeepPublishWindow) runs on the
+		// same fake, armed before the pause and due after it, so the move ends the pause alone.
+		pauses := clocktest.New(senderLimitStart)
+		delivery.clock = pauses
 		rig.deps.delivery = &delivery
-		kept := rig.publishFrom(t, sender, contracts.RoleTopicPrefix+role, nil)
+		pending := rig.start(rig.publishRequestFrom(t, sender, contracts.RoleTopicPrefix+role, nil))
+		pauseEnds := pauses.Now().Add(inProcessPause)
+		pauses.AwaitArmedAt(t, "the keep's pause after the stream refused its first send as in process", pauseEnds)
+		armed, moved := pauses.SetWhen(func(_ time.Time, armed []time.Time) (time.Time, bool) {
+			for _, at := range armed {
+				if at.Before(pauseEnds) {
+					return pauseEnds, false
+				}
+			}
+			return pauseEnds, true
+		})
+		if !moved {
+			t.Fatalf("the keep's clock holds the deadlines %v, want none due before its pause ends at %s, which the move past the pause would end too", armed, pauseEnds)
+		}
+		kept := pending.answer(t)
 		kept.requireStatus(t, "the kept message whose first send went unanswered", http.StatusAccepted)
 		if !kept.Kept || sends != 2 {
 			t.Fatalf("the message answered %s after %d keep sends, want kept after two", kept.raw, sends)
@@ -1000,8 +1227,12 @@ func TestSenderLimitCost(t *testing.T) {
 	})
 
 	t.Run("send to a session with only a record while the stream is full (503 stream_full after the wake) costs one", func(t *testing.T) {
-		client := setupPublishTestClient(t, bus.WithStreamMaxBytes(16<<10))
+		// The listener client's own timers, its bound on an acknowledgement and the routes are held
+		// to the give-up (heldToTheGiveUp): the 503 is the full stream's refusal, not a bound's end.
+		client := setupPublishTestClient(t, bus.WithStreamMaxBytes(16<<10), startGuardAtGiveUp(t),
+			bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
 		full := newSenderLimitRigOn(t, client, testnats.URL(t))
+		full.deps.clock = heldToTheGiveUp(t)
 		full.limit(4, 1)
 		const sender, target = "ses_cost_full", "ses_cost_full_target"
 		full.recorded(t, target, nil)
@@ -1015,36 +1246,175 @@ func TestSenderLimitCost(t *testing.T) {
 	})
 
 	// A publish whose acknowledgement does not arrive in time may have stored the message, so the
-	// 503 costs one (bus.ErrUnacknowledged). The server stops answering before the publish route's
-	// one read, the sender stamp's, which only enriches the envelope, so the publish goes out into
-	// the frozen connection and waits out the route's deadline. Thawed, the server stores what the
-	// listener sent.
+	// 503 costs one (bus.ErrUnacknowledged). The sender's rows are in the listener's caches, so the
+	// publish route's one read, the sender stamp's, which only enriches the envelope, asks the bus
+	// nothing, and the publish is the first thing the route sends. The server's answers stop
+	// reaching the listener before it (testnats.Server.FreezeReplies): the server stores the
+	// publish and its acknowledgement waits in the relay. The request ends once the server holds
+	// the message, so it ends after the send however long the send took.
 	t.Run("topic publish answered 503 after the listener sent it, its acknowledgement lost, costs one", func(t *testing.T) {
-		lost, server := newSenderLimitRigOnServer(t)
+		// The listener client's own timers, its bound on an acknowledgement and the routes are held
+		// to the give-up (heldToTheGiveUp): the hold of the server's answers cuts no connection, and
+		// only the request's end below ends the publish.
+		lost, server := newSenderLimitRigOnServer(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		budgetsUntilTheDeadline(t, lost.deps)
+		lost.deps.clock = heldToTheGiveUp(t)
 		lost.limit(4, 1)
 		const sender = "ses_cost_publish_unacknowledged"
+		lost.knownSender(t, sender)
 		topic := "notifications.team.sender-limit-unacknowledged-" + id.New()
-		thaw := server.Freeze(t)
+		thaw := server.FreezeReplies(t)
 		t.Cleanup(thaw)
-		unacknowledged := lost.publishFrom(t, sender, topic, nil)
+		// The request's end stands in for the route's budget (listenerSendRequestBudget, on the
+		// routes' clock, here held to the give-up): the same 503 wherever it lands after the send.
+		ctx, end := endableRequest(t)
+		pending := lost.start(lost.publishRequestFrom(t, sender, topic, nil).WithContext(ctx))
+		pending.awaitServerStored(t, server, topic)
+		end()
+		unacknowledged := pending.answer(t)
 		thaw()
 		unacknowledged.requireStatus(t, "the publish whose acknowledgement was lost", http.StatusServiceUnavailable)
 		unacknowledged.requireOutcome(t, "the publish whose acknowledgement was lost", outcomeBusUnavailable)
 		unacknowledged.requireNamed(t, "the publish whose acknowledgement was lost", sender)
-		waitFor(t, "the stream to store the publish the frozen server held", func() bool {
-			return lost.storedOn(t, topic) == 1
-		})
+		if stored := lost.storedOn(t, topic); stored != 1 {
+			t.Fatalf("the stream holds %d messages on %s through the listener's connection, want the publish whose acknowledgement was lost", stored, topic)
+		}
 		lost.requireCount(t, sender, false)
 	})
 
-	// The same holds for a send to a target with an entry. Its target is read before the publish,
-	// so the server stops answering later: a stand-in for the target's plugin freezes it as the
-	// send's connection probe reaches it and answers nothing, which the probe reads as connected.
+	// The same holds for a send to a target with an entry, which the send probes. The target is a
+	// registration in consumer mode, and its entry and the sender's rows are in the listener's
+	// caches, so nothing the send reads asks the bus before its probe and its publish. A stand-in
+	// for the target's plugin hears the probe and answers nothing. The probe flushes its request
+	// right after it publishes it, and waits for the answer to that flush on the wall clock before
+	// its wait for a reply begins (bus.Client.RequestCore), so the stand-in flushes the listener's
+	// connection too, whose flushes the server answers in order, and only once that flush is
+	// answered holds the server's answers (testnats.Server.FreezeReplies). The probe writes its
+	// flush in the same step as its request, and the stand-in writes its own only once that request
+	// has crossed the server to it, so the probe's flush is answered first. A probe paused between
+	// its publish and its flush for longer than that crossing would find its flush held, and the
+	// row would then fail. The routes run on a fake clock, on which the probe armed its bound
+	// (connectionProbeTimeout) before it sent the request the stand-in heard, and on which the route
+	// arms its budget too, which is not due by the probe's bound. The row moves that clock past the
+	// probe's bound, so the probe reads the silence as connected and the send publishes to the
+	// server whose answers are held: the server stores the message and its acknowledgement waits in
+	// the relay.
 	t.Run("send to a live target answered 503 after the listener sent it, its acknowledgement lost, costs one", func(t *testing.T) {
-		lost, server := newSenderLimitRigOnServer(t)
+		// The listener client's own timers and its bound on an acknowledgement are held to the
+		// give-up (heldToTheGiveUp): the hold of the server's answers cuts no connection, and only the
+		// request's end below ends the send. The routes run on the row's own fake, which it moves
+		// past the probe's bound.
+		lost, server := newSenderLimitRigOnServer(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		budgetsUntilTheDeadline(t, lost.deps)
 		lost.limit(4, 1)
+		routes := clocktest.New(senderLimitStart)
+		lost.deps.clock = routes
 		const sender, target = "ses_cost_send_unacknowledged", "ses_cost_send_unacknowledged_target"
+		subject := contracts.LegacyAgentSubject(target)
 		lost.register(t, target, nil)
+		lost.knownSender(t, sender)
+		testwait.Eventually(t, "the listener's session cache to hold "+target+"'s entry", func() bool {
+			_, state := lost.deps.sessions.Lookup(target)
+			return notGone(state)
+		})
+		// probeHeard is what the stand-in did on hearing the probe: the thaw of the server's answers
+		// it holds, and its flush of the listener's connection before it held them.
+		type probeHeard struct {
+			thaw    func()
+			flushed error
+		}
+		heard := make(chan probeHeard, 1)
+		t.Cleanup(func() {
+			select {
+			case probe := <-heard:
+				probe.thaw()
+			default:
+			}
+		})
+		var hold sync.Once
+		plugin := testnats.Connect(t, lost.url)
+		t.Cleanup(plugin.Close)
+		// The probe's handler flushes on the subscription's goroutine, so its context is made here,
+		// on the test's.
+		flushContext := testnats.Context(t)
+		if _, err := plugin.Subscribe(bus.DeliverSubject(target), func(msg *natsgo.Msg) {
+			if msg.Header.Get(bus.ConnectionProbeHeader) == "" {
+				return
+			}
+			hold.Do(func() {
+				flushed := lost.harness.client.Connection().FlushWithContext(flushContext)
+				heard <- probeHeard{thaw: server.FreezeReplies(t), flushed: flushed}
+			})
+		}); err != nil {
+			t.Fatalf("subscribe %s's relay subject: %v", target, err)
+		}
+		if err := plugin.FlushWithContext(testnats.Context(t)); err != nil {
+			t.Fatalf("flush the relay subscription: %v", err)
+		}
+		probeEnds := routes.Now().Add(connectionProbeTimeout)
+		// The request's end stands in for the route's budget (listenerSendRequestBudget, armed on
+		// routes and not due by probeEnds): the same 503 wherever it lands after the send.
+		ctx, end := endableRequest(t)
+		pending := lost.start(lost.sendRequestFrom(t, sender, target, nil).WithContext(ctx))
+		probe := testwait.Until(t, "the stand-in for "+target+"'s plugin to hear the send's connection probe", func() (probeHeard, bool) {
+			select {
+			case probe := <-heard:
+				return probe, true
+			default:
+			}
+			select {
+			case recorder := <-pending.answered:
+				t.Fatalf("the send probed nothing, so its publish met no frozen server; body %s", recorder.Body.String())
+			default:
+			}
+			return probeHeard{}, false
+		})
+		t.Cleanup(probe.thaw)
+		if probe.flushed != nil {
+			t.Fatalf("flush the listener's connection before holding the server's answers: %v", probe.flushed)
+		}
+		// Nothing has moved the routes' clock, so the probe's bound falls due at probeEnds, and the
+		// move there fires it. No other timer on that clock may fall due by then, or the move would
+		// end another of the route's waits with the probe's.
+		armed, moved := routes.SetWhen(func(_ time.Time, armed []time.Time) (time.Time, bool) {
+			due := 0
+			for _, at := range armed {
+				if !at.After(probeEnds) {
+					due++
+				}
+			}
+			return probeEnds, due == 0 || due == 1 && armed[0].Equal(probeEnds)
+		})
+		if !moved {
+			t.Fatalf("the routes' clock holds the deadlines %v, want none due by the probe's bound at %s but that bound", armed, probeEnds)
+		}
+		pending.awaitServerStored(t, server, subject)
+		end()
+		unacknowledged := pending.answer(t)
+		probe.thaw()
+		unacknowledged.requireStatus(t, "the send whose acknowledgement was lost", http.StatusServiceUnavailable)
+		unacknowledged.requireOutcome(t, "the send whose acknowledgement was lost", outcomeBusUnavailable)
+		unacknowledged.requireNamed(t, "the send whose acknowledgement was lost", sender)
+		if stored := lost.storedOn(t, subject); stored != 1 {
+			t.Fatalf("the stream holds %d messages on %s through the listener's connection, want the send whose acknowledgement was lost", stored, subject)
+		}
+		lost.requireCount(t, sender, false)
+	})
+
+	// The holder answers no receipt: a forward is delivered once the stream acknowledges storing it
+	// (startRoleForward). The server stops answering as the first forward goes out, after the send
+	// resolved its holder live, so no acknowledgement arrives, and the next resolution waits on the
+	// frozen server until the send's window ends, which the request's end stands in for.
+	t.Run("role send whose receipt times out (504) costs one", func(t *testing.T) {
+		// The listener client's own timers, its bound on an acknowledgement and the routes are held
+		// to the give-up (heldToTheGiveUp): the freeze cuts no connection, the 504 is the send's
+		// window's end, which the request's end stands in for, and the sender's next message after
+		// the thaw is answered when the stream answers it.
+		frozen, server := newSenderLimitRigOnServer(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		frozen.deps.clock = heldToTheGiveUp(t)
+		frozen.limit(4, 1)
+		const sender, holder, role = "ses_cost_timed_out", "ses_cost_timed_out_holder", "cost-timed-out"
+		claimRoleFor(t, frozen.deps.registry, frozen.deps.sessions, holder, role, nil)
 		thaws := make(chan func(), 1)
 		t.Cleanup(func() {
 			select {
@@ -1053,57 +1423,33 @@ func TestSenderLimitCost(t *testing.T) {
 			default:
 			}
 		})
-		var freeze sync.Once
-		plugin := testnats.Connect(t, lost.url)
-		t.Cleanup(plugin.Close)
-		if _, err := plugin.Subscribe(bus.DeliverSubject(target), func(msg *natsgo.Msg) {
-			if msg.Header.Get(bus.ConnectionProbeHeader) != "" {
-				freeze.Do(func() { thaws <- server.Freeze(t) })
+		frozen.interceptForwardWaits(func(n int, window time.Duration, forward func(time.Duration) (func() (bus.StoredAck, error), error)) (func() (bus.StoredAck, error), error) {
+			if n > 1 {
+				return forward(window)
 			}
-		}); err != nil {
-			t.Fatalf("subscribe %s's relay subject: %v", target, err)
-		}
-		if err := plugin.Flush(); err != nil {
-			t.Fatalf("flush the relay subscription: %v", err)
-		}
-		unacknowledged := lost.sendFrom(t, sender, target, nil)
-		select {
-		case thaw := <-thaws:
-			thaw()
-		default:
-			t.Fatalf("the send probed nothing, so its publish met no frozen server; body %s", unacknowledged.raw)
-		}
-		unacknowledged.requireStatus(t, "the send whose acknowledgement was lost", http.StatusServiceUnavailable)
-		unacknowledged.requireOutcome(t, "the send whose acknowledgement was lost", outcomeBusUnavailable)
-		unacknowledged.requireNamed(t, "the send whose acknowledgement was lost", sender)
-		waitFor(t, "the stream to store the send the frozen server held", func() bool {
-			return lost.storedOn(t, contracts.LegacyAgentSubject(target)) == 1
-		})
-		lost.requireCount(t, sender, false)
-	})
-
-	t.Run("role send whose receipt times out (504) costs one", func(t *testing.T) {
-		frozen, server := newSenderLimitRigOnServer(t)
-		frozen.limit(4, 1)
-		const sender, holder, role = "ses_cost_timed_out", "ses_cost_timed_out_holder", "cost-timed-out"
-		claimRoleFor(t, frozen.deps.registry, frozen.deps.sessions, holder, role, nil)
-		// The holder answers no receipt: a forward is delivered once the stream acknowledges
-		// storing it (startRoleForward). The server stops answering as the first forward goes
-		// out, after the send resolved its holder live, so no acknowledgement arrives and every
-		// later resolution waits out the window.
-		var thaw func()
-		frozen.interceptForwards(func(_ int, forward func() (func() (bus.StoredAck, error), error)) (func() (bus.StoredAck, error), error) {
-			if thaw == nil {
-				thaw = server.Freeze(t)
-				t.Cleanup(thaw)
-			}
-			return forward()
+			thaw := server.Freeze(t)
+			wait, err := forward(frozenForwardWait)
+			thaws <- thaw
+			return wait, err
 		})
 		before := len(frozen.harness.logs.String())
-		timedOut := frozen.publishFrom(t, sender, contracts.RoleTopicPrefix+role, nil)
-		if thaw == nil {
-			t.Fatalf("the role send forwarded nothing, so no acknowledgement was stopped; body %s", timedOut.raw)
-		}
+		// The request's end stands in for the send's window (publishDeliveryWindow, on the routes'
+		// clock, here held to the give-up): the same 504 wherever it lands after the first forward.
+		ctx, end := endableRequest(t)
+		pending := frozen.start(frozen.publishRequestFrom(t, sender, contracts.RoleTopicPrefix+role, nil).WithContext(ctx))
+		const forwarded = "the role send's first forward, made into the frozen server"
+		thaw := testwait.Until(t, forwarded, func() (func(), bool) {
+			select {
+			case thaw := <-thaws:
+				return thaw, true
+			default:
+				pending.requireUnanswered(t, forwarded)
+				return nil, false
+			}
+		})
+		t.Cleanup(thaw)
+		end()
+		timedOut := pending.answer(t)
 		thaw()
 		timedOut.requireStatus(t, "the role send whose window ended", http.StatusGatewayTimeout)
 		timedOut.requireOutcome(t, "the role send whose window ended", outcomeDeliveryFailed)
@@ -1118,7 +1464,11 @@ func TestSenderLimitCost(t *testing.T) {
 	// the next pass answers the steer 403 (settledBeforeForward). The same holds for every answer
 	// that pass can give after an attempt: an echo and a repeat as well as the 403.
 	t.Run("role send answered 403 by a later holder after a forward the stream stored costs one", func(t *testing.T) {
-		moved := newSenderLimitRig(t)
+		// The listener client's own timers, its bound on an acknowledgement and the routes are held
+		// to the give-up (heldToTheGiveUp), so no answer the row reads ends at a bound on the
+		// machine's clock.
+		moved := newSenderLimitRig(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		moved.deps.clock = heldToTheGiveUp(t)
 		moved.limit(4, 1)
 		const sender, first, next, role = "ses_cost_moved", "ses_cost_moved_first", "ses_cost_moved_next", "cost-moved"
 		claimRoleFor(t, moved.deps.registry, moved.deps.sessions, first, role, []string{"steer"})
@@ -1143,7 +1493,14 @@ func TestSenderLimitCost(t *testing.T) {
 	// lost and the holder gives the role up, so the next pass finds the role unclaimed and answers
 	// the earlier attempt's kept copy.
 	t.Run("role send answered 202 for a repeat of a kept copy after a forward the stream stored costs one", func(t *testing.T) {
-		released := newSenderLimitRig(t)
+		// The listener client's own timers, its bound on an acknowledgement, the routes and the
+		// delivery configuration are held to the give-up (heldToTheGiveUp), so no answer the row
+		// reads ends at a bound on the machine's clock: the earlier attempt's keep
+		// (roleKeepPublishWindow) among them. The configuration's clock is set before the row
+		// copies it.
+		released := newSenderLimitRig(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		released.deps.clock = heldToTheGiveUp(t)
+		released.deps.delivery.clock = heldToTheGiveUp(t)
 		released.limit(4, 1)
 		const sender, holder, role = "ses_cost_released", "ses_cost_released_holder", "cost-released"
 		idempotencyKey := uuid.NewString()
@@ -1156,9 +1513,7 @@ func TestSenderLimitCost(t *testing.T) {
 		forwards := released.loseFirstForwardAck(func() {
 			// The claim names no process, so the release is the forced one DELETE
 			// /v1/interests/<session_id> makes (store.RoleReleaseAuthority.Force).
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if _, err := released.deps.registry.Remove(ctx, holder, []string{contracts.RoleTopicPrefix + role}, store.RoleReleaseAuthority{Force: true}); err != nil {
+			if _, err := released.deps.registry.Remove(testwait.Context(t), holder, []string{contracts.RoleTopicPrefix + role}, store.RoleReleaseAuthority{Force: true}); err != nil {
 				t.Fatalf("release %s's claim of %s: %v", holder, role, err)
 			}
 		})
@@ -1186,7 +1541,11 @@ func TestSenderLimitCost(t *testing.T) {
 func TestSenderLimitSenders(t *testing.T) {
 	t.Parallel()
 	t.Run("a sender a secrets-broker token proves is counted and named in the field sender", func(t *testing.T) {
-		rig := newBrokerRig(t)
+		// The routes, their client's own timers and its bound on an acknowledgement are held to the
+		// give-up (heldToTheGiveUp), so no answer the row reads ends at a bound on the machine's
+		// clock.
+		rig := newBrokerRigWith(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		rig.deps.clock = heldToTheGiveUp(t)
 		const bound, token = "ses_senders_broker", "access-token-of-a-counted-session"
 		rig.broker.Says(token, sessionAnswer(bound, "ada@example.com", rig.caller.JKT()))
 		for _, tc := range []struct {
@@ -1213,7 +1572,11 @@ func TestSenderLimitSenders(t *testing.T) {
 	})
 
 	t.Run("a secrets-broker token does not make a message with another source count", func(t *testing.T) {
-		rig := newBrokerRig(t)
+		// The routes, their client's own timers and its bound on an acknowledgement are held to the
+		// give-up (heldToTheGiveUp), so no answer the row reads ends at a bound on the machine's
+		// clock.
+		rig := newBrokerRigWith(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+		rig.deps.clock = heldToTheGiveUp(t)
 		const bound, token = "ses_senders_broker_sources", "access-token-of-a-session-sending-another-source"
 		rig.broker.Says(token, sessionAnswer(bound, "ada@example.com", rig.caller.JKT()))
 		for _, source := range []string{"dispatch", "envoy", "human"} {
@@ -1244,7 +1607,10 @@ func TestSenderLimitSenders(t *testing.T) {
 		}
 	})
 
-	rig := newSenderLimitRig(t)
+	// The listener client's own timers, its bound on an acknowledgement and the routes are held to
+	// the give-up (heldToTheGiveUp), so no answer a row reads ends at a bound on the machine's clock.
+	rig := newSenderLimitRig(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
+	rig.deps.clock = heldToTheGiveUp(t)
 	topic := func() string { return "notifications.team.sender-limit-senders-" + id.New() }
 
 	t.Run("a sender named by source_session alone is counted", func(t *testing.T) {

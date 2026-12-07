@@ -51,6 +51,7 @@ import (
 // LegionStatus beside any scope but named, the unset one included, is a server error that names
 // legion-status and the scope, and it too writes and grants nothing.
 func TestEveryProjectScopeIsWrittenAsItsOwnWordAndNoOtherIsWritten(t *testing.T) {
+	t.Parallel()
 	const project, stale, person = "ACME", "STALE", "ada@example.com"
 	run := oauthwire.CIRun{
 		Repository: "example-org/example-repo", WorkflowRef: "example-org/example-repo/.github/workflows/ci-results.yaml@refs/heads/main",

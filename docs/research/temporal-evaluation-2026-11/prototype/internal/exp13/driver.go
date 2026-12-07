@@ -30,14 +30,6 @@ const (
 	worker2Name = "exp13-session-host-2"
 )
 
-// Run is experiment 13. It starts a worker process, lets its activity perform a side
-// effect and block inside the activity, kills that process with SIGKILL, and then
-// measures what go-workflows did: what its tables say at each stage, whether anything
-// re-ran the activity, and above all how many times the side effect happened.
-//
-// suppressKill is the run's control: with it the driver sends no signal, so nothing is
-// interrupted and nothing is recovered, and the experiment must report that it
-// measured nothing.
 func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -89,7 +81,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("workflow-task-lock-this-run-used", WorkflowLockTimeout.String())
 	harness.Fact("sticky-timeout-this-run-used", StickyTimeout.String())
 
-	// 1. The process that will be killed.
 	first, err := startWorker(ctx, "worker1", workerBinary, cfg, schema, worker1Name, instanceID, workDir, true)
 	if err != nil {
 		return err
@@ -115,7 +106,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	harness.Fact("activity-row-worker-before-kill", workerOf(beforeKill))
 
-	// 3. The kill itself, by the exact pid the driver recorded.
 	killSent := false
 	killedAt := time.Now()
 	switch {
@@ -141,8 +131,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("killed-process-still-alive", first.Alive())
 	}
 
-	// 4. What the model holds about an activity that ran and whose outcome nobody
-	// recorded.
 	if err := report(ctx, db, instanceID, "after-kill"); err != nil {
 		return err
 	}
@@ -151,7 +139,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("in-flight-marker-in-the-schema",
 		"activities.locked_until and activities.worker, and nothing else: there is no attempt count, no started_at and no outcome-unknown state on the row, and history gets an ActivityCompleted or ActivityFailed event only once an attempt returns")
 
-	// 5. The replacement process, and what the lock does while it waits.
 	effects := 1
 	if killSent {
 		second, err := startWorker(ctx, "worker2", workerBinary, cfg, schema, worker2Name, instanceID, workDir, false)
@@ -224,7 +211,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("sql-final-activity-completed-events", gwx.CountEvents(finalHistory, "ActivityCompleted"))
 	harness.Fact("sql-final-activity-failed-events", gwx.CountEvents(finalHistory, "ActivityFailed"))
 
-	// 7. The number the experiment exists to produce.
 	lines, err = libx.ReadLines(sideEffects)
 	if err != nil {
 		return err
@@ -243,7 +229,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 			"nothing was interrupted, so this run saw only that an uninterrupted activity runs once; what an interrupted one does is what the kill measures")
 	}
 
-	// 8. What binding the work to one process would mean.
 	harness.Fact("can-the-activity-be-pinned-to-one-process",
 		"no: the only routing go-workflows has is a queue, which is a name several workers may poll, and the activities row's worker column is written when a worker takes the lock rather than when the activity is scheduled -- nothing addresses a particular process")
 	harness.Fact("what-holds-the-work-to-the-dead-process", "activities.locked_until alone, for as long as it is in the future")
@@ -252,7 +237,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 
 	harness.Fact("limit", "one instance, one activity, one kill, on one PostgreSQL, with the activity lock shortened from two minutes to "+ActivityLockTimeout.String()+": it shows what go-workflows records and re-runs when the process inside an activity dies, not how a fleet of workers behaves, nor what happens when the database rather than the process is the thing that fails")
 
-	// 9. The verdict. A run that killed nothing measured nothing, whatever else it saw.
 	switch {
 	case !killSent:
 		return fmt.Errorf("no process was killed, so this run measured nothing about what go-workflows does to an activity that was interrupted: the side effect happened %d time(s) and nothing re-ran it", effects)
@@ -266,8 +250,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	return nil
 }
 
-// openSchema makes the run's own schema in the evaluation database and lets the
-// library migrate its tables into it.
 func openSchema(ctx context.Context, dsn, schema string) (*sql.DB, error) {
 	if err := libx.EnsureDatabase(ctx, dsn); err != nil {
 		return nil, err
@@ -287,8 +269,6 @@ func openSchema(ctx context.Context, dsn, schema string) (*sql.DB, error) {
 	return db, nil
 }
 
-// report prints what the library's own tables say about the instance at one stage of
-// the run, every line read with SQL.
 func report(ctx context.Context, db *sql.DB, instanceID, stage string) error {
 	instance, err := gwx.ReadInstance(ctx, db, instanceID)
 	if err != nil {
@@ -318,7 +298,6 @@ func report(ctx context.Context, db *sql.DB, instanceID, stage string) error {
 	return nil
 }
 
-// workerOf is the worker column of the instance's single activity row, for a fact.
 func workerOf(activities []gwx.Activity) string {
 	if len(activities) == 0 {
 		return "no activities row"
@@ -336,7 +315,6 @@ func sameActivity(before, after []gwx.Activity) bool {
 	return len(before) == 1 && len(after) == 1 && before[0].ActivityID == after[0].ActivityID
 }
 
-// startWorker starts one cmd/gwworker process in experiment 13's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, workerName, instanceID, workDir string, start bool) (*libx.Child, error) {
 	args := []string{
 		"-mode", "exp13",

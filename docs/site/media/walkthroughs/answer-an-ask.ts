@@ -43,8 +43,6 @@ interface Seeded extends DispatchWorkspace {
   readonly webhooks: string;
 }
 
-/** The e2e workspace, plus an issue of alice's whose spec the Planner (a live agent session)
- *  writes its two decision blocks into, as an agent's document edit does. */
 async function seed(): Promise<Seeded> {
   const workspace = await seedDispatchWorkspace();
   const api = await dispatchApi();
@@ -187,7 +185,6 @@ const answerAnAsk: Walkthrough<Seeded> = {
         { at: "who", text: "and who answered." },
       ],
       open: async (page, seeded) => {
-        // The click the Inbox section ended on, and the spec it opens, loaded.
         await page.goto("/");
         await openInDocument(page).click();
         await page.waitForURL(new RegExp(`/issues/${seeded.webhooks}`));

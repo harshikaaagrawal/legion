@@ -138,15 +138,17 @@ func createAnchoredComment(t *testing.T, handler http.Handler, issueKey, artifac
 }
 
 // A stored tree outside the schema is the document's own state, so every route that starts from
-// it answers alike - the reads, the path of one of its blocks, an edit (what `dispatch doc-edit`
-// calls), a named version, and the comment routes that rewrite an anchored thread's margin record
-// (a reply, a resolve, a reopen and an edit of the comment) - with 409 DOC_SCHEMA and the one
-// message that names what is wrong and the repair, whatever each route wraps the failure in. The
-// margin record lives beside the document text, so a route that writes only the margin could be
-// tempted to skip reading the tree; for a tree only the renderer refuses, the render is the one
-// thing that finds the corruption, so the comment routes must still refuse it as /text does. The
-// block path of that tree is read off the tree, which renders nothing, so it answers the block's
-// path. The threads are anchored before the corruption, as a document that came to hold such a
+// it answers alike - the reads, the path of one of its blocks, a named version, the comment routes
+// that rewrite an anchored thread's margin record (a reply, a resolve, a reopen and an edit of the
+// comment) and an edit (what `dispatch doc-edit` calls) - with 409 DOC_SCHEMA and the one message
+// that names what is wrong and the repair, whatever each route wraps the failure in. The margin
+// record lives beside the document text, so a route that writes only the margin could be tempted
+// to skip reading the tree; for a tree only the renderer refuses, the render is the one thing that
+// finds the corruption, so the comment routes must still refuse it as /text does. The block path
+// of that tree is read off the tree, which renders nothing, so it answers the block's path, and an
+// edit, which gives every block of the tree it writes the id it lacks, writes the one id that
+// tree's typed block lacks and so repairs it: the edit is the last route asked, and /text then
+// reads. The threads are anchored before the corruption, as a document that came to hold such a
 // tree after its review began would have them. A text embed holding a string is text, so a
 // document holding one reads.
 func TestEveryRouteAnswersAStoredTreeOutsideTheSchemaAlike(t *testing.T) {
@@ -178,9 +180,6 @@ func TestEveryRouteAnswersAStoredTreeOutsideTheSchemaAlike(t *testing.T) {
 				{"text", http.MethodGet, base + "/text", nil},
 				{"blocks", http.MethodGet, base + "/blocks", nil},
 				{"block path", http.MethodGet, base + "/blocks/" + blockID, nil},
-				{"edits", http.MethodPost, base + "/edits", map[string]any{
-					"ops": []map[string]string{{"op": "insert", "after": "end", "markdown": "More.\n"}},
-				}},
 				{"versions", http.MethodPost, base + "/versions", map[string]string{"summary": "checkpoint"}},
 				{"comment reply", http.MethodPost, "/api/v1/issues/" + issue.Key + "/comments", map[string]any{
 					"body": "a reply", "reply_to": open.ID,
@@ -188,12 +187,24 @@ func TestEveryRouteAnswersAStoredTreeOutsideTheSchemaAlike(t *testing.T) {
 				{"comment resolve", http.MethodPost, "/api/v1/comments/" + open.ID + "/resolve", nil},
 				{"comment reopen", http.MethodPost, "/api/v1/comments/" + resolved.ID + "/reopen", nil},
 				{"comment edit", http.MethodPatch, "/api/v1/comments/" + open.ID, map[string]string{"body": "edited thread"}},
+				{"edits", http.MethodPost, base + "/edits", map[string]any{
+					"ops": []map[string]string{{"op": "insert", "after": "end", "markdown": "More.\n"}},
+				}},
 			} {
 				response := dispatchRequest(t, handler, route.method, route.path, route.body, "alice")
 				if route.name == "block path" && test.RenderOnly {
 					path := decodeBody[model.BlockPath](t, response)
 					if response.Code != http.StatusOK || path.ID != blockID || path.Type != "paragraph" || len(path.Path) != 1 || path.Path[0].ID != blockID || path.Path[0].Type != "paragraph" {
 						t.Fatalf("%s %s: status=%d body=%s, want 200 and the top-level paragraph %s", route.method, route.name, response.Code, response.Body.String(), blockID)
+					}
+					continue
+				}
+				if route.name == "edits" && test.RenderOnly {
+					if response.Code != http.StatusOK {
+						t.Fatalf("%s %s: status=%d body=%s, want 200: the edit writes the block id the typed block lacks", route.method, route.name, response.Code, response.Body.String())
+					}
+					if text := dispatchRequest(t, handler, http.MethodGet, base+"/text", nil, "alice"); text.Code != http.StatusOK {
+						t.Fatalf("GET text after the edit: status=%d body=%s, want 200", text.Code, text.Body.String())
 					}
 					continue
 				}

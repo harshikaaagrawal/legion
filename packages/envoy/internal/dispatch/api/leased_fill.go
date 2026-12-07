@@ -14,7 +14,7 @@ import (
 )
 
 // leasedFill is what one boot fill names of its own for the loop that makes its pass, a pass the
-// boot starts in the background (cmd/dispatch/main.go) and that is over for good once the fill's
+// boot starts in the background (cmd/dispatch/startup_store_loops.go) and that is over for good once the fill's
 // record reads done. runEmbeddingProjectKeyFillOn (the project_key labels of embeddings) and
 // runSearchItemsFillOn (search_items) each build one, running its fill on a given clock, and hand it
 // to runLeasedFill, which makes the pass under the lease the fill names; runUnleasedFill builds its
@@ -78,7 +78,7 @@ type leasedFill struct {
 //
 // What it logs is the fill's own lines and duty's "leased pass skipped" for each try that found
 // the lease held. A failure is logged and the process serves on, for the reason
-// cmd/dispatch/main.go gives, and is tried again at the next interval; a shutdown is not a
+// cmd/dispatch/startup_store_loops.go gives, and is tried again at the next interval; a shutdown is not a
 // failure, since ctx ending is how every background pass stops. The one failure it does not try
 // again on is the progress row not being there to read - the row gone, or the table it lives in
 // gone (progressRowGone) - which is the loop's third way out.
@@ -157,7 +157,7 @@ func (fill leasedFill) waitThenDone(ctx context.Context, c clock.Clock) bool {
 // priority_members_fields_fill (20261206010102) - and no statement outside the tests removes any of
 // them. So a database without one is one somebody repaired by hand, one restored from a dump taken
 // before that migration, or one somebody is in the middle of moving; it is not a binary newer than
-// its database, since the boot migrates before it serves (cmd/dispatch/main.go). Waiting does not
+// its database, since the boot migrates before it serves (cmd/dispatch/startup_database.go). Waiting does not
 // bring either back: the pass cannot read the progress row it starts from and the loop's own check
 // cannot read its done, so both of them fail every time. Left to try again, the embeddings
 // project_key fill's process logged two errors and took the lease every

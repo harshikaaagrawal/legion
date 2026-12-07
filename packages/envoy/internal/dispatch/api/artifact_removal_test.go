@@ -1013,7 +1013,7 @@ func loggedSince(logs *storetest.LockedLog, from int, substring string) string {
 // one row (migration 20261101182501), whose artifact_id is the keyset cursor: the highest document
 // id the pass has covered, and no row of that document's. A removal that deleted it where the
 // cursor equals the removed id left the table empty, and store.FillDocumentSearch, which the boot
-// runs before the server serves (cmd/dispatch/main.go), then failed its read of the row, so no
+// runs before the server serves (cmd/dispatch/startup_database.go), then failed its read of the row, so no
 // process could start again.
 //
 // The cursor is set rather than reached by a pass, since which document a pass ends on is the

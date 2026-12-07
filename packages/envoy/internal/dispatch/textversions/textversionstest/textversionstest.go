@@ -4,11 +4,13 @@
 // project and the issues the tests' events name (SeedProject, SeedIssue, InsertIssue), an issue's
 // events (WrittenIssue.Event, WrittenIssue.InsertVersion) and their append through the broker
 // (AppendEvents, and in a transaction of their own CommitEvents), an issue's run of events of
-// every type a keyword rule reads (WriteIssue), the rows the fill wrote for given events (RowsOf,
-// RequireRowsOf, RequireOnlyRowsOf, AwaitRowsUntil, AwaitRows), the fill's cursor (Cursor) and the
-// fill run as a serving process runs it (StartFill). A later rules version or a change of the
-// schema changes them here, once, for the tests of textversions, of the API and of the dispatch
-// command.
+// every type a keyword rule reads (WriteIssue), a fixture of production's shape
+// (WriteProductionShape) and a spec version's document vector that differs from its markdown's
+// (WriteDifferingSpecVector), the rows the fill wrote for given events (RowsOf, RequireRowsOf,
+// RequireOnlyRowsOf, AwaitRowsUntil, AwaitRows), the fill's cursor (Cursor), the fill run as a
+// serving process runs it (StartFill), and the switch that holds the fill's spec-vector pass
+// (HoldSpecVectors). A later rules version or a change of the schema changes them here, once, for
+// the tests of textversions, of the API and of the dispatch command.
 //
 // It is an ordinary package rather than a _test.go file because Go cannot share test-only code
 // across packages; only tests import it. It does not import textversions, whose own tests import
@@ -154,15 +156,9 @@ func writeIssue(t testing.TB, tx pgx.Tx, broker *events.Broker, n int) []Written
 
 	key := issue.Key
 	comment, message, ask := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	post := func(eventType, id, body string) model.Event {
-		return model.Event{IssueKey: &key, Type: eventType, Actor: author,
-			Payload: map[string]any{"id": id, "issue_key": key, "body": body}}
-	}
+	post := issue.postEvent
 	askEvent := func(eventType, question string, answer *model.AskAnswer) model.Event {
-		return model.Event{IssueKey: &key, Type: eventType, Actor: author, Payload: model.AskEventPayload{Ask: model.Ask{
-			ID: ask, IssueKey: &key, Author: author, Kind: "question", Question: question, State: "open",
-			Options: []model.AskOption{{Label: "Rotate now"}, {Label: "Wait a week"}}, Answer: answer,
-		}}}
+		return issue.askEvent(eventType, ask, question, answer)
 	}
 	note := "Rotate them before the audit."
 	steps := []struct {
@@ -245,14 +241,38 @@ func (issue WrittenIssue) Event(eventType, title string) model.Event {
 		Payload: map[string]any{"key": issue.Key, "title": title, "primary_artifact_id": issue.Artifact}}
 }
 
+// postEvent is a comment.* or message.* event of type eventType of the post id on the issue, with
+// body, as the routes write one for a body its event carries whole.
+func (issue WrittenIssue) postEvent(eventType, id, body string) model.Event {
+	key := issue.Key
+	return model.Event{IssueKey: &key, Type: eventType, Actor: author,
+		Payload: map[string]any{"id": id, "issue_key": key, "body": body}}
+}
+
+// askEvent is an ask.* event of type eventType of the ask id on the issue, a question with two
+// options, as the routes write one: open, with answer where it is answered.
+func (issue WrittenIssue) askEvent(eventType, id, question string, answer *model.AskAnswer) model.Event {
+	key := issue.Key
+	return model.Event{IssueKey: &key, Type: eventType, Actor: author, Payload: model.AskEventPayload{Ask: model.Ask{
+		ID: id, IssueKey: &key, Author: author, Kind: "question", Question: question, State: "open",
+		Options: []model.AskOption{{Label: "Rotate now"}, {Label: "Wait a week"}}, Answer: answer,
+	}}}
+}
+
 // InsertVersion writes version number of the issue's primary document, of markdown, in tx, and
 // answers the artifact.version event that the route that writes a version appends with it.
 func (issue WrittenIssue) InsertVersion(t testing.TB, tx pgx.Tx, number int, markdown string) model.Event {
 	t.Helper()
 	issue.insertVersion(t, tx, number, markdown)
+	return issue.versionEvent(number, len(markdown))
+}
+
+// versionEvent is the artifact.version event of version number of the issue's primary document,
+// of size bytes, as the route that writes a version appends it.
+func (issue WrittenIssue) versionEvent(number, size int) model.Event {
 	key := issue.Key
 	return model.Event{IssueKey: &key, Type: "artifact.version", Actor: author,
-		Payload: map[string]any{"artifact_id": issue.Artifact, "version": map[string]any{"number": number, "size": len(markdown)}}}
+		Payload: map[string]any{"artifact_id": issue.Artifact, "version": map[string]any{"number": number, "size": size}}}
 }
 
 // insertVersion writes version number of the issue's primary document, of markdown, in tx.

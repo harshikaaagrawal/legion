@@ -20,9 +20,10 @@
 // question asked under Fresh skips the cache, and a slower answer never replaces one to a question
 // asked later. A failure to reach Dispatch is never an answer: each caller decides what an outage
 // means for its own check. A project's failure is not kept; a person's read that failed is the
-// answer to that person's next reads for failureTTL (2 s), and the person's reads in flight
-// together, MemberKind's and Person's alike, share one call, so an outage costs each person one
-// call at a time, not one per caller. A read under Fresh takes neither: it asks Dispatch itself.
+// answer to that person's next reads for Client.FailureTTL (2 s where unset), and the person's
+// reads in flight together, MemberKind's and Person's alike, share one call, so an outage costs
+// each person one call at a time, not one per caller. A read under Fresh takes neither: it asks
+// Dispatch itself.
 //
 // A broker keeps each answer of the person route it fetches in its database (Keep, kept.go), in
 // one write whichever read fetched it: its member kind in person_member_kind, and, where it names
@@ -435,6 +436,14 @@ type Client struct {
 	// call and never after.
 	Commit string
 
+	// FailureTTL is how long a person's read that failed is the answer to that person's next
+	// reads, counted from when it came back; how long an unknown member kind is kept, counted from
+	// when it was asked; and how long a call may be in flight before a later read of the same
+	// person answers errStillAsking. Zero or less is failureTTL, 2 s: the broker sets it only from
+	// BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL, a test's setting. It is set before the first call
+	// and never after.
+	FailureTTL time.Duration
+
 	read dispatchread.Reader
 	now  func() time.Time
 
@@ -646,8 +655,8 @@ func (c *Client) keepAnswer(key accessKey, answer cachedAnswer) {
 	}
 }
 
-// sweepLocked drops every answer older than CacheTTL and every failure older than failureTTL. c.mu
-// is held.
+// sweepLocked drops every answer older than CacheTTL and every failure older than c.failureTTL().
+// c.mu is held.
 func (c *Client) sweepLocked() {
 	now := c.now()
 	for key, cached := range c.answers {
@@ -660,8 +669,9 @@ func (c *Client) sweepLocked() {
 			delete(c.people, person)
 		}
 	}
+	ttl := c.failureTTL()
 	for person, failed := range c.failures {
-		if now.Sub(failed.at) >= failureTTL {
+		if now.Sub(failed.at) >= ttl {
 			delete(c.failures, person)
 		}
 	}

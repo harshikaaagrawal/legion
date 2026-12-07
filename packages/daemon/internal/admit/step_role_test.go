@@ -57,6 +57,7 @@ func runAtCheckerStep(t *testing.T, pool *pgxpool.Pool, key string, generation u
 // (owedEntryRoles) sends the checker of a slotted issue at step the work of the entry its phases
 // row names.
 func TestTheAdmissionReadsTheRunningDeploymentRole(t *testing.T) {
+	t.Parallel()
 	t.Run("the silent list names the checker", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 2)

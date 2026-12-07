@@ -33,10 +33,10 @@ type CloseFacts struct {
 	OpenChildren []string
 	// Read is the issue's newest read of Dispatch's states, nil before its first read.
 	Read *CheckRead
-	// Generation is the issue's generation, which the production term's check must carry.
+	// Generation is the issue's generation, which each production check must carry.
 	Generation uint64
-	// Production is the issue's production check of any generation, nil where none opened.
-	Production *ProductionCheck
+	// Production holds every production check of the generation.
+	Production []ProductionCheck
 	// ProductionOn says that the issue's project runs a production check
 	// (Config.ProductionCheckRole != "").
 	ProductionOn bool
@@ -64,8 +64,7 @@ type CloseWait struct {
 	// Unread says that the close has no read it can decide on: no read, a failed read, a read
 	// before the newest entry into verifying, or a read that names another merge for a check.
 	Unread bool
-	// Production is what the production term waits for, read only from a check of the issue's
-	// generation at its newest merge: "" for nothing, or one of the Production values.
+	// Production is the first reason the production term holds, or "" when it does not hold.
 	Production string
 	// Defects is the id of each reported defect that holds the close.
 	Defects []string
@@ -79,18 +78,14 @@ type CloseWait struct {
 
 // The values of CloseWait.Production. ProductionAwaitingChange is an open next change with no
 // production check of its generation yet: no earlier generation's outcome shows as a current
-// failure. ProductionOpening is no check of the issue's generation: the next fresh read with
-// nothing beneath opens one. ProductionOpen, ProductionNotRun and ProductionDefect are the check of
-// the issue's generation at its newest merge, open, closed with no look that could see the change,
-// and closed with a fail. ProductionEarlierMerge is a check of the issue's generation opened for
-// an earlier merge than its newest.
+// failure. ProductionOpening is no check of the newest merge yet. ProductionOpen,
+// ProductionNotRun and ProductionDefect describe a check of this generation that still holds.
 const (
 	ProductionAwaitingChange = "awaiting_change"
 	ProductionOpening        = "opening"
 	ProductionOpen           = "open"
 	ProductionNotRun         = "not_run"
 	ProductionDefect         = "defect"
-	ProductionEarlierMerge   = "earlier_merge"
 )
 
 // CheckState is what the close makes of Dispatch's answer for one check (CloseCheckOf).
@@ -172,8 +167,8 @@ const (
 //     state (CloseCheckOf).
 //   - Unapproved compares the approved version's check blocks with the current ones
 //     (unapprovedSince).
-//   - The production term reads only the check of the issue's generation at its newest merge
-//     (productionTerm).
+//   - The production term reads every check of the issue's generation (productionTerm).
+//     It waits for a check of the newest merge to open and for each check to close as recorded.
 //   - Defects is each open defect that is no check's reason, no production check's reason and no
 //     request: the read answers a check's reason, and the production term a production reason, so
 //     neither holds the close as a defect. Requests is each open request for new work, listed
@@ -372,28 +367,40 @@ func (f CloseFacts) checkAtMergeHead(check dispatch.CheckBlock, atMergeHead *dis
 	return CheckWait{}, false
 }
 
-// productionTerm is what the close waits for of the production check: nothing where the project
-// runs none. Otherwise it reads only the check of the issue's generation at the newest merge, so a
-// check of generation 0, which a release before opened and which binds no generation, never meets
-// it, and neither does a check of an earlier generation, one closed recorded included. Where no
-// check of the issue's generation stands, the term is awaiting_change while a next change is open
-// and opening otherwise. A check of the generation opened for an earlier merge is earlier_merge.
-// The check of the newest merge is met once it closed recorded, and is open, not_run or defect
-// before that.
+// productionTerm requires a check of the newest merge and a recorded pass from every check of
+// the generation when production checking is on. Generation zero binds no generation, so
+// neither it nor a check of an earlier generation meets the term, even after a recorded pass.
+// Before the newest check opens the term is awaiting_change if a next change is open, opening
+// otherwise. Once it opens, an open check, a not_run and a defect each still hold the close.
+// The check of the newest merge is the one ProductionCheck.CountsFor reads, which the workflow's
+// opening of a check in verifying reads too, so the term never waits for an opening that passes
+// over it.
 func productionTerm(f CloseFacts) string {
 	if !f.ProductionOn {
 		return ""
 	}
-	check := f.Production
-	if check == nil || check.Generation == 0 || check.Generation != f.Generation {
+	var holds string
+	var newest bool
+	for _, check := range f.Production {
+		if check.Generation == 0 || check.Generation != f.Generation {
+			continue
+		}
+		newest = newest || check.CountsFor(f.Generation, f.Merge)
+		if holds == "" {
+			holds = ProductionCheckState(check)
+		}
+	}
+	if !newest {
 		if f.OpenChange {
 			return ProductionAwaitingChange
 		}
 		return ProductionOpening
 	}
-	if !sameCommit(check.MergeSHA, f.Merge.SHA) {
-		return ProductionEarlierMerge
-	}
+	return holds
+}
+
+// ProductionCheckState is how a check holds the close, or "" once it passes.
+func ProductionCheckState(check ProductionCheck) string {
 	switch {
 	case check.Open():
 		return ProductionOpen

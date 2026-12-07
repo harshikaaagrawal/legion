@@ -1,27 +1,40 @@
 name: Check the packed Claude Code plugin for private names
 description: >-
-  The private-name check of a packed Claude Code plugin, over the tarball another job packed:
-  downloads the artifact that holds it, refuses an artifact that holds no single
-  sjawhar-claude-envoy tarball, lays that tarball's dist/ and legion/ out at their repository
-  path, packages/claude-envoy (the vendored NATS client's exception is a path,
-  packages/claude-envoy/dist/envoy-channel.js), and runs .github/scripts/check-private-names.sh
-  over the two from the checkout's root, with the deployment's term list where its caller holds
-  it and public-only where it does not. It runs that shell
-  script, tar and mkdir and nothing else, so the job that calls it runs no dependency code
-  (.github/scripts/check-release-credentials.sh reads these steps). ci-job-claude-envoy.yaml's
-  private-names job (public-only, since a pull request's own workflow files run it) and
-  release.yaml's claude_envoy_names (with the list, from the release Environment) call it; each
-  keeps its own needs,
-  conditions, permissions, checkout of the .github cone and ci-ok report. Pull-request CI packs
-  the Codex plugin's tarball into the same artifact, and this action passes over it: its dist/ is
-  the checked dist/ this tarball carries, copied byte for byte (scripts/build.ts --codex-out
-  --dist), and the rest of it is written from this tree's codex/, skills/ and scripts/build.ts,
-  which the repository scan reads.
+  The private-name check of a packed Claude Code plugin, over the tarball's own bytes: takes the
+  sjawhar-claude-envoy tarball from the directory the calling job packed it into, or from the
+  artifact another job uploaded it as, refuses a source that holds no single such tarball, lays
+  that tarball's dist/ and legion/ out at their repository path, packages/claude-envoy, below a
+  directory of its own under the runner's temporary directory, and runs
+  .github/scripts/check-private-names.sh over the two with that directory as its scan root
+  (PRIVATE_NAME_SCAN_ROOT). The check reports and matches each path from its scan root, and the
+  vendored NATS client's exception is a path, packages/claude-envoy/dist/envoy-channel.js, so the
+  two sit at that path below it; and the checkout is never written, so in the job that packed the
+  tarball the check reads the tarball, not the build tree the pack read. It runs with the
+  deployment's term list where its caller holds it and public-only where it does not. It runs
+  that shell script, tar and mkdir and nothing else, so it brings no dependency code into the job
+  that calls it (.github/scripts/check-release-credentials.sh reads these steps).
+  ci-job-claude-envoy.yaml's claude-envoy job calls it with directory, over the tarball it has
+  just packed, public-only, since a pull request's own workflow files run it; release.yaml's
+  claude_envoy_names calls it with artifact and the list, from the release Environment. Each
+  keeps its own needs, conditions, permissions and checkout. This action passes over the Codex
+  plugin's tarball, which pull-request CI packs into the same directory after this check and the
+  release uploads as an artifact of its own: its dist/ is the checked dist/ this tarball carries,
+  copied byte for byte (scripts/build.ts --codex-out --dist), and the rest of it is written from
+  this tree's codex/, skills/ and scripts/build.ts, which the repository scan reads.
 
 inputs:
   artifact:
-    description: The name of the artifact that holds the packed sjawhar-claude-envoy tarball.
-    required: true
+    description: >-
+      The name of the artifact that holds the packed sjawhar-claude-envoy tarball, for a job that
+      did not pack it (release.yaml's claude_envoy_names). Give this or directory, not both.
+    required: false
+    default: ""
+  directory:
+    description: >-
+      The directory that holds the packed sjawhar-claude-envoy tarball, for the job that packed it
+      (ci-job-claude-envoy.yaml's claude-envoy job). Give this or artifact, not both.
+    required: false
+    default: ""
   private-name-terms:
     description: >-
       The deployment's term list, PRIVATE_NAME_TERMS, from the secret of that name in the calling
@@ -40,32 +53,42 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+    - if: inputs.artifact != ''
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
       with:
         name: ${{ inputs.artifact }}
-        path: ${{ runner.temp }}/private-names-packed-plugin
+        path: ${{ runner.temp }}/private-names-packed-plugin/artifact
 
+    # The tarball's two directories go below this action's own tree, never into the checkout,
+    # where the job that packed the tarball holds the build tree the pack read.
     - name: Lay the packed plugin's dist/ and legion/ out at their repository path
       shell: bash
       env:
         ARTIFACT: ${{ inputs.artifact }}
+        DIRECTORY: ${{ inputs.directory }}
+        TREE: ${{ runner.temp }}/private-names-packed-plugin/tree/packages/claude-envoy
       run: |
-        tarballs=("$RUNNER_TEMP"/private-names-packed-plugin/sjawhar-claude-envoy-*.tgz)
+        case ${ARTIFACT:+artifact}${DIRECTORY:+directory} in
+          artifact) source_dir=$RUNNER_TEMP/private-names-packed-plugin/artifact source_name="the $ARTIFACT artifact" ;;
+          directory) source_dir=$DIRECTORY source_name=$DIRECTORY ;;
+          artifactdirectory) echo "::error::give the action artifact or directory, exactly one: it was given both"; exit 1 ;;
+          *) echo "::error::give the action artifact or directory, exactly one: it was given neither"; exit 1 ;;
+        esac
+        tarballs=("$source_dir"/sjawhar-claude-envoy-*.tgz)
         if [ ${#tarballs[@]} -ne 1 ] || [ ! -f "${tarballs[0]}" ]; then
-          echo "::error::the $ARTIFACT artifact holds no single sjawhar-claude-envoy tarball"
-          exit 1
+          echo "::error::$source_name holds no single sjawhar-claude-envoy tarball"; exit 1
         fi
-        mkdir -p "$GITHUB_WORKSPACE/packages/claude-envoy"
-        tar -xzf "${tarballs[0]}" -C "$GITHUB_WORKSPACE/packages/claude-envoy" --strip-components=1 \
-          package/dist package/legion
+        mkdir -p "$TREE" && tar -xzf "${tarballs[0]}" -C "$TREE" --strip-components=1 package/dist package/legion
 
-    # From the checkout's root, so the two paths are the repository paths the vendored client's
-    # exception names, and by the script's path from that root, the one form of it
+    # From the tree's root, the scan root, so each path the check reports and matches is the
+    # repository path the vendored client's exception names; with path arguments the check reads
+    # no git repository there. By the script's path behind $GITHUB_WORKSPACE, the one form of it
     # check-release-credentials.sh classes as no dependency code wherever a step runs.
     - name: Check the packed plugin's dist/ and legion/ name nothing private
       shell: bash
-      working-directory: ${{ github.workspace }}
+      working-directory: ${{ runner.temp }}/private-names-packed-plugin/tree
       env:
+        PRIVATE_NAME_SCAN_ROOT: ${{ runner.temp }}/private-names-packed-plugin/tree
         PRIVATE_NAME_TERMS: ${{ inputs.private-name-terms }}
         PRIVATE_NAME_PUBLIC_ONLY: ${{ inputs.public-only }}
       run: |

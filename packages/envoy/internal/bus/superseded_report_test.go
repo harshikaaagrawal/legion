@@ -50,14 +50,18 @@ func TestSupersededRunsPastTheRepairGraceRaiseTheStallError(t *testing.T) {
 	)
 	for _, caller := range []struct {
 		name string
-		// run starts a run of the hooks the hook below supersedes, on the caller's path.
-		run func(t *testing.T, srv *testnats.Server, client *Client)
+		// run starts a run of the hooks the hook below supersedes, on the caller's path. It returns
+		// a channel closed once the call it makes on a goroutine of the test returns, or nil, which
+		// never receives, when it makes none: that call makes the run and its report, and makes
+		// neither once it has returned.
+		run func(t *testing.T, srv *testnats.Server, client *Client) <-chan struct{}
 	}{
-		{name: "onReconnect", run: func(t *testing.T, srv *testnats.Server, _ *Client) {
+		{name: "onReconnect", run: func(t *testing.T, srv *testnats.Server, _ *Client) <-chan struct{} {
 			srv.Stop(t)
 			srv.Start(t)
+			return nil
 		}},
-		{name: "recoverUntilHealthy", run: func(t *testing.T, _ *testnats.Server, client *Client) {
+		{name: "recoverUntilHealthy", run: func(t *testing.T, _ *testnats.Server, client *Client) <-chan struct{} {
 			markHooksDue(client)
 			recovered := make(chan struct{})
 			go func() {
@@ -66,8 +70,9 @@ func TestSupersededRunsPastTheRepairGraceRaiseTheStallError(t *testing.T) {
 			}()
 			t.Cleanup(func() {
 				client.Close()
-				<-recovered
+				testwait.Receive(t, "the recovery to return once the client closed", recovered)
 			})
+			return recovered
 		}},
 	} {
 		for _, grace := range []struct {
@@ -82,26 +87,32 @@ func TestSupersededRunsPastTheRepairGraceRaiseTheStallError(t *testing.T) {
 				srv, uri := testnats.Start(t)
 				clock := &steppedClock{now: time.Now()}
 				logs := captureLogs()
-				client, err := Connect([]string{uri}, WithName(t.Name()), WithReconnectErrClock(clock.Now), WithLogger(logs.logger))
+				client, err := Connect([]string{uri}, WithName(t.Name()), WithReconnectErrClock(clock.Now), WithLogger(logs.logger), WithReconnectWait(shortReconnectWait))
 				if err != nil {
 					t.Fatalf("connect: %v", err)
 				}
 				t.Cleanup(client.Close)
 				var calls atomic.Int32
-				client.AddReconnectHook(func(ctx context.Context, conn *nats.Conn) error {
+				client.AddReconnectHook(func(ctx context.Context, _ *nats.Conn) error {
 					if calls.Add(1) > 1 {
 						return nil
 					}
 					if grace.past {
 						clock.Advance(RepairGrace)
 					}
-					return supersede(ctx, t, srv, conn)
+					return supersede(ctx, t, srv)
 				})
 
-				caller.run(t, srv, client)
+				returned := caller.run(t, srv, client)
 				// The superseded run ends in one of its report's lines, and the wait takes whichever
-				// comes.
-				testwait.UntilPolling(t, 20*time.Millisecond, "the report of the superseded run (the last read is how many times the hook was called)", func() (int32, bool) {
+				// comes. A call the row made on a goroutine of the test reports nothing once it has
+				// returned, so the wait reads that return before each reading.
+				testwait.Until(t, "the report of the superseded run (the last read is how many times the hook was called)", func() (int32, bool) {
+					select {
+					case <-returned:
+						t.Fatalf("the call that started the run (%s) returned before the run's report; the hook ran %d times", caller.name, calls.Load())
+					default:
+					}
 					called := calls.Load()
 					return called, called >= 1 && logs.Lines(supersededLine)+logs.Lines(warnLine)+logs.Lines(errorLine) != ""
 				})

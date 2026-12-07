@@ -46,7 +46,10 @@ func unescapeTablePipes(root ast.Node, source []byte) {
 				return ast.WalkContinue, nil
 			})
 			return ast.WalkSkipChildren, nil
-		case node.Type() == ast.TypeInline:
+		}
+		// Coverage counters (cmd/cover) count a switch's case bodies and not its case tests, so the
+		// last test stands on its own, where its counter runs whenever the test does.
+		if node.Type() == ast.TypeInline {
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
@@ -153,14 +156,10 @@ func recordTablePadding(pc parser.Context, padding tablePadding) bool {
 	return false
 }
 
-// Extend gives the parser goldmark's table paragraph transformer, behind lazyTableRows. It asks
-// goldmark for the transformer here, at the call, rather than reading a variable of this package:
-// goldmark.New calls Extend through the goldmark.Extender interface while it initializes
-// blockReader and displayReader, and Go's initialization order follows no call through an
-// interface, so a variable of this package could still be nil then. It was in every build made
-// without inlining (-gcflags=all=-l, and so every debugger build), where the readers copied a nil
-// transformer and each table panicked. goldmark's own package is initialized before this one
-// starts, so its transformer exists whenever Extend runs.
+// Extend obtains the transformer from goldmark, whose package Go initializes before this one.
+// A variable in this package is unsafe here: blockReader and displayReader call Extend through
+// goldmark.Extender during initialization, and Go does not follow interface calls to order
+// those initializers.
 func (lazyAwareTable) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(parser.WithParagraphTransformers(util.Prioritized(lazyTableRows{table: extension.NewTableParagraphTransformer()}, 200)))
 }

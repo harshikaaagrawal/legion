@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/events"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 )
 
@@ -106,6 +108,10 @@ func TestARecordedDeployWakesEachOpenIssueThatHoldsALiveResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	postDeploy(t, rig.handler, deployBody("renderer", afterMergeC1), http.StatusCreated)
+	// The route's commit wakes the fan-out worker, which this rig does not run: its pass is run here.
+	if _, err := delivery.FanOutDeploys(context.Background(), rig.database.Pool, events.NewBroker()); err != nil {
+		t.Fatalf("fan the deploy out: %v", err)
+	}
 	rows, err := rig.database.Pool.Query(context.Background(), `select issue_key from events where type = 'deploy.recorded' order by issue_key`)
 	if err != nil {
 		t.Fatal(err)

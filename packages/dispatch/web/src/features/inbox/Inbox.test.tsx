@@ -57,6 +57,7 @@ import type {
   MyReplyRow,
 } from "../../api/types";
 import { pressMadeIn } from "../../components/focus-place";
+import { credentialPendingQuery } from "../credentials/pending";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
 import { KeymapProvider } from "../shell/KeymapProvider";
 import { appKeymap, DIALOG_SCOPE } from "../shell/keymap";
@@ -6420,6 +6421,47 @@ test("?item= naming a thread row whose read lands while a pointer moves over the
   }
 });
 
+test("a thread read held during a row press cannot open the default pane before that row's click", async () => {
+  const narrow = widenToReadingPane();
+  const rows = [
+    inboxIssue("ask-a", "CORE-1", "Which approach?"),
+    inboxIssue("ask-b", "CORE-2", "Which format?"),
+  ];
+  const getInbox = spyOn(api, "getInbox").mockResolvedValue(rows);
+  const getAsk = mockAskReads(rows);
+  const getIssue = mockIssueReads();
+  const threads = holdThreadsRead();
+  const { unmount } = renderInbox("/?assignee=everyone");
+
+  try {
+    await waitFor(() => expect(rowIds()).toEqual(["ask-a", "ask-b"]));
+    const age = shortRow("ask-b").querySelector("time");
+    if (age === null) throw new Error("ask-b has no age to press");
+    // Send only the native stages of this press so the thread read lands after the move,
+    // before the down. A complete user-event click cannot insert the read at that boundary.
+    fireEvent.pointerMove(age);
+    await threads.land([]);
+    expect(selectedIds()).toEqual([]);
+    fireEvent.pointerDown(age);
+    expect(selectedIds()).toEqual([]);
+    expect(screen.queryByTestId("inbox-pane")).not.toBeInTheDocument();
+    // Release the raw press that let the read land between its stages; user-event would add another press.
+    fireEvent.pointerUp(age);
+    // Send only this press's click in the release's task, before the hold's release timer can run.
+    fireEvent.click(age);
+    await waitFor(() => expect(selectedIds()).toEqual(["ask-b"]));
+    expect(address()).toBe("/?item=ask-b&assignee=everyone");
+    expect(within(screen.getByTestId("inbox-pane")).getByTestId("ask-ask-b")).toBeTruthy();
+  } finally {
+    unmount();
+    narrow();
+    threads.restore();
+    getIssue.mockRestore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
 test("a thread read that answers no rows at all (`rows: null`) still lets the column take its first row", async () => {
   const narrow = widenToReadingPane();
   const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
@@ -6444,6 +6486,271 @@ test("a thread read that answers no rows at all (`rows: null`) still lets the co
     unmount();
     narrow();
     listMyReplies.mockRestore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+    getIssue.mockRestore();
+  }
+});
+
+// The thread read starts only once the sign-in read has answered, so it can land after the asks
+// read. A view whose rows are threads cannot say nothing needs the reader until it has: the next
+// commit would take that back. Here the asks read lands last, once the thread read is out and the
+// credential read has answered, so the first list the view draws over it is one that could say
+// so; in each row below but the column's, the view's filters drop its one ask, so the view lists
+// none of it.
+async function landAsksWhileThreadsAreOut(
+  asks: ReturnType<typeof Promise.withResolvers<InboxRow[]>>,
+  rows: InboxRow[],
+  queryClient: QueryClient
+): Promise<void> {
+  await waitFor(() => {
+    expect(api.listMyReplies).toHaveBeenCalledWith(expect.objectContaining({ state: "inbox" }));
+    expect(queryClient.getQueryState(credentialPendingQuery().queryKey)?.status).toBe("success");
+  });
+  await act(async () => {
+    asks.resolve(rows);
+    await asks.promise;
+  });
+  await screen.findByRole("region", { name: "Inbox list" });
+}
+
+test("a view of thread rows says nothing needs the reader only once its thread read has answered", async () => {
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=reply");
+
+  try {
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    expect(screen.queryByRole("region", { name: "Inbox empty state" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs you")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading your inbox" })).toBeTruthy();
+
+    await threads.land([replyRow("c1")]);
+    await waitFor(() => expect(rowIds()).toEqual(["reply:c1"]));
+    expect(screen.queryByRole("region", { name: "Inbox empty state" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs you")).not.toBeInTheDocument();
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test("a view of thread rows whose thread read answers none says nothing needs the reader", async () => {
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=reply");
+
+  try {
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    expect(screen.queryByText("Nothing needs you")).not.toBeInTheDocument();
+
+    await threads.land([]);
+    const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+    expect(within(emptyState).getByText("Nothing needs you")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+    expect(rowIds()).toEqual([]);
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test("a view whose Type filter names only ask types says nothing needs the reader without waiting for the thread read", async () => {
+  // An approval request, which a view of questions does not list.
+  const rows = [approvalRow("ask-a", "CORE-1")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=question");
+
+  try {
+    // The thread read is out, and stays out to the end of the row.
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+    expect(within(emptyState).getByText("Nothing needs you")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+    expect(rowIds()).toEqual([]);
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test("a view whose assignee filter names somebody else says nothing matches it without waiting for the thread read", async () => {
+  // The reader's own question, which a view of bob's rows does not list; a thread row is the
+  // reader's alone, so that view lists none whatever the thread read answers.
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?assignee=bob");
+
+  try {
+    // The thread read is out, and stays out to the end of the row.
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+    expect(within(emptyState).getByText("Nothing matches this filter")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+    expect(rowIds()).toEqual([]);
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test("a view whose Urgency filter leaves out none says nothing needs the reader without waiting for the thread read", async () => {
+  // A question of medium urgency, which a view of high-urgency rows does not list; a thread row
+  // has no urgency, so that view lists none whatever the thread read answers.
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?", { urgency: "med" })];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?urgency=high");
+
+  try {
+    // The thread read is out, and stays out to the end of the row.
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+    expect(within(emptyState).getByText("Nothing needs you")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+    expect(rowIds()).toEqual([]);
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test.each([
+  ["Priority", "/?type=agent&priority=P0"],
+  ["Project", "/?type=agent&project=CORE"],
+] as const)(
+  "a view whose %s filter leaves out none over Agent rows says nothing needs the reader without waiting for the thread read",
+  async (_field, path) => {
+    // A question, which a view of Agent rows does not list; an Agent row carries no priority and
+    // no project, so that view lists none whatever the thread read answers.
+    const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?", { priority: 0 })];
+    const asks = Promise.withResolvers<InboxRow[]>();
+    const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+    const getAsk = mockAskReads(rows);
+    const threads = holdThreadsRead();
+    const { queryClient, unmount } = renderInbox(path);
+
+    try {
+      // The thread read is out, and stays out to the end of the row.
+      await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+      const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+      expect(within(emptyState).getByText("Nothing needs you")).toBeTruthy();
+      expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+      expect(rowIds()).toEqual([]);
+    } finally {
+      unmount();
+      threads.restore();
+      getAsk.mockRestore();
+      getInbox.mockRestore();
+    }
+  }
+);
+
+test("a view whose Priority filter admits none over Agent rows says nothing needs the reader only once its thread read has answered", async () => {
+  // A question, which a view of Agent rows does not list; an Agent row carries no priority, which
+  // the filter reads as none, so that view can list one, and only the thread read says whether it
+  // does.
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=agent&priority=none");
+
+  try {
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    expect(screen.queryByRole("region", { name: "Inbox empty state" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs you")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading your inbox" })).toBeTruthy();
+
+    await threads.land([]);
+    const emptyState = await screen.findByRole("region", { name: "Inbox empty state" });
+    expect(within(emptyState).getByText("Nothing needs you")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading your inbox" })).not.toBeInTheDocument();
+  } finally {
+    unmount();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+  }
+});
+
+test("a view whose Type filter names only ask types selects its first row beside the list without waiting for the thread read", async () => {
+  const narrow = widenToReadingPane();
+  // A question, which a view of questions lists; it lists no thread row whatever the thread read
+  // answers, so the column has every row it will once the asks read has landed.
+  const rows = [inboxIssue("ask-a", "CORE-1", "Which approach?")];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const getIssue = mockIssueReads();
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=question");
+
+  try {
+    // The thread read is out, and stays out to the end of the row.
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    await waitFor(() => expect(selectedIds()).toEqual(["ask-a"]));
+    expect(within(screen.getByTestId("inbox-pane")).getByTestId("ask-ask-a")).toBeTruthy();
+  } finally {
+    unmount();
+    narrow();
+    threads.restore();
+    getAsk.mockRestore();
+    getInbox.mockRestore();
+    getIssue.mockRestore();
+  }
+});
+
+test("a view whose Priority filter leaves out none over Agent rows and questions selects the row its address names without waiting for the thread read", async () => {
+  const narrow = widenToReadingPane();
+  // Two P0 questions, which a view of P0 questions and Agent rows lists; an Agent row carries no
+  // priority, so that view lists no thread row whatever the thread read answers, and the column
+  // has every row it will once the asks read has landed.
+  const rows = [
+    inboxIssue("ask-a", "CORE-1", "Which approach?", { priority: 0 }),
+    inboxIssue("ask-b", "CORE-2", "Which rollout?", { priority: 0 }),
+  ];
+  const asks = Promise.withResolvers<InboxRow[]>();
+  const getInbox = spyOn(api, "getInbox").mockReturnValue(asks.promise);
+  const getAsk = mockAskReads(rows);
+  const getIssue = mockIssueReads();
+  const threads = holdThreadsRead();
+  const { queryClient, unmount } = renderInbox("/?type=agent,question&priority=P0&item=ask-b");
+
+  try {
+    // The thread read is out, and stays out to the end of the row.
+    await landAsksWhileThreadsAreOut(asks, rows, queryClient);
+    await waitFor(() => expect(selectedIds()).toEqual(["ask-b"]));
+    expect(within(screen.getByTestId("inbox-pane")).getByTestId("ask-ask-b")).toBeTruthy();
+  } finally {
+    unmount();
+    narrow();
+    threads.restore();
     getAsk.mockRestore();
     getInbox.mockRestore();
     getIssue.mockRestore();

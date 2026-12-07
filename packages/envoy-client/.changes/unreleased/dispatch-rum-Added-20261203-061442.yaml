@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+  Consumer delivery keeps the first monotonic receipt stamp while a frame waits for its host.
+  The Dispatch client can send the frame's store time and elapsed receipt-to-accept time together on the existing v1 accept.
+time: 2026-12-03T06:14:42Z
+custom:
+  Issue: dispatch-rum

@@ -116,7 +116,7 @@ function answer(id: string, text: string, minutesAgo: number): SessionAnswer {
 }
 
 function rendered(items: readonly SessionAnswer[]): string {
-  const text = renderSessionAnswers(items, { now: Date.now(), total: items.length })
+  const { text } = renderSessionAnswers(items, { now: Date.now(), total: items.length })
   if (text === undefined) throw new Error("an empty list renders nothing")
   return text
 }

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { decode } from "@toon-format/toon";
 import {
   type ConsumerDeliveryOptions,
@@ -874,6 +874,31 @@ describe("hand-off order", () => {
     await settled();
 
     expect(seqs(handed)).toEqual([1, 2, 3]);
+  });
+
+  test("keeps the first monotonic receipt stamp while a frame waits behind another", async () => {
+    const { delivery, handed, state, settled } = setup();
+    const first = Promise.withResolvers<void>();
+    state.deliver = (frame) => (frame.streamSeq === 1 ? first.promise : undefined);
+    let monotonicMs = 10;
+    const now = spyOn(performance, "now").mockImplementation(() => monotonicMs);
+    try {
+      delivery.receive(relay({ seq: 1 }));
+      monotonicMs = 20;
+      delivery.receive(relay({ seq: 2 }));
+      monotonicMs = 30;
+      delivery.receive(relay({ seq: 2, delivered: 2 }));
+      expect(seqs(handed)).toEqual([1]);
+
+      monotonicMs = 40;
+      first.resolve();
+      await settled();
+
+      expect(seqs(handed)).toEqual([1, 2]);
+      expect(handed[1]?.receivedAtMonotonicMs).toBe(20);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   test("a released side question does not hold the next frame", async () => {

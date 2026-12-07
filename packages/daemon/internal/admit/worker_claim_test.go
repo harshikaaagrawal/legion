@@ -50,6 +50,7 @@ func seedStoredClaim(t *testing.T, pool *pgxpool.Pool, tree, issue string, token
 // agent, `…-implementer`, which the tester's row names: the repair over phase workers weighs the
 // run of the agent that works the step, not the run of the role's own token, which holds no claim.
 func TestASlotHolderIsReadAsTheClaimOfItsStepsAgent(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const key = "LEGION-310"
 	seedSlottedInPhase(t, pool, testProject, key, "A", phase.Testing, nil)
@@ -90,6 +91,7 @@ func TestASlotHolderIsReadAsTheClaimOfItsStepsAgent(t *testing.T) {
 // written, so the row would only start a stopped worker, and the repair finishes it. A repair that
 // weighed the claim of the role's own token, `…-tester`, finds no claim and keeps the row.
 func TestAHeldStartOfAKeyedAgentStoppedSinceIsFinished(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const key = "LEGION-310"
 	seedSlottedInPhase(t, pool, testProject, key, "A", phase.Testing, nil)

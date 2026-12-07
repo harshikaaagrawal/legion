@@ -27,6 +27,7 @@ import (
 	"github.com/sjawhar/envoy/internal/cipher/oauthstore"
 	"github.com/sjawhar/envoy/internal/cipher/oauthwire"
 	"github.com/sjawhar/envoy/internal/cipher/projectaccess"
+	"github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/oidc"
 	"github.com/sjawhar/envoy/internal/ratelimit"
 )
@@ -197,6 +198,18 @@ type ExchangeConfig struct {
 	// again (hold.Gate.Decide), built on the Dispatch client Projects is, so the two share one
 	// cache of person answers. Nil is a broker with no Dispatch to ask, which holds nobody.
 	Hold *hold.Gate
+	// Clock is the clock the exchange reads the moment its project check returned, the moment a
+	// lifetime its decision held a token to counts from (StartAccessLifetime). Nil is the real
+	// clock, which every deployment uses; a test sets a fake one.
+	Clock clock.Clock
+}
+
+// lifetimeClock is Clock, or the real clock where Clock is nil.
+func (c *ExchangeConfig) lifetimeClock() clock.Clock {
+	if c.Clock == nil {
+		return clock.Real()
+	}
+	return c.Clock
 }
 
 // validate refuses a configuration the exchange could not serve: a configured type that mints a
@@ -615,7 +628,7 @@ func (p *Provider) exchangeGrant(w http.ResponseWriter, r *http.Request, trade f
 	}
 	// A lifetime the decision held the token to counts from here, the last answer of Dispatch that
 	// admitted it, and not from the mint, which waits on the transaction below.
-	session.StartAccessLifetime(time.Now())
+	session.StartAccessLifetime(p.exchange.lifetimeClock().Now())
 	txCtx, err := p.store.BeginTX(ctx)
 	if err != nil {
 		p.writeError(ctx, w, request, oauth2.ErrServerError.WithWrap(err).WithDebugError(err))

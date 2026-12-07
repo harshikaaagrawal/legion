@@ -18,23 +18,18 @@ func lineIssue(key, tree, status string, stands phase.Phase, rank string) record
 		Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets"}
 }
 
-// A4. The waiting line's order, read from record.Waiting over one pass's facts.
-//
-// Its first part is the issues whose work came back, oldest first: an approved root whose own
-// first phase can start, placed at the moment its gate opened, and an issue that owes its worker
-// a start, placed at that row's creation. Its second part is the issues whose first phase has
-// never started, by the Dispatch rank of their tree's root: a root that never ran and ranks
-// above a live tree's root goes before that tree's child, and that child goes before a root
-// ranked below its tree's root. A person's todo on a running root that holds no slot does not
-// put it in the line as a root that never ran.
+// Waiting gathers returned work by age and new starts by key before a rank read.
+// With the decision, the starting part uses each issue's own board place.
+// A person's todo on a running root in acceptance does not make it a queued root.
 func TestTheWaitingLineRunsReturnsFirstThenTheBoardsRank(t *testing.T) {
+	t.Parallel()
 	opened := fixedNow.Add(-2 * time.Hour)
 	approved := 1
 	issues := []record.Issue{
 		// A live tree ranked in the middle of the board, its gate open, its root's own first
 		// phase still to come and one released child waiting for its first.
 		lineIssue("LEGION-10", "LEGION-10", "in_progress", phase.Admitted, "M"),
-		lineIssue("LEGION-11", "LEGION-10", "todo", phase.Admitted, "N"),
+		lineIssue("LEGION-11", "LEGION-10", "todo", phase.Admitted, "ZZ"),
 		// A child of that tree whose work came back: its implementer's start waits for a slot.
 		lineIssue("LEGION-12", "LEGION-10", "in_progress", phase.Implementing, "O"),
 		// A root that never ran, ranked above the live tree's root.
@@ -58,19 +53,26 @@ func TestTheWaitingLineRunsReturnsFirstThenTheBoardsRank(t *testing.T) {
 			"LEGION-12": {Issue: "LEGION-12", ID: 42, CreatedAt: fixedNow.Add(-time.Hour)},
 		},
 	}
+	decision := record.RankDecision{Project: testProject, Setting: record.BoardRankAlone,
+		Bands: []record.RankBand{{Band: "all", Returned: []string{"LEGION-12", "LEGION-10"},
+			Starting: []string{"LEGION-20", "LEGION-30", "LEGION-11"}}}}
 
 	var got []string
 	var kinds []record.LineKind
 	line, _ := record.Waiting(issues, nil, facts)
-	for _, entry := range line {
-		got = append(got, entry.Issue.Key)
-		kinds = append(kinds, entry.Kind)
+	if line, ok := record.OrderLine(line, decision); ok {
+		for _, entry := range line {
+			got = append(got, entry.Issue.Key)
+			kinds = append(kinds, entry.Kind)
+		}
+	} else {
+		t.Fatal("Dispatch's decision did not cover the fixture line")
 	}
-	want := []string{"LEGION-10", "LEGION-12", "LEGION-20", "LEGION-11", "LEGION-30"}
+	want := []string{"LEGION-10", "LEGION-12", "LEGION-20", "LEGION-30", "LEGION-11"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the line = %v, want %v: the approved root's own first phase and the returning child first, then the board's rank", got, want)
 	}
-	wantKinds := []record.LineKind{record.LineFirstPhase, record.LineReturning, record.LineQueuedRoot, record.LineFirstPhase, record.LineQueuedRoot}
+	wantKinds := []record.LineKind{record.LineFirstPhase, record.LineReturning, record.LineQueuedRoot, record.LineQueuedRoot, record.LineFirstPhase}
 	if !reflect.DeepEqual(kinds, wantKinds) {
 		t.Fatalf("the line's kinds = %v, want %v", kinds, wantKinds)
 	}
@@ -82,10 +84,15 @@ func TestTheWaitingLineRunsReturnsFirstThenTheBoardsRank(t *testing.T) {
 	facts.Gates["LEGION-10"] = record.TreeGate{Rows: map[record.DesignStep]record.DesignGate{record.DesignStepSpec: gate}}
 	got = nil
 	reopened, _ := record.Waiting(issues, nil, facts)
+	if ordered, ok := record.OrderLine(reopened, decision); ok {
+		reopened = ordered
+	} else {
+		t.Fatal("the newer approval changed line membership")
+	}
 	for _, entry := range reopened {
 		got = append(got, entry.Issue.Key)
 	}
-	if want := []string{"LEGION-12", "LEGION-10", "LEGION-20", "LEGION-11", "LEGION-30"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"LEGION-12", "LEGION-10", "LEGION-20", "LEGION-30", "LEGION-11"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the line with the gate opened last = %v, want %v", got, want)
 	}
 }
@@ -94,6 +101,7 @@ func TestTheWaitingLineRunsReturnsFirstThenTheBoardsRank(t *testing.T) {
 // stands is in no line, however long it has waited, and the line the caller reads says so only
 // because the caller judged the mirror for it (record.LineFacts.Held, blockers.HeldIssues).
 func TestTheWaitingLineLeavesOutAnIssueABlockerHolds(t *testing.T) {
+	t.Parallel()
 	issues := []record.Issue{
 		lineIssue("LEGION-10", "LEGION-10", "in_progress", phase.Admitted, "M"),
 		lineIssue("LEGION-11", "LEGION-10", "todo", phase.Admitted, "N"),

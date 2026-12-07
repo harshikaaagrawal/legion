@@ -542,10 +542,18 @@ func (view *deliveryView) touchedByDeliveryRow(change delivery.Change, now time.
 		case string(delivery.DeliveryRunKindDeploy):
 			switch view.spec.kind {
 			case deliveryLiveTimeline, deliveryLiveMeasures:
-				// The timeline's waiting line at the window's start reads deploy runs of any age,
-				// and the measures' deploys_with_prs reads the runs created before the window too:
-				// a run of any age whose production job lands late can ship a pull request a deploy
-				// of the window shipped first until then (pop.windowShipped).
+				// A change of a deploy run or of one of its jobs can move the deploy
+				// delivery.RecordProductionDeploys records of the run, whenever GitHub created it: a
+				// new row, which the attribution step may then store as pull requests' deploy (each
+				// store logs a change of its pull request, which the arm above takes), or a new
+				// deployed_at of the row it holds. A deploys row logs no change of its own, so the
+				// run's change, dated by the run, is all a view is told of it. Each pull request
+				// attributed to that deploy reads its ship time from the row: the timeline's waiting
+				// line at the window's start holds a pull request merged before the window until
+				// then, whenever its deploy's run was created. The measures read the ship times of
+				// the window's own pull requests, and a run started before the window is the deploy
+				// of one of them only where GitHub created the run before it recorded a merge the
+				// run's commit holds; nothing Dispatch reads rules that out, so it marks them too.
 				return true
 			default:
 				return len(times) == 0 || some(atOrAfterFrom)

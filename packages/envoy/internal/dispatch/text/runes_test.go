@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // headRefsRow is one cut HeadRefs is held to: text cut at limit runes with ellipsis, read against
@@ -83,15 +82,18 @@ func TestHeadRefsReadsAWindowOfTheText(t *testing.T) {
 	}
 }
 
-// TestHeadRefsCostsTheSameOnABodyOfAnyLength holds a cut to the window it reads: 50 cuts of a
-// single line of 1 MiB - one of inline links side by side, each opening with a `[`, one of link
-// tails and one of keys - take well under a second, where reading the whole line took seconds
-// for each cut. Only a window holding a `[` is read through goldmark's link parser (linkRanges),
-// which is the costly read, so the line of links is the one that times it, and it is timed
-// first; its first cut shows the parser read the window, since a cut inside a link moves back to
-// the link's `[` only where the link was read, and the address alone would leave `[x](` before
-// the ellipsis. It stops at the first cut past the bound, so a cut that reads the whole line
-// fails it in that cut's time rather than in all fifty's.
+// TestHeadRefsCostsTheSameOnABodyOfAnyLength holds a cut to the window it reads: each of 50 cuts
+// of a single line of 1 MiB - one of inline links side by side, each opening with a `[`, one of
+// link tails and one of keys - reads as many bytes (headWork) as the same cut of the line's first
+// 4 KiB, which holds every cut's window, where a cut that read the whole line would read all 1 MiB
+// of it. Each cut reads its window at least twice over, its walk to the window's end and the head
+// read from it, so a cut whose reads went uncounted, which would read as little on a line of any
+// length, fails too. Only a window holding a `[` is read through goldmark's link parser
+// (linkRanges), which is the costly read; the first cut of the line of links shows the parser read
+// the window, since a cut inside a link moves back to the link's `[` only where the link was read,
+// and the address alone would leave `[x](` before the ellipsis. It stops at the first cut that
+// reads otherwise, so a cut that reads the whole line fails it in that cut's time rather than in
+// all fifty's.
 func TestHeadRefsCostsTheSameOnABodyOfAnyLength(t *testing.T) {
 	keys := strings.Repeat("CORE-1 ", (1<<20)/len("CORE-1 "))
 	const link = "[x](dispatch://CORE-1)"
@@ -99,13 +101,24 @@ func TestHeadRefsCostsTheSameOnABodyOfAnyLength(t *testing.T) {
 	if got, want := HeadRefs(links, 160, "…", Origins{}), strings.Repeat(link, 7)+"…"; got != want {
 		t.Fatalf("the first cut of a line of links = %q, want %q: the cut did not read the links", got, want)
 	}
+	origins := NewOrigins("https://dispatch.example")
 	for _, body := range []struct{ name, text string }{{"links", links}, {"link tails", linkTails}, {"keys", keys}} {
-		began := time.Now()
+		short := body.text[:4<<10]
 		for cut := range 50 {
-			HeadRefs(body.text, 160+cut*7, []string{"…", ""}[cut%2], NewOrigins("https://dispatch.example"))
-			if took := time.Since(began); took > time.Second {
-				t.Fatalf("a line of %d bytes of %s: %d cuts took %s, want 50 of them well under a second",
-					len(body.text), body.name, cut+1, took)
+			limit, ellipsis := 160+cut*7, []string{"…", ""}[cut%2]
+			before := headWork()
+			HeadRefs(short, limit, ellipsis, origins)
+			want := headWork() - before
+			before = headWork()
+			HeadRefs(body.text, limit, ellipsis, origins)
+			read := headWork() - before
+			if read != want {
+				t.Fatalf("a line of %d bytes of %s cut at %d runes: the cut read %d bytes, where the same cut of its first %d bytes read %d; want the same",
+					len(body.text), body.name, limit, read, len(short), want)
+			}
+			if window := uint64(len(HeadRunes(body.text, limit+longestWholeReferenceRunes))); read < 2*window {
+				t.Fatalf("a line of %d bytes of %s cut at %d runes: the cut read %d bytes; want at least %d, its %d-byte window twice over: a read the cut made is not counted",
+					len(body.text), body.name, limit, read, 2*window, window)
 			}
 		}
 	}

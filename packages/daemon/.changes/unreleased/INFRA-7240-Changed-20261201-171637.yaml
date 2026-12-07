@@ -1,0 +1,21 @@
+kind: Changed
+body: |-
+  The waiting line follows Dispatch's delivery rank. The daemon starts nothing from the line
+  without a current decision. `legion state` reports the last decision and why it cannot be used.
+  The slots summary counts holders below the first slot waiter using that decision, and without
+  a current decision it says that the count waits for Dispatch's delivery rank decision, and
+  `admission.slots` and the tick notice carry no `belowFirstWaiting`. The daemon contract entry
+  20261204042728 serves a caller below it `belowFirstWaiting: {"count": 0}` in its place.
+  Each read names the issues that wait for a slot, and the daemon reads again when they change.
+  When an approval restores a slot, the next rank request uses the updated line and holders.
+  An unread rank preserves the logged waits of candidates that remain in the line.
+  If the line stays unread longer than the stall notice period, the controller can still receive
+  stalled-tree notices. Decisions with hidden inputs expire 60 seconds after the daemon sends its request.
+  `legion rank-readers --since` checks which configured projects have stored a rank object
+  since the reader release deployed. A child that `release_children` adds to a line the last
+  decision does not cover can start when the daemon applies the next decision and a slot is free.
+  The child appears in `started` only if that start commits before the request reads it again.
+  Otherwise it appears in `released` alone.
+time: 2026-12-01T17:16:37Z
+custom:
+    Issue: INFRA-7240

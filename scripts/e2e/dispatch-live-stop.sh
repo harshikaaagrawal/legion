@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live proof for stopping a turn. Run on Linux with Go, Bun, Git history, Chromium, the
-# pinned Oh My Pi and a loopback LEGION_TEST_PG_DSN with pgvector. No provider key is used.
+# pinned Oh My Pi and a loopback LEGION_TEST_PG_DSN with pgvector. Claude checks use a real gateway.
 # LIVE_STOP_OLD_WEB_COMMIT is required: use the production Dispatch healthz commit.
 # See scripts/e2e/README.md for comparison builds, check selection and evidence.
 set +x
@@ -11,16 +11,40 @@ umask 077
 # provider key, PostgreSQL override or user configuration reaches a service or browser.
 for name in $(compgen -e); do
   case $name in
-    PATH | HOME | XDG_CACHE_HOME | TMPDIR | LEGION_TEST_PG_DSN | LEGION_E2E_NATS_BIN | LEGION_TEST_OMP | LIVE_STOP_ONLY | LIVE_STOP_BASE_COMMIT | LIVE_STOP_OLD_WEB_COMMIT | LIVE_STOP_RELEASED_PI_ENVOY | LIVE_STOP_CHROMIUM | LIVE_STOP_BUILD_CACHE) ;;
+    PATH | HOME | XDG_CACHE_HOME | TMPDIR | NODE_OPTIONS | GOGC | GOMEMLIMIT | LEGION_TEST_PG_DSN | LEGION_E2E_NATS_BIN | LEGION_TEST_OMP | LIVE_STOP_ONLY | LIVE_STOP_BASE_COMMIT | LIVE_STOP_OLD_WEB_COMMIT | LIVE_STOP_RELEASED_PI_ENVOY | LIVE_STOP_CHROMIUM | LIVE_STOP_BUILD_CACHE) ;;
+    LIVE_STOP_CLAUDE_GATEWAY | ANTHROPIC_BASE_URL | LIVE_STOP_CLAUDE_KEY_FILE | LIVE_STOP_CLAUDE_MODEL | LIVE_STOP_CLAUDE_TMUX | LIVE_STOP_CLAUDE_KIND) ;;
     *) unset "$name" ;;
   esac
 done
 export -n LEGION_TEST_PG_DSN
+# Retain the route and key-file path as shell inputs, never exported to builds or Chromium.
+claude_gateway=${LIVE_STOP_CLAUDE_GATEWAY:-${ANTHROPIC_BASE_URL:-}}
+claude_key_file=${LIVE_STOP_CLAUDE_KEY_FILE:-/var/run/model-gateway-key/key}
+unset ANTHROPIC_BASE_URL LIVE_STOP_CLAUDE_GATEWAY LIVE_STOP_CLAUDE_KEY_FILE
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 started=$SECONDS
 check=setup
 note() { printf '   %s\n' "$*"; }
 fail() { printf 'FAIL %s: %s\n' "$check" "$*" >&2; exit 1; }
+selected() { [[ -z ${LIVE_STOP_ONLY:-} || ,$LIVE_STOP_ONLY, == *,"$1",* ]]; }
+build_environment() {
+  export NODE_OPTIONS="${NODE_OPTIONS---max-old-space-size=2048}"
+  export GOGC="${GOGC-40}" GOMEMLIMIT="${GOMEMLIMIT-1GiB}"
+  printf 'Build environment: NODE_OPTIONS=%s GOGC=%s GOMEMLIMIT=%s\n' "$NODE_OPTIONS" "$GOGC" "$GOMEMLIMIT" >&2
+}
+# Bun's native bundler ignores NODE_OPTIONS. Bound its address space in this subprocess
+# and its children, never raising a stricter inherited soft or hard limit.
+# This is not an RSS or aggregate process-tree memory ceiling.
+native_build() (
+  local limit
+  limit=$(ulimit -S -v) || exit 1
+  if [ "$limit" = unlimited ] || [ "$limit" -gt 3145728 ]; then ulimit -S -v 3145728 || exit 1; fi
+  limit=$(ulimit -H -v) || exit 1
+  if [ "$limit" = unlimited ] || [ "$limit" -gt 3145728 ]; then ulimit -H -v 3145728 || exit 1; fi
+  printf 'Native build RLIMIT_AS: at most 3221225472 bytes (3 GiB); inherited stricter limits kept\n' >&2
+  cat /proc/self/limits >&2 || exit 1
+  "$@"
+)
 
 scratch=$(realpath -- "${TMPDIR:-/tmp}")
 cache=${LIVE_STOP_BUILD_CACHE:-}
@@ -56,7 +80,7 @@ timeout_hook=
 # shellcheck source-path=SCRIPTDIR source=lib/dispatch-identity.sh
 . "$root/scripts/e2e/lib/dispatch-identity.sh"
 
-nats_pid='' listener_pid='' dispatch_pid='' old_dispatch_pid='' model_pid='' database_created=''
+nats_pid='' listener_pid='' dispatch_pid='' old_dispatch_pid='' no_responder_dispatch_pid='' model_pid='' database_created=''
 cleanup() {
   local status=$? pid start
   set +e
@@ -68,6 +92,7 @@ cleanup() {
       fi
     done <"$work/omp.pids"
   fi
+  stop_pid "$no_responder_dispatch_pid"
   stop_pid "$old_dispatch_pid"
   stop_pid "$dispatch_pid"
   stop_pid "$listener_pid"
@@ -92,15 +117,24 @@ trap 'exit 143' TERM
 
 echo '== setup'
 note "evidence: $evidence"
-for tool in bun go git jq curl psql tar python3; do
+for tool in bun go git jq curl psql tar python3 sha256sum; do
   command -v "$tool" >/dev/null || fail "$tool is not on PATH"
 done
 [ -n "${LEGION_TEST_PG_DSN:-}" ] || fail 'LEGION_TEST_PG_DSN must name a loopback PostgreSQL with pgvector'
 [ -n "${LIVE_STOP_OLD_WEB_COMMIT:-}" ] || fail 'LIVE_STOP_OLD_WEB_COMMIT must name the production Dispatch healthz commit'
 head=$(git -C "$root" rev-parse HEAD)
-base=${LIVE_STOP_BASE_COMMIT:-$(git -C "$root" merge-base HEAD origin/main)}
+# The plugin before it handled Stop, independent of the page comparison.
+plugin_without_stop=73ef500901ef80b19ee88ad03fed922b9a44f586
+# The Stop page before it read the no-answer cause, not the production-SPA comparison.
+page_without_no_answer_cause=10b9e59372efb2f0f9a84ff3870aaa2b1c8aa346
+base=${LIVE_STOP_BASE_COMMIT:-$plugin_without_stop}
 base=$(git -C "$root" rev-parse --verify "$base^{commit}") || fail 'no base commit; set LIVE_STOP_BASE_COMMIT'
 old_web=$(git -C "$root" rev-parse --verify "$LIVE_STOP_OLD_WEB_COMMIT^{commit}") || fail 'LIVE_STOP_OLD_WEB_COMMIT is not in this checkout'
+no_responder_tree=old-web
+if selected no-responder-page-negative-control && [ "$old_web" != "$page_without_no_answer_cause" ]; then
+  git -C "$root" cat-file -e "$page_without_no_answer_cause^{commit}" || fail 'the Stop page without the no-answer cause is not in this checkout'
+  no_responder_tree=no-responder-web
+fi
 released=${LIVE_STOP_RELEASED_PI_ENVOY:-21.71.0}
 [[ $released =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'LIVE_STOP_RELEASED_PI_ENVOY must be an exact release version'
 tag=pi-envoy-v$released
@@ -116,6 +150,8 @@ nats_bin=${LEGION_E2E_NATS_BIN:-$work/bin/nats-server}
 [ -x "$chromium" ] || fail "LIVE_STOP_CHROMIUM is not executable: $chromium"
 omp=$(realpath -- "$omp")
 chromium=$(realpath -- "$chromium")
+sha256sum -- "$omp" >"$evidence/omp-executable.sha256"
+printf '%s\n' "$omp" >"$evidence/omp-executable-path.txt"
 database=legion_e2e_live_stop_$$_${work##*.}
 database_url=''
 run_database_url_env database_url LEGION_TEST_PG_DSN "$database" 'the run creates and drops a database there' || fail "$database_url"
@@ -123,6 +159,7 @@ if [ -z "${LEGION_E2E_NATS_BIN:-}" ]; then
   # Resolve the checkout's Go toolchain, then bypass mise so the install honors GOBIN.
   (
     cd -- "$root" &&
+      build_environment &&
       nats_goroot=$(HOME="$tool_home" GOENV=off go env GOROOT) &&
       GOBIN="$work/bin" GOROOT="$nats_goroot" "$nats_goroot/bin/go" install github.com/nats-io/nats-server/v2@v2.15.1
   ) >"$evidence/logs/build-nats.log" 2>&1 ||
@@ -134,6 +171,10 @@ if [ -d "$natives" ]; then cp -aL --reflink=auto "$natives/." "$HOME/.omp/native
 note "checkout $head, base $base, production SPA $old_web"
 note "released @sjawhar/pi-envoy@$released: $tag at $released_commit"
 note "Oh My Pi $omp; Chromium $chromium; $("$nats_bin" --version)"
+sha256sum -- "$omp" >"$evidence/omp.sha256"
+note "$(cat "$evidence/omp.sha256")"
+note "build defaults: Node old-space 2048 MiB; GOGC 40; GOMEMLIMIT 1GiB (caller values retained)"
+note "native install/contracts/plugin builds: RLIMIT_AS <= 3221225472 bytes per process, not RSS; browser build: NODE_OPTIONS heap bound, no added address-space limit"
 
 check=builds
 archive() {
@@ -141,44 +182,176 @@ archive() {
   git -C "$root" archive "$1" | tar -xf - -C "$2"
 }
 install_tree() {
-  (cd -- "$work/$1" && bun install --frozen-lockfile && cd packages/contracts && bun run build) >"$evidence/logs/deps-$1.log" 2>&1 ||
+  (
+    build_environment
+    cd -- "$work/$1" && native_build bun install --frozen-lockfile &&
+      cd packages/contracts && native_build bun run build
+  ) >"$evidence/logs/deps-$1.log" 2>&1 ||
     fail "$1 dependencies or contracts did not build; see deps-$1.log"
 }
 web() {
-  (cd -- "$work/$1/packages/dispatch" && DISPATCH_BUILD="$2" bun run build:web) >"$evidence/logs/web-$1.log" 2>&1 ||
+  (
+    build_environment
+    cd -- "$work/$1/packages/dispatch" && DISPATCH_BUILD="$2" bun run build:web
+  ) >"$evidence/logs/web-$1.log" 2>&1 ||
     fail "$1 SPA did not build; see web-$1.log"
 }
 pack() {
-  local archive_path
-  archive_path=$(bash "$work/$1/scripts/e2e/lib/pack-plugin.sh" pi-envoy "$work/pack-$1" 2>"$evidence/logs/pack-$1.log") ||
-    fail "$1 plugin did not pack; see pack-$1.log"
+  local archive_path tree=${2:-$1}
+  archive_path=$(
+    (
+      build_environment
+      native_build bash "$work/$tree/scripts/e2e/lib/pack-plugin.sh" pi-envoy "$work/pack-$1"
+    ) 2>"$evidence/logs/pack-$1.log"
+  ) || fail "$1 plugin did not pack; see pack-$1.log"
   mkdir -p "$work/plugin-$1"
   tar -xzf "$archive_path" --strip-components=1 -C "$work/plugin-$1"
 }
 archive "$head" "$work/head"
 archive "$base" "$work/base"
 archive "$old_web" "$work/old-web"
-# The driver can be run before its own changes have been committed. Its dependencies and both
-# SPAs still come from their respective archived trees, so no build writes into the checkout.
-for part in dispatch-live-stop live-stop-model live-stop-stand-in session-settings-omp session-settings-services; do
+if [ "$no_responder_tree" = no-responder-web ]; then archive "$page_without_no_answer_cause" "$work/$no_responder_tree"; fi
+# Helpers may be copied before their changes are committed. Source, plugins and SPAs still
+# come from archived Git commits; no build writes into the checkout.
+for part in dispatch-live-stop live-stop-claude live-stop-model live-stop-stand-in session-settings-omp session-settings-services session-settings-session-file; do
   cp -- "$root/scripts/e2e/lib/$part.ts" "$work/head/scripts/e2e/lib/"
 done
+cp -- "$root/scripts/e2e/claude-bridge-stop-probe.ts" "$work/head/scripts/e2e/"
 for tree in head base old-web; do install_tree "$tree"; done
 web head "$head"
 web old-web "$old_web"
+if [ "$no_responder_tree" = no-responder-web ]; then
+  install_tree "$no_responder_tree"
+  web "$no_responder_tree" "$page_without_no_answer_cause"
+fi
 pack head
 pack base
+if selected queue-withdrawal-negative-control; then
+  (
+    source=$work/head/packages/pi-envoy/extensions/envoy.ts
+    saved=$work/queue-control-envoy.original.ts
+    cp -- "$source" "$saved"
+    trap 'cp -- "$saved" "$source"' EXIT
+    # Mutate only this invocation in the archived source. The ordinary packed plugin stays
+    # intact, and packing again reuses head's installed dependencies, not another Go build.
+    bun -e '
+      import { readFileSync, writeFileSync } from "node:fs";
+      const path = process.argv[1];
+      const source = readFileSync(path, "utf8");
+      const call = "context.withdrawQueued(tags, { forInterrupt: true })";
+      if (source.split(call).length !== 2) throw new Error("expected exactly one host withdrawal invocation");
+      writeFileSync(path, source.replace(call, "({ withdrawn: [] })"));
+    ' "$source"
+    diff -u -- "$saved" "$source" >"$evidence/queue-control.patch" || [ "$?" -eq 1 ]
+    pack queue-control head
+    sha256sum -- "$work/plugin-head/dist/envoy.js" "$work/plugin-queue-control/dist/envoy.js" >"$evidence/queue-control-bundles.sha256"
+  )
+fi
 mkdir -p "$work/released"
 printf '{"name":"live-stop-release-fixture","private":true}\n' >"$work/released/package.json"
-(cd -- "$work/released" && bun add --exact "@sjawhar/pi-envoy@$released") >"$evidence/logs/released.log" 2>&1 ||
+(build_environment; cd -- "$work/released" && native_build bun add --exact "@sjawhar/pi-envoy@$released") >"$evidence/logs/released.log" 2>&1 ||
   fail 'the released plugin did not install; see released.log'
 release_dir=$work/released/node_modules/@sjawhar/pi-envoy
 [ "$(jq -r .version "$release_dir/package.json")" = "$released" ] || fail 'the installed release does not match its pin'
 (
+  build_environment
   cd -- "$work/head/packages/envoy" &&
     go build -o "$work/envoy-listener" ./cmd/listener &&
     go build -ldflags "-X main.buildCommit=$head" -o "$work/dispatch" ./cmd/dispatch
 ) >"$evidence/logs/build-go.log" 2>&1 || fail 'Dispatch or the listener did not build; see build-go.log'
+
+# Claude runs are opt-in, leaving every existing Oh My Pi check and its model unchanged.
+claude_manifest=null
+if [[ ,${LIVE_STOP_ONLY:-}, == *,claude-* ]]; then
+  check=claude-builds
+  [ -n "$claude_gateway" ] || fail 'set LIVE_STOP_CLAUDE_GATEWAY or ANTHROPIC_BASE_URL for real Claude'
+  [ -r "$claude_key_file" ] || fail 'LIVE_STOP_CLAUDE_KEY_FILE must name the mounted model key file'
+  command -v bunx >/dev/null || fail 'bunx is required for the exact Claude Code pin'
+  claude_pin=$(jq -er '.dependencies["@anthropic-ai/claude-code"]' "$work/head/packages/daemon/docker/claude-code/package.json")
+  claude_base=5b588242a2ecb93bbdec78643e035dfe5dfa0dc0
+  claude_model=${LIVE_STOP_CLAUDE_MODEL:-claude-haiku-4-5}
+  claude_tmux=${LIVE_STOP_CLAUDE_TMUX:-}
+  claude_tmux_version=unused
+  if [[ ${LIVE_STOP_ONLY:-} == *tmux* || ${LIVE_STOP_CLAUDE_KIND:-bridge} == tmux ]]; then
+    if [ -z "$claude_tmux" ]; then
+      TMUX_BUILD_PREFIX="$work/tmux" bash "$work/head/scripts/e2e/lib/build-tmux.sh" >"$evidence/logs/tmux-build.log" 2>&1 ||
+        fail 'tmux did not build; see tmux-build.log'
+      claude_tmux=$work/tmux/bin/tmux
+    fi
+    [ -x "$claude_tmux" ] || fail 'LIVE_STOP_CLAUDE_TMUX must name the private tmux 3.5a executable'
+    claude_tmux_version=$("$claude_tmux" -V)
+    [ "$claude_tmux_version" = 'tmux 3.5a' ] || fail 'the Claude proof requires tmux 3.5a'
+  fi
+  bunx_bin=$(command -v bunx)
+  (
+    cd -- "$work/head" &&
+      bun packages/claude-envoy/scripts/build.ts --out "$work/claude-plugin-head" &&
+      cd packages/daemon && go build -o "$work/legion-head" ./cmd/legion
+  ) >"$evidence/logs/claude-head-build.log" 2>&1 || fail 'the head Claude plugin or bridge did not build'
+  if [[ ${LIVE_STOP_ONLY:-} == *claude-base-* ]]; then
+    archive "$claude_base" "$work/claude-base"
+    install_tree claude-base
+    (
+      cd -- "$work/claude-base" &&
+        bun packages/claude-envoy/scripts/build.ts --out "$work/claude-plugin-base" &&
+        cd packages/daemon && go build -o "$work/legion-base" ./cmd/legion
+    ) >"$evidence/logs/claude-base-build.log" 2>&1 || fail 'the pre-change Claude plugin or bridge did not build'
+  fi
+  if [[ ${LIVE_STOP_ONLY:-} == *claude-released-plugin* ]]; then
+    git -C "$root" ls-remote --tags origin 'refs/tags/claude-envoy-v*' >"$work/claude-tags"
+    newest=$(cut -f2 "$work/claude-tags" | sort -V |
+      jq -Rsr 'split("\n") | map(select(test("^refs/tags/claude-envoy-v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | last // empty')
+    [ -n "$newest" ] || fail 'the remote has no stable claude-envoy release'
+    claude_release_commit=$(jq -Rsr --arg tag "$newest" \
+      'split("\n") | map(split("\t")) | map(select(.[1] == ($tag + "^{}") or .[1] == $tag)) | last | .[0]' \
+      "$work/claude-tags")
+    [[ $claude_release_commit =~ ^[0-9a-f]{40}$ ]] || fail 'the released Claude tag names no commit'
+    claude_release_tag=${newest#refs/tags/}
+    claude_release_version=${claude_release_tag#claude-envoy-v}
+    claude_release_asset=sjawhar-claude-envoy-$claude_release_version.tgz
+    claude_release_url="https://github.com/cybermonklabs/legion/releases/download/$claude_release_tag/$claude_release_asset"
+    printf '%s %s\n%s\n' "$newest" "$claude_release_commit" "$claude_release_url" >"$evidence/claude-release.txt"
+    curl --fail --silent --show-error --location --max-time 120 \
+      "$claude_release_url" -o "$work/$claude_release_asset" >"$evidence/logs/claude-released-package.log" 2>&1 ||
+      fail 'the published Claude package did not download; see claude-released-package.log'
+    sha256sum -- "$work/$claude_release_asset" >"$evidence/claude-released-package.sha256" ||
+      fail 'could not checksum the published Claude package'
+    mkdir -p "$work/claude-plugin-released"
+    tar -xzf "$work/$claude_release_asset" --strip-components=1 -C "$work/claude-plugin-released" \
+      >>"$evidence/logs/claude-released-package.log" 2>&1 ||
+      fail 'the published Claude package did not extract; see claude-released-package.log'
+    jq -e --arg version "$claude_release_version" \
+      '.name == "@sjawhar/claude-envoy" and .version == $version' \
+      "$work/claude-plugin-released/package.json" >/dev/null ||
+      fail "the published Claude package manifest does not match @sjawhar/claude-envoy@$claude_release_version"
+  fi
+  if [[ ${LIVE_STOP_ONLY:-} == *claude-tmux-note-control* ]]; then
+    archive "$head" "$work/note-control"
+    install_tree note-control
+    writer=packages/claude-envoy/hooks/mod-writer.ts
+    bun "$work/head/scripts/e2e/lib/live-stop-claude.ts" remove-note "$work/note-control/$writer"
+    mutation_status=0
+    git diff --no-index -- "$work/head/$writer" "$work/note-control/$writer" >"$evidence/note-only-mutation.diff" ||
+      mutation_status=$?
+    [ "$mutation_status" = 1 ] || fail 'the note-only mutation produced no exact diff'
+    (cd -- "$work/note-control" &&
+      bun packages/claude-envoy/scripts/build.ts --out "$work/claude-plugin-no-note") \
+      >"$evidence/logs/claude-note-control-build.log" 2>&1 || fail 'the note-only control did not build'
+  fi
+  printf 'head %s\nbase %s\nClaude %s\nmodel %s\ntmux %s (%s)\n' \
+    "$head" "$claude_base" "$claude_pin" "$claude_model" "$claude_tmux" "$claude_tmux_version" >"$evidence/claude-build-inputs.txt"
+  sha256sum -- "$work/legion-head" "$work/head/packages/claude-envoy/hooks/mod-writer.ts" \
+    >>"$evidence/claude-build-inputs.txt"
+  claude_manifest=$(jq -n --arg work "$work" --arg tmp "$scratch" --arg pin "$claude_pin" \
+    --arg bunx "$bunx_bin" --arg tmux "$claude_tmux" --arg model "$claude_model" \
+    --arg gateway "$claude_gateway" --arg key "$claude_key_file" '{
+      tmpRoot: $tmp, pin: $pin, bunx: $bunx, tmux: $tmux, model: $model,
+      gateway: $gateway, keyFile: $key, headBridge: ($work + "/legion-head"),
+      baseBridge: ($work + "/legion-base"), plugin: ($work + "/claude-plugin-head"),
+      basePlugin: ($work + "/claude-plugin-base"), releasedPlugin: ($work + "/claude-plugin-released"),
+      noteControlPlugin: ($work + "/claude-plugin-no-note")
+    }')
+fi
 
 check=services
 start_process nats "$nats_bin" -js -a 127.0.0.1 -p -1 -sd "$work/nats-store"
@@ -217,8 +390,19 @@ start_dispatch() {
 }
 start_dispatch dispatch dispatch_port head
 start_dispatch old_dispatch old_dispatch_port old-web
+no_responder_origin=''
+if selected no-responder-page-negative-control; then
+  if [ "$no_responder_tree" = old-web ]; then
+    no_responder_origin=http://127.0.0.1:$old_dispatch_port
+  else
+    no_responder_dispatch_port=''
+    start_dispatch no_responder_dispatch no_responder_dispatch_port "$no_responder_tree"
+    no_responder_origin=http://127.0.0.1:$no_responder_dispatch_port
+  fi
+  note "no-responder page control: Stop SPA without the no-answer cause $page_without_no_answer_cause against backend $head at $no_responder_origin (not the production-SPA comparison)"
+fi
 
-start_process model bun "$work/head/scripts/e2e/lib/live-stop-model.ts" "$work/model-port"
+start_process model bun "$work/head/scripts/e2e/lib/live-stop-model.ts" "$work/model-port" "$evidence/model-requests.jsonl"
 until_true 15 'the stand-in model to report its port' test -s "$work/model-port"
 model_port=$(cat "$work/model-port")
 cat >"$work/agent/models.yml" <<EOF
@@ -240,10 +424,13 @@ EOF
 
 jq -n --arg work "$work" --arg evidence "$evidence" --arg omp "$omp" --arg chromium "$chromium" \
   --arg dispatch "http://127.0.0.1:$dispatch_port" --arg old "http://127.0.0.1:$old_dispatch_port" \
-  --arg envoy "$envoy_url" --arg nats "$nats_url" --arg released "$release_dir" '{
+  --arg envoy "$envoy_url" --arg nats "$nats_url" --arg released "$release_dir" \
+  --arg no_responder "$no_responder_origin" --argjson claude "$claude_manifest" '{
     work: $work, evidence: $evidence, omp: $omp, chromium: $chromium, dispatchUrl: $dispatch,
     oldDispatchUrl: $old, envoyUrl: $envoy, natsUrl: $nats, releasedPlugin: $released,
+    claude: $claude,
     plugin: ($work + "/plugin-head"), basePlugin: ($work + "/plugin-base"),
+    queueControlPlugin: ($work + "/plugin-queue-control"), noResponderDispatchUrl: $no_responder,
     home: ($work + "/home"), agentDir: ($work + "/agent"), sessionCwd: ($work + "/session"),
     tmp: ($work + "/tmp"), envoyTokenFile: ($work + "/envoy-token"),
     dispatchTokenFile: ($work + "/dispatch-token"), pidFile: ($work + "/omp.pids")

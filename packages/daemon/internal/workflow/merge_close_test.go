@@ -571,13 +571,13 @@ func seedMergingChild(t *testing.T, pool *pgxpool.Pool, root record.Issue) {
 	seedPR(t, pool, record.PullRequest{State: record.PullRequestOpen, Issue: "LEGION-209", Repo: "sjawhar/legion", Number: 43, Branch: "legion/LEGION-209", HeadSHA: "head-43", Failing: []string{}})
 }
 
-// productionCheck reads issue's production check, nil for none.
+// productionCheck reads the newest check in single-check tests, including after a re-entry.
 func productionCheck(t *testing.T, pool *pgxpool.Pool, issue string) *record.ProductionCheck {
 	t.Helper()
 	var check *record.ProductionCheck
 	seedRecord(t, pool, func(tx pgx.Tx) error {
 		var err error
-		check, err = record.NewStore().ProductionCheck(t.Context(), tx, issue)
+		check, err = record.NewStore().NewestProductionCheck(t.Context(), tx, issue)
 		return err
 	})
 	return check

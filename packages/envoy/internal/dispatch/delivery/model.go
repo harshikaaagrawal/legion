@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sjawhar/envoy/internal/dispatch/githubapp"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 )
 
@@ -39,8 +40,8 @@ type DeliverySettings struct {
 // Production is the rule that names a run's production job and says whether it applied: the job
 // names the settings list (a deploy repository that renamed its job lists both, so history and new
 // runs count), and the step whose success means a successful job applied, nil when the settings name
-// none. Every reader of a deploy (containment, the waiting list, the production cell, the Pipeline
-// card) goes through it.
+// none. Every reader of a run's production job (ProductionApplies, RecordProductionDeploys, the
+// production cell, the Pipeline card) goes through it.
 type Production struct {
 	JobNames  []string
 	ApplyStep *string
@@ -127,6 +128,9 @@ type DeliveryPullRequest struct {
 	UnfetchableReason *string            `json:"unfetchable_reason"`
 	UpdatedAt         time.Time          `json:"updated_at"`
 	Attribution       *AttributionInputs `json:"-"`
+	// Deploy is the deploy that shipped it (pull_request_deploys), nil while none is attributed:
+	// filled by the reads of pull requests a reader of a deploy reads (pullRequestShipJoin).
+	Deploy *PullRequestDeploy `json:"-"`
 }
 
 // DeliveryRunKind distinguishes a deploy-workflow run (on pushes to the configured repository's
@@ -138,30 +142,65 @@ const (
 	DeliveryRunKindPRChecks DeliveryRunKind = "pr_checks"
 )
 
-// DeliveryRunConclusion is a concluded run's result: delivery_runs' check constraint accepts only
-// these three. A separate, wider DeliveryJobConclusion exists for a job's result -- the two are
-// genuinely different types (not the same type reused) so the Go compiler, not just the
-// database's check constraint, refuses a job-only value (e.g. "skipped") on a run field.
+// DeliveryRunConclusion is a concluded run's result as delivery_runs stores it: the column's check
+// constraint accepts these three, and a run stores no other conclusion (mapRunConclusion). A job's
+// result is the wider DeliveryJobConclusion, a type of its own so that the compiler, and not only
+// the database, refuses a job-only value (e.g. "skipped") on a run field.
 type DeliveryRunConclusion string
 
 const (
-	DeliveryRunConclusionSuccess   DeliveryRunConclusion = "success"
-	DeliveryRunConclusionFailure   DeliveryRunConclusion = "failure"
-	DeliveryRunConclusionCancelled DeliveryRunConclusion = "cancelled"
+	DeliveryRunConclusionSuccess   = DeliveryRunConclusion(githubapp.ConclusionSuccess)
+	DeliveryRunConclusionFailure   = DeliveryRunConclusion(githubapp.ConclusionFailure)
+	DeliveryRunConclusionCancelled = DeliveryRunConclusion(githubapp.ConclusionCancelled)
 )
 
-// DeliveryJobConclusion is a concluded job's result: delivery_run_jobs' check constraint accepts
-// these five (three more than a run: "skipped" and "timed_out" are real job outcomes with no run-
-// level equivalent delivery_runs' constraint allows).
+// DeliveryJobConclusion is a concluded job's result as delivery_run_jobs stores it: the column's
+// check constraint accepts these five, and a job stores no other conclusion (mapJobConclusion).
 type DeliveryJobConclusion string
 
 const (
-	DeliveryJobConclusionSuccess   DeliveryJobConclusion = "success"
-	DeliveryJobConclusionFailure   DeliveryJobConclusion = "failure"
-	DeliveryJobConclusionCancelled DeliveryJobConclusion = "cancelled"
-	DeliveryJobConclusionSkipped   DeliveryJobConclusion = "skipped"
-	DeliveryJobConclusionTimedOut  DeliveryJobConclusion = "timed_out"
+	DeliveryJobConclusionSuccess   = DeliveryJobConclusion(githubapp.ConclusionSuccess)
+	DeliveryJobConclusionFailure   = DeliveryJobConclusion(githubapp.ConclusionFailure)
+	DeliveryJobConclusionCancelled = DeliveryJobConclusion(githubapp.ConclusionCancelled)
+	DeliveryJobConclusionSkipped   = DeliveryJobConclusion(githubapp.ConclusionSkipped)
+	DeliveryJobConclusionTimedOut  = DeliveryJobConclusion(githubapp.ConclusionTimedOut)
 )
+
+// storedRunConclusions and storedJobConclusions are what the check constraints of delivery_runs and
+// delivery_run_jobs accept.
+var (
+	storedRunConclusions = []DeliveryRunConclusion{DeliveryRunConclusionSuccess, DeliveryRunConclusionFailure, DeliveryRunConclusionCancelled}
+	storedJobConclusions = []DeliveryJobConclusion{
+		DeliveryJobConclusionSuccess, DeliveryJobConclusionFailure, DeliveryJobConclusionCancelled,
+		DeliveryJobConclusionSkipped, DeliveryJobConclusionTimedOut,
+	}
+)
+
+// CICaseNotCompleted is the case of a check whose CI run has not concluded (ProofOfCheckRun).
+const CICaseNotCompleted = "not_completed"
+
+// CheckRunProof is what the results read (api's ciAnswerOf) takes one check run's conclusion to
+// prove of the check CI decides by it. A pass or a fail is a Verdict, model.CIStatePass or
+// model.CIStateFail, with no Case. Every other class proves nothing, and Case names why: the
+// conclusion itself for no result and cancelled, CICaseNotCompleted for a run not concluded.
+type CheckRunProof struct {
+	Verdict string
+	Case    string
+}
+
+// ProofOfCheckRun is the CheckRunProof of a check run that concluded conclusion, by its class.
+func ProofOfCheckRun(conclusion string) CheckRunProof {
+	switch githubapp.Conclusion(conclusion).Class() {
+	case githubapp.ClassPass:
+		return CheckRunProof{Verdict: model.CIStatePass}
+	case githubapp.ClassFail:
+		return CheckRunProof{Verdict: model.CIStateFail}
+	case githubapp.ClassNotCompleted:
+		return CheckRunProof{Case: CICaseNotCompleted}
+	default:
+		return CheckRunProof{Case: conclusion}
+	}
+}
 
 // DeliveryRun is one run of the deploy workflow or the PR-checks workflow on the configured
 // deploy repository, identified by (Repo, RunID). CompletedAt and Conclusion are nil while the
@@ -188,8 +227,8 @@ type DeliveryRun struct {
 	Event        *string                `json:"event"`
 }
 
-// Created is when GitHub created the run, which decides the pull requests it can ship
-// (FirstShippingApply). A row the reconcile's created_at backfill has not reached (CreatedAt nil:
+// Created is when GitHub created the run, which bounds the runs a window reads (windowApplyRunsCreated,
+// firstShipCompletion). A row the reconcile's created_at backfill has not reached (CreatedAt nil:
 // stored before the column, and older than the backfill's 28 days or not filled yet) reads
 // StartedAt instead, which equals the creation time except on a re-run, whose start is the
 // re-run's. runCreatedAt (store.go) is the same rule in SQL.
@@ -215,11 +254,13 @@ type DeliveryRunJob struct {
 	ApplyStepConclusion *DeliveryJobConclusion `json:"apply_step_conclusion"`
 }
 
-// DeployedStatus is a population pull request's deploy state: "not_tracked" for a PR outside the
-// configured deploy repository (nothing is watching it -- never "waiting", which would inflate a
-// count that should only ever shrink to zero as deploys catch up); "deployed" once a qualifying
-// apply exists; "waiting" otherwise. A branded type (not a bare string), matching the contract's
-// own closed union (`packages/contracts/src/dispatch-api.ts`'s `DeployedStatus` literal type).
+// DeployedStatus is a population pull request's deploy state (ComputeDeployedStatus):
+// "not_tracked" for a PR of a repository that is neither the configured deploy repository nor one
+// that has a deploy (nothing is watching it -- never "waiting", which would inflate a count that
+// should only ever shrink to zero as deploys catch up); "deployed" for a PR with an attributed
+// deploy (pull_request_deploys); "waiting" otherwise. A branded type (not a bare string), matching
+// the contract's own closed union (`packages/contracts/src/dispatch-api.ts`'s `DeployedStatus`
+// literal type).
 type DeployedStatus string
 
 const (
@@ -274,6 +315,13 @@ type DeliveryPRView struct {
 	DeployedAt        *time.Time     `json:"deployed_at"`
 	DeployedStatus    DeployedStatus `json:"deployed_status"`
 	UnfetchableReason *string        `json:"unfetchable_reason"`
+	// LeadTimed is whether the measures count the pull request's lead times to production
+	// (PullRequestDeploy.LeadTimed): false for one merged before its repository's first recorded
+	// deploy, which reads deployed all the same, and for one with no deploy. The server always
+	// sends it; the documents mark it optional (`,omitempty` on a pointer, so false is still
+	// sent) because a Dispatch of the release before sends none, and a reader takes an absent
+	// member as lead-timed.
+	LeadTimed *bool `json:"lead_timed,omitempty"`
 }
 
 // DeliveryRunProductionView is a run's production job (DeliverySettings.Production().Job): its
@@ -285,7 +333,7 @@ type DeliveryRunProductionView struct {
 	CompletedAt *time.Time             `json:"completed_at"`
 }
 
-// DeliveryShippedPRView is one population pull request a deploy run shipped first.
+// DeliveryShippedPRView is one population pull request attributed to a deploy run's deploy.
 type DeliveryShippedPRView struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -298,8 +346,8 @@ type DeliveryShippedPRView struct {
 // FailedJobs is in compareRunJobs' order (by start, a job that never started last, then by name in
 // byte order), and RootFailingJob is the earliest-finishing failed job that isn't a summary/guard
 // job, falling back to the earliest failed job overall, ties by name. PRs
-// is every population pull request in the window the run shipped first (FirstShippingApply, the
-// lower run id of two deploys completing together), whatever facets the request names, by merge
+// is every population pull request in the window attributed to the run's deploy, the first deploy
+// whose commit holds its merge (pull_request_deploys), whatever facets the request names, by merge
 // time then id in byte order, and is always a slice, never nil, so it serializes as `[]` for a run
 // that shipped none.
 type DeliveryRunView struct {

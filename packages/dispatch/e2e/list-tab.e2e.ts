@@ -1,78 +1,18 @@
 /** @stack real
  * Dispatch stores the document blocks seeded from Markdown, saves and reloads priority and
  * issue-page edits, and serves the stored reference inserted by the document picker. */
-import { setLiveSessions } from "./agents";
-import {
-  createAsk,
-  createIssue,
-  createPriority,
-  createProject,
-  getArtifact,
-  getArtifactText,
-} from "./api";
-import {
-  composer,
-  documentEditor,
-  openSpec,
-  placeCaret,
-  placeCaretAtEnd,
-  selectEditorQuote,
-} from "./editor";
-import { askCard } from "./inbox-pane";
-import { asSession } from "./inbox-threads";
+import { createIssue, createPriority, createProject, getArtifact, getArtifactText } from "./api";
+import { documentEditor, openSpec, placeCaret, placeCaretAtEnd, selectEditorQuote } from "./editor";
 import { gotoIssue } from "./issue-page";
 import { blockNode, expectOpeningLanded, focusRow } from "./issue-page-g";
 import { withIssuePage } from "./issue-page-option";
+import { type Item, listItems, openListSpec, selectionInEditor } from "./list-items";
 import { refPicker } from "./ref-picker";
-import { settledState } from "./settled";
-import { expect, type Locator, type Page, test } from "./test";
+import { expect, type Locator, test } from "./test";
 
 const keys = ["Tab", "Shift+Tab"] as const;
 const bullets = "- First item\n- **Second item**\n- Third item\n- Fourth item\n";
 const numbers = "4. First item\n5. **Second item**\n6. Third item\n7. Fourth item\n";
-
-type Item = [text: string, parent: string | null, number?: number];
-
-function listItems(editor: Locator): Promise<Item[]> {
-  return editor.locator("li").evaluateAll((items) => {
-    const words = (item: Element) => item.querySelector(":scope > p")?.textContent ?? "";
-    return items.map((item): Item => {
-      const list = item.parentElement;
-      const parent = list?.closest("li");
-      const row: Item = [words(item), parent ? words(parent) : null];
-      if (list instanceof HTMLOListElement) {
-        row.push(list.start + Array.from(list.children).indexOf(item));
-      }
-      return row;
-    });
-  });
-}
-
-function selectionInEditor(editor: Locator) {
-  return editor.evaluate(() => {
-    const selection = window.getSelection();
-    if (!selection) throw new Error("No browser selection");
-    const point = (node: Node | null, offset: number) => {
-      const paragraph = (node instanceof Element ? node : node?.parentElement)?.closest("p");
-      if (!paragraph || !node) return null;
-      const prefix = document.createRange();
-      prefix.selectNodeContents(paragraph);
-      prefix.setEnd(node, offset);
-      return [paragraph.textContent, prefix.toString().length];
-    };
-    return {
-      anchor: point(selection.anchorNode, selection.anchorOffset),
-      focus: point(selection.focusNode, selection.focusOffset),
-    };
-  });
-}
-
-async function openListSpec(page: Page, spec: string, text: string): Promise<Locator> {
-  await createProject({ key: "CORE", name: "Core" });
-  const { key } = await createIssue({ project: "CORE", spec, title: "Editor indentation" });
-  await openSpec(page, key, text);
-  return documentEditor(page);
-}
 
 const flatBullets: Item[] = [
   ["First item", null],
@@ -99,7 +39,7 @@ for (const [spec, expected, target] of [
     else await placeCaret(page, "after", target === "first bullet" ? "First item" : "Second item");
     await page.keyboard.press("Shift+Tab");
     expect.soft(await listItems(editor)).toEqual(expected);
-    await expect(editor).not.toBeFocused();
+    await expect(editor).toBeFocused();
   });
 }
 
@@ -108,7 +48,7 @@ test("Tab does not indent the first bullet at a caret", async ({ page }) => {
   await placeCaret(page, "after", "First item");
   await page.keyboard.press("Tab");
   expect.soft(await listItems(editor)).toEqual(flatBullets);
-  await expect.soft(editor).not.toBeFocused();
+  await expect.soft(editor).toBeFocused();
 });
 
 test("Tab skips the selected first bullet and indents the second", async ({ page }) => {
@@ -309,7 +249,7 @@ for (const [label, spec, expected] of [
     [
       ["First item", null],
       ["Lift me", null],
-      ["Stay nested", "Lift me", 7],
+      ["Stay nested", "Lift me", 1],
       ["Last item", null],
     ],
   ],
@@ -563,7 +503,7 @@ for (const [label, markdown, selector, text] of [
   }
 }
 
-test("both keys move focus outside list items and across lists", async ({ page }) => {
+test("plain blocks move focus and list boundaries keep focus", async ({ page }) => {
   const spec = [
     "- Fourth item",
     "Plain paragraph",
@@ -595,7 +535,7 @@ test("both keys move focus outside list items and across lists", async ({ page }
       ["Ordered item", null, 4],
     ]);
     await expect.soft(paragraph, key).toHaveText("Plain paragraph");
-    await expect.soft(editor, key).not.toBeFocused();
+    await expect.soft(editor, key).toBeFocused();
   }
 });
 
@@ -710,7 +650,7 @@ test("priority description keeps its top-level list item", async ({ page }) => {
   await expect.soft(editor.locator(":scope > ul > li strong")).toHaveText("Second item");
   await page.keyboard.press("Shift+Tab");
   expect.soft(await listItems(editor)).toEqual(flatBullets.slice(0, 2));
-  await expect(editor).not.toBeFocused();
+  await expect(editor).toBeFocused();
   await editor.getByText("First item", { exact: true }).click();
   await page.keyboard.press("Tab");
   expect(await listItems(editor)).toEqual(flatBullets.slice(0, 2));
@@ -814,14 +754,8 @@ for (const [kind, first, second, nested] of [
     await expect(editor).toBeFocused();
 
     await page.keyboard.press("Shift+Tab");
-    const focus = await settledState("after Shift+Tab on a top-level item", [
-      ["row", row.and(page.locator(":focus"))],
-      ["editor", editor.and(page.locator(":focus"))],
-    ]);
-    if (focus === "row") await page.keyboard.press("Enter");
     await expect(editor).toBeFocused();
     expect(await listItems(note)).toEqual([first, second]);
-    expect(focus).toBe("row");
     await expect(note.locator("strong")).toHaveText(second[0]);
   });
 }
@@ -851,52 +785,3 @@ test("the document reference picker takes Tab before list indent", async ({ page
   await expect(editor.locator("li li")).toHaveCount(0);
   await expect(editor).toBeFocused();
 });
-
-for (const surface of ["comment", "ask answer", "live view"] as const) {
-  test(`both keys move focus without editing the plain ${surface} draft`, async ({ page }) => {
-    const planner = {
-      capabilities: ["steer"],
-      dir: "/workspaces/planner",
-      last_seen: Date.now(),
-      machine_id: "e2e",
-      roles: [],
-      session_id: "01a0e090-4848-7473-acc5-fc96e6a646d3",
-      title: "Planner",
-    };
-    let field: Locator;
-    if (surface === "live view") {
-      await setLiveSessions([planner]);
-      await page.goto(`/agents/${planner.session_id}/live`);
-      field = page.getByTestId("agent-composer").locator("textarea");
-    } else {
-      await createProject({ key: "CORE", name: "Core" });
-      const issue = await createIssue({ project: "CORE", title: "Plain composers" });
-      if (surface === "ask answer") {
-        await setLiveSessions([planner]);
-        const ask = await createAsk(
-          issue.key,
-          { question: "Which release path?" },
-          asSession(planner)
-        );
-        await page.goto("/");
-        field = (await askCard(page, ask.id)).getByLabel("Your answer");
-      } else {
-        await page.goto(`/issues/${issue.key}/conversation`);
-        field = composer(page).getByLabel("Comment");
-      }
-    }
-    for (const draft of ["- First\n- Second", "1. First\n2. Second"]) {
-      await field.fill(draft);
-      for (const key of keys) {
-        await field.focus();
-        await field.evaluate(
-          (element, end) => (element as HTMLTextAreaElement).setSelectionRange(end, end),
-          draft.length
-        );
-        await page.keyboard.press(key);
-        await expect.soft(field, key).toHaveValue(draft);
-        await expect.soft(field, key).not.toBeFocused();
-      }
-    }
-  });
-}

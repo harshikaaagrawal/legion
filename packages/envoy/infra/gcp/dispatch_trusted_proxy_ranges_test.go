@@ -23,6 +23,7 @@ import (
 // variable; render it while it is unset, and every unset row fails; render it into the listener
 // or the front door too, and requireOnlyTheAppEnvDiffers fails on that object.
 func TestDispatchRendersTheTrustedProxyRangesInEachMode(t *testing.T) {
+	t.Parallel()
 	ranges := []string{"10.129.0.0/23", "2001:db8:100::/48", "192.0.2.7/32"}
 	const joined = "10.129.0.0/23,2001:db8:100::/48,192.0.2.7/32"
 	withLists := dispatchArgsWith(func(a *gcp.DispatchArgs) {
@@ -113,15 +114,16 @@ func appSpecWithout(t *testing.T, m *pulumitest.Mocks, names ...string) map[stri
 
 // trustedProxyRanges is refused by its own name, as a core.InputError naming it, before anything
 // registers, in every mode that takes it, on each entry Dispatch refuses to start on
-// (parseTrustedProxyRanges in packages/envoy/cmd/dispatch/main.go): one that is not a CIDR, an
-// IPv4-mapped IPv6 prefix, which no peer's address is ever inside, one not written as the network
-// it names, and a range of length 0, IPv4's or IPv6's, which would trust every peer's
+// (parseTrustedProxyRanges in packages/envoy/cmd/dispatch/boot_config_features.go): one that is not
+// a CIDR, an IPv4-mapped IPv6 prefix, which no peer's address is ever inside, one not written as
+// the network it names, and a range of length 0, IPv4's or IPv6's, which would trust every peer's
 // X-Forwarded-For. The refusal names the entry by its index. A seed in an entry is refused as in
 // every plain input, and clusterOnly refuses the input as it refuses every input that configures
 // Dispatch (TestDispatchClusterOnlyRefusesEveryDispatchInput).
 //
 // Control: drop any one of the four checks, and its rows register Dispatch and fail.
 func TestDispatchRefusesTrustedProxyRangesItCannotUse(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	with := func(base func() *gcp.DispatchArgs, ranges ...string) func() *gcp.DispatchArgs {
 		return editedDispatchArgs(base, func(a *gcp.DispatchArgs) { a.TrustedProxyRanges = ranges })

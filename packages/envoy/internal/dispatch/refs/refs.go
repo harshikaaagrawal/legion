@@ -38,6 +38,12 @@ type Target struct {
 	ID   string
 }
 
+// refsSources is every kind of node a refs row's from_kind names: a document, an ask, a comment
+// and a message, the four sources whose text a write indexes into refs (Replacement) and whose
+// re-index it owes (queueSettleSourceOwed). None is a standing kind, so a predicate over a
+// refs row's source binds no staleness test (VisibleEnd, NodeKinds).
+var refsSources = KindsOf("artifact", string(ItemAsk), string(ItemComment), string(ItemMessage))
+
 // EditedTargets is what an edit of an ask's question or a comment's body from previous to body
 // moves beside the edges it inserts or deletes, found being body's references. Every edge such a
 // source writes shows the head of its text as its excerpt (Edges, itemExcerpt), cut against the
@@ -169,15 +175,15 @@ func (r Replacement) Held() []Target {
 }
 
 // SettlingForms is the replacement settling the source's rows of the forms queues too
-// (RefsFormsOwed, RefsDecisionsFormsOwed), in the statements that settle the whole grammar's
-// (queueSettleSourceOwed), so the settle costs the write no more than a statement after the
-// first. A writer asks for it only where the replacement is the last of the writes that index the
-// source's whole text - the blocks it holds, an ask's parts - queued after every delete that
-// index makes, each of which owes the first queue the source (migrations
-// 20261117025906-20261117025910): a comment's or a message's references after its blocks, a
-// document's after its block index, the question of an ask after its parts. A write that leaves
-// the blocks for later, or queues them after the replacement, settles them there instead
-// (ItemIndexing.SettlingForms) or leaves the source owed.
+// (RefsFormsOwed, and RefsStoreFormsOwed and RefsDecisionsFormsOwed, which a delete from it relays
+// into), in the statements that settle the whole grammar's (queueSettleSourceOwed), so the settle
+// costs the write no more than a statement after the first. A writer asks for it only where the
+// replacement is the last of the writes that index the source's whole text - the blocks it holds,
+// an ask's parts - queued after every delete that index makes, each of which owes the first queue
+// the source (migrations 20261117025906-20261117025910): a comment's or a message's references
+// after its blocks, a document's after its block index, the question of an ask after its parts. A
+// write that leaves the blocks for later, or queues them after the replacement, settles them there
+// instead (ItemIndexing.SettlingForms) or leaves the source owed.
 func (r Replacement) SettlingForms() Replacement {
 	r.forms = true
 	return r
@@ -209,27 +215,28 @@ func (r Replacement) Queue(b *store.WriteBatch) {
 // queueSettleSourceOwed queues the delete of the row one source owes the whole grammar's
 // re-index queue (RefsGrammarOwed), which a write settles once it has read the source's own text
 // with the whole grammar, and, with forms, of the row it owes the forms queue (RefsFormsOwed) too,
-// in the same statement, and of the rows it owes the decisions forms queues (RefsDecisionsFormsOwed
-// and its bootstrap half RefsDecisionsFormsSeedOwed) in a statement after that one: a write passes
-// forms only once it has indexed the source's whole text, its blocks too, after every delete that
-// index made, which is the statement order of its write phase. The delete from RefsFormsOwed
-// relays each row it removes into RefsDecisionsFormsOwed (migration 20261126040100), whoever sends
-// it, at the end of its statement, so the row it relays is cleared by a statement that comes after
-// it, never by one beside it in a common table expression, which would run before the relay and
-// leave the row for good. It runs in the write's own transaction, which holds that source's owner:
-// every write of the text was committed before this transaction read it, so whatever enqueued_at
-// a row holds, the text this write indexed is the text the row is owed for. It is the queues' four
-// source kinds that are settled this way -
-// artifact, ask, comment and message, which are the from_kind of every refs row too, so one
-// statement serves them all. The fifth kind of the whole grammar's queue, `scope`, names a
-// document whose sources are owed a re-index, not a source whose refs this writes, and only the
-// scope drain settles it. A from_id that is no uuid (a test's synthetic source) owes nothing,
-// since the queues key their id as one, and queues nothing.
+// in the same statement, and of the rows it owes the queues a delete from that one relays into
+// (RefsStoreFormsOwed and RefsDecisionsFormsOwed, with RefsDecisionsFormsSeedOwed, the bootstrap
+// half of the second) in a statement after that one: a write passes forms only once it has indexed
+// the source's whole text, its blocks too, after every delete that index made, which is the
+// statement order of its write phase. The delete from RefsFormsOwed relays each row it removes
+// into RefsStoreFormsOwed and RefsDecisionsFormsOwed (migrations 20261206140100 and
+// 20261126040100), whoever sends it, at the end of its statement, so the rows it relays are
+// cleared by a statement that comes after it (settleRelayedFormsStatement), never by one beside it
+// in a common table expression, which would run before the relay and leave the row for good. It
+// runs in the write's own transaction, which holds that source's owner: every write of the text
+// was committed before this transaction read it, so whatever enqueued_at a row holds, the text
+// this write indexed is the text the row is owed for. It is the queues' four source kinds that are
+// settled this way - artifact, ask, comment and message, which are the from_kind of every refs row
+// too, so one statement serves them all. The fifth kind of the whole grammar's queue, `scope`,
+// names a document whose sources are owed a re-index, not a source whose refs this writes, and
+// only the scope drain settles it. A from_id that is no uuid (a test's synthetic source) owes
+// nothing, since the queues key their id as one, and queues nothing.
 //
 // A build older than a queue's table settles nothing of it, so a text it indexes stays owed in
 // that table until a build that reads its grammar indexes it (RefsFormsOwed); a build that settles
-// RefsFormsOwed and knows nothing of RefsDecisionsFormsOwed leaves what the relay wrote there
-// owed, which is what the queue is for.
+// RefsFormsOwed and knows nothing of RefsStoreFormsOwed or RefsDecisionsFormsOwed leaves what the
+// relay wrote there owed, which is what those queues are for.
 func queueSettleSourceOwed(b *store.WriteBatch, fromKind, fromID string, forms bool) {
 	id, ok := canonicalUUID(fromID)
 	if !ok {
@@ -243,9 +250,10 @@ func queueSettleSourceOwed(b *store.WriteBatch, fromKind, fromID string, forms b
 	}
 	b.Queue(fmt.Sprintf("settle the index owed by %s %s", fromKind, fromID), statement, fromKind, id)
 	// kept for one release: decisions-ref-repair
+	// kept for one release: store-forms-ref-repair
 	if forms {
-		b.Queue(fmt.Sprintf("settle the decisions index owed by %s %s", fromKind, fromID),
-			settleDecisionsFormsStatement, fromKind, id)
+		b.Queue(fmt.Sprintf("settle the relayed forms index owed by %s %s", fromKind, fromID),
+			settleRelayedFormsStatement, fromKind, id)
 	}
 }
 
@@ -853,7 +861,7 @@ func Outgoing(ctx context.Context, q Queryer, who model.Actor, artifactID string
 		  and e.to_kind not in `+itemBlockKinds+`
 		  and (e.to_kind <> 'block' or d.node_id is not null)
 		  and `+VisibleKind("artifact", `(select s.ref_key from artifacts s where s.id = $1::text::uuid)`, "$3")+`
-		  and `+VisibleEnd("e.to_kind", "e.to_id", true, "$3")+`
+		  and `+VisibleEnd(AnyKind, "e.to_kind", "e.to_id", true, "$3")+`
 		  and (e.to_kind <> 'block' or `+VisibleKind("artifact", "a.ref_key", "$3")+`)
 		order by e.to_kind, e.to_id, v.number
 	`, artifactID, nodeKinds, VisibilityArg(who))

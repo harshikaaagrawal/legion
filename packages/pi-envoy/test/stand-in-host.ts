@@ -68,6 +68,8 @@ export type SessionContext = {
   readonly isIdle?: () => boolean;
   /** The host's prototype method that ends the running turn without changing the session. */
   readonly abort?: (this: SessionContext) => void | Promise<void>;
+  /** Present only on hosts that can remove tagged queued input synchronously. */
+  readonly withdrawQueued?: HostSessionContext["withdrawQueued"];
   /** The host's side turn (`ctx.runEphemeralTurn`), where it has one. */
   readonly runEphemeralTurn?: HostSessionContext["runEphemeralTurn"];
   /** Whether the host holds a message for the next turn (`ctx.hasPendingMessages()`). */
@@ -186,6 +188,77 @@ export function createStandInHost(options: { readonly zod?: typeof z } = {}) {
     renderers,
     tools,
     userMessages,
+  };
+}
+
+/**
+ * A host queue behind the extension boundary. Only `sendUserInput` inserts an input; a host
+ * take/write removes it from that queue. Withdrawal selects by tag, not by the test's expected
+ * answer, and reports queue order even when the caller supplies tags in another order.
+ */
+export function createQueuedInputHost(
+  answer: NonNullable<PiApi["sendUserInput"]> = async () => ({ handled: "prompt" })
+) {
+  const queued: { readonly tag: string; readonly queue: "steering" | "aside" }[] = [];
+  const taken = new Set<string>();
+  const calls: (
+    | {
+        readonly kind: "withdraw";
+        readonly tags: readonly string[];
+        readonly options: { readonly forInterrupt?: boolean } | undefined;
+        readonly sessionID: string;
+      }
+    | { readonly kind: "abort" | "after-withdraw" }
+  )[] = [];
+  const sendUserInput: NonNullable<PiApi["sendUserInput"]> = (text, options) => {
+    if (options?.tag !== undefined) {
+      queued.push({
+        tag: options.tag,
+        queue: options.deliverAs === "aside" ? "aside" : "steering",
+      });
+    }
+    return answer(text, options);
+  };
+  const withdrawQueued: NonNullable<SessionContext["withdrawQueued"]> = function (
+    this: SessionContext,
+    tags,
+    options
+  ) {
+    calls.push({
+      kind: "withdraw",
+      tags: [...tags],
+      options,
+      sessionID: this.sessionManager.getSessionId(),
+    });
+    queueMicrotask(() => calls.push({ kind: "after-withdraw" }));
+    const selected = new Set(tags);
+    const withdrawn = queued
+      .filter((input) => selected.has(input.tag))
+      .map((input) => ({ ...input, state: "queued" as const, companions: [] }));
+    for (let index = queued.length - 1; index >= 0; index -= 1) {
+      const input = queued[index];
+      if (input !== undefined && selected.has(input.tag)) queued.splice(index, 1);
+    }
+    return { withdrawn, taken: tags.filter((tag) => taken.has(tag)) };
+  };
+  return {
+    queued,
+    calls,
+    sendUserInput,
+    withdrawQueued,
+    abort: () => {
+      calls.push({ kind: "abort" });
+    },
+    take(tag: string) {
+      const index = queued.findIndex((input) => input.tag === tag);
+      if (index !== -1) queued.splice(index, 1);
+      taken.add(tag);
+    },
+    write(tag: string) {
+      const index = queued.findIndex((input) => input.tag === tag);
+      if (index !== -1) queued.splice(index, 1);
+      taken.delete(tag);
+    },
   };
 }
 

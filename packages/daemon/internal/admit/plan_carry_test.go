@@ -51,6 +51,7 @@ func planRecordsOf(t *testing.T, pool *pgxpool.Pool, issue string) []record.Plan
 // root here is carried at accepting, as the hand-over runs in production: the old root's linger
 // ends, its fence names the child, and the daemon's labelled todo re-admits it carrying its run.
 func TestACarriedRootsNewRunWritesItsPlan(t *testing.T) {
+	t.Parallel()
 	const oldRoot, root = "LEGION-700", "LEGION-301"
 	for _, tc := range []struct {
 		name string

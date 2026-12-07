@@ -30,6 +30,7 @@ import (
 // TestTheHubsScrapeKeepsTheFindIndexConsumersSeriesAloneOnEveryRender applies the same rules to
 // what the exporter serves.
 func TestTheHubsScrapeKeepsTheFindIndexConsumersSeriesAlone(t *testing.T) {
+	t.Parallel()
 	podMonitoring, rules := hubMetricRelabeling(t, runClusteredHub(t, clusteredArgs()))
 	const findIndex = "ossv-find-builder"
 	pending := []string{"nats_consumer_num_pending", "nats_consumer_num_ack_pending"}
@@ -164,6 +165,7 @@ var plainLabelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 // __tmp_kept_consumer pass where no earlier rule sets it, and dropping its reading of set refuses
 // __tmp_kept_consumer where one does; each makes this test fail.
 func TestExporterSourceLabels(t *testing.T) {
+	t.Parallel()
 	require.True(t, exporterSourceLabels([]string{"__name__"}, nil))
 	require.True(t, exporterSourceLabels([]string{"__name__", "consumer_name"}, nil))
 	require.True(t, exporterSourceLabels([]string{"__name__", "__tmp_kept_consumer"}, []string{"__tmp_kept_consumer"}))

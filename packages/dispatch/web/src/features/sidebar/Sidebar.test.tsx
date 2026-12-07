@@ -5,10 +5,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 
+import { type Commits, recordCommits } from "../../__tests__/commits";
 import { answerAgentStates } from "../../__tests__/send-answers";
 import { api } from "../../api/client";
 import { whoAmIQuery } from "../../api/queries";
-import type { Agent, UserAgentStates } from "../../api/types";
+import type { Agent, MyRepliesResponse, UserAgentStates } from "../../api/types";
 import { useAgentWorkspace } from "../agent-view/agent-workspace";
 import { liveViewsOf } from "../agent-view/live-views";
 import { AgentWorkspaceNavigation } from "../refs/WorkspaceLink";
@@ -17,7 +18,7 @@ import { Sidebar } from "./Sidebar";
 /**
  * The rail's Agents list (INFRA-812, R1): the heading that still opens the Agents page, the
  * person's pinned agents under it, oldest pin first, and the controls that fold the list and
- * unpin a row.
+ * unpin a row. And the rail's Inbox link, marked while the number it carries is still to come.
  */
 
 const PLANNER = "planner-session";
@@ -76,13 +77,16 @@ function Rail(): ReactNode {
 }
 
 /** The rail, signed in as alice, with `agentState` her per-agent state and `listed` the sessions
- *  Dispatch lists. `entries` is the history it is rendered over, newest last. */
+ *  Dispatch lists. `entries` is the history it is rendered over, newest last, and `commits`, when
+ *  given, records each commit of the rail. */
 function renderRail({
   agentState = {},
+  commits,
   entries = ["/"],
   listed = [agent(PLANNER, "Planner"), agent(REVIEWER, "Reviewer"), agent(TESTER, "Tester")],
 }: {
   agentState?: UserAgentStates;
+  commits?: Commits<null>;
   entries?: string[];
   listed?: Agent[];
 } = {}): { putAgentState: Mock<typeof api.putAgentState>; queryClient: QueryClient } {
@@ -120,7 +124,13 @@ function renderRail({
   render(
     <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
       <QueryClientProvider client={queryClient}>
-        <Rail />
+        {commits === undefined ? (
+          <Rail />
+        ) : (
+          <commits.Recorded host={null}>
+            <Rail />
+          </commits.Recorded>
+        )}
       </QueryClientProvider>
     </MemoryRouter>
   );
@@ -137,6 +147,16 @@ function pinnedRows(): HTMLElement[] {
 /** Each pinned row's text, in the order the rail draws them. */
 function rowTexts(): (string | null)[] {
   return pinnedRows().map((row) => row.textContent);
+}
+
+/** What the rail's Inbox link draws, read from the DOM React has just committed: its word and
+ *  its number, then `marked` while it carries `data-inbox-count-pending`; `(no link)` while the
+ *  rail still draws its placeholder in its place. */
+function drawnInbox(): string {
+  const link = document.querySelector('nav[aria-label="Navigation"] a[href="/"]');
+  if (link === null) return "(no link)";
+  const words = [...link.children].map((child) => child.textContent).join(" ");
+  return link.hasAttribute("data-inbox-count-pending") ? `${words} marked` : words;
 }
 
 const pins: UserAgentStates = {
@@ -275,4 +295,33 @@ test("a move between pinned agents from the rail replaces the address, and one f
   expect(screen.getByTestId("address").textContent).toBe(`/agents/${TESTER}/live`);
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByTestId("address").textContent).toBe("/");
+});
+
+// The rail's Inbox link carries `data-inbox-count-pending` while a read its number adds up is
+// still answering, and loses it in the commit that draws the number that read answered: no commit
+// draws the number still marked, or the link unmarked without it. A page read for its layout waits
+// on that mark (`e2e/review-routes.ts`), so a mark that went a commit early or late would let it
+// read a number about to change, or hold it past the number's own commit.
+test("the rail's Inbox link is marked while a read of its number is out, and loses the mark in the commit that draws the number", async () => {
+  const unread = Promise.withResolvers<MyRepliesResponse>();
+  spies.push(spyOn(api, "listMyReplies").mockReturnValue(unread.promise));
+  const commits = recordCommits<null>(drawnInbox);
+  const { queryClient } = renderRail({ commits });
+
+  // The link is drawn once the inbox, the pinned issues and the projects have answered, and the
+  // unread total is then the one read still out.
+  await waitFor(() => expect(queryClient.isFetching()).toBe(1));
+  expect(drawnInbox()).toBe("Inbox marked");
+
+  const fromAnswer = commits.markAt(document, "answer");
+  document.dispatchEvent(new Event("answer"));
+  await act(async () => {
+    unread.resolve({ as_of: "2026-09-14T12:00:00Z", limit: 1, offset: 0, rows: [], total: 2 });
+    await unread.promise;
+  });
+  const drawn = fromAnswer()
+    .map((commit) => commit.drawn)
+    .filter((state) => state !== "Inbox marked");
+  expect(drawn.length).toBeGreaterThan(0);
+  expect(drawn).toEqual(drawn.map(() => "Inbox 2"));
 });

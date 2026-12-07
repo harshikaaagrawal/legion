@@ -411,6 +411,7 @@ func applyCopyFact(t *testing.T, w *workflowRuntime, source, id string, fact int
 	if result.Refusal != nil {
 		t.Fatalf("apply %s: refused %#v", id, result.Refusal)
 	}
+	drainFixtureRank(t, w.pool, w.admission, w.dispatch, w.handlers...)
 }
 
 // copiedValues is a row of the copy of Dispatch's issues as these tests read it by SQL: each of

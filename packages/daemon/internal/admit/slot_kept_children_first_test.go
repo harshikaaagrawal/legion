@@ -154,6 +154,7 @@ func keptAdmittedNow(t *testing.T, pool *pgxpool.Pool, key string) {
 //     slot as a new grant ahead of the root ranked above its tree, its tester's start is marked,
 //     listed and claimed, and the line holds the two roots that never started, in rank order.
 func TestAMirroredChildTakesItsParentsOnlySlotAndTheParentComesBackInLine(t *testing.T) {
+	t.Parallel()
 	const (
 		parent = "LEGION-600"
 		child  = "LEGION-601"

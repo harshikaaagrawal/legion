@@ -4160,8 +4160,8 @@ const (
 // two seconds, its MinGap) until it runs a pass of its own, because the other's pass may have
 // read before whatever woke it, so after the release each process runs at least one pass and no
 // count is held to one. The other ten are not observable, and this row says so rather than
-// pretending: refs-forms-decisions is a timer loop whose passes, on a database owing nothing, are
-// a read of each of its two live queues and a count of each, and one pass of its bootstrap queue,
+// pretending: refs-forms-store is a timer loop whose passes, on a database owing nothing, are
+// a read of each of its three live queues and a count of each, and one pass of its bootstrap queue,
 // which it then stops reading, so whether the two processes' passes meet is luck;
 // issue-ask-repair's first leased pass is one IssueAskRepairInterval (10 min) in, the
 // boot's repair taking no lease; suggestion-outcomes is held only by the keyed writes'
@@ -4245,7 +4245,7 @@ func TestALeasedLoopsPassesNeverOverlapAcrossBothProcesses(t *testing.T) {
 	// lists the App webhook's failed deliveries before it writes anything. What the release below
 	// needs is that pass to be inside that call, and the proof of that is the fake's own count:
 	// the fake counts the listing and only then holds it, so a counted listing means a pass is in
-	// the call or about to block in it. The pass's own log line is not that proof - main.go writes
+	// the call or about to block in it. The pass's own log line is not that proof - startup_github_loops.go writes
 	// it at boot, before the sweeper goroutine starts, so it is there before any GitHub call is
 	// made. The other process's skip is no proof either, since a tick that lands in the next
 	// period passes rather than skipping, and waiting for a skip here failed for exactly that
@@ -4276,7 +4276,7 @@ func TestALeasedLoopsPassesNeverOverlapAcrossBothProcesses(t *testing.T) {
 	requireLeasedOncePerPeriod(t, pair, "document-compaction")
 	requireLeasedOncePerPeriod(t, pair, "search-term-stats")
 	for _, unobserved := range []struct{ lease, why string }{
-		{"refs-forms-decisions", "a timer loop whose passes, on a database owing nothing, are one read of each of refs_forms_owed and refs_decisions_forms_owed and one count of each, with one such pass of the bootstrap queue refs_decisions_forms_seed_owed, which the duty then stops reading, so whether the two processes' passes meet is luck"},
+		{"refs-forms-store", "a timer loop whose passes, on a database owing nothing, are one read of each of refs_forms_owed, refs_decisions_forms_owed and refs_store_forms_owed and one count of each, with one such pass of the bootstrap queue refs_decisions_forms_seed_owed, which the duty then stops reading, so whether the two processes' passes meet is luck"},
 		{"issue-ask-repair", "its first leased pass is one IssueAskRepairInterval (10 min) after each process started"},
 		{"suggestion-outcomes", "only the keyed writes' maintenance sweep holds it, which no longer touches write_suggestions; api.TestTheMaintenanceLoopSweepsOncePerPeriodAcrossTwoRunners holds its lease"},
 		{"architecture-import", "its first pass is jittered over SyncInterval (5 min) and each process draws its own"},
@@ -8507,7 +8507,7 @@ const hookViewerSession = "01a0e090-4848-7473-acc5-fc96e6a646d3"
 
 // startHookPair starts both processes as the browser harness starts its server: with the test
 // hooks, as every process here runs, and without NATS, so the agent conversation relay each
-// serves is the in-process source the publish hook feeds (main.go), one per process.
+// serves is the in-process source the publish hook feeds (startup_message_bus.go), one per process.
 func startHookPair(t *testing.T) *dispatchPair {
 	t.Helper()
 	pair := &dispatchPair{database: storetest.Open(t)}

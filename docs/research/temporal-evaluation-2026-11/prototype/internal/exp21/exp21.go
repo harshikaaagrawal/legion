@@ -62,8 +62,6 @@ const (
 	workflowTimeout = 5 * time.Hour
 
 	workerStartWait = 40 * time.Second
-	// holderStartWait covers the holder making its repository and, in case B,
-	// starting its worker, before it reports itself ready.
 	holderStartWait = 60 * time.Second
 	bodyWait        = 30 * time.Second
 	// holderWorkWait is how long the driver waits for the holder's report: the work
@@ -93,16 +91,11 @@ const (
 	// Legion pod, which holds a working copy and a placeholder credential.
 	holderRole = "holder"
 
-	// outOfBandMode is case A's holder: no worker, no registered activity, no task
-	// queue. The task token reaches it as a file.
 	outOfBandMode = "out-of-band"
 	// queueMode is case B's holder: a worker of its own on a task queue named for
 	// itself, which the activity's body then runs in.
 	queueMode = "queue"
 
-	// readyPrefix is how a holder tells the driver that it is up: what it is, where
-	// it can be addressed, and that it holds its working copy and its credential
-	// already. The driver starts no workflow before it has read this line.
 	readyPrefix = "exp21holder"
 )
 
@@ -115,9 +108,6 @@ const (
 	workFileName   = "handout-work.txt"
 )
 
-// credentialNote is what the credential file is, said in the transcript and written
-// into the file itself. No reader of this experiment should take it for a measurement
-// of credential handling.
 const credentialNote = "a placeholder file this experiment writes itself: it holds no secret, is sent nowhere and reaches no service, so nothing in this run measures credential handling"
 
 // repositoryPath is the holder's working copy: a jj repository of its own, inside its
@@ -140,8 +130,6 @@ type Report struct {
 	Host string `json:"host"`
 	Mode string `json:"mode"`
 
-	// RanWorker, TaskQueue and Identity say whether this holder was addressable
-	// through Temporal at all, and under what name.
 	RanWorker bool   `json:"ranWorker"`
 	TaskQueue string `json:"taskQueue"`
 	Identity  string `json:"identity"`
@@ -153,7 +141,6 @@ type Report struct {
 	CredentialBytes     int    `json:"credentialBytes"`
 	CredentialFirstLine string `json:"credentialFirstLine"`
 
-	// How the work reached it.
 	TokenReadFrom string `json:"tokenReadFrom"`
 	TokenBytes    int    `json:"tokenBytes"`
 
@@ -163,7 +150,6 @@ type Report struct {
 	CommitReadBack string        `json:"commitReadBack"`
 	WorkTook       time.Duration `json:"workTook"`
 
-	// What the server answered the holder's completion call.
 	Accepted     bool   `json:"accepted"`
 	ErrorType    string `json:"errorType"`
 	ErrorMessage string `json:"errorMessage"`

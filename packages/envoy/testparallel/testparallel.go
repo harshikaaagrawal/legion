@@ -1,15 +1,15 @@
-// Package testparallel holds the rule of a package whose tests run beside each other, in either
-// Go module of the repository (docs/testing.md, "A test in a package whose tests run beside each
-// other"): each top-level test of the package calls t.Parallel() as its first statement, or gives
-// the reason it cannot in a `// Not parallel:` comment on its first line. The reason names the
-// call or the bound that makes the test serial, never a line of a file, which the next edit above
-// that line makes false. A test that does neither runs alone, before every parallel test, for a
-// reason nobody wrote down, and a lane that looks for the cause of a failure of its own then
-// spends a round ruling it out. Require is the rule's check, which each such package runs from a
-// test of its own.
+// Package testparallel holds the rule of a package whose tests run beside each other, in this Go
+// module or in any module of the repository that requires it (docs/testing.md, "A test in a
+// package whose tests run beside each other"): each top-level test of the package calls
+// t.Parallel() as its first statement, or gives the reason it cannot in a `// Not parallel:`
+// comment on its first line. The reason names the call or the bound that makes the test serial,
+// never a line of a file, which the next edit above that line makes false. A test that does
+// neither runs alone, before every parallel test, for a reason nobody wrote down, and a lane that
+// looks for the cause of a failure of its own then spends a round ruling it out. Require is the
+// rule's check, which each such package runs from a test of its own.
 //
-// The package is not internal, so the daemon module's packages, which require this module, call
-// the same check.
+// The package is not internal, so a package of any module that requires this one (such as the
+// daemon module) calls the same check.
 package testparallel
 
 import (

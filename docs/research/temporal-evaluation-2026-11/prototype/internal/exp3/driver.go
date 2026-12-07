@@ -47,8 +47,6 @@ const (
 	activityRunWait = 20 * time.Second
 	bodyWait        = 20 * time.Second
 	workflowWait    = 60 * time.Second
-	// settleAfterKill is how long the server is left alone with a dead worker, with no
-	// replacement anywhere, before the activity is looked at again.
 	settleAfterKill = 2 * time.Second
 	// replacementObserve is how long the replacement worker polls before the reading
 	// that catches the killed attempt still pending: the server is holding it for a
@@ -67,18 +65,6 @@ const (
 	describePoll = 200 * time.Millisecond
 )
 
-// Run is experiment 3: it starts a session worker, runs a workflow that puts a long
-// activity on a Temporal session that worker holds, kills that worker with SIGKILL while
-// the activity runs, starts a replacement worker on the same base task queue, and reads
-// -- while the workflow is still running and that replacement is polling -- what the
-// server did with the killed activity and how often its body ran.
-//
-// suppressKill is the run's control: with it the driver sends no signal, so nothing
-// should fail, and the experiment must report that it measured nothing.
-//
-// Run prints its measured facts as they are established and returns nil only when the
-// workflow observed the session's failure after a kill that was really sent, with the
-// run still running while the replacement worker polled.
 func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	if cfg.SessionWorker == "" {
 		return fmt.Errorf("-session-worker is required by experiment 3")
@@ -135,7 +121,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	defer wfWorker.Stop()
 
-	// 1. The worker that will be killed.
 	first, err := startChild(ctx, "worker1", cfg.SessionWorker, cfg.Address, cfg.Namespace, sessionQueue, workDir, workerStartWait)
 	if err != nil {
 		return err
@@ -144,7 +129,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("worker1-started-pid", first.pid)
 	harness.Fact("worker1-reported-pid", first.reportedPID)
 
-	// 2. The workflow: a session on that worker, and one long activity on the session.
 	run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       fmt.Sprintf("exp3-kill-%d", stamp),
 		TaskQueue:                workflowQueue,
@@ -178,7 +162,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	before.report("before-kill")
 
-	// 4. The kill itself, by the exact pid the driver recorded.
 	killSent := false
 	switch {
 	case suppressKill:
@@ -206,7 +189,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("kill-signal", "SIGKILL")
 	}
 
-	// 5. The server, left alone with a dead worker.
 	if err := sleep(ctx, settleAfterKill); err != nil {
 		return err
 	}
@@ -288,7 +270,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	creationPollers.report("session-creation-task-queue")
 
-	// 9. Let the workflow end, and read what it saw.
 	note := fmt.Sprintf("the driver finished watching the killed session at %s, after the replacement worker had polled for %s and kept polling for %s past the end of the killed attempt",
 		time.Now().UTC().Format(time.RFC3339Nano), replacementObserve, afterEndObserve)
 	if err := c.SignalWorkflow(ctx, run.GetID(), run.GetRunID(), ReleaseSignalName, note); err != nil {
@@ -305,7 +286,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	reportResult(res)
 
-	// 10. The end state, once the run this experiment is about is over.
 	final, err := observe(ctx, c, run, params.EffectFile, killedAt)
 	if err != nil {
 		return err
@@ -325,8 +305,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		res.ProbeIsSessionFailed
 	harness.Fact("workflow-observed-session-failure", observed)
 
-	// 11. A brand new session on the same queue: does the queue still work at all, now
-	// that the only worker on it is the replacement?
 	if err := measureFreshSession(ctx, c, workDir, workflowQueue, params, stamp); err != nil {
 		return err
 	}
@@ -347,8 +325,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		fmt.Sprintf("one dev server, one session, one kill and one replacement worker, watched for %s before the killed attempt ended and %s after it: it says what this server did with this session's activity in that window, not what it would do once the session's %s execution timeout expires, and not that Legion's sessions would map onto Temporal's",
 			replacementObserve, afterEndObserve, sessionExecution))
 
-	// 12. The verdict. A run that killed nothing, or whose workflow was not running
-	// while the replacement polled, measured nothing, whatever else it saw.
 	if !killSent {
 		return fmt.Errorf("no worker was killed, so this run measured nothing about session failure")
 	}
@@ -420,9 +396,6 @@ func reportResult(res Result) {
 	harness.Fact("timed: workflow-stayed-running-after-the-probe-for", res.HeldOpenFor.Round(time.Millisecond))
 }
 
-// measureFreshSession runs a second workflow on the same base task queue, with a short
-// hold and a side-effect file of its own, and reports whether a session created afresh
-// there succeeds now that the only worker on the queue is the replacement.
 func measureFreshSession(
 	ctx context.Context,
 	c client.Client,
@@ -476,9 +449,6 @@ func measureFreshSession(
 	return nil
 }
 
-// observation is one reading of the killed session's activity, taken at one moment:
-// how often its body has run, what DescribeWorkflowExecution holds for it, whether the
-// run is still going, and what the whole history says.
 type observation struct {
 	// bodies is how many lines the side-effect file holds, which is how many times the
 	// activity's body ran. It is the reading that says whether the work ran again.
@@ -494,7 +464,6 @@ type observation struct {
 	hist historyFacts
 }
 
-// observe takes one reading of all four at once.
 func observe(ctx context.Context, c client.Client, run client.WorkflowRun, effectFile string, killedAt time.Time) (observation, error) {
 	o := observation{state: "none"}
 	bodies, err := exp19.Lines(effectFile)
@@ -525,7 +494,6 @@ func observe(ctx context.Context, c client.Client, run client.WorkflowRun, effec
 	return o, nil
 }
 
-// report prints one observation under the moment it was taken at.
 func (o observation) report(when string) {
 	harness.Fact("session-body-executions-"+when, o.bodies)
 	harness.Fact("session-activity-pending-"+when, o.pending)
@@ -542,7 +510,6 @@ func (o observation) report(when string) {
 // queue nothing polls is how a session keeps its activities to one process, so the
 // experiment reads the pollers rather than only the queue names.
 type queuePollers struct {
-	// queue is the task queue these pollers were read from.
 	queue string
 	// count is every poller the server has heard from lately, which includes a worker
 	// that has since been killed: the server keeps a poller it saw for some minutes.
@@ -554,8 +521,6 @@ type queuePollers struct {
 	identities []string
 }
 
-// describePollers asks the server who is polling a task queue for activities, and when
-// each of them last did.
 func describePollers(ctx context.Context, c client.Client, queue string, since time.Time) (queuePollers, error) {
 	found := queuePollers{queue: queue}
 	if queue == "" || queue == "none" {
@@ -577,7 +542,6 @@ func describePollers(ctx context.Context, c client.Client, queue string, since t
 	return found, nil
 }
 
-// report prints one queue's pollers under the name the experiment calls that queue.
 func (p queuePollers) report(label string) {
 	harness.Fact(label+"-pollers-while-replacement-polls", p.count)
 	harness.Fact(label+"-pollers-since-the-kill", p.sinceKill)
@@ -588,8 +552,6 @@ func (p queuePollers) report(label string) {
 	harness.Fact(label+"-poller-identities", identities)
 }
 
-// waitActivityRunning blocks until the named activity of the run is started on a worker
-// and has heartbeated at least once, which together mean a worker is inside it now.
 func waitActivityRunning(ctx context.Context, c client.Client, workflowID, runID, name string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var last string
@@ -650,9 +612,7 @@ func waitAttemptEnded(ctx context.Context, c client.Client, run client.WorkflowR
 	}
 }
 
-// historyFacts is what a run's history says about the session activity.
 type historyFacts struct {
-	// events is every event of the run.
 	events int
 	// scheduled is how many times the server put the session activity on a task
 	// queue. One of them is the original dispatch, so a second would be the server
@@ -674,14 +634,9 @@ type historyFacts struct {
 	// activityQueue is the task queue the server dispatched the session activity to:
 	// the resource-specific queue the session's own worker process made for itself.
 	activityQueue string
-	// creationQueue is the task queue the SDK's session creation activity went to.
 	creationQueue string
 }
 
-// inspectHistory reads a run's whole history and reports what it says about the session
-// activity: how often it was dispatched and started, how often it started after
-// killedAt, where it ended up and with what retry state, and which task queues the
-// server dispatched it and its session's creation activity to.
 func inspectHistory(ctx context.Context, c client.Client, workflowID, runID string, killedAt time.Time) (historyFacts, error) {
 	facts := historyFacts{final: "none", retryState: "none", activityQueue: "none", creationQueue: "none"}
 	scheduledIDs := map[int64]bool{}
@@ -723,8 +678,6 @@ func inspectHistory(ctx context.Context, c client.Client, workflowID, runID stri
 	return facts, nil
 }
 
-// activityEventScheduledID is the scheduled event an activity event belongs to, for the
-// activity events this experiment follows.
 func activityEventScheduledID(event *historypb.HistoryEvent) (int64, bool) {
 	switch attrs := event.GetAttributes().(type) {
 	case *historypb.HistoryEvent_ActivityTaskStartedEventAttributes:
@@ -744,13 +697,10 @@ func activityEventScheduledID(event *historypb.HistoryEvent) (int64, bool) {
 	}
 }
 
-// eventName is a history event's type under the shorthand name the protobuf enum's own
-// String method gives it, which is the form this experiment's facts are written in.
 func eventName(event *historypb.HistoryEvent) string {
 	return event.GetEventType().String()
 }
 
-// sessionStateName names the SessionState the workflow reported.
 func sessionStateName(state int) string {
 	switch workflow.SessionState(state) {
 	case workflow.SessionStateOpen:
@@ -764,7 +714,6 @@ func sessionStateName(state int) string {
 	}
 }
 
-// sleep waits for d and reports that the context ended first.
 func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

@@ -28,7 +28,7 @@ export type RunEnd = "republished" | "own" | "no-reply";
  * ends it goes on from, including waits on background jobs and taken `session_stop` continuations
  * (`AgentSession.#settleContinuingAgentEnd` and `#emitSessionStopEvent`). Each publication
  * keeps the same message objects in a new array (`#settleAgentEnd`). A new `agent_start`
- * clears the saved end (`agent-session.ts:6808-6811`).
+ * clears the saved end (`agent-session.ts:6992-6998`).
  *
  * A stop pass precedes the `willContinue` end if the host takes its continuation. The hidden
  * prompt carries a new `session-stop-continuation` message (`AgentSession.#emitSessionStopEvent`
@@ -40,9 +40,9 @@ export type RunEnd = "republished" | "own" | "no-reply";
  *
  * A run that appends no reply can end with an earlier reply still in the published context
  * (`AgentSession.#settleAgentEnd`). The cost cap or a deadline can stop the run before it sends
- * a request (`AgentSession.#refuseOverCostCap`, `agent-loop.ts:1638-1643, 2047-2085`).
+ * a request (`AgentSession.#refuseOverCostCap`, `agent-loop.ts:1665-1670, 2099-2145`).
  * On the `no-assistant-message` route, the host emits `session_stop` with no
- * `last_assistant_message` before `agent_end` (`agent-session.ts:7223-7268, 8490-8505`).
+ * `last_assistant_message` before `agent_end` (`agent-session.ts:7416-7461, 8943-8958`).
  * The pass distinguishes such an end (`stopPassed`), even if the retry's start arrived first.
  *
  * The host publishes an end it defers on a background job before that run's pass
@@ -51,7 +51,7 @@ export type RunEnd = "republished" | "own" | "no-reply";
  * Only `agent_end` makes a reply count as seen. `message_end` carries a detached copy
  * (`extensionEventFromSessionEvent` in `lifecycle-mirror.ts`). `#settleAgentEnd` publishes
  * the context's own message objects. A retry can remove a failed reply from the active
- * context (`turn-recovery.ts:4341-4345`, `agent.ts:2084-2089`), so its end can carry an
+ * context (`turn-recovery.ts:4526-4535`, `agent.ts:2126-2131`), so its end can carry an
  * older reply than the preceding end. An end the host continues without a background job
  * has its own reply, even if the retry's start arrived first.
  *
@@ -64,7 +64,7 @@ export type RunEnd = "republished" | "own" | "no-reply";
  *
  * It counts no starts against ends, because the two need not pair: a manual compaction of a
  * running run takes the session off the agent's events before it aborts that run, so that run's
- * end never comes (`session/session-maintenance.ts:1562-1565`).
+ * end never comes (`session/session-maintenance.ts:1585-1588`).
  */
 export function createRunEnds() {
   /** The last message of the newest end, while the host went on from that end and no run started
@@ -82,7 +82,7 @@ export function createRunEnds() {
   let passHadNoReply = false;
 
   return {
-    /** `agent_start` drops the saved end, as the host does (`agent-session.ts:6808-6811`).
+    /** `agent_start` drops the saved end, as the host does (`agent-session.ts:6992-6998`).
      * A job's result can start a run after an async-wait end. If the cost cap stops the run
      * before its model call, the pass has no reply and the end can carry the same last message.
      * Without the clear, that end reads as a republication. A start also clears any pass that

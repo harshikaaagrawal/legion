@@ -26,6 +26,7 @@ func priorityEngine() *workflow.Engine {
 // priority from the event that first shows it, so the record carries the priority from its
 // first write.
 func TestTheRootAndTheChildRecordTheirOwnPriorityFromTheirFirstEvent(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := priorityEngine()
@@ -51,6 +52,7 @@ func TestTheRootAndTheChildRecordTheirOwnPriorityFromTheirFirstEvent(t *testing.
 // so the issue keeps waiting at the full cap: a P0 would start outside it at that pass
 // (TestAnIssueRaisedToP0WhileItWaitsStartsAtTheNextPass).
 func TestAPriorityOnlyEventIsRecordedAtTheSameStatus(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := priorityEngine()
@@ -73,6 +75,7 @@ func TestAPriorityOnlyEventIsRecordedAtTheSameStatus(t *testing.T) {
 // with its priority, and a recorded root whose priority changed while the daemon was away takes
 // the new one from a listing newer than its record.
 func TestTheBootListingRecordsTheIssuesPriority(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedSlotted(t, pool, "LEGION-1", "A")
@@ -94,6 +97,7 @@ func TestTheBootListingRecordsTheIssuesPriority(t *testing.T) {
 // A lingering root a person sets back to todo is re-admitted as a new generation that takes the
 // priority its todo shows, as it takes the todo's rank.
 func TestAReadmittedRootTakesThePriorityItsTodoShows(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := priorityEngine()
@@ -117,6 +121,7 @@ func TestAReadmittedRootTakesThePriorityItsTodoShows(t *testing.T) {
 // part of the line. The priority is P1 and not P0, which starts outside the cap rather than
 // waiting first in the line (TestAnIssueRaisedToP0WhileItWaitsStartsAtTheNextPass).
 func TestAPriorityChangeMovesTheIssueInTheWaitingLineAtTheNextRead(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := priorityEngine()

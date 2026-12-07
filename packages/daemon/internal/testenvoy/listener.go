@@ -59,7 +59,7 @@ type Options struct {
 	// user, holding core.ListenerHostPermissions). Empty connects with no credential.
 	NATSSeedFile string
 	// SessionAge is ENVOY_SESSION_MAX_AGE: how long the session bucket keeps a registration
-	// record at all, 5 minutes in production. Zero leaves the bucket's own maximum age.
+	// record at all. Zero leaves the bucket's own maximum age.
 	SessionAge time.Duration
 }
 

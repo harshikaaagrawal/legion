@@ -90,7 +90,7 @@ const (
 // one call of many does, and beforeFirstDelete runs before the first delete reaches the bucket,
 // so another session's claim can land under it (racingUpdateKeyValue's shape, for the claim
 // path). Both, and delay, are set before the handle is installed and never written again, so the
-// goroutines bus.Bounded runs these calls on only read them; the counters are the only state a
+// goroutines bus.BoundedOn runs these calls on only read them; the counters are the only state a
 // call writes, and they are guarded, because a sweep's calls and the test's reads of the counts
 // are on different goroutines and -race would otherwise report them.
 //

@@ -18,7 +18,7 @@ import (
 	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/dispatch/duty"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
-	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphstoretest"
+	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphseedtest"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
@@ -229,25 +229,23 @@ func searchItemVisibleTo(t *testing.T, database *store.Store, key searchItemKey,
 	var visible bool
 	if err := database.Pool.QueryRow(context.Background(), `
 		select exists (select 1 from search_items s where s.kind = $1 and s.id = $2 and `+
-		refs.VisibleEnd("s.node_kind", "s.node_id", true, "$3")+`)`,
+		refs.VisibleEnd(searchRowKinds, "s.node_kind", "s.node_id", true, "$3")+`)`,
 		key.kind, key.id, refs.VisibilityArg(who)).Scan(&visible); err != nil {
 		t.Fatalf("read %s %s through its node as %s: %v", key.kind, key.id, who.ID, err)
 	}
 	return visible
 }
 
-// reserveSearchItemNode writes the node of kind and id reserved for searchItemsAuthor, through the
-// store's own writer and the visibility a write that asked for `author` gets, as
+// reserveSearchItemNode seeds the node of kind and id reserved for searchItemsAuthor straight into
+// the store, as the rows a write that asked for `author` would store
+// (graphseedtest.SeedAuthorOnly), since the store's writers take no node reserved for its author
+// of the kinds a search row names (graphstore.ErrVisibilityNotAdmitted), as
 // refs/author_private_reads_test.go's reserveForAuthor does.
 func reserveSearchItemNode(ctx context.Context, tx pgx.Tx, kind, id string) error {
-	visibility, err := graphstoretest.VisibilityFor(graphstore.VisibilityAuthor, graphstore.ProvesAuthor(searchItemsAuthor))
-	if err != nil {
-		return err
-	}
-	return graphstore.Write(ctx, tx, []graphstore.Node{{
-		Kind: kind, ID: id, Supertag: kind, Visibility: visibility, State: graphstore.StateLive,
+	return graphseedtest.SeedAuthorOnly(ctx, tx, graphstore.Node{
+		Kind: kind, ID: id, Supertag: kind, State: graphstore.StateLive,
 		MadeAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), MadeBy: searchItemsAuthor, SourceEvent: graphstore.NoEvent,
-	}}, nil)
+	})
 }
 
 // writeBesideALockedTable makes a write while another transaction holds search_items in access

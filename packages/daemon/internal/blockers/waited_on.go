@@ -60,23 +60,7 @@ const ReadFanout = 25
 func WaitedOn(ctx context.Context, tx pgx.Tx, store record.Store, project string, steps []record.DesignStep,
 	now time.Time,
 ) (keys, parents []string, err error) {
-	issues, err := store.LiveIssues(ctx, tx, project)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list the issues of %s: %w", project, err)
-	}
-	slots, err := store.Slots(ctx, tx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list the admission slots: %w", err)
-	}
-	facts, err := record.ReadLineFacts(ctx, tx, store, project, issues, steps)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Judged through the one judgement admission itself promotes from (JudgeLine): the rows of
-	// every issue a blocker can hold come before the line, which leaves such an issue out and
-	// cannot judge that itself (record.LineFacts.Held); the issues the line names are read after
-	// it, since only the line says which they are.
-	rows, facts, line, _, err := JudgeLine(ctx, tx, store, project, issues, slots, facts, nil, now)
+	issues, rows, facts, line, err := waitedOnJudgement(ctx, tx, store, project, steps, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,6 +92,32 @@ func WaitedOn(ctx context.Context, tx pgx.Tx, store record.Store, project string
 	slices.Sort(parents)
 	parents = slices.Compact(parents)
 	return keys, parents, nil
+}
+
+// waitedOnJudgement is the judgement WaitedOn reads its keys from: project's live records, read in
+// tx, and the mirror rows, the facts and the line JudgeLine answers over those records and the
+// project's own slots (record.OwnSlots).
+func waitedOnJudgement(ctx context.Context, tx pgx.Tx, store record.Store, project string, steps []record.DesignStep,
+	now time.Time,
+) ([]record.Issue, map[string]Row, record.LineFacts, []record.LineEntry, error) {
+	issues, err := store.LiveIssues(ctx, tx, project)
+	if err != nil {
+		return nil, nil, record.LineFacts{}, nil, fmt.Errorf("list the issues of %s: %w", project, err)
+	}
+	slots, err := store.Slots(ctx, tx)
+	if err != nil {
+		return nil, nil, record.LineFacts{}, nil, fmt.Errorf("list the admission slots: %w", err)
+	}
+	facts, err := record.ReadLineFacts(ctx, tx, store, project, issues, steps)
+	if err != nil {
+		return nil, nil, record.LineFacts{}, nil, err
+	}
+	// Judged through the one judgement admission itself promotes from (JudgeLine): the rows of
+	// every issue a blocker can hold come before the line, which leaves such an issue out and
+	// cannot judge that itself (record.LineFacts.Held); the issues the line names are read after
+	// it, since only the line says which they are.
+	rows, facts, line, _, err := JudgeLine(ctx, tx, store, project, issues, record.OwnSlots(issues, slots), facts, nil, now)
+	return issues, rows, facts, line, err
 }
 
 // ReadPlan is how a tick reads keys and the children of parents, as WaitedOn names them, for

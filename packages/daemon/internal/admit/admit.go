@@ -40,6 +40,7 @@ type Admission struct {
 	project string
 	log     *slog.Logger
 	now     func() time.Time
+	rank    rankReads
 	// experiments are the project's declared experiments (UseExperiments,
 	// config.Project.ExperimentsDeclared), drawn for each unit this admission records: every
 	// tree-unit experiment when it opens a tree for the first time, and every issue-unit
@@ -85,8 +86,8 @@ type Admission struct {
 	// catchingUp names each root the daemon's boot catch-up has yet to finish
 	// (HoldForCatchUp): its record may still miss what its Dispatch event log holds, so no pass
 	// decides whether it waits on a person (workflow's ReconcileAwaiting), nor resumes it once
-	// answered — it keeps the place its answer gives it in the waiting line, within its priority,
-	// among the issues whose work came back, oldest first (record.Waiting) — until the catch-up
+	// answered — it keeps the place its answer gives it in the waiting line, within its band of
+	// Dispatch's delivery rank, among the issues whose work came back, oldest first (record.Waiting) — until the catch-up
 	// has applied its window and releases it (ReleaseCatchUp). Unlike pending, a release's own
 	// pass does not lift it.
 	catchingUp map[string]struct{}
@@ -374,6 +375,14 @@ func New(store record.Store, engine *workflow.Engine, cap int, project string, l
 // against (queueAdmissionBlock).
 func (a *Admission) Apply(ctx context.Context, tx pgx.Tx, fact intake.Fact) (intake.Result, error) {
 	a.last = nil
+	if read, ok := fact.(intake.RankDecisionRead); ok {
+		matched, err := a.applyRankRead(ctx, tx, read)
+		if err != nil || !matched {
+			return intake.Result{}, err
+		}
+	} else if err := a.observeRankFact(ctx, tx, fact); err != nil {
+		return intake.Result{}, err
+	}
 	released, refusal, err := a.applyFact(ctx, tx, fact)
 	if err != nil {
 		return intake.Result{}, err
@@ -387,9 +396,8 @@ func (a *Admission) Apply(ctx context.Context, tx pgx.Tx, fact intake.Fact) (int
 	return intake.Result{Refusal: refusal}, a.endPass(ctx, tx, released, tick, block)
 }
 
-// endPass ends every fact Apply applies and each Reconcile, at boot and at each repository recovery
-// (internal/daemon's recoverRepositories), with the readers of the final judgement
-// (finalJudgement), which it takes at most once and only where one of them reads it: the admission
+// endPass ends each applied fact, boot reconciliation or repository recovery with its readers of
+// the final judgement (finalJudgement), which it takes once and only if a reader needs it:
 // block where block says so (queueAdmissionBlock), which Apply sets by its block rule and
 // Reconcile, itself a pass, always sets, and nothing of the block where block is false, the linger
 // wake's report included; the free-slot wake for the slots the pass released (wakeForFreeSlot);
@@ -456,15 +464,19 @@ func (a *Admission) queueAdmissionBlock(ctx context.Context, tx pgx.Tx, final fu
 	}
 	if a.lingerWake != nil {
 		pass, deadline := a.passes.Add(1), record.NextLingerEnd(judged.issues, judged.judgedFacts.Roots, judged.judgedFacts.Now)
-		arm := func() { a.lingerWake(pass, deadline) }
-		// A pass outside a commit scope has no commit to wait for: a test's, which tells at once.
-		if store.CommitScoped(ctx) {
-			store.OnCommit(ctx, arm)
-		} else {
-			arm()
-		}
+		afterCommit(ctx, func() { a.lingerWake(pass, deadline) })
 	}
 	return nil
+}
+
+// afterCommit runs fn once ctx's transaction commits (store.OnCommit), and at once for a pass
+// outside a commit scope: a test's, which has no commit to wait for.
+func afterCommit(ctx context.Context, fn func()) {
+	if store.CommitScoped(ctx) {
+		store.OnCommit(ctx, fn)
+	} else {
+		fn()
+	}
 }
 
 // tickWake is the controller tick's wake, the last reader of the tick's pass end (endPass): what
@@ -745,9 +757,13 @@ func (a *Admission) passCatchUpReleases(ctx context.Context) {
 // is a pass of the boot; a role's agent taking its task (intake.TaskConfirmed) stands for the
 // confirmation the supervisor wrote outside the fact, which decides whether a root whose
 // architect owed that task now waits on a person (workflow's ReconcileAwaiting).
+// Project updates, rank answers and expiries also run the pass. A foreign issue (intake.ForeignIssue)
+// is not among them: one that invalidates the decision writes the rank state, which runs the pass
+// by the rule (promoteWritten), and one that changes nothing needs none.
 func passFact(fact intake.Fact) bool {
 	switch fact.(type) {
-	case intake.ProjectResumed, intake.CatchUpApplied, intake.DaemonBooted, intake.TaskConfirmed:
+	case intake.ProjectResumed, intake.CatchUpApplied, intake.DaemonBooted, intake.TaskConfirmed,
+		intake.ProjectUpdated, intake.RankDecisionRead, intake.RankExpired:
 		return true
 	}
 	return false
@@ -1011,7 +1027,7 @@ func (a *Admission) tickRead(ctx context.Context, tx pgx.Tx, final func() (*pass
 	}
 	reading, err := a.slotsReading(ctx, savepoint, blockers.SlotsInputs{Cap: a.cap, Issues: judged.issues,
 		Slots: judged.slots, Rows: judged.rows, Facts: judged.judgedFacts,
-		Line: judged.line, Blocked: block.Blocked, Held: block.Held})
+		Line: judged.line, Blocked: block.Blocked})
 	if err != nil {
 		if ended := savepoint.Rollback(ctx); ended != nil {
 			return tickReading{}, errors.Join(err, fmt.Errorf("roll back the savepoint of the slots reading that failed: %w", ended))
@@ -1332,9 +1348,8 @@ func (a *Admission) silentWorkers(ctx context.Context, tx pgx.Tx, issues []recor
 	return silent, nil
 }
 
-// Reconcile applies the bounded Dispatch boot read to existing records, then fills newly available
-// capacity using the same promotion effects Apply emits, and ends as Apply does, with the admission
-// block written where it moved (queueAdmissionBlock). It performs no Dispatch I/O itself.
+// Reconcile applies the Dispatch boot listing and retires the previous boot's rank decision
+// before the first pass. It performs no Dispatch I/O itself.
 //
 // The read is a snapshot with no actor on it: in it, a session's own status write during a restart
 // looks exactly like a human's move. Dispatch says how far each issue's event log has run, so a
@@ -1364,7 +1379,27 @@ func (a *Admission) silentWorkers(ctx context.Context, tx pgx.Tx, issues []recor
 // applied after it was deferred, newer than it, that records nothing refreshes it
 // (refreshHeldSummary) or leaves its own trace — a note, or its repository's recovery.
 func (a *Admission) Reconcile(ctx context.Context, tx pgx.Tx, summaries []intake.DispatchIssue, target int64, position intake.DispatchConsumerPosition) ([]string, error) {
+	return a.reconcile(ctx, tx, summaries, target, position, true)
+}
+
+// Recover reconciles a repository's listing without the boot's unconditional rank reset.
+func (a *Admission) Recover(ctx context.Context, tx pgx.Tx, summaries []intake.DispatchIssue, target int64, position intake.DispatchConsumerPosition) ([]string, error) {
+	return a.reconcile(ctx, tx, summaries, target, position, false)
+}
+
+func (a *Admission) reconcile(ctx context.Context, tx pgx.Tx, summaries []intake.DispatchIssue, target int64, position intake.DispatchConsumerPosition, boot bool) ([]string, error) {
 	a.last = nil
+	var rankInputs []rankInput
+	if boot {
+		rankInputs = []rankInput{bootRankInput}
+	} else {
+		for _, s := range summaries {
+			rankInputs = append(rankInputs, issueRankInput(s.Key, s.Seq, s.Status, s.Blockers))
+		}
+	}
+	if err := a.observeRank(ctx, tx, rankInputs...); err != nil {
+		return nil, err
+	}
 	summaries = storetext.Strings(summaries)
 	issues, err := a.store.LiveIssues(ctx, tx, a.project)
 	if err != nil {
@@ -2045,6 +2080,11 @@ func (a *Admission) readmit(ctx context.Context, tx pgx.Tx, stored record.Issue,
 	// report in verifying for a merge that is not this generation's.
 	stored.Generation++
 	stored.TreeGeneration = stored.Generation
+	// The generation this opens, and the sequence of the move in the issue's Dispatch event log,
+	// are the re-admission's own (record.Issue.Readmitted): every start it produces names it — the
+	// promotion's starts, the return of the tree's members and the first phase of the root — and
+	// each claim those starts reach starts the hour of its failed launches over once for it.
+	stored.ReadmittedGeneration, stored.ReadmittedSeq = stored.Generation, o.Seq
 	stored.NextChange, stored.MergerCompletionOwed = 0, false
 	stored.Status, stored.DispatchStatus = "todo", "todo"
 	stored.Rank = o.Rank
@@ -2133,6 +2173,10 @@ func (a *Admission) readmit(ctx context.Context, tx pgx.Tx, stored record.Issue,
 		// where it stood; an orphan that ran before plans has none, and the carry writes nothing.
 		if err := a.store.CarryPlan(ctx, tx, stored.Key, oldGeneration, stored.Generation, true); err != nil {
 			return fmt.Errorf("carry the plan to re-admitted orphan %s: %w", stored.Key, err)
+		}
+		// Keep all production checks with the carried run without changing their opening times.
+		if err := a.store.CarryProductionChecks(ctx, tx, stored.Key, stored.Tree, oldGeneration, stored.Generation); err != nil {
+			return fmt.Errorf("carry the production checks to re-admitted orphan %s: %w", stored.Key, err)
 		}
 		if oldBinding != nil {
 			moved := *oldBinding
@@ -2907,6 +2951,7 @@ func (a *Admission) logOnCommit(ctx context.Context, msg string, args ...any) {
 // promote gives each issue of the waiting line what its promotion needs — a slot, a tree opened,
 // a first phase started, an architect resumed — in the line's own order, until the cap is full
 // or the line empties, and reports how many candidates it promoted and the slots it released.
+// It grants nothing from the line until a current Dispatch decision orders it.
 // Before it promotes any, every admitted root that now waits only on a person enters that wait
 // (workflow's ReconcileAwaiting), every issue that no longer needs its slot gives it back
 // (releaseSlots), and every root left in the workflow that nothing will ever start leaves it
@@ -2967,6 +3012,8 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 	// readings, which is handed to the stalled-tree notice and to the architect-stalled arms
 	// (tellStalledTrees, resumeSlottedWorkers), so the pass reads the pause once.
 	floor, paused, err := a.readStallFloor(ctx, tx)
+	// A paused project asks for no rank read either: the resume's own pass finds the line with no
+	// current decision and asks then, and a pass the pause stops reads nothing of the project.
 	if err != nil || paused {
 		return 0, nil, err
 	}
@@ -2993,8 +3040,8 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 	}
 	// Reconcile wrote roots of the snapshot (a wait entered or answered, a resume told in place),
 	// so what follows reads them as they now stand: an answer it recorded puts its root in this
-	// pass's waiting line, within its priority, among the issues whose work came back, oldest
-	// first (record.Waiting), at the moment its own wait was answered.
+	// pass's waiting line, within its band of Dispatch's delivery rank, among the issues whose
+	// work came back, oldest first (record.Waiting), at the moment its own wait was answered.
 	if changed {
 		if read, err = a.readPass(ctx, tx); err != nil {
 			return 0, nil, err
@@ -3055,7 +3102,7 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		return 0, released, err
 	}
 	read.slots = slots
-	a.judged(read, rows, facts, line, dropped)
+	judgement := a.judged(read, rows, facts, line, dropped)
 	// The issues this judgement finds waiting give their rows back before the line is promoted,
 	// so this pass's own line and its own slots (record.OwnSlots) read the state after the
 	// release: an issue that waits holds none of the cap's slots, and the slot it gives back is
@@ -3079,7 +3126,7 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		if rows, facts, line, dropped, err = blockers.JudgeLine(ctx, tx, a.store, a.project, issues, record.OwnSlots(issues, slots), read.facts, rows, a.now()); err != nil {
 			return 0, released, err
 		}
-		a.judged(read, rows, facts, line, dropped)
+		judgement = a.judged(read, rows, facts, line, dropped)
 	}
 	// A re-admitted tree that runs before its root's promotion from the waiting line — its architect
 	// registered a design a person had already approved, so the gate opened and the root stopped
@@ -3099,7 +3146,7 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		if rows, facts, line, dropped, err = blockers.JudgeLine(ctx, tx, a.store, a.project, issues, record.OwnSlots(issues, slots), read.facts, rows, a.now()); err != nil {
 			return 0, released, err
 		}
-		a.judged(read, rows, facts, line, dropped)
+		judgement = a.judged(read, rows, facts, line, dropped)
 	}
 	// A deciding approval or a retro just released by childrenWaits may owe a slot. Restore
 	// that slot after the releases and before promotion counts the project's holders.
@@ -3115,7 +3162,7 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		if rows, facts, line, dropped, err = blockers.JudgeLine(ctx, tx, a.store, a.project, issues, record.OwnSlots(issues, slots), read.facts, rows, a.now()); err != nil {
 			return 0, released, err
 		}
-		a.judged(read, rows, facts, line, dropped)
+		judgement = a.judged(read, rows, facts, line, dropped)
 	}
 	// Each holder that waits on another issue while it keeps its slot has the moment its wait
 	// began written beside its slot, which the slots reading dates the holder state `issue` by,
@@ -3149,12 +3196,22 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 	if err := a.tellStalledTrees(ctx, tx, issues, facts, slots, line, dropped, rows, floor, gate); err != nil {
 		return 0, released, err
 	}
+	if !facts.RankCurrent {
+		if err := a.needRank(ctx, tx, judgement); err != nil {
+			return 0, released, err
+		}
+		line = nil
+	}
 	if a.cap <= 0 {
 		return 0, released, nil
 	}
 	// What the loop below reads of each candidate's wait is logged once the pass commits, a wait
 	// once until its issues change and its end once (logWaits, waitsLogged).
 	waits := a.readWaits()
+	if !facts.RankCurrent {
+		// The rank read holds this line; it has not ended the candidates' waits.
+		waits.stop(judgement.line)
+	}
 	admitted := 0
 	for {
 		// The holders as the cap and the P0 bound count them (record.HoldersOf), which grow with
@@ -3441,8 +3498,11 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 				//
 				// The architect start is not one of the starts that wait for a slot: this very
 				// transaction grants the tree whatever slot it needs, and an architect starts no
-				// phase worker.
-				if err := a.engine.StartArchitect(ctx, tx, issue); err != nil {
+				// phase worker. It names the root's re-admission where one opened this generation
+				// (workflow.Engine.StartPromotedArchitect): a root stands in the line only by a
+				// person's or the controller's todo, and that re-admission starts the hour of the
+				// architect's failed launches over once.
+				if err := a.engine.StartPromotedArchitect(ctx, tx, issue); err != nil {
 					return admitted, released, fmt.Errorf("start the architect of %s: %w", issue.Key, err)
 				}
 				if err := a.returnOwedMembers(ctx, tx, issue, issues, facts.OwedRows, carriedSlot, now); err != nil {
@@ -3475,7 +3535,13 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		if rows, facts, line, dropped, err = blockers.JudgeLine(ctx, tx, a.store, a.project, issues, record.OwnSlots(issues, slots), read.facts, rows, a.now()); err != nil {
 			return admitted, released, err
 		}
-		a.judged(read, rows, facts, line, dropped)
+		judgement = a.judged(read, rows, facts, line, dropped)
+		if !facts.RankCurrent {
+			if err := a.needRank(ctx, tx, judgement); err != nil {
+				return admitted, released, err
+			}
+			break
+		}
 	}
 	a.logWaits(ctx, waits)
 	if err := a.resumeSlottedWorkers(ctx, tx, issues, slots, facts, floor); err != nil {
@@ -4393,7 +4459,7 @@ func (a *Admission) startMidPhaseMembers(ctx context.Context, tx pgx.Tx, root re
 				continue
 			}
 			started = true
-			if held, err = a.engine.StartPromotedWorker(ctx, tx, standing.scopes[i], owner, standing.carriedSlot); err != nil {
+			if held, err = a.engine.StartPromotedWorker(ctx, tx, standing.scopes[i], owner, standing.carriedSlot, root.Readmitted()); err != nil {
 				return err
 			}
 		}
@@ -4409,12 +4475,14 @@ func (a *Admission) startMidPhaseMembers(ctx context.Context, tx pgx.Tx, root re
 		for _, other := range standing.roles {
 			// No claim row, so the role has never run: there is no session to bring back and no
 			// task this start could carry, and the one it would make could only ever be woken by
-			// a message.
+			// a message. Each start is the re-admission's, which a person's or the controller's todo
+			// made, so it names the root's re-admission and starts the hour of the claim's failed
+			// launches over once (record.SuperviseRequest.Readmission).
 			if slices.Contains(standing.owners, other.role) || runs[other.token].Claim == nil {
 				continue
 			}
 			if err := a.enqueue(ctx, tx, member.Key, record.SuperviseRequest{Op: "start", Tree: member.Tree, Role: other.role,
-				Generation: member.GenerationOf("start", other.role), Phase: member.Phase}, now); err != nil {
+				Generation: member.GenerationOf("start", other.role), Phase: member.Phase, Readmission: root.Readmitted()}, now); err != nil {
 				return err
 			}
 		}

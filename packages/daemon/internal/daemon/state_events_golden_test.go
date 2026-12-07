@@ -418,7 +418,11 @@ func TestStateEventsGolden(t *testing.T) {
 				return err
 			}
 		}
-		return nil
+		// Dispatch has not answered the delivery rank read since this daemon began waiting.
+		// Keep the recorded time through every step of the event sequence.
+		return records.PutRankState(ctx, tx, "LEGION", record.RankState{Unread: &record.RankUnread{
+			Reason: "Dispatch has not answered the delivery rank read.", Since: r.now,
+		}})
 	})
 
 	steps := []struct {

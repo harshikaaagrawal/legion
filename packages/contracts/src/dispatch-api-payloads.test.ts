@@ -9,6 +9,7 @@ import {
   AskFollowerEventPayloadSchema,
   MessageDeliverySchema,
   MessageWithdrawnEventPayloadSchema,
+  ProjectSchema,
   WrittenAskEditEventPayloadSchema,
   WrittenAskFollowerEventPayloadSchema,
   WrittenMessageEventPayloadSchema,
@@ -120,19 +121,19 @@ const CONSTANT_LIST_TYPES = [
 ];
 
 /**
- * How many types of the contract are `z.output` of a schema: the payloads above and every shape
- * they are built from, down to the actor. Stated so a type written by hand beside a schema that
- * already describes it is a failure rather than a slow return to two spellings of one shape.
+ * How many types of the contract are `z.output` of a schema: the payloads above, every shape
+ * they are built from down to the actor, and the HTTP Stop no-answer cause and response.
+ * A type written by hand beside its schema must fail rather than spell the same shape twice.
  *
  * Most rows the route table holds are named by the generated module rather than by a type here,
- * so what a schema yields is mostly what only the bus carries. Twelve are the exception, and what
- * makes them one is not a measurement taken once but `src/dispatch-api-owned.ts`, which holds
- * each of those names to the shape the document declares for it, in both directions and at
- * compile time, over the union `scripts/gen-api.ts` renders from the same list it filters the
- * aliases by. So a regeneration that moves one of the twelve reds the typecheck by that name, and
- * a thirteenth is added by passing that assertion rather than by being written here.
+ * so what a schema yields is mostly what only the bus carries. The exceptions are listed in
+ * `scripts/gen-api.ts` and checked by `src/dispatch-api-owned.ts`, which holds each name to the
+ * shape the document declares for it, in both directions and at compile time, over the union
+ * the generator renders from the same list it filters the aliases by. A regeneration that
+ * moves one of those shapes fails the typecheck by that name; a new exception must pass that
+ * assertion too.
  */
-const SCHEMA_DERIVATIONS = 74;
+const SCHEMA_DERIVATIONS = 76;
 
 /** The payloads whose shape the Go route table holds, so the generated module is their one
  *  definition and the split declares none of them: a `project.*` event carries the project row a
@@ -368,6 +369,22 @@ describe("a client already deployed reads an answered event that names its parti
     expect(read.data).not.toHaveProperty("named_targets");
     expect(read.data).toEqual(DeployedAskEventPayloadSchema.parse(unnamed));
   });
+});
+
+test("the project event schema reads both rank orders and accepts older events", () => {
+  const project = {
+    key: "ACME",
+    name: "Acme",
+    open_asks: 0,
+    gated_steps: [],
+    proven_sessions: false,
+    created_at: "2026-11-29T09:00:00Z",
+  };
+  expect(ProjectSchema.parse(project)).toEqual(project);
+  for (const rank_order of ["priority_first", "board_rank_alone"] as const) {
+    expect(ProjectSchema.parse({ ...project, rank_order })).toEqual({ ...project, rank_order });
+  }
+  expect(ProjectSchema.safeParse({ ...project, rank_order: "unknown" }).success).toBe(false);
 });
 
 describe("an ask event reads the same with and without the document of its question map", () => {

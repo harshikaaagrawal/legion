@@ -114,6 +114,7 @@ POST /api/v1/issues/{key}/artifacts
 GET /api/v1/issues/{key}/artifacts/{slug}
 GET /api/v1/issues/{key}/artifacts/{slug}/blocks
 POST /api/v1/issues/{key}/artifacts/{slug}/edits
+POST /api/v1/issues/{key}/artifacts/{slug}/premortem-convert # #4193, convert a pre-mortem document into a lens and its risks (post-freeze, awaiting /api/v2)
 GET /api/v1/issues/{key}/artifacts/{slug}/text
 POST /api/v1/issues/{key}/artifacts/{slug}/versions
 GET /api/v1/issues/{key}/artifacts/{slug}/versions/{number}
@@ -124,6 +125,8 @@ POST /api/v1/issues/{key}/claim
 GET /api/v1/issues/{key}/collaborators
 GET /api/v1/issues/{key}/comments
 POST /api/v1/issues/{key}/comments
+GET /api/v1/issues/{key}/constraints # #4193, list the constraints under an issue (post-freeze, awaiting /api/v2)
+POST /api/v1/issues/{key}/constraints # #4193, record a constraint under an issue (post-freeze, awaiting /api/v2)
 GET /api/v1/issues/{key}/coverage
 GET /api/v1/issues/{key}/decisions
 PUT /api/v1/issues/{key}/design-gates
@@ -133,14 +136,21 @@ GET /api/v1/issues/{key}/handoffs/bodies # #5759, the new issue page shows an is
 POST /api/v1/issues/{key}/handoffs/{phase}
 GET /api/v1/issues/{key}/handoffs/{phase}/latest
 GET /api/v1/issues/{key}/legion # #5300, one issue's Legion state, its live view and the runs' revision
+POST /api/v1/issues/{key}/lenses # #4193, record a lens invocation under an issue (post-freeze, awaiting /api/v2)
 GET /api/v1/issues/{key}/messages
 POST /api/v1/issues/{key}/messages
 GET /api/v1/issues/{key}/messages/{id}
+POST /api/v1/issues/{key}/nodes/{id}/findings # #4193, add a finding to a lens (post-freeze, awaiting /api/v2)
+POST /api/v1/issues/{key}/nodes/{id}/pointers # #4193, assert, retract or retarget a pointer tuple on a node (post-freeze, awaiting /api/v2)
+POST /api/v1/issues/{key}/nodes/{id}/settle # #4193, settle a proposed node (post-freeze, awaiting /api/v2)
+POST /api/v1/issues/{key}/nodes/{id}/state # #4193, write a node's state (post-freeze, awaiting /api/v2)
 PUT /api/v1/issues/{key}/plans/{id} # #4488, each retro rates the plan its issue ran
+GET /api/v1/issues/{key}/proposed # #4193, list the proposed nodes under an issue (post-freeze, awaiting /api/v2)
 GET /api/v1/issues/{key}/references
 GET /api/v1/issues/{key}/results
 POST /api/v1/issues/{key}/results
 POST /api/v1/issues/{key}/results/dry-run # #4517, the pull-request body line a result prints keeps only plain words, with no issue key or private host
+POST /api/v1/issues/{key}/risks # #4193, record a risk under an issue (post-freeze, awaiting /api/v2)
 GET /api/v1/issues/{key}/role-holders # #4228, merged after c8a44f97
 PUT /api/v1/issues/{key}/role-holders # #4228, merged after c8a44f97
 POST /api/v1/issues/{key}/status-change # #4631, change a status with related issue moves that keep the parent-status rule
@@ -151,6 +161,7 @@ PUT /api/v1/issues/{key}/steps/{id}/rating # #4488, each retro rates the plan it
 GET /api/v1/issues/{key}/subscribers
 DELETE /api/v1/issues/{key}/subscribers/{session_id}
 GET /api/v1/issues/{key}/summary
+GET /api/v1/lenses # #4193, read the lenses invoked on a node and their triggered chains (post-freeze, awaiting /api/v2)
 GET /api/v1/limits
 GET /api/v1/machine-logins
 POST /api/v1/machine-logins/{id}/revoke

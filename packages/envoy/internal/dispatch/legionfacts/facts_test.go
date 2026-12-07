@@ -280,8 +280,9 @@ func TestWriteRewritesNothingThatDidNotMove(t *testing.T) {
 	}
 }
 
-// TestEveryRewriteOfARowMovesItsUpdatedAt: every row of one pass carries the pass's one moment
-// (pass), so a pass that writes an issue's row on two of its pages writes it twice at one
+// TestEveryRewriteOfARowMovesItsUpdatedAt: each page of a pass computes its rows at a moment of
+// its own (readPages), and a clock that stood still or ran back between two pages gives the second
+// write of an issue's row an UpdatedAt no later than the first's. This test writes both at one
 // UpdatedAt. A second write that moves only the closed issue's work hours, a value the board's
 // revision of the issue leaves out (api's legionBoardView), still moves the row's updated_at,
 // which the revision keeps, so a page holding the first write's values is sent the second's.

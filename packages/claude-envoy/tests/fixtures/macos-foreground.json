@@ -1,0 +1,123 @@
+{
+  "platform": "darwin",
+  "schema": 1,
+  "cases": [
+    {
+      "name": "matching-child",
+      "inspectedPid": 1403,
+      "foreground": true,
+      "identity": {
+        "argv": ["ps", "-p", "1403", "-o", "pgid=,tpgid="],
+        "stdout": " 1402 1402\n",
+        "stderr": "",
+        "exitCode": 0
+      },
+      "terminalObservation": {
+        "inspectedPid": 1403,
+        "group": 1402,
+        "terminalForeground": 1402,
+        "leaderPid": 1402
+      },
+      "leader": {
+        "argv": ["ps", "-p", "1402", "-o", "comm="],
+        "stdout": "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python\n",
+        "stderr": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "mismatching-child",
+      "inspectedPid": 1403,
+      "foreground": false,
+      "identity": {
+        "argv": ["ps", "-p", "1403", "-o", "pgid=,tpgid="],
+        "stdout": " 1402 1404\n",
+        "stderr": "",
+        "exitCode": 0
+      },
+      "terminalObservation": {
+        "inspectedPid": 1403,
+        "group": 1402,
+        "terminalForeground": 1404,
+        "leaderPid": 1402
+      },
+      "leader": {
+        "argv": ["ps", "-p", "1402", "-o", "comm="],
+        "stdout": "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python\n",
+        "stderr": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "no-terminal",
+      "inspectedPid": 1409,
+      "foreground": false,
+      "identity": {
+        "argv": ["ps", "-p", "1409", "-o", "pgid=,tpgid="],
+        "stdout": " 1409    0\n",
+        "stderr": "",
+        "exitCode": 0
+      },
+      "leader": {
+        "argv": ["ps", "-p", "1409", "-o", "comm="],
+        "stdout": "/bin/sleep\n",
+        "stderr": "",
+        "exitCode": 0
+      }
+    }
+  ],
+  "limitations": ["Claude exited before a startup ps row was captured"],
+  "versions": [
+    {
+      "argv": ["uname", "-sr"],
+      "stdout": "Darwin 24.6.0\n",
+      "stderr": "",
+      "exitCode": 0
+    },
+    {
+      "argv": ["sw_vers", "-productVersion"],
+      "stdout": "15.8.2\n",
+      "stderr": "",
+      "exitCode": 0
+    },
+    {
+      "argv": ["sw_vers", "-buildVersion"],
+      "stdout": "24H232\n",
+      "stderr": "",
+      "exitCode": 0
+    }
+  ],
+  "claudeInstall": {
+    "argv": [
+      "npm",
+      "install",
+      "--prefix",
+      "/private/tmp/claude-foreground-7dpmcpz1/claude",
+      "--no-audit",
+      "--no-fund",
+      "@anthropic-ai/claude-code@2.1.310"
+    ],
+    "stdout": "\nadded 2 packages in 4s\n",
+    "stderr": "",
+    "exitCode": 0
+  },
+  "launchKind": "direct pinned Claude, not bunx",
+  "claudeVersion": {
+    "argv": [
+      "/private/tmp/claude-foreground-7dpmcpz1/claude/node_modules/.bin/claude",
+      "--version"
+    ],
+    "stdout": "2.1.310 (Claude Code)\n",
+    "stderr": "",
+    "exitCode": 0
+  },
+  "claudeStartup": {
+    "argv": [
+      "/private/tmp/claude-foreground-7dpmcpz1/claude/node_modules/.bin/claude",
+      "--no-session-persistence"
+    ],
+    "ptyOutputBytes": 88,
+    "terminalForeground": 0,
+    "modelRequests": "none requested"
+  }
+}

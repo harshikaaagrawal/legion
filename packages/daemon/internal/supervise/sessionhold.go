@@ -234,6 +234,7 @@ func (e *NamesCarriedError) Error() string {
 func (m *Machine) ReleaseNames(ctx context.Context) (ReleasedNames, error) {
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "ReleaseNames"
 	if err := m.rereadWait(); err != nil {
 		return ReleasedNames{}, err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/accesslog"
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
 	"github.com/sjawhar/envoy/internal/dispatch/docs"
+	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
@@ -66,22 +67,30 @@ type editPreconditionCurrent struct {
 }
 
 // editPreconditionError is the 409 PRECONDITION_FAILED body every document write answers a
-// precondition the document no longer meets.
+// precondition the document no longer meets. UnguardedBlocks is, for an edit under a block guard
+// that would remove blocks the guard does not cover, each of them with the token it carries now
+// (docs.ErrPreconditionFailed.Unguarded): a token to compare with the token the caller's own read
+// listed, never one to send, and Error says how to answer it (docs.unguardedReason). It is absent
+// from every other refusal.
 type editPreconditionError struct {
-	Code       string                           `json:"code"`
-	Current    editPreconditionCurrent          `json:"current"`
-	Error      string                           `json:"error"`
-	Mismatches []model.EditPreconditionMismatch `json:"mismatches"`
+	Code            string                           `json:"code"`
+	Current         editPreconditionCurrent          `json:"current"`
+	Error           string                           `json:"error"`
+	Mismatches      []model.EditPreconditionMismatch `json:"mismatches"`
+	UnguardedBlocks []model.EditBlockPrecondition    `json:"unguarded_blocks,omitempty"`
 }
 
 // editPreconditionBody reads that body off the refusal, with the name and status r's version
 // answers PRECONDITION_FAILED with: the live document token, the block tokens the write found,
-// and the mismatches that named them. The version is the caller's to fill in, since the write
-// reads no version rows: an edit's refusal names none, and an upload's names the number it read
-// beside its write and adds the sentence saying where a current token is printed
-// (writeUploadDocumentError).
+// the mismatches that named them, and, as UnguardedBlocks, the blocks the edit would remove that
+// its guard does not cover (docs.ErrPreconditionFailed.Unguarded). The version is the caller's to
+// fill in, since the write reads no version rows: an edit's refusal names none, and an upload's
+// names the number it read beside its write and adds the sentence saying where a current token is
+// printed (writeUploadDocumentError).
 func editPreconditionBody(r *http.Request, failed *docs.ErrPreconditionFailed) (editPreconditionError, int) {
-	return preconditionBody(r, failed.CurrentDocument, failed.Mismatches, failed.Error())
+	body, status := preconditionBody(r, failed.CurrentDocument, failed.Mismatches, failed.Error())
+	body.UnguardedBlocks = failed.Unguarded
+	return body, status
 }
 
 // preconditionBody is the versioned answer shared by document edits and file uploads.
@@ -261,6 +270,55 @@ func (s *server) writeHandlerError(w http.ResponseWriter, r *http.Request, err e
 		writeError(w, r, apicode.InvalidCICheck, invalidCICheck.Error())
 		return
 	}
+	// A write that states a node's state or visibility at a value that attribute does not take.
+	// The message is the refusal's own, which names the attribute, the value and the values it
+	// takes, whatever the route wrapped it in, as DOC_NEWER_CONTENT's is.
+	if message, refused := refusalWords[*graphstore.InvalidAttributeValueError](err, graphstore.ErrInvalidAttributeValue); refused {
+		writeError(w, r, apicode.InvalidAttributeValue, message)
+		return
+	}
+	// A node reserved for its author asked for on a credential that proves none
+	// (graphstore.VisibilityFor). The going POST refuses such an asker before it reaches here,
+	// with its own GOING_ASKER_NAMES_NOBODY; both decide by graphstore.ProvesAuthor.
+	if errors.Is(err, graphstore.ErrAuthorNamesNobody) {
+		writeError(w, r, apicode.AuthorNamesNobody, graphstore.ErrAuthorNamesNobody.Error())
+		return
+	}
+	// A node reserved for its author whose kind takes no such node (graphstore's AdmitAuthorOnly):
+	// the refusal's own words name the kind, so a comment asked for `author` reads as one.
+	if message, refused := refusalWords[*graphstore.VisibilityNotAdmittedError](err, graphstore.ErrVisibilityNotAdmitted); refused {
+		writeError(w, r, apicode.VisibilityNotAdmitted, message)
+		return
+	}
+	// A node of a type the store holds no supertag row of (graphstore's queueSupertagCheck): the
+	// refusal's own words name each type, and nothing of the write was stored.
+	if message, refused := refusalWords[*graphstore.SupertagNotHeldError](err, graphstore.ErrSupertagNotHeld); refused {
+		writeError(w, r, apicode.SupertagNotHeld, message)
+		return
+	}
+	// A pointer tuple at a node its type rule does not allow (graphstore's pointerRules): the
+	// refusal's own words name the tuple kind, the far end's kind and the kinds the rule allows.
+	if message, refused := refusalWords[*graphstore.InvalidPointerError](err, graphstore.ErrInvalidPointer); refused {
+		writeError(w, r, apicode.InvalidPointer, message)
+		return
+	}
+	// A node every reader may see placed under or on one reserved for its author (graphstore's
+	// pointerCheck): the words name both nodes by address, and nothing was stored.
+	if message, refused := widerThanParentWords(err); refused {
+		writeError(w, r, apicode.VisibilityWiderThanParent, message)
+		return
+	}
+	// A second has_kind of a lens, or a pre-mortem's retargeted away from pre-mortem: one body
+	// for each, whatever hangs under the lens.
+	if message, refused := refusalWords[*graphstore.PointerAlreadyAssertedError](err, graphstore.ErrPointerAlreadyAsserted); refused {
+		writeError(w, r, apicode.PointerAlreadyAsserted, message)
+		return
+	}
+	// A retarget of a pointer the node does not hold answers as a pointer that does not exist.
+	if errors.Is(err, graphstore.ErrPointerNotHeld) {
+		writeError(w, r, apicode.NotFound, graphstore.ErrPointerNotHeld.Error())
+		return
+	}
 	var unrepresentableAsk *docs.ErrAskBlockUnrepresentable
 	if errors.As(err, &unrepresentableAsk) {
 		writeError(w, r, apicode.AskBlockText, unrepresentableAsk.Error())
@@ -273,6 +331,16 @@ func (s *server) writeHandlerError(w http.ResponseWriter, r *http.Request, err e
 	}
 	if errors.Is(err, pmdoc.ErrTargetSpansBlocks) {
 		writeError(w, r, apicode.TargetSpansBlocks, err.Error())
+		return
+	}
+	var crossed *docs.ErrFindCrossesSpan
+	if errors.As(err, &crossed) {
+		writeError(w, r, apicode.FindCrossesSpan, crossed.Error())
+		return
+	}
+	var doesNotFit *docs.ErrInsertDoesNotFit
+	if errors.As(err, &doesNotFit) {
+		writeError(w, r, apicode.InsertDoesNotFit, doesNotFit.Error())
 		return
 	}
 	if errors.Is(err, pmdoc.ErrTableWidth) {
@@ -340,6 +408,20 @@ func (s *server) writeHandlerError(w http.ResponseWriter, r *http.Request, err e
 	if !closed {
 		slog.Error("dispatch: API handler failed", "error", err)
 	}
+}
+
+// refusalWords is whether err is the store's refusal sentinel and, where it is, the words a
+// caller reads: those of the typed refusal T err carries, which name what was refused, or the
+// sentinel's own where it carries none, whatever the route wrapped the refusal in.
+func refusalWords[T error](err, sentinel error) (string, bool) {
+	if !errors.Is(err, sentinel) {
+		return "", false
+	}
+	var refusal T
+	if errors.As(err, &refusal) {
+		return refusal.Error(), true
+	}
+	return sentinel.Error(), true
 }
 
 // errorAnswer records what an error writer (writeHandlerError, writeAuthenticationError) writes:

@@ -1,0 +1,19 @@
+kind: Added
+body: |-
+  Dispatch's NATS grant (`natsgrant.Dispatch`, and with it `core.DispatchPermissions` and each
+  hub's rendered Dispatch user) holds the document-room subjects `dispatch.rooms.>` to publish and
+  to subscribe, replies included, since a reply subject is the request's subject and one more
+  token; no other grant `natsgrant` builds reaches them. The new package `envoybus` is Envoy's
+  published bus package, outside `internal`: `ConnectRooms` dials a NATS connection of its own,
+  and its `Publish`, `Subscribe`, `Request` and `Reply` work on room subjects alone and refuse
+  any other subject with `ErrNotRoomSubject`, sending nothing. A room subscription runs its
+  handler on a queue bounded in messages and bytes, counts and hands to its drop function each
+  message past that bound, and counts and signals on `Lost()` each drop in the channel nats.go
+  fills and each connection event. A room request reads its replies as they come, until the
+  reply its caller names or its deadline. No Dispatch server code uses the subjects yet.
+  A closed `Rooms` refuses each operation with `ErrClosed`, and room tokens must be valid UTF-8.
+  Room operations seal every message with the caller's first 32-byte key and can open it with any
+  of the supplied keys.
+time: 2026-12-02T21:24:27Z
+custom:
+    Issue: INFRA-7456

@@ -457,10 +457,10 @@ func New(baseURL string, options ...Option) *Client {
 
 // listenerIdleConnections is how many idle connections to the listener the client's own transport
 // keeps (http.Transport.MaxIdleConnsPerHost). One comment request makes up to 11 listener lookups
-// at once: one for each of its mentions, at most 10, and one for the issue's route
-// (.dispatch/architecture/dispatch-api.md). With Go's default of 2 idle connections per host, 9 of
-// the next such request's lookups would each open a new connection; 32 keeps the connections of
-// about three such requests.
+// at once: one for each of its mentions, at most 10 (validateCommentMentions), and one for the
+// issue's route (resolveCommentDeliveries), both in internal/dispatch/api/comment_create.go. With
+// Go's default of 2 idle connections per host, 9 of the next such request's lookups would each
+// open a new connection; 32 keeps the connections of about three such requests.
 const listenerIdleConnections = 32
 
 // defaultDialKeepAlive is the keep-alive of http.DefaultTransport's dialer, which a transport

@@ -315,6 +315,12 @@ func TestRegistrationRefusesWhatNeedsNoRegistration(t *testing.T) {
 			want: exchange.ErrSessionInvalid, names: workerAccount},
 		{name: "no session at all", account: workerAccount, uid: podUID, session: "",
 			want: exchange.ErrSessionInvalid, names: workerAccount},
+		// A Legion daemon's session is only its own entry's fixed one (exchange.DaemonNamed), so a
+		// pod of an entry that fixes none is never registered for it, its own project's or another's.
+		{name: "the session of its project's Legion daemon", account: workerAccount, uid: podUID, session: fixedSession,
+			want: exchange.ErrSessionInvalid, names: exchange.DaemonSessionRule},
+		{name: "the session of another project's Legion daemon", account: workerAccount, uid: podUID, session: "legion-daemon:OTHER",
+			want: exchange.ErrSessionInvalid, names: exchange.DaemonSessionRule},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := set.Registration(c.account, c.uid, c.session)

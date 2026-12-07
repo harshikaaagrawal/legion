@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/dispatch/store/searchtest"
 	"github.com/sjawhar/envoy/internal/logtest"
 	"github.com/sjawhar/envoy/internal/testwait"
@@ -479,9 +480,8 @@ func seedSearchItemsToWalk(t *testing.T, store *Store) searchItemsFixture {
 // whatever the cursor says (afterQuery replaced by firstQuery) fails on the bound of batches
 // below, since such a fill never leaves the issue kind. A pass that begins at its most logs a
 // first batch of SearchItemsFillBatch and fails the began line's check; seen failing so.
-//
-// Serial: it replaces the default logger (logtest.SetDefault).
 func TestSearchTableFillResumesFromItsKey(t *testing.T) {
+	// Not parallel: it swaps the default logger (logtest.SetDefault) to read the line the resumed fill logs as it begins.
 	ctx := context.Background()
 	store := openMigratedTestStore(t, latestVersion)
 	seedSearchItemsToWalk(t, store)
@@ -631,67 +631,108 @@ func TestSearchTableFillSizesItsBatchesByTheirTime(t *testing.T) {
 	}
 }
 
-// A fill batch answers how long it held the search items lock, from the moment it had it to its
-// commit, so a batch made slow under the lock makes the next one smaller. Here another
-// transaction holds the cursor's row, which the batch reads `for update` once it holds the
-// shared lock, for longer than SearchItemsFillBatchTarget after the batch is seen waiting on it:
-// the batch answers a time past the target, and the size it leaves the pass is
-// SearchItemsFillBatch scaled down by the target over that time: the most items that, at the
-// batch's time per item, hold the lock for the target at most.
+// A fill batch answers how long it held the search items lock on the store's clock, from the
+// moment it had it to its commit, so a batch the clock ran past under the lock makes the next one
+// smaller. In both rows another transaction holds the cursor's row, which the batch reads
+// `for update` once it holds the shared lock, and the batch's answer is what the store's clock, a
+// clocktest.Fake, moved while it waited, and nothing of how long the machine took. Where the test
+// moves that clock past SearchItemsFillBatchTarget the batch answers exactly that move, which is
+// past the target, and the size it leaves the pass is SearchItemsFillBatch scaled down by the
+// target over that time: the most items that, at the batch's time per item, hold the lock for the
+// target at most. Where the test leaves the clock where it is the batch answers that it held the
+// lock for no time at all, although it waited real time under it, and the pass keeps its size.
 //
-// Negative control: a batch timed from after its read of the cursor, rather than from the moment
-// it had the lock, answers a time short of the target; seen failing so.
+// Negative control: a batch timed on the wall clock the time package reads, rather than on the
+// store's clock, answers the real wait, a few milliseconds and short of the target, and the first
+// row fails; seen failing so.
 func TestSearchTableFillShrinksAfterABatchThatHeldTheLockLong(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	store := openMigratedTestStore(t, latestVersion)
-	seedSearchItems(t, store)
-	restartSearchItemsFill(t, store)
-
-	holder, err := store.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin the transaction that holds the cursor's row: %v", err)
-	}
-	defer holder.Rollback(ctx)
-	var holderPID int
-	if err := holder.QueryRow(ctx, `select pg_backend_pid() from search_items_fill for update`).Scan(&holderPID); err != nil {
-		t.Fatalf("hold the cursor's row: %v", err)
-	}
 	type batch struct {
 		held time.Duration
 		err  error
 	}
-	ran := make(chan batch, 1)
-	go func() {
-		result, err := store.fillSearchItemsBatch(ctx, SearchItemsFillBatch)
-		ran <- batch{result.held, err}
-	}()
-	testwait.Until(t, "the fill batch to wait on the cursor's row", func() (bool, bool) {
-		var waiting bool
-		if err := store.Pool.QueryRow(ctx, `
-			select exists (select 1 from pg_stat_activity
-			                where datname = current_database() and `+lockwaittest.Waiting+` and $1 = any(pg_blocking_pids(pid)))`,
-			holderPID).Scan(&waiting); err != nil {
-			t.Fatalf("read whether the fill batch waits on the cursor's row: %v", err)
-		}
-		return waiting, waiting
-	})
-	time.Sleep(SearchItemsFillBatchTarget + 50*time.Millisecond)
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatalf("let the cursor's row go: %v", err)
-	}
-	got := testwait.Receive(t, "the fill batch to commit", ran)
-	if got.err != nil {
-		t.Fatalf("the fill batch: %v", got.err)
-	}
-	if got.held <= SearchItemsFillBatchTarget {
-		t.Fatalf("the batch answers that it held the lock for %s, after it waited under it for more than %s", got.held, SearchItemsFillBatchTarget)
-	}
-	next := nextSearchItemsFillBatch(SearchItemsFillBatch, SearchItemsFillBatch, got.held, false)
-	budget := SearchItemsFillBatch * SearchItemsFillBatchTarget
-	if time.Duration(next)*got.held > budget || time.Duration(next+1)*got.held <= budget {
-		t.Errorf("after a batch of %d that held the lock for %s the next reads %d, want the most items that at its time per item hold the lock for %s at most",
-			SearchItemsFillBatch, got.held, next, SearchItemsFillBatchTarget)
+	for _, row := range []struct {
+		name    string
+		advance time.Duration
+		check   func(t *testing.T, held time.Duration)
+	}{
+		{
+			"a batch that held the lock past the target shrinks the next",
+			SearchItemsFillBatchTarget + 50*time.Millisecond,
+			func(t *testing.T, held time.Duration) {
+				if want := SearchItemsFillBatchTarget + 50*time.Millisecond; held != want {
+					t.Errorf("the batch answers that it held the lock for %s, want %s, the one move the test made of the store's clock", held, want)
+				}
+				if held <= SearchItemsFillBatchTarget {
+					t.Fatalf("the batch answers that it held the lock for %s, after the store's clock moved more than %s under it", held, SearchItemsFillBatchTarget)
+				}
+				next := nextSearchItemsFillBatch(SearchItemsFillBatch, SearchItemsFillBatch, held, false)
+				budget := SearchItemsFillBatch * SearchItemsFillBatchTarget
+				if time.Duration(next)*held > budget || time.Duration(next+1)*held <= budget {
+					t.Errorf("after a batch of %d that held the lock for %s the next reads %d, want the most items that at its time per item hold the lock for %s at most",
+						SearchItemsFillBatch, held, next, SearchItemsFillBatchTarget)
+				}
+			},
+		},
+		{
+			"a batch whose clock did not move keeps its size",
+			0,
+			func(t *testing.T, held time.Duration) {
+				if held != 0 {
+					t.Fatalf("the batch answers that it held the lock for %s, want none: it waited real time under the lock, which the store's clock does not count", held)
+				}
+				if next := nextSearchItemsFillBatch(SearchItemsFillBatch, SearchItemsFillBatch, held, false); next != SearchItemsFillBatch {
+					t.Errorf("after a batch of %d that held the lock for %s the next reads %d, want %d, the size it had and the most a pass reads",
+						SearchItemsFillBatch, held, next, SearchItemsFillBatch)
+				}
+			},
+		},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			store := openMigratedTestStore(t, latestVersion)
+			seedSearchItems(t, store)
+			restartSearchItemsFill(t, store)
+			// The clock the batch reads its held time off, set before the batch begins and moved,
+			// or left where it is, only by the row.
+			fake := clocktest.New(time.Unix(0, 0).UTC())
+			store.locking.Clock = fake
+
+			holder, err := store.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin the transaction that holds the cursor's row: %v", err)
+			}
+			defer holder.Rollback(ctx)
+			var holderPID int
+			if err := holder.QueryRow(ctx, `select pg_backend_pid() from search_items_fill for update`).Scan(&holderPID); err != nil {
+				t.Fatalf("hold the cursor's row: %v", err)
+			}
+			ran := make(chan batch, 1)
+			go func() {
+				result, err := store.fillSearchItemsBatch(ctx, SearchItemsFillBatch)
+				ran <- batch{result.held, err}
+			}()
+			testwait.Until(t, "the fill batch to wait on the cursor's row", func() (bool, bool) {
+				var waiting bool
+				if err := store.Pool.QueryRow(ctx, `
+					select exists (select 1 from pg_stat_activity
+					                where datname = current_database() and `+lockwaittest.Waiting+` and $1 = any(pg_blocking_pids(pid)))`,
+					holderPID).Scan(&waiting); err != nil {
+					t.Fatalf("read whether the fill batch waits on the cursor's row: %v", err)
+				}
+				return waiting, waiting
+			})
+			fake.Advance(row.advance)
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatalf("let the cursor's row go: %v", err)
+			}
+			got := testwait.Receive(t, "the fill batch to commit", ran)
+			if got.err != nil {
+				t.Fatalf("the fill batch: %v", got.err)
+			}
+			row.check(t, got.held)
+		})
 	}
 }
 

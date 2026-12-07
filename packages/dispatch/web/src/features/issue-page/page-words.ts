@@ -106,11 +106,11 @@ function keysOf<T extends object>(value: T): readonly (keyof T)[] {
  * issues.
  *
  * A key is the model's own token for the kind, so the page needs no second table to read a
- * node: `callout`, `ask`, `requirement`, `plan_task`, `plan_role` and `check` are the block type
- * names in `packages/envoy/internal/dispatch/pmdoc/schema/blocks.json`, and `ask`, `comment` and
- * `message` are the item kinds of a `dispatch://` reference. A name is lowercase because the
- * page draws it inside its own sentences and rows, where a capital would read as a proper noun;
- * `sentenceCase` supplies the capital where a name opens a sentence or a heading.
+ * node: `callout`, `ask`, `requirement`, `plan_task`, `plan_role`, `check`, `decision` and
+ * `reading` are the block type names in `packages/envoy/internal/dispatch/pmdoc/schema/blocks.json`,
+ * and `ask`, `comment` and `message` are the item kinds of a `dispatch://` reference. A name is
+ * lowercase because the page draws it inside its own sentences and rows, where a capital would read
+ * as a proper noun; `sentenceCase` supplies the capital where a name opens a sentence or a heading.
  */
 export const NODE_TYPE_NAMES = joinWords("NODE_TYPE_NAMES", {
   /** An `ask`: the word the approved pictures draw on its tag, "question" (R34). */
@@ -130,7 +130,8 @@ export const NODE_TYPE_NAMES = joinWords("NODE_TYPE_NAMES", {
   /** A `plan_role` block: a role an owner's plan defines, which a plan task's step can name. */
   plan_role: "plan role",
   plan_task: "plan task",
-  /** A `reading`: an agent's reading of a person's answer, inside the ask it reads. */
+  /** A `reading` block: an agent's reading of a decision, or of a question a person answered,
+   *  written at the end of the block it reads. */
   reading: "reading",
   /** A `requirement` block, drawn by his word for it (R22, the Design's "The words"): a
    *  sentence that must be true of the software. */

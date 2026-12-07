@@ -301,7 +301,7 @@ count and the merged report both read 1,616.
 
 The image this repository builds and publishes for every CI job that can launch WebKit or
 Firefox (.github/docker/browser.Dockerfile, the one `built:` row of .github/ci-images.yaml,
-tag browser-dfe68b20): Playwright's own browser host, which bakes Chromium, WebKit and
+tag browser-c903a323): Playwright's own browser host, which bakes Chromium, WebKit and
 Firefox and every host package they need under /ms-playwright - where its
 PLAYWRIGHT_BROWSERS_PATH points - with PostgreSQL 18 and pgvector, the SeaweedFS `weed`
 binary, jq, python3 with PyYAML - which .github/scripts/ci-tools.sh imports to read a row
@@ -1094,7 +1094,7 @@ holds its answer to the copy its party gets. They are the rows of the one file
 whose box rows run the driver writing-surfaces.e2e.ts runs every other box with.
 
 Why a project of its own. The outbox runs only for a server that has NATS
-(`packages/envoy/cmd/dispatch/main.go#OutboxPublishes`), and a server with NATS is another
+(`packages/envoy/cmd/dispatch/startup_services.go#OutboxPublishes`), and a server with NATS is another
 server for every row of its stack: a mention's send waits for the events before it
 (`packages/envoy/internal/dispatch/api/comment_delivery.go#mentionCopyHolderFor`), and
 `GET /api/v1/messages/_test/queued` answers 404. So no other row may share the stack, and

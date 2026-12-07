@@ -164,6 +164,17 @@ function unclassifiedRequestField(
   }
 }
 
+// A text field written as a path through lists, such as findings.[] or prevented_by.[].reason:
+// every string at that path, in the order the body holds them.
+function textsAt(value: Json | undefined, path: readonly string[]): string[] {
+  const [head, ...rest] = path;
+  if (head === undefined) return isText(value) ? [value] : [];
+  if (head === "[]")
+    return Array.isArray(value) ? value.flatMap((entry) => textsAt(entry, rest)) : [];
+  const members = object(value);
+  return members === undefined ? [] : textsAt(fieldValue(members, head), rest);
+}
+
 function requestText(body: JsonObject, fields: readonly string[]): JsonObject {
   const text: JsonObject = {};
   for (const field of fields) {
@@ -181,6 +192,9 @@ function requestText(body: JsonObject, fields: readonly string[]): JsonObject {
         return Object.keys(visible).length > 0 ? [visible] : [];
       });
       if (options.length > 0) text.options = options;
+    } else if (field.includes("[]")) {
+      const texts = textsAt(body, field.split("."));
+      if (texts.length > 0) text[field] = texts;
     } else if (LABEL_TEXT_FIELDS.includes(field)) {
       const labels = Array.isArray(value) ? value.filter(isText) : [];
       if (labels.length > 0) text[field] = labels;

@@ -1,0 +1,12 @@
+kind: Changed
+body: |-
+    The claim-recovery contract comment (`LegionClaimRequest`) states that where the read of a
+    claim stored working finds the process running and the claim is no longer working after that
+    read (for example because the read gave the claim back from a compaction a false death
+    dropped), both `fresh_session` and `compact` still refuse with `CLAIM_IN_A_TURN`, naming the
+    claim's new state instead of saying it is stored working. It also clarifies that
+    `CLAIM_UNSETTLED` for a claim that moved out of working applies to a claim that moved before
+    the shared read rather than one moved by a running read.
+time: 2026-12-04T05:52:41Z
+custom:
+    Issue: INFRA-7660

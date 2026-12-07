@@ -8,6 +8,7 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 
 	"github.com/sjawhar/envoy/internal/bus"
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/legionagents"
 	"github.com/sjawhar/envoy/internal/logging"
 	"github.com/sjawhar/envoy/internal/testnats"
@@ -29,19 +30,33 @@ func sessionDirectGetDenied(deny ...string) string {
 // hand-off over a Legion agent registry in which the project infra answers. named puts sessionID
 // in that registry as a stopped implementer of infra; deny names more subjects the grant leaves
 // out. The harness's session cache follows nothing, so every delivery reads the record from the
-// bucket.
-func unreadHandoffRig(t *testing.T, sessionID string, named bool, deny ...string) (*bus.Client, listenerDeliveryHarness) {
+// bucket. Its handler reads the record on the fake it returns, which the row moves past each read
+// that does not answer (endUnansweredReads) and no further, so the one attempt of the wake report
+// that follows (storeAgentWake) never ends on it. Its client's own timers (bus.WithClock) and its
+// bound on the stream's acknowledgement of a stored publish run on clocks held to the give-up
+// (heldToTheGiveUp): the bound of each bucket read the bus arms itself and of a publish that names
+// no deadline among them, and a row reads the report the stream stored however late the stream
+// acknowledges it. The hand-off's read contexts and its window (legionHandoff.clock,
+// listenerDeliveryHandlerConfig.handoffGiveUpClock) run on clocks held to the give-up too, and the
+// registry store opens with handoffRegistryOptions: its listings' scan idle bound on such a clock,
+// and the time left to the shared give-up as the JetStream MaxWait of each get and put it makes.
+// The client's JetStream requests and its start's hang guard wait to the shared give-up too
+// (answeredRequests, startGuardAtGiveUp). So a call the server never answers ends at the give-up,
+// where the row fails by name.
+func unreadHandoffRig(t *testing.T, sessionID string, named bool, deny ...string) (*bus.Client, listenerDeliveryHarness, *clocktest.Fake) {
 	t.Helper()
 	server, uri := testnats.StartConfig(t, listenerGrant(), []string{"-js"}, false)
 	uri = asListenerUser(t, uri)
-	client, err := bus.ConnectOwningStream([]string{uri}, bus.WithReplicas(1))
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.WithReplicas(1), answeredRequests(t), startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t)))
 	if err != nil {
 		t.Fatalf("connect the listener's user: %v", err)
 	}
 	t.Cleanup(client.Close)
 	harness := newListenerDeliveryHarnessOn(t, client)
+	fake := clocktest.New(time.Unix(0, 0))
+	harness.config.clock = fake
 	harness.sessions.StopWatch()
-	agents, err := legionagents.Open(t.Context(), client.Conn, legionagents.WithReplicas(1))
+	agents, err := legionagents.Open(t.Context(), client.Conn, append(handoffRegistryOptions(t), legionagents.WithReplicas(1))...)
 	if err != nil {
 		t.Fatalf("open the legion agent registry: %v", err)
 	}
@@ -52,16 +67,20 @@ func unreadHandoffRig(t *testing.T, sessionID string, named bool, deny ...string
 	harness.config.handoff = &legionHandoff{
 		client: harness.config.client, registry: harness.config.registry, sessions: harness.config.sessions,
 		agents: newLegionAgentRegistry(agents), logger: logging.NewWithWriter("test", harness.logs),
+		clock: heldToTheGiveUp(t),
 	}
+	harness.config.handoffGiveUpClock = heldToTheGiveUp(t)
 	if err := server.Reload(t, sessionDirectGetDenied(deny...)); err != nil {
 		t.Fatalf("leave the session bucket's direct gets out of the grant: %v", err)
 	}
-	return client, harness
+	return client, harness, fake
 }
 
 // deliverLastTwo runs one envelope for sessionID through the harness's durable handler, which
-// takes only the stream's last two deliveries, and waits until it has settled both.
-func deliverLastTwo(t *testing.T, harness listenerDeliveryHarness, sessionID string) (unplaceableDeliveryRun, uint64) {
+// takes only the stream's last two deliveries, moves fake, the handler's clock, past the bound of
+// the record read each of them makes, which does not answer (endUnansweredReads), and waits until
+// the handler has settled both.
+func deliverLastTwo(t *testing.T, harness listenerDeliveryHarness, fake *clocktest.Fake, sessionID string) (unplaceableDeliveryRun, uint64) {
 	t.Helper()
 	run, seen := startAloneDelivery(t, harness, sessionID, func(msg *natsgo.Msg, meta *natsgo.MsgMetadata) bool {
 		if meta.NumDelivered < consumerMaxDeliver-1 {
@@ -72,8 +91,9 @@ func deliverLastTwo(t *testing.T, harness listenerDeliveryHarness, sessionID str
 		}
 		return true
 	}, nil)
-	seen.awaitSeen(t, 2, 45*time.Second)
-	count, _, seq := seen.seen()
+	endUnansweredReads(t, fake, 2)
+	seen.awaitSeen(t, 2)
+	count, seq := seen.seen()
 	if len(count) != 2 || count[0] != consumerMaxDeliver-1 || count[1] != consumerMaxDeliver {
 		t.Errorf("the handler saw deliveries %v, want %d and %d", count, consumerMaxDeliver-1, consumerMaxDeliver)
 	}
@@ -100,8 +120,8 @@ func TestTheLastDeliveryAfterAnUnansweredRecordReadOffersTheHandoff(t *testing.T
 	t.Run("a stopped Legion agent the registry names is handed to its daemon, with no wake", func(t *testing.T) {
 		t.Parallel()
 		const sessionID = "ses_unread_last_handoff"
-		client, harness := unreadHandoffRig(t, sessionID, true)
-		run, seq := deliverLastTwo(t, harness, sessionID)
+		client, harness, fake := unreadHandoffRig(t, sessionID, true)
+		run, seq := deliverLastTwo(t, harness, fake, sessionID)
 
 		logs := harness.logs.String()
 		count, data := handoffs(t, client, sessionID)
@@ -123,17 +143,15 @@ func TestTheLastDeliveryAfterAnUnansweredRecordReadOffersTheHandoff(t *testing.T
 		if reports := deliveryRecords(t, logs, "listener agent wake reported"); len(reports) != 0 {
 			t.Errorf("want no wake line beside the hand-off, got %+v", reports)
 		}
-		if message, err := run.exceptions.NextMsg(500 * time.Millisecond); err == nil {
-			t.Errorf("a delivery exception was published: %s", message.Data)
-		}
+		requireNoException(t, run)
 		awaitDurableState(t, client, run.consumer, 0, seq)
 	})
 
 	t.Run("control: a session the registry does not name is woken", func(t *testing.T) {
 		t.Parallel()
 		const sessionID = "ses_unread_last_wake"
-		client, harness := unreadHandoffRig(t, sessionID, false)
-		run, seq := deliverLastTwo(t, harness, sessionID)
+		client, harness, fake := unreadHandoffRig(t, sessionID, false)
+		run, seq := deliverLastTwo(t, harness, fake, sessionID)
 
 		logs := harness.logs.String()
 		if got := storedWakeCount(t, client); got != 1 {
@@ -148,9 +166,7 @@ func TestTheLastDeliveryAfterAnUnansweredRecordReadOffersTheHandoff(t *testing.T
 		if lines := deliveryRecords(t, logs, "listener agent handed off to its legion daemon"); len(lines) != 0 {
 			t.Errorf("want no hand-off line, got %+v", lines)
 		}
-		if message, err := run.exceptions.NextMsg(500 * time.Millisecond); err == nil {
-			t.Errorf("a delivery exception was published: %s", message.Data)
-		}
+		requireNoException(t, run)
 		awaitDurableState(t, client, run.consumer, 0, seq)
 	})
 }
@@ -171,8 +187,8 @@ func TestAFailedLastDeliveryHandoffLogsErrorAndReportsNoWake(t *testing.T) {
 	t.Run("a stopped Legion agent whose hand-off the grant refuses is logged at ERROR, with no wake", func(t *testing.T) {
 		t.Parallel()
 		const sessionID = "ses_unread_last_handoff_refused"
-		client, harness := unreadHandoffRig(t, sessionID, true, listenerwire.LegionHandoffSubject("infra", sessionID))
-		run, _ := deliverLastTwo(t, harness, sessionID)
+		client, harness, fake := unreadHandoffRig(t, sessionID, true, listenerwire.LegionHandoffSubject("infra", sessionID))
+		run, _ := deliverLastTwo(t, harness, fake, sessionID)
 
 		logs := harness.logs.String()
 		failed := deliveryRecords(t, logs, "listener legion hand-off failed")
@@ -201,8 +217,8 @@ func TestAFailedLastDeliveryHandoffLogsErrorAndReportsNoWake(t *testing.T) {
 	t.Run("control: a session the registry does not name is woken under the same grant", func(t *testing.T) {
 		t.Parallel()
 		const sessionID = "ses_unread_last_handoff_refused_wake"
-		client, harness := unreadHandoffRig(t, sessionID, false, listenerwire.LegionHandoffSubject("infra", sessionID))
-		run, _ := deliverLastTwo(t, harness, sessionID)
+		client, harness, fake := unreadHandoffRig(t, sessionID, false, listenerwire.LegionHandoffSubject("infra", sessionID))
+		run, _ := deliverLastTwo(t, harness, fake, sessionID)
 
 		logs := harness.logs.String()
 		if got := storedWakeCount(t, client); got != 1 {

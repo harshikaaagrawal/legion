@@ -22,7 +22,7 @@
 -- database stopped, in a rollback to a release that does not hold this migration, before the way
 -- back of 20261204000400_tree_run and every migration below it, since the ways back of a rollback
 -- run newest first. Which ways back run depends on the release the rollback goes to:
--- git ls-tree --name-only <tag> packages/daemon/internal/store/migrations, with <tag> that
+-- git ls-tree -r --name-only <tag> packages/daemon/internal/store/migrations, with <tag> that
 -- release's tag, lists the migrations it holds, to compare with the versions the store recorded
 -- (select version from schema_version order by version desc). A rollback runs the way back of
 -- each migration that the store recorded and that release does not hold, newest first, whatever

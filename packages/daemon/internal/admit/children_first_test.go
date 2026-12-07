@@ -99,6 +99,7 @@ func blockedNow(t *testing.T, pool *pgxpool.Pool, admission *Admission) []record
 // the window the tree's own members cannot answer for — neither child is a member of the tree
 // until it is released.
 func TestARootWaitsForTheChildrenItFiledBeforeItsGateOpened(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	seedMirrorChild(t, pool, cfFirst, "backlog", cfRoot)
@@ -159,6 +160,7 @@ func TestARootWaitsForTheChildrenItFiledBeforeItsGateOpened(t *testing.T) {
 // child of the root starts, and its own unreleased child holds its first phase while the root's
 // wait on it goes on.
 func TestAParentBelowTheRootWaitsForItsOwnChild(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	const grandchild = "LEGION-4"
@@ -193,6 +195,7 @@ func TestAParentBelowTheRootWaitsForItsOwnChild(t *testing.T) {
 // that listing, and the wait is complete from it. A parked child, one the tree ran and took out
 // of the workflow, holds nothing.
 func TestAListedChildHoldsItsParentAndAParkedOneDoesNot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	const parked = "LEGION-5"
@@ -230,6 +233,7 @@ func TestAListedChildHoldsItsParentAndAParkedOneDoesNot(t *testing.T) {
 // names the child, the ancestor and the link, in one fixed sentence, and does nothing else about
 // it.
 func TestAChildBlockedByItsOwnParentIsNamedAsACycle(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	seedMirrorChild(t, pool, cfFirst, "backlog", cfRoot, cfRoot)
@@ -255,6 +259,7 @@ func TestAChildBlockedByItsOwnParentIsNamedAsACycle(t *testing.T) {
 // A5. A root with no Dispatch children at all starts planning at its gate's opening, on the slot
 // it holds, which is the control for every wait above.
 func TestARootWithNoChildrenStartsPlanningAtItsGatesOpening(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 
@@ -274,6 +279,7 @@ func TestARootWithNoChildrenStartsPlanningAtItsGatesOpening(t *testing.T) {
 // telling, while a run the tree has not had yet — the one a re-admission opens, and the one a
 // hand-over gives a sub-parent in a tree of its own — is.
 func TestTheChildrenFirstNoticeIsToldOncePerIssueAndGeneration(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	seedMirrorChild(t, pool, cfFirst, "backlog", cfRoot)
@@ -356,6 +362,7 @@ func TestTheChildrenFirstNoticeIsToldOncePerIssueAndGeneration(t *testing.T) {
 // it gave back when its wait began (INFRA-3036, record.LineWaitingOnIssue), which is the same
 // answer in slots: neither candidate holds one.
 func TestTheWaitingLineLeavesOutAParentWhoseChildrenAreOpen(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := cfTree(t, pool, 3)
 	seedMirrorChild(t, pool, cfFirst, "backlog", cfRoot)

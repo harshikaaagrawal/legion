@@ -55,9 +55,12 @@ type Reconcile struct {
 	github     *githubapp.Client
 	events     *events.Broker
 	attributor *Attributor
-	prCloses   PullRequestCloses
-	atStart    bool
-	interval   time.Duration
+	// branches answers whether a deploy's commit holds a merge, from commit_holds or GitHub
+	// (reconcileDeployAttribution).
+	branches *Branches
+	prCloses PullRequestCloses
+	atStart  bool
+	interval time.Duration
 	// gitHubReads is what RecordGitHubReads set: each leased pass's attempt at reading GitHub
 	// goes through it, and nil records nothing.
 	gitHubReads githubreads.Recorder
@@ -66,7 +69,7 @@ type Reconcile struct {
 // NewReconcile builds a Reconcile, which attributes pull requests and keys their head rows with
 // attributor, the Attributor of the rename pairs the process read at boot.
 func NewReconcile(pool *store.Pool, github *githubapp.Client, broker *events.Broker, attributor *Attributor) *Reconcile {
-	return &Reconcile{pool: pool, github: github, events: broker, attributor: attributor}
+	return &Reconcile{pool: pool, github: github, events: broker, attributor: attributor, branches: &Branches{}}
 }
 
 // ClosePullRequests sets the close step. A nil closer leaves the step off.
@@ -215,6 +218,12 @@ func (r *Reconcile) runOnce(ctx context.Context) {
 	defer githubreads.Finish(caller, attempt, r.gitHubReads, nil)
 	now := time.Now()
 	headErr := r.reconcilePullRequestHeads(ctx, now)
+	// The intake records the effects of each delivery it applies whether or not delivery is
+	// configured (a pull request's head among them), so their prune runs beside the head pass,
+	// ahead of every step the settings gate. A failure is logged, and the next pass prunes again.
+	if _, err := PruneAppliedDeliveries(ctx, r.pool, now.Add(-AppliedDeliveriesKept)); err != nil {
+		slog.Error("dispatch delivery: prune the applied deliveries", "error", err)
+	}
 	var closeErr error
 	if r.prCloses != nil {
 		closeErr = r.prCloses.ClosePass(ctx, now)
@@ -306,7 +315,8 @@ func (r *Reconcile) runOnce(ctx context.Context) {
 	// The runs backfills log and resume their own failures and never reach record(): a rate limit
 	// one meets must not hold last_reconcile_at or set last_error while every regular step
 	// succeeded. Each walks at most backfillWindowsPerPass hours a pass. The created_at backfill
-	// reads deploy runs alone, since containment is the one reader of a run's creation.
+	// reads deploy runs alone, since only the reads of deploy runs (a window's apply runs and their
+	// bound, firstShipCompletion) read a run's creation.
 	r.backfillRuns(ctx, backfillStep(DeliveryRunKindDeploy), owner, repo, settings.DeployRepo, settings.DeployWorkflowPath, DeliveryRunKindDeploy, production, now)
 	if settings.PRChecksWorkflowPath != settings.DeployWorkflowPath {
 		r.backfillRuns(ctx, backfillStep(DeliveryRunKindPRChecks), owner, repo, settings.DeployRepo, settings.PRChecksWorkflowPath, DeliveryRunKindPRChecks, production, now)
@@ -320,16 +330,20 @@ func (r *Reconcile) runOnce(ctx context.Context) {
 	} else if changed > 0 {
 		slog.Info("dispatch delivery: attributed stored pull requests", "changed", changed)
 	}
+	// The production deploys this pass's runs reached, then the attribution of merged pull
+	// requests to the deploys whose commits hold their merges, within its own allowance of calls,
+	// so a deploy recorded here can be attributed in the same pass.
+	if _, err := RecordProductionDeploys(ctx, r.pool, settings); err != nil {
+		record("record production deploys", err)
+	}
+	recordRead("attribute merged pull requests to deploys", r.reconcileDeployAttribution(ctx))
 	// Last, over everything this pass stored and what intake stored since the previous one: the
-	// issue.deployed of every pull request whose shipping run is now known. Its failure is the
+	// issue.deployed of every pull request whose deploy is now attributed. Its failure is the
 	// pass's, so last_error names it, and the rows it did not reach wait for the next pass.
 	if written, err := RecordDeployedEvents(ctx, r.pool, settings, r.events); err != nil {
 		record("record issue.deployed events", err)
 	} else if written > 0 {
 		slog.Info("dispatch delivery: recorded issue.deployed", "events", written, "by", "reconcile")
-	}
-	if _, err := RecordProductionDeploys(ctx, r.pool, settings, r.events); err != nil {
-		record("record production deploys", err)
 	}
 
 	if len(failures) > 0 {
@@ -967,9 +981,8 @@ func (r *Reconcile) reconcileRun(ctx context.Context, owner, repo, repoFull stri
 	return UpsertRunJobs(ctx, r.pool, repoFull, run.RunID, jobs, JobsComplete(jobs))
 }
 
-// mapRunConclusionPtr adapts mapRunConclusion (which intake.go calls with the envelope's raw
-// string, always present) to FetchedRun.Conclusion's pointer (nil while a run is still in
-// progress).
+// mapRunConclusionPtr is mapRunConclusion of FetchedRun.Conclusion's pointer, nil while a run is
+// still in progress: the conclusion every fetched run stores (StoredRun).
 func mapRunConclusionPtr(raw *string) *DeliveryRunConclusion {
 	if raw == nil {
 		return nil

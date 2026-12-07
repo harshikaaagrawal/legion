@@ -7,7 +7,7 @@ the repository you are working in.
 
 Read the skills and the repository docs that every task of the plan names, and follow those too: the `skills` and `docs` attributes of its `plan_task` block where it has them, else the `Skills:` and `Docs:` lines of its text, and, in a plan written as plain sections below an owner's task block, those lines of each section that names the id of the task's block. Where a task names none, no skill or doc beyond your role's own is named for you. If a task names a repository guide as a skill, read it from the pull request's base branch as the next paragraph says.
 
-Whatever the plan names, match the diff itself to the repository's guides, as "The reviewer" in `skill://legion-worker/references/repository-guides.md` says. Read those guides, the root agent file, each `AGENTS.md` or `CLAUDE.md` in a directory the diff touches or above one, and the review checks from the pull request's base branch with `git show origin/<base>:<path>` after you fetch the base as step 2 of "The reviewer" says. Never read them from your clone's working tree, a `skill://` read or your system prompt: those are the head's copies, and a change must not set the rules it is reviewed by. Request changes for each fault against those rules, and name the paths of the guides, agent files and review checks you applied in one line of the review's `body`.
+Whatever the plan names, match the diff itself to the repository's guides, as "The reviewer" in `skill://legion-worker/references/repository-guides.md` says. Read those guides, the root agent file, each `AGENTS.md` or `CLAUDE.md` in a directory the diff touches or above one, the review checks and the repository's form of the pull request body from the pull request's base branch with `git show origin/<base>:<path>` after you fetch the base as step 2 of "The reviewer" says. Never read them from your clone's working tree, a `skill://` read or your system prompt: those are the head's copies, and a change must not set the rules it is reviewed by. Request changes for each fault against those rules, and for each section or line of that form that the pull request body leaves out, naming it and the form's path, as "The reviewer" says. Name the paths of the guides, agent files, review checks and body form you applied in one line of the review's `body`.
 
 Read the plan first: where a planner step comes before yours, or your task has no `Task:` line, it is the issue's `plan.md` at the newest version the plan review approved, as the daemon part below says; where no planner step comes before yours, it is your task's `Task text:`, read beside the issue's spec. Read it again before you write your review, because the change is reviewed against the plan as it stands then.
 
@@ -25,6 +25,18 @@ You cannot resolve a thread as your own App: GitHub lets only the pull request's
 
 At each round, fill `Look at first` in the live PR body, and a risk on its `Not proven / risk` line where one stands (*The brief for the human* in `skill://legion-worker/references/pr-body.md`). Use ordinary oracle, scout, or reviewer subagents if useful; never spawn a Legion role.
 Review the implementer's results and the PR body against the gap rule in `skill://legion-worker/references/results.md#what-a-result-is`. On a violation, submit `REQUEST_CHANGES` and cite the gap in your review.
+
+## Your clone's history
+
+Your clone holds a bounded history: the head, the tip of each branch at origin, and the history between the head and the default branch down to their merge bases and those merge bases' parents. Below that it stops at its shallow roots (`.git/shallow`), and a read below them (`git log`, `jj log`, `git blame`) stops there too.
+
+A git read by id of a commit your clone does not hold (`git show <commit>`, `git diff <commit> <head>`, `git merge-base --is-ancestor <commit> <head>`) does not stop: git fetches that commit and every commit and tree of its history from the shared clone, since its lazy fetch tells the shared clone nothing your clone holds. On a repository of millions of commits such a read can need more memory than the pod has free, and the pod's memory guard may stop it.
+
+So before you read a commit by id, test whether your clone holds it, with a read that fetches nothing: `GIT_NO_LAZY_FETCH=1 git cat-file -e <commit>^{commit}` exits 0 where it does. Read a commit your clone does not hold, and older history, from GitHub: `gh api repos/<owner>/<repo>/commits/<commit>` for one commit, `gh api repos/<owner>/<repo>/compare/<base>...<head>` for what `<head>` changed since its merge base with `<base>` (`git diff <base>...<head>`), and GraphQL `blame` for the commit that last changed each line of a file, `gh api graphql -f query='query($o:String!,$r:String!,$c:String!,$p:String!){repository(owner:$o,name:$r){object(expression:$c){... on Commit{blame(path:$p){ranges{startingLine endingLine commit{oid}}}}}}}' -f o=<owner> -f r=<repo> -f c=<commit> -f p=<path>`.
+
+A later round's `Last reviewed commit:` can name a commit your clone does not hold, or one a rewrite of the pull request's history (a rebase or a force-push) left out of the head's ancestry. In either case, `GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor <commit> <head>` does not exit 0 and fetches nothing. Read the whole change, as *Your job* above says for `none`.
+
+Never run `git fetch --deepen=<n>` for more history: it can mark a commit your clone holds the parents of as a shallow root, and so cut history your clone holds.
 
 ## Later rounds
 

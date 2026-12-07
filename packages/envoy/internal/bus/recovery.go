@@ -314,7 +314,10 @@ var ErrConnectionLost = errors.New("bus: the connection was lost during the drai
 
 // runDrainHooks runs the drain hooks one after another on conn, each bounded by deadline, a moment
 // on the client's clock (WithClock) whose deadline a call into nats.go still reads
-// (clock.WithShownDeadline), and by conn staying connected.
+// (clock.WithShownDeadline), and by conn staying connected. A connection already lost ends the
+// base context before the deadline contexts are built from it, so every hook finds it ended on
+// every clock: on a fake or held clock, the shown deadline's context learns of a later end of its
+// parent only on a goroutine.
 func (c *Client) runDrainHooks(conn *nats.Conn, deadline time.Time) {
 	c.reconnectHooksMu.Lock()
 	hooks := slices.Clone(c.drainHooks)
@@ -324,15 +327,15 @@ func (c *Client) runDrainHooks(conn *nats.Conn, deadline time.Time) {
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	ctx, cancelDeadline := c.ownClock().WithDeadline(ctx, deadline)
-	defer cancelDeadline()
-	ctx, cancelShown := clock.WithShownDeadline(ctx)
-	defer cancelShown()
 	lost := conn.StatusChanged(nats.DISCONNECTED, nats.RECONNECTING, nats.CLOSED)
 	defer conn.RemoveStatusListener(lost)
 	if !conn.IsConnected() {
 		cancel(ErrConnectionLost)
 	}
+	ctx, cancelDeadline := c.ownClock().WithDeadline(ctx, deadline)
+	defer cancelDeadline()
+	ctx, cancelShown := clock.WithShownDeadline(ctx)
+	defer cancelShown()
 	go func() {
 		select {
 		case _, ok := <-lost:

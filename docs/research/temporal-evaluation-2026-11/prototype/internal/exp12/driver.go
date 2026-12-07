@@ -11,7 +11,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/restatex"
 )
 
-// The experiment's timings.
 const (
 	stepWait     = 30 * time.Second
 	terminalWait = 45 * time.Second
@@ -119,7 +118,6 @@ func runSupportedWay(ctx context.Context, env *restatex.Env, serviceBinary, work
 	harness.Fact("service-revision-after-the-old-deployment", revision)
 	harness.Fact("deployment-new-invocations-go-to-after-the-old-deployment", latest)
 
-	// A run on the old code, caught in its last step with its journal half recorded.
 	held, err := env.Ingress.Send(ctx, ServiceName, HandlerName, NewParams(workDir, runHeldOnOldCode))
 	if err != nil {
 		return err
@@ -174,7 +172,6 @@ func runSupportedWay(ctx context.Context, env *restatex.Env, serviceBinary, work
 	harness.Fact("held-invocation-after-the-new-deployment", afterDeploy)
 	harness.Fact("held-invocation-stayed-on-the-old-deployment", afterDeploy.PinnedDeployment == oldDeployment.ID)
 
-	// The next invocation, which must reach the new code.
 	if err := restatex.Touch(ReleaseFile(workDir, runOnNewCode)); err != nil {
 		return err
 	}
@@ -195,7 +192,6 @@ func runSupportedWay(ctx context.Context, env *restatex.Env, serviceBinary, work
 	harness.Fact("new-invocation-pinned-to-the-new-deployment", freshFinal.PinnedDeployment == newDeployment.ID)
 	harness.Fact("new-invocation-steps", strings.Join(freshSteps, ","))
 
-	// And the held one finishes on the code it started with.
 	if err := restatex.Touch(ReleaseFile(workDir, runHeldOnOldCode)); err != nil {
 		return err
 	}
@@ -278,8 +274,6 @@ func runUnsupportedWay(ctx context.Context, env *restatex.Env, serviceBinary, wo
 	harness.Fact("changed-code-endpoint", changed.URL())
 	harness.Fact("deployment-was-re-registered", false)
 
-	// What the server does with the journal it recorded, now that the code behind
-	// the endpoint it is pinned to has moved on.
 	var last restatex.Invocation
 	deadline := time.Now().Add(replayObserve)
 	for i := 1; time.Now().Before(deadline); i++ {
@@ -371,8 +365,6 @@ func waitForSteps(ctx context.Context, workDir, run string, want int) ([]string,
 	}
 }
 
-// stepsOf is the names of the steps one run really ran, in order, picked out of the
-// one file every run writes to.
 func stepsOf(workDir, run string) ([]string, error) {
 	lines, err := restatex.ReadLines(StepFile(workDir))
 	if err != nil {
@@ -392,8 +384,6 @@ func stepsOf(workDir, run string) ([]string, error) {
 	return steps, nil
 }
 
-// fate is the one-line answer to "killed, paused or retried" for an invocation whose
-// code changed underneath it.
 func fate(invocation restatex.Invocation) string {
 	switch {
 	case invocation.Succeeded():
@@ -409,7 +399,6 @@ func fate(invocation restatex.Invocation) string {
 	}
 }
 
-// waitTerminal blocks until the invocation reaches a state it cannot leave on its own.
 func waitTerminal(ctx context.Context, env *restatex.Env, invocationID string, timeout time.Duration) (restatex.Invocation, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -429,7 +418,6 @@ func waitTerminal(ctx context.Context, env *restatex.Env, invocationID string, t
 	}
 }
 
-// contains reports whether a step ran.
 func contains(steps []string, name string) bool {
 	for _, step := range steps {
 		if step == name {
@@ -439,7 +427,6 @@ func contains(steps []string, name string) bool {
 	return false
 }
 
-// firstNonEmpty is the first of the given strings that says something.
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if value != "" {
@@ -449,7 +436,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// orNone is a value, or a word for its being absent.
 func orNone(value string) string {
 	if value == "" {
 		return "none"
@@ -457,8 +443,6 @@ func orNone(value string) string {
 	return value
 }
 
-// mustJoin turns a listing and its error into one fact value, so a reading that failed
-// says so in the line rather than ending the run.
 func mustJoin(values []string, err error) string {
 	if err != nil {
 		return "unreadable: " + err.Error()
@@ -466,7 +450,6 @@ func mustJoin(values []string, err error) string {
 	return strings.Join(values, " ")
 }
 
-// wait sleeps, and gives up early when the experiment is interrupted.
 func wait(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
@@ -488,7 +471,6 @@ func errorFrom(events []restatex.JournalEvent) string {
 	return restatex.Message(message)
 }
 
-// codeFrom is the code of the last failure an invocation's events recorded.
 func codeFrom(events []restatex.JournalEvent) string {
 	code := ""
 	for _, event := range events {

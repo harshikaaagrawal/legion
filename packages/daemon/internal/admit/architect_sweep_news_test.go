@@ -27,6 +27,7 @@ import (
 // control holds a queued start that brings the architect work, a wake's, which holds the sweep's
 // start back, so the case that sends is sending for the reason it names.
 func TestTheArchitectSweepSendsTheOwedEntryWhileTheArchitectHoldsOnlyNews(t *testing.T) {
+	t.Parallel()
 	const root = "LEGION-840"
 	queue := func(t *testing.T, pool *pgxpool.Pool, request record.SuperviseRequest) {
 		t.Helper()

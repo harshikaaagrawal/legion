@@ -1,0 +1,7 @@
+kind: Added
+custom:
+  Issue: pr7476
+body: |-
+  `legion tree-waits` reads evidence for a selected delivery issue using the worker's existing access.
+  It reports the delivery issue's recorded direct prerequisites and can check a pull request selected with `--pr` for merge conflicts or pending required checks.
+  Missing evidence remains unknown.

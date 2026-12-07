@@ -80,10 +80,9 @@ export type WatchPicture = (
  * `fallbackLink`; a version-less source shows that link while no latest version is known, and a
  * source that names something other than an artifact is that link at once. `placeCaretAfter` puts
  * the editor's caret just after the node, which the link calls on a primary-button mousedown (the
- * comment in `fallbackLink` says why). Any other source - a picture on another website, a relative
- * path, a `dispatch://` string the reference grammar refuses - is drawn by the schema's own
- * `toDOM`, as today.
- * A pending source draws its caption in a placeholder instead of loading an image.
+ * comment in `fallbackLink` says why). Any other source except a pending one
+ * (`pendingPictureSpec`) - a picture on another website, a relative path, a `dispatch://` string
+ * the reference grammar refuses - is drawn by the schema's own `toDOM`.
  */
 export function pictureView(
   node: ProseMirrorNode,

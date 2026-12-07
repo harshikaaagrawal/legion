@@ -69,6 +69,7 @@
       "default": "./src/transport.ts"
     },
     "./block-nesting": "./src/block-nesting.ts",
+    "./list-tab-exit": "./src/list-tab-exit.ts",
     "./style.css": "./src/lib.css"
   },
   "main": "src/lib.ts",

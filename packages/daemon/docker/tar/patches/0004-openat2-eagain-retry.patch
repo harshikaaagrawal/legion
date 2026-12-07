@@ -1,0 +1,49 @@
+Description: retry the kernel's EAGAIN in gnulib's openat2, at most 16 calls in all
+ Ubuntu's CVE-2025-45582 fix opens each folder of a member's path with
+ openat2(RESOLVE_BENEATH), through gnulib's openat2 module, which
+ CVE-2025-45582-gnulib-*.patch backports. On a Linux kernel that implements openat2,
+ gnulib's openat2 returns the kernel's answer unless it is ENOSYS. openat2(2)'s ERRORS
+ say of EAGAIN: "how.resolve contains either RESOLVE_IN_ROOT or RESOLVE_BENEATH, and
+ the kernel could not ensure that a ".." component didn't escape (due to a race
+ condition or potential attack). The caller may choose to retry the openat2() call."
+ A rename anywhere on the system during the lookup gives that EAGAIN, and tar then
+ fails the member with "Cannot open: Resource temporarily unavailable": extrac31 does,
+ under `make check` with parallel jobs. This patch calls the kernel again on that
+ EAGAIN, up to 16 calls in all, as containers' filepath-securejoin retries a scoped
+ lookup's EAGAIN (pathrs-lite/internal/fd/openat2_linux.go, scopedLookupShouldRetry,
+ with a bound of its own) and GNOME's libglnx retries it (glnx_chaseat_full). The
+ EAGAIN of RESOLVE_CACHED, which can mean the lookup needs I/O, still returns after
+ the first call, and the user-space walk after ENOSYS is unchanged. gnulib's
+ lib/openat2.c at commit af7dea997650f6764cccf15bd95f3b97b302a5c2, its newest change to
+ that file, still returns EAGAIN at once.
+Origin: vendor, https://github.com/cybermonklabs/legion/blob/main/packages/daemon/docker/tar/patches/0004-openat2-eagain-retry.patch
+Forwarded: no
+---
+--- a/gnu/openat2.c
++++ b/gnu/openat2.c
+@@ -498,7 +498,24 @@
+   int r;
+ 
+ #ifdef SYS_openat2
+-  r = syscall (SYS_openat2, dfd, filename, how, howsize);
++  /* Linux fails with EAGAIN when RESOLVE_BENEATH or RESOLVE_IN_ROOT
++     is in effect and a rename or mount anywhere in the system raced
++     with the lookup of "..", as the kernel then cannot ensure that
++     ".." did not escape.  The openat2 man page says the caller may
++     retry, so retry, but make at most OPENAT2_CALLS_MAX calls in all
++     so that a stream of renames cannot keep this loop going.  With
++     RESOLVE_CACHED, EAGAIN can instead mean the lookup needs I/O, and
++     a retry would not help.  Look at HOW->resolve only after EAGAIN:
++     the kernel reads *HOW before any lookup, so *HOW is then known
++     to be readable.  */
++  enum { OPENAT2_CALLS_MAX = 16 };
++  for (int calls = 1; ; calls++)
++    {
++      r = syscall (SYS_openat2, dfd, filename, how, howsize);
++      if (! (r < 0 && errno == EAGAIN && calls < OPENAT2_CALLS_MAX
++             && ! (how->resolve & RESOLVE_CACHED)))
++        break;
++    }
+   if (! (r < 0 && errno == ENOSYS))
+     return r;
+ 

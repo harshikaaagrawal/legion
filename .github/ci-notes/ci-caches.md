@@ -86,8 +86,9 @@ lane ci.yaml's dispatch-browser job and dispatch-browser-nightly.yaml call it wi
 build the Dispatch server with cgo on, whose packages
 the go-envoy entry's build of the listener and natsd alone does not hold, the two jobs of
 .github/workflows/ci-job-dispatch-two-builds.yaml, whose ceiling step and twobuild test step build
-out of that same set, and dispatch-memory and dispatch-multiprocess, whose ceiling step and tests
-read its modules and objects), go-browser-binaries (the binaries job of
+out of that same set, the two jobs of .github/workflows/ci-job-dispatch-memory.yaml and
+dispatch-multiprocess, whose tests and ceiling steps (dispatch-memory-cistore has none) read its
+modules and objects), go-browser-binaries (the binaries job of
 .github/workflows/dispatch-browser.yaml, which runs for every caller of the file and on every
 lane, and whose `CGO_ENABLED=0` builds share most of their cache keys with a cgo build: net and
 os/user build other files without cgo, so they and every package above them have other keys, and
@@ -389,13 +390,14 @@ choice (cmd/go/internal/work/exec.go: `omitdebug %v`), so the two are different 
 the build cache. The fill now runs `go test -count=1 -run '^$'`, which builds and starts each
 binary as envoy-go's go test does, to the last cached action, and runs no test, since `^$`
 matches none. Every TestMain of the module opens a database, a NATS server or a build only when
-a test asks for one (storetest under Main or Run, testdb, testnats and cmdtest are lazy), but for
-storetest.MainEager, which makes its templates in TestMain only where DISPATCH_TEST_DATABASE_URL
-is set (the fill sets none) and never under -test.list; a template it cannot make fails each test
-that asks for it, not the binary. So each binary starts and exits; the fill has no Postgres, so a
-TestMain that always opened one at its start would fail the fill and say so. The natslive build
-covers the five packages envoy-go's natslive step tests, not internal/testnats alone. -count=1
-keeps the fill from saving test results, as every reader passes it too.
+a test asks for one (testdb, testnats and cmdtest are lazy), but for storetest's: under Main or
+Run it finds or makes Open's template in TestMain, and under MainEager or RunEager its filled
+templates too, only where DISPATCH_TEST_DATABASE_URL is set (the fill sets none) and never under
+-test.list; a template it cannot make fails each test that asks for it, not the binary. So each
+binary starts and exits; the fill has no Postgres, so a TestMain that always opened one at its
+start would fail the fill and say so. The natslive build covers the five packages envoy-go's
+natslive step tests, not internal/testnats alone. -count=1 keeps the fill from saving test
+results, as every reader passes it too.
 
 Measured on one tree, each fill followed by an envoy-go that restored what it saved (scratch
 runs 45722872667 before and 45722872215 after; the unit step under `go test -debug-actiongraph`):
@@ -568,7 +570,7 @@ refused spec tree on main cannot stop the note check.
 
 ## The entries that are no Go family
 
-Three entries ci-caches.yaml fills are no Go family: the elan home the airlock-lean job restores,
+Three entries ci-caches.yaml fills are no Go family: the elan home the formal-models job restores,
 whose key is the content of the Lean toolchain the model names rather than a Go version, and the two
 earlier Dispatch builds dispatch-two-builds restores, each keyed on a release commit and the hash of
 the script that builds it, which the dispatch-builds job fills. The changes job's two entries are
@@ -639,10 +641,11 @@ no such entry and stays. None is deleted unless the new key is among this ref's 
 that did not land leaves the old entries in place.
 
 A job of its own, so the token that may delete caches is in no job that builds code. Its legs, and
-those of envoy-infra-superseded, dispatch-builds-superseded and ci-caches-changes.yaml's
-superseded job, run .github/scripts/cache-superseded.sh, which took the three step bodies out of
-ci-caches.yaml when that file came near its 64,000 bytes (a file at that size moves its bodies to
-.github/scripts). A cache key is text any build that saves on this ref chose, so the
+those of envoy-infra-superseded, dispatch-builds-superseded, ci-caches-changes.yaml's superseded
+job and codeql.yaml's gomod-superseded, run .github/scripts/cache-superseded.sh, which took the
+three step bodies out of ci-caches.yaml when that file came near its 64,000 bytes (a file at that
+size moves its bodies to .github/scripts).
+A cache key is text any build that saves on this ref chose, so the
 script never splits or prints one raw: the list stays JSON, jq selects the numeric ids to delete,
 and each id is checked to be a number before `gh cache delete` gets it. One leg per family and
 architecture, each keeping the key that fill's leg saved, under the output name the fill gives it;
@@ -744,13 +747,39 @@ same reasons (cache-superseded.sh).
 
 ## The elan home
 
-The elan home ci.yaml's airlock-lean job restores, the Lean toolchain that job's `lake build` needs.
-The elan job runs no setup-go and fills no Go family: the key is the runner's architecture, since
-elan and the toolchain are binaries of it, and the content of the lean-toolchain the model names,
-since that file is what decides which toolchain elan installs, so the entry is refreshed when the
-model moves to another Lean and at no other time. install-elan puts elan under $RUNNER_TEMP/elan and
+Two restores read the elan home: the Lean legs of ci-job-formal-models.yaml, which ci.yaml's
+formal-models calls, and ci-results.yaml's job formal-models, where a program check names a Lean
+model. Both restore the same elan home today. The airlock's `lean-toolchain` names the only Lean
+toolchain, so both restores and ci-caches.yaml's elan job hash that file. If a second model needs
+another Lean toolchain, add its key to both restores and to the elan job.
+The key includes the runner's architecture because elan and the toolchain are its binaries.
+The elan job runs no setup-go and fills no Go family. install-elan puts elan under $RUNNER_TEMP/elan and
 `lake build` downloads the named toolchain into it on a miss, which is the whole of what is saved.
-The elan job runs on ubuntu-24.04-arm, the runner airlock-lean runs on.
+The elan job runs on ubuntu-24.04-arm, the runner both readers use at both depths.
+
+## The two fuzz corpus families
+
+Two jobs keep the Go fuzz corpus of the models, each in a family of its own.
+
+ci-job-formal-models.yaml's legs, which ci.yaml's formal-models calls, restore
+`formal-models-fuzz-<os>-<arch>-<model>:`. The select job publishes each fuzz model's prefix: the
+runner's OS and architecture and the model ID, with a colon ending the ID, so `airlock:` cannot
+match `airlock-v2:`. Each leg appends its own run ID and attempt to the prefix, so a failed-only
+rerun that reuses the select job's output still saves under the new attempt's key. Legs at both
+depths restore the newest corpus under that prefix. Only a `deep` leg on `refs/heads/main` saves,
+using the restore step's `cache-primary-key`, and the one deep run of main these legs have is a
+deep dispatch of ci.yaml on main
+(.github/ci-notes/ci.md#a-dispatch-can-run-the-formal-models-at-deep-depth). A branch's deep
+dispatch restores but leaves no entry.
+
+ci-results.yaml's job formal-models restores its family `models-fuzz-corpus-<os>-<arch>-` at both
+depths, where a model fuzzes, and saves it at the depth deep alone: the schedule's save is main's,
+and a branch's deep call saves to that branch's cache scope, which main does not read
+(.github/ci-notes/ci.md#why-the-ci-results-workflows-are-a-pair-and-why-their-jobs-hold-no-private-input).
+
+Nothing prunes either family. GitHub evicts an entry no run has read for 7 days, and a restore
+reads only the newest entry of a prefix, so a family holds about a week of entries for each ref
+that saves.
 
 ## The two entries the changes job restores
 

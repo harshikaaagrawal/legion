@@ -241,13 +241,15 @@ func (f TypedFacts) indexedFacts(versionAt time.Time, written []graphstore.Node)
 		}
 		address := blockNodeAddress(refKey, id)
 		held, holds := f.heldNodes[address]
-		if !holds || held.supertag == f.supertags[id] && held.state == graphstore.StateLive {
+		if !holds || held.supertag == f.supertags[id] && held.state != graphstore.StateGone {
 			continue
 		}
 		if _, indexed := writes[address]; indexed {
 			continue
 		}
-		nodes = append(nodes, blockNode(address, f.document, versionAt, graphstore.StateLive, f.supertags[id]))
+		// The block index marks the blocks whose words the version moved changed (blockNode's
+		// changed); this pass moves a node's type or brings it back, never its words.
+		nodes = append(nodes, blockNode(address, f.document, versionAt, graphstore.StateLive, f.supertags[id], false))
 	}
 	authors, tuples := f.typedValues(versionAt)
 	return append(nodes, authors...), tuples

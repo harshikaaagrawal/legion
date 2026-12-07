@@ -372,6 +372,7 @@ var launcherPaths = []launcherPath{
 // Two transactions run at once, one storing a read token bound to a key and one minting a
 // credential on it, end with exactly one of them committed, fifty times over.
 func TestNoKeyIsBothAReadTokensAndALauncherCredentials(t *testing.T) {
+	t.Parallel()
 	f := newNarrowingFixture(t, func(*oauth.Config) {})
 	routes := newLauncherAPI(t, f.pool)
 	ctx := context.Background()

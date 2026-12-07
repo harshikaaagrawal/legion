@@ -268,8 +268,9 @@ type resultRole struct {
 }
 
 // resultRoleOf is the role a result recorded on issueKey by actor stores: the role actor's session
-// holds on issueKey, as the Legion daemon published it (issue_role_holders), and "" for a session
-// that holds none and for a person, whose actor names no session. While the issue's project
+// holds on issueKey, as the Legion daemon published it (issue_role_session_holders), and "" for a
+// session that holds none and for a person, whose actor names no session. It reads the by-session
+// table, so a result a second session of a role records stores that role. While the issue's project
 // records proven sessions, a session's role is taken only from a credential that proves that
 // session (model.Actor.Proven), as refuseNewChildP0WithoutScope and judgeSpecWriter take an
 // architect's, so a credential that proves no session, such as the shared token, records with no
@@ -287,7 +288,7 @@ func resultRoleOf(ctx context.Context, q queryer, issueKey string, actor model.A
 		select p.key, p.proven_sessions, coalesce(h.role, '')
 		from issues i
 		join projects p on p.key = i.project_key
-		left join issue_role_holders h on h.issue_key = i.key and h.session = $2
+		left join issue_role_session_holders h on h.issue_key = i.key and h.session = $2
 		where i.key = $1
 	`, issueKey, session).Scan(&held.project, &provenSessions, &held.role)
 	if errors.Is(err, pgx.ErrNoRows) {

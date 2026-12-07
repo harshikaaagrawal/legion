@@ -9,7 +9,11 @@ declare module "@oh-my-pi/pi-coding-agent" {
     /** Null exactly when parked or aborted. These are `AgentSession` getters, absent on a build
      *  older than them. The pin's file commands and prompt templates both require descriptions. */
     readonly session: {
-      readonly sessionManager: { getSessionId(): string };
+      readonly sessionManager: {
+        getSessionId(): string;
+        /** The live branch, read when a subagent inherits its parent's answers list. */
+        getBranch?(): readonly unknown[];
+      };
       readonly slashCommands?: readonly { readonly name: string; readonly description: string }[];
       readonly promptTemplates?: readonly { readonly name: string; readonly description: string }[];
       /** The current model; undefined when the session has none selected. */

@@ -168,6 +168,7 @@ var (
 // the app's replicas planted at 2 beside the switch the one step is the app Deployment's change,
 // in its spec and nothing else.
 func TestDispatchNatsSeedGrantsByUidFalseLeavesOutTheTwoGrantsByUID(t *testing.T) {
+	t.Parallel()
 	for _, shape := range prodRenderDispatchShapes() {
 		t.Run(shape.shape, func(t *testing.T) {
 			base := prodRenderDispatchRun(t, shape, nil)
@@ -197,6 +198,7 @@ func TestDispatchNatsSeedGrantsByUidFalseLeavesOutTheTwoGrantsByUID(t *testing.T
 // (requireStaleDependenciesCaught); and with the app's replicas planted at 2 the one step is the
 // app Deployment's change, in its spec and nothing else.
 func TestDispatchCallerOwnedAdmissionLeavesOutTheSevenChildren(t *testing.T) {
+	t.Parallel()
 	for _, shape := range prodRenderDispatchShapes() {
 		t.Run(shape.shape, func(t *testing.T) {
 			base := prodRenderDispatchRun(t, shape, nil)
@@ -240,6 +242,7 @@ func TestDispatchCallerOwnedAdmissionLeavesOutTheSevenChildren(t *testing.T) {
 // replicas planted at 2 beside the switch, whose one step must be the app Deployment's change, in
 // its spec and nothing else.
 func TestDispatchAdmissionSwitchesInEveryMode(t *testing.T) {
+	t.Parallel()
 	regionalOff := func() *gcp.DispatchArgs { return existingClusterRegionalNetworkArgs(false) }
 	for _, mode := range []struct {
 		name                         string
@@ -296,6 +299,7 @@ func TestDispatchAdmissionSwitchesInEveryMode(t *testing.T) {
 // outputs Dispatch decides; its account answering no uid then fails nothing, since nothing reads it
 // (TestDispatchRunsByItsServiceIdentity).
 func TestConstructOutputsBothServiceAccountUids(t *testing.T) {
+	t.Parallel()
 	owned := dispatchConstructBaseInputs()
 	owned["callerOwnsNetworkAdmissionAndSeedIam"] = property.New(true)
 	token := dispatchConstructBaseInputs()

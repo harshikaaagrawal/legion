@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 
 import { artifactVersionPath } from "../../api/client";
+import { AGENT_WORKSPACE_PATH } from "../../app-route-paths";
 import { agentsAddress } from "../agents/agent-search";
 import {
-  AGENT_WORKSPACE_PATH,
   buildAgentLivePath,
   buildIssuePath,
   buildProjectPath,

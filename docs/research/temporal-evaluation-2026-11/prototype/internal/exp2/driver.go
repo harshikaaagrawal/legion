@@ -36,8 +36,6 @@ const (
 	activeStoragePricePerGBHour = 0.042
 )
 
-// Run is experiment 2: a gate that waits for a person, is closed again by a new document
-// version, and opens only on the approval of the version that stands.
 func Run(ctx context.Context, cfg harness.Config) error {
 	workDir, err := harness.WorkDir(cfg)
 	if err != nil {
@@ -77,7 +75,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	queries := 0
 	signals := 0
 
-	// 1. The wait itself: the gate is open and holds nothing.
 	idle, err := observeIdle(ctx, c, run, idleObserve)
 	if err != nil {
 		return err
@@ -95,8 +92,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("gate-phase-before-any-approval", before.Phase)
 
-	// 2. The first approval, of version 1, and the version that lands inside the
-	// confirmation step it starts.
 	if err := c.SignalWorkflow(ctx, run.GetID(), "", ApprovalSignal, 1); err != nil {
 		return fmt.Errorf("send the first approval: %w", err)
 	}
@@ -112,7 +107,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 		return fmt.Errorf("write the release file: %w", err)
 	}
 
-	// 3. What the first approval bought: nothing. The new version withdrew it.
 	withdrawn, err := awaitState(ctx, c, run, &queries, func(s State) bool { return s.Withdrawals > 0 }, waitTimeout)
 	if err != nil {
 		return fmt.Errorf("the gate never recorded the withdrawal: %w", err)
@@ -137,7 +131,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("gate-pending-activities-after-the-first-approval", stillIdle.pendingActivities)
 
-	// 4. The second approval, of the version that stands.
 	if err := c.SignalWorkflow(ctx, run.GetID(), "", ApprovalSignal, 2); err != nil {
 		return fmt.Errorf("send the second approval: %w", err)
 	}
@@ -241,7 +234,6 @@ func reportCost(ctx context.Context, c client.Client, cfg harness.Config, run cl
 	return nil
 }
 
-// gateIdle is what the server says a waiting gate holds.
 type gateIdle struct {
 	status              string
 	pendingActivities   int
@@ -298,7 +290,6 @@ func observeIdle(ctx context.Context, c client.Client, run client.WorkflowRun, s
 	}
 }
 
-// waitPendingActivity blocks until the named activity of the run is started on a worker.
 func waitPendingActivity(ctx context.Context, c client.Client, run client.WorkflowRun, name string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -337,7 +328,6 @@ func queryState(ctx context.Context, c client.Client, run client.WorkflowRun, qu
 	return s, nil
 }
 
-// awaitState polls the gate's state until it satisfies want, or the timeout passes.
 func awaitState(ctx context.Context, c client.Client, run client.WorkflowRun, queries *int, want func(State) bool, timeout time.Duration) (State, error) {
 	deadline := time.Now().Add(timeout)
 	for {

@@ -29,6 +29,7 @@ import {
   skill,
 } from "../test/session-answers-requests";
 import { type CarriedAnswers, withSessionAnswers } from "./session-answers-context";
+import { STOP_WITHDRAWN_ENTRY, withdrawnMessages } from "./stop-withdrawn";
 
 /** The sentence every list this copy appends carries as its second block
  *  (`SESSION_ANSWERS_REPLACES`), and the first block of the "no item" list
@@ -177,6 +178,51 @@ test("the list goes after the request's last message, as a message of its own", 
     list,
   ]);
 });
+
+test.each([false, true])(
+  "an emptied cached list keeps failure handling correct after Stop (no answers route: %s)",
+  async (withoutCommand) => {
+    const now = Date.parse("2026-10-27T12:00:00.000Z");
+    const item = {
+      ...ITEM,
+      id: "queued-cache-only",
+      at: "2026-10-27T11:00:00.000Z",
+      text: "This cached queued message must not run.",
+    };
+    const reason = withoutCommand ? "this Dispatch build has no answers route" : "read timed out";
+    const options = {
+      now,
+      total: 1,
+      cached: { readAt: new Date(now).toISOString(), reason },
+      withoutCommand,
+    };
+    const read = async (): Promise<CarriedAnswers> => {
+      const rendered = renderSessionAnswers([item], options);
+      return {
+        text: rendered.text,
+        words: sessionAnswersWords([item]),
+        since: SINCE,
+        reason,
+        snapshot: { items: [item], options, shown: rendered.shown },
+      };
+    };
+    const branch = branchOf(ask, {
+      type: "custom",
+      customType: STOP_WITHDRAWN_ENTRY,
+      data: { turnId: "cache-stop", messageIds: [item.id], at: now },
+    });
+    const told: [string, boolean][] = [];
+    const result = await withSessionAnswers([skill, ask], {
+      ...requestOf(read, branch),
+      readFailed: (why, shown) => told.push([why, shown]),
+    });
+    expect(JSON.stringify(result) ?? "").not.toContain(item.text);
+    expect(result).toEqual(
+      withoutCommand ? undefined : [skill, ask, sent(sessionAnswersFailureLine(reason))]
+    );
+    expect(told).toEqual([[reason, !withoutCommand]]);
+  }
+);
 
 // The tool result quotes the marker: it is conversation, not a list another copy appended.
 test("after a tool round the list follows the tool result, which keeps its own content", async () => {
@@ -397,7 +443,7 @@ const EDITED_COMMENTED = `${SESSION_ANSWERS_MARKER}\n\n2026-10-27T10:00:00.000Z 
 function readOf(item: SessionAnswer): CarriedAnswers {
   const now = Date.parse(SINCE) + SESSION_ANSWERS_WINDOW_MS;
   return {
-    text: renderSessionAnswers([item], { now }),
+    text: renderSessionAnswers([item], { now }).text,
     words: sessionAnswersWords([item]),
     since: SINCE,
   };
@@ -1695,4 +1741,23 @@ test("the main loop's request after a speculative compaction's cut and whole con
     list,
   ]);
   expect(calls()).toBe(2);
+});
+
+test("the shared Stop reader tolerates incomplete entries and a later tagged user turn clears a withdrawal", () => {
+  const entries: unknown[] = [
+    null,
+    {},
+    { type: "custom", customType: STOP_WITHDRAWN_ENTRY, data: null },
+    { type: "custom", customType: STOP_WITHDRAWN_ENTRY, data: { messageIds: ["bad", 1] } },
+    { type: "custom", customType: STOP_WITHDRAWN_ENTRY, data: { messageIds: ["first", "second"] } },
+    { type: "message", message: { role: "assistant", tag: "first" } },
+    { type: "message", message: { role: "user", tag: "first" } },
+  ];
+  expect([...withdrawnMessages(entries)]).toEqual(["second"]);
+  entries.push({
+    type: "custom",
+    customType: STOP_WITHDRAWN_ENTRY,
+    data: { messageIds: ["first"] },
+  });
+  expect([...withdrawnMessages(entries)]).toEqual(["second", "first"]);
 });

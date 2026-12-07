@@ -24,11 +24,7 @@ import (
 var readyLine = regexp.MustCompile(`^` + readyPrefix +
 	`: pid=(\d+) host=(\S+) mode=(\S+) queue=(\S+) identity=(\S+) ran-worker=(\S+) repository-ready=(\S+) credential-ready=(\S+)$`)
 
-// holderChild is one holder process the driver started: the pid the operating system
-// reported, what the holder said about itself, and the plumbing that forwards the
-// rest of its output to stderr and reaps it exactly once.
 type holderChild struct {
-	// PID is the pid exec reported, and the one pid the driver names.
 	PID int
 	// Host, Queue and Identity are what the holder reported about itself. Queue and
 	// Identity are "none" for a holder that runs no worker.
@@ -185,13 +181,10 @@ func (h *holderChild) readReport() (Report, bool, error) {
 	return report, true, nil
 }
 
-// Alive reports whether the process still exists, by sending it the null signal.
 func (h *holderChild) Alive() bool {
 	return syscall.Kill(h.PID, 0) == nil
 }
 
-// Stop takes the process group down and reaps it. It is safe to call on a process
-// that is already gone, and safe to call more than once.
 func (h *holderChild) Stop() {
 	if h.cmd.Process != nil {
 		// Negative pid: the process group started by Setpgid, so nothing survives.

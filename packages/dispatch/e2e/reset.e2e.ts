@@ -5,7 +5,7 @@
 import { once } from "node:events";
 
 import { harnessApplicationName, spawnPsql, sql } from "./psql";
-import { dateIssueBack, resetDatabase, sqlLiteral } from "./seed";
+import { dateIssueBack, resetDatabase, sqlLiteral, tablesTheResetMisses } from "./seed";
 import { expect, test } from "./test";
 
 // The reset its row gave up on, which the comment above `resetDatabaseOnce` (e2e/seed.ts) tells
@@ -26,6 +26,11 @@ import { expect, test } from "./test";
 // (`dateIssueBack`, an `UPDATE events SET created_at`), and requires the table to equal what
 // `events` holds, grouped, after each. After the reset the table has to hold no row, since a pair a
 // reset left would stand for a session of an issue the next row writes again under the same key.
+//
+// And the row holds the reset to every table of the schema the server migrated: each base or
+// partitioned table of `public` has to be in one of the reset's four groups (the comment above
+// `tables`, e2e/seed.ts), and the row fails naming each table in none, whether or not it holds a
+// row (`tablesTheResetMisses`), since a table empty now is one the next row can write.
 //
 // The holder of the advisory lock is a psql under another name, as a server process or a person's
 // session is: the reset may not end it, and it holds no table the reset locks, so it is what keeps
@@ -172,6 +177,10 @@ test("a reset ends the backend of a reset its row gave up on, then empties the d
       "the reset took the events of the issue the row wrote"
     ).toBe("0");
     await expectPairsOfTheLog("after the reset", "0");
+    expect(
+      await tablesTheResetMisses(),
+      "the tables of the migrated schema the reset neither empties, reaches through a foreign key, deletes a scenario's rows from, writes back nor keeps with a reason"
+    ).toEqual([]);
   } finally {
     abandoned.kill("SIGTERM");
     // A holder that already exited fired its `exit` before this line, and one that never started

@@ -119,6 +119,7 @@ export function HeaderDetails({
             aria-controls={panelId}
             aria-expanded={open}
             className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-sm font-medium md:min-h-8 md:py-1 ${secondaryButtonBorder} ${secondaryButtonText} ${secondaryButtonHoverBorder}`}
+            data-dd-action-name="Issue details"
             onClick={() => {
               if (open) onClose?.();
               setOpen(!open);

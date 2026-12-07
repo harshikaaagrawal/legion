@@ -364,7 +364,7 @@ tar_pin_pocket() {
       tar_pin_error "resolute-security main holds tar $newest, newer than the pin $version, and the tar stage takes no version of that form (<upstream>-<revision> of [A-Za-z0-9.+~-] without an epoch): read its stanza (sources-tar.txt)"
       return 1
     fi
-    tar_pin_error "resolute-security main holds tar $newest, newer than the pin $version. Move the pin to it: paste these three lines over the ARG TAR_ lines of packages/daemon/docker/worker.Dockerfile, in one commit:
+    tar_pin_error "resolute-security main holds tar $newest, newer than the pin $version. Move the pin to it: paste these three lines over the ARG TAR_ lines of packages/daemon/docker/worker.Dockerfile, and set its ARG UBUNTU_SNAPSHOT to the UTC time of that commit in the form YYYYMMDDTHHMMSSZ, in one commit:
 $(tar_pin_lines "$newest" "$orig_index" "$debian_index")"
     return 1
   fi

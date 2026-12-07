@@ -45,9 +45,9 @@ func decodeWithout(payload []byte, shape any, added []string) error {
 }
 
 // keptAllBut fails the test unless payload, what the way back left of a row queued with queued,
-// holds every key of queued but key, each with the value it was queued with. what names the row in
-// the failure.
-func keptAllBut(t *testing.T, what, queued string, payload []byte, key string) {
+// holds every key of queued but keys, each with the value it was queued with. what names the row
+// in the failure.
+func keptAllBut(t *testing.T, what, queued string, payload []byte, keys ...string) {
 	t.Helper()
 	var before, after map[string]any
 	if err := json.Unmarshal([]byte(queued), &before); err != nil {
@@ -56,9 +56,11 @@ func keptAllBut(t *testing.T, what, queued string, payload []byte, key string) {
 	if err := json.Unmarshal(payload, &after); err != nil {
 		t.Fatal(err)
 	}
-	delete(before, key)
+	for _, key := range keys {
+		delete(before, key)
+	}
 	if !maps.EqualFunc(before, after, func(a, b any) bool { return reflect.DeepEqual(a, b) }) {
-		t.Fatalf("%s after the way back = %v, want %v: %s taken off and every other key kept", what, after, before, key)
+		t.Fatalf("%s after the way back = %v, want %v: %v taken off and every other key kept", what, after, before, keys)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery/deliverytest"
 	"github.com/sjawhar/envoy/internal/dispatch/docs"
 	"github.com/sjawhar/envoy/internal/dispatch/docs/docstest"
 	"github.com/sjawhar/envoy/internal/dispatch/events"
@@ -999,7 +1000,10 @@ func TestAProductionJobFlipsTheWaitingPullRequestsItShips(t *testing.T) {
 	// the job's change is the one mark left, and every read of its recompute follows it.
 	rig.settlePastQuiet(t)
 
-	// The production job finishes: every pull request the run's head holds ships.
+	// The production job finishes, the run's deploy is recorded, and the attribution step stores
+	// it as the deploy of every pull request its commit holds (deliverytest.ShipAsALinearHistory
+	// stands for the step over this linear main, logging each pull request's change as the step
+	// does): those pull requests ship.
 	done := now.Add(-3 * time.Hour)
 	success := delivery.DeliveryJobConclusionSuccess
 	if err := delivery.UpsertRunJobs(t.Context(), rig.database.Pool, "acme/widgets", 300, []delivery.DeliveryRunJob{
@@ -1007,6 +1011,7 @@ func TestAProductionJobFlipsTheWaitingPullRequestsItShips(t *testing.T) {
 	}, false); err != nil {
 		t.Fatalf("finish the production job: %v", err)
 	}
+	deliverytest.ShipAsALinearHistory(t, rig.database.Pool)
 	rig.passQuiet(t)
 	delta := conn.delta(t, "p")
 	if got := liveUpsertIDs(t, delta, "prs"); !slices.Equal(got, []string{"acme/widgets#1", "acme/widgets#2", "acme/widgets#3"}) {

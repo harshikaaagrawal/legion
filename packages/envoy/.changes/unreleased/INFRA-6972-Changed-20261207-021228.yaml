@@ -1,0 +1,15 @@
+kind: Changed
+body: |-
+  `GET /api/v2/asks`, `GET /api/v2/issues/{key}/asks` and `GET /api/v2/artifacts/{id}/asks`, and
+  the read of one ask, `GET /api/v2/asks/{id}`, read the asks as the caller they admitted, rather
+  than resolve that caller a second time. Each request resolves its caller once fewer, so it sends
+  one resolution's statements fewer: those the deployment's identity sends to name the caller,
+  such as the read of a cookie's session, the read of the person's membership where sign-in
+  confirms it, and Identity-Aware Proxy's record of the person. A request whose caller an earlier
+  layer already resolved saves nothing: one that asks for `include=mark` or `waiting_on=me`, whose
+  authority rules resolve the caller first, one that names a short id in its path, and one that
+  presents a personal token or a token the secrets broker issued. What any of the routes answers,
+  and every refusal, an unknown or missing credential's included, does not change.
+time: 2026-12-07T02:12:28Z
+custom:
+    Issue: INFRA-6972

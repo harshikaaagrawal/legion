@@ -428,9 +428,10 @@ func TestTheReservationsAreTheNamesTheEntriesFix(t *testing.T) {
 // TestPodGivesLegionStatusToTheDaemonsEntryAlone: a pod's trade is given LegionStatus only under
 // a Legion daemon's own account entry, an account of a project that fixes the session
 // legion-daemon:<that project> (kubernetes's isLegionDaemon), whether or not the request names
-// that session. An entry that fixes no session, whose request names it; an entry of another
-// project fixing it; an entry naming no project; an entry fixing a role's session; an entry
-// spelling the session in another case; a job entry and a read entry are each given none.
+// that session. An entry of another project fixing it; an entry naming no project; an entry fixing
+// a role's session; an entry spelling the session in another case; a job entry and a read entry
+// are each given none. An entry that fixes no session is refused a request that names it
+// (TestADaemonSessionIsOnlyAnEntrysFixedOne), so it is given no token at all.
 func TestPodGivesLegionStatusToTheDaemonsEntryAlone(t *testing.T) {
 	const (
 		crossAccount     = "system:serviceaccount:example-ns:example-cross"
@@ -463,7 +464,6 @@ func TestPodGivesLegionStatusToTheDaemonsEntryAlone(t *testing.T) {
 	}{
 		{name: "the daemon's entry, an account of ACME fixing legion-daemon:ACME", account: daemonAccount, claimed: fixedSession, want: true},
 		{name: "the daemon's entry, the request naming the session it fixes", account: daemonAccount, session: fixedSession, claimed: fixedSession, want: true},
-		{name: "an account of ACME fixing no session, whose request names legion-daemon:ACME", account: workerAccount, session: fixedSession, claimed: fixedSession},
 		{name: "an account of P2 fixing legion-daemon:P3", account: crossAccount, claimed: "legion-daemon:P3"},
 		{name: "an account naming no project, fixing legion-daemon:", account: noProjectAccount, claimed: "legion-daemon:"},
 		{name: "an account of ACME fixing the role's session", account: roleAccount, claimed: roleSession},

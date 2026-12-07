@@ -49,7 +49,7 @@ s served no `gatedSteps` on an issue any step of which reads one of them. */
  
 
 # docs/site/src/content/docs/legion/running-legion.md
-s — each standing within its priority,
+in its band of Dispatch's delivery rank,
   among the issues whose work came back, oldest first, until the pass that resumes it — and each by key
   with what it waits on (`none` when no root waits). A daemon older than contract 58 serves no
   `waitingLine`, so that count reads 0 against one, which is the true answer for a caller that

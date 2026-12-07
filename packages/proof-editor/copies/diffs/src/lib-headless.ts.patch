@@ -3,7 +3,7 @@
 # revision: 24a5fc94915cda5704897c497af6312c140db40d
 --- a/src/lib-headless.ts
 +++ b/src/lib-headless.ts
-@@ -13,43 +13,43 @@
+@@ -13,43 +13,44 @@
   * `createProofEditor`'s own shape.
   */
  
@@ -38,6 +38,7 @@
 +import { dispatchMarkHandler } from "./dispatch-marks.js";
 +import { type BlockIdGenerator, mintBlockId, withBlockIds } from "./editor/schema/block-ids";
 +import { withoutLeafMarks } from "./editor/schema/leaf-marks";
++import { nonInterruptingSublistJoin } from "./empty-list-paragraph.js";
 +import type { RawHtml, SoftBreaks } from "./markdown-policies.js";
 +import { createProofSchema, type MarkdownParsedSpec } from "./proof-schema.js";
 +import { applyParseRemarkPlugins, applySerializerRemarkPlugins } from "./remark-plugins.js";
@@ -76,7 +77,7 @@
    serializeMarkdown(doc: ProseMirrorNode): string;
  }
  
-@@ -59,85 +59,142 @@ export interface HeadlessProofOptions {
+@@ -59,85 +60,145 @@ export interface HeadlessProofOptions {
    blockId?: BlockIdGenerator;
    /** Typed block schema fetched from the document service before construction. */
    blockSchema?: BlockSchema;
@@ -278,6 +279,9 @@
          dispatchMark: dispatchMarkHandler,
        },
 -    });
++      // A blank line goes between an item's paragraph holding text and a sublist right after it
++      // that cannot interrupt it (./empty-list-paragraph.ts).
++      join: [nonInterruptingSublistJoin],
 +    } as RemarkStringifyOptions)
 +    // After remark-stringify, whose writer it wraps, so a link that opens a marked run is written
 +    // back as the same words (./without-empty-texts.ts).
@@ -285,7 +289,7 @@
    const serializer = SerializerState.create(
      schema as never,
      serializeProcessor as never
-@@ -150,18 +207,19 @@ export async function createHeadlessProof(
+@@ -150,18 +211,19 @@ export async function createHeadlessProof(
    return { schema, parseMarkdown, serializeMarkdown };
  }
  

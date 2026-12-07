@@ -832,6 +832,6 @@ exec sleep 86400
 		var err error
 		began := time.Now()
 		answered(t, "the push whose git read never answers", func() { err = guard.Push(ctx, req) })
-		says(t, setupFailure(t, err), "the push's commits could not be read: "+stopSaid(t, ctx, err, "git", began))
+		says(t, setupFailure(t, err), "what the push adds could not be read: "+stopSaid(t, ctx, err, "git", began))
 	})
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
 
 // blockParentDifference is one block whose part_of in the store is not what the render gives:
@@ -95,13 +96,28 @@ func heldBlockParentDifferences(
 }
 
 // heldLink is one link a block node states beside its membership of its document and its
-// placement: a mention's or a pointer's, under the kind its pair names, to its far end.
-// A reading's authored_by (PlanDecisionNodes) and an ask block copy's copied_from (docs'
-// claimCopies) are no link: no block_refs row projects either, so no pair of a version writes
-// them and the reconcile of the links retracts neither. A copy's copied_from is retracted where
-// its block goes instead, by the pass that states the block gone (heldCopiedFrom), or, where the
-// version's write deferred that pass, by a settlement's claim if one reads the block's row first.
+// placement, of a kind a pair of a version writes into block_refs (heldLinkKinds): a mention's or
+// a pointer's, under the kind its pair names, to its far end, or a decision's tie. A tuple of any
+// other kind out of a block is no link of the version's: a requirement's constrained_by
+// (graphstore.TupleConstrainedBy, the pointer route's), a changed_by_run a write made for a run
+// appended (graphstore.TupleChangedByRun), a decision's kept_by (the Keep's), a reading's
+// authored_by (PlanDecisionNodes) and an ask block copy's copied_from (docs' claimCopies). No
+// block_refs row projects any of them, so no pair of a version writes them and the reconcile of
+// the links retracts none of them. A copy's copied_from is retracted where its block goes
+// instead, by the pass that states the block gone (heldCopiedFrom), or, where the version's write
+// deferred that pass, by a settlement's claim if one reads the block's row first.
 type heldLink struct{ kind, toKind, toID string }
+
+// heldLinkKinds is true of a tuple t of a kind a pair of a version writes into block_refs, the
+// kinds whose links the release before this one drops by deleting their rows: a mention and a
+// pointer of each `block[]` attribute the store's type nodes declare, which blockRefKinds, a
+// text[] parameter bound to what BlockRefKinds read by a statement of its own in the caller's
+// transaction, holds, and a decision's ties, its decided_by, from_ask and shaped (typedKinds,
+// TypedFacts.pairs). It is the census's own reading of the tuples a block_refs row states
+// (graphcensus's blockRefKinds and tieKinds).
+func heldLinkKinds(blockRefKinds string) string {
+	return `(t.kind = any(` + blockRefKinds + `) or t.kind in (` + store.QuoteLiterals(typedKinds) + `))`
+}
 
 // heldCopiedFrom is, for each of ids, blocks of the document refKey names that a version no longer
 // holds, the asks its node states it was copied from now (graphstore.TupleCopiedFrom, read the way
@@ -146,17 +162,17 @@ func heldCopiedFrom(ctx context.Context, q Queryer, refKey string, ids []string)
 
 // heldDocumentBlocks is what the store states now of the blocks of the document refKey names, by
 // block id: each block node that states itself a member of the document (an in_document tuple
-// into the document's artifact address) and that the store holds in any state but gone, with
-// every link it states now beside that membership and its placement, read the way the store reads
-// a current relation (graphstore.CurrentTupleRead), in kind and far-end order. A member that
-// states no link is in the map with none, and one whose address does not start with the
-// document's ref_key is no block the pass addresses and is left out.
+// into the document's artifact address) and that the store holds present, at any state but gone,
+// with every link it states now of a kind a version's pairs write (heldLinkKinds), read the way
+// the store reads a current relation (graphstore.CurrentTupleRead), in kind and far-end order. A
+// member that states no such link is in the map with none, and one whose address does not start
+// with the document's ref_key is no block the pass addresses and is left out.
 //
-// The state read is every state but gone, not live alone: a later release marks a block
-// proposed, settled or overtaken, and the index pass keeps such a state unless the pass itself
-// makes the block gone (blockNode). A block in one of those states that another release's
-// version dropped is as gone as a live one, and a read of the live blocks alone would leave it
-// standing in that state for ever, with nothing projecting it.
+// The state read is every state but gone, not live alone: a write marks a block proposed,
+// settled or overtaken, and the index pass keeps such a state unless the pass itself makes the
+// block gone (blockNode). A block in one of those states that another release's version dropped
+// is as gone as a live one, and a read of the live blocks alone would leave it standing in that
+// state for ever, with nothing projecting it.
 //
 // It is the store's own side of the document, and IndexBlocks reads it only where that side is
 // stale (blockStand.stale): another release indexed the document after the store last stated its
@@ -165,10 +181,12 @@ func heldCopiedFrom(ctx context.Context, q Queryer, refKey string, ids []string)
 // the version's render: this read is what the store would otherwise go on asserting against it,
 // as heldBlockParentDifferences is for the parents. The members come through
 // graph_tuples_as_of_in in one probe and each member's links through graph_tuples_as_of_out in
-// one probe a block, in one statement: the links are every kind but two, which proves nothing of
-// graph_tuples_current's predicate, and that index leaves delivered_to out. The kinds and the
-// value kind are written into the text so the planner can prove each index's partial predicate
-// whatever plan it caches.
+// one probe a block, in one statement: the links are the kinds a version's pairs write
+// (heldLinkKinds), a list that proves nothing of graph_tuples_current's predicate, and that index
+// leaves delivered_to out. The typed kinds and the value kind are written into the text, and the
+// block-reference kinds, read first by a statement of their own in the caller's transaction
+// (BlockRefKinds), are bound as one parameter, so the planner can prove each index's partial
+// predicate whatever plan it caches, and the statement reads no attribute node of graph_nodes.
 //
 // Each member probes its own node through graph_nodes' primary key, in a subquery behind an
 // offset 0 the planner cannot flatten. Joined plainly, the planner took `kind = 'block'` alone
@@ -177,6 +195,10 @@ func heldCopiedFrom(ctx context.Context, q Queryer, refKey string, ids []string)
 // that removed 499,500 rows, and a document of 150,000 blocks is the read this pass makes
 // (TestTheHeldDocumentReadProbesEachMembersNodeOnce).
 func heldDocumentBlocks(ctx context.Context, q Queryer, refKey string) (map[string][]heldLink, error) {
+	blockRefKinds, err := BlockRefKinds(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.Query(ctx, `
 		select member.id, held.kind, held.to_kind, held.to_id
 		from (
@@ -194,15 +216,13 @@ func heldDocumentBlocks(ctx context.Context, q Queryer, refKey string) (map[stri
 			from (
 				`+graphstore.CurrentTupleRead(`t.kind, t.to_kind, t.to_id`, `t.kind, t.to_kind, t.to_id, t.asserted`,
 		`t.from_kind = '`+BlockNodeKind+`' and t.from_id = member.id
-				  and t.to_kind <> '`+graphstore.KindValue+`'
-				  and t.kind not in ('`+TupleInDocument+`', '`+graphstore.TuplePartOf+`',
-				                     '`+graphstore.TupleAuthoredBy+`', '`+graphstore.TupleCopiedFrom+`')`)+`
+				  and t.to_kind <> '`+graphstore.KindValue+`' and `+heldLinkKinds(`$2::text[]`))+`
 			) current
 			where current.asserted
 		) held on true
 		where node.state <> '`+graphstore.StateGone+`'
 		order by member.id, held.kind, held.to_kind, held.to_id
-	`, refKey)
+	`, refKey, blockRefKinds)
 	if err != nil {
 		return nil, fmt.Errorf("read what the store states of the blocks of %s: %w", refKey, err)
 	}
@@ -228,12 +248,12 @@ func heldDocumentBlocks(ctx context.Context, q Queryer, refKey string) (map[stri
 	return held, rows.Err()
 }
 
-// goneSinceStated is, in id order, each block the store holds in the document in any state but
-// gone (held) that the version holds no node of (nodes, its unique blocks) and that the rows did
-// not hold either (deleted, the blocks of the rows the version dropped, which IndexBlocks states
-// gone itself): a block another release's version dropped after the store last stated the
-// document. That release deleted the block's row and stated nothing, so its node stands, and it is
-// gone exactly as a block the rows dropped is, by the version that does not hold it.
+// goneSinceStated is, in id order, each block the store holds present in the document (held) that
+// the version holds no node of (nodes, its unique blocks) and that the rows did not hold either
+// (deleted, the blocks of the rows the version dropped, which IndexBlocks states gone itself): a
+// block another release's version dropped after the store last stated the document. That release
+// deleted the block's row and stated nothing, so its node stands, and it is gone exactly as a
+// block the rows dropped is, by the version that does not hold it.
 func goneSinceStated(held map[string][]heldLink, nodes []model.ArtifactBlock, deleted []string) []string {
 	if len(held) == 0 {
 		return nil

@@ -13,6 +13,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -62,6 +63,9 @@ type Call struct {
 	Role claim.Role
 	// AllHeads is the scope requested of the pod's launcher.
 	AllHeads bool
+	// MergedHeads are the merged heads WorkspaceWork's and PodWorkspaceWork's read was sent, which
+	// the read leaves out with their ancestors: what the daemon read from the issue's record.
+	MergedHeads []string
 	// StartAt is StartAtBranch's bookmark, base, and merged head.
 	StartAt runtime.StartAt
 }
@@ -417,13 +421,13 @@ func (r *Runtime) ScriptWorkspaceWork(issue string, work runtime.WorkspaceWork) 
 // launcher refused. nil clears it, and the issue's scripted reading answers again.
 func (r *Runtime) FailWorkspaceWork(issue string, err error) { r.fail("WorkspaceWork:"+issue, err) }
 
-// WorkspaceWork records its call and answers what FailWorkspaceWork set for the issue, else what
-// ScriptWorkspaceWork set, else no work.
-func (r *Runtime) WorkspaceWork(_ context.Context, issue string, role claim.Role) (runtime.WorkspaceWork, error) {
+// WorkspaceWork records its call, the merged heads it was sent among it, and answers what
+// FailWorkspaceWork set for the issue, else what ScriptWorkspaceWork set, else no work.
+func (r *Runtime) WorkspaceWork(_ context.Context, issue string, role claim.Role, mergedHeads []string) (runtime.WorkspaceWork, error) {
 	r.reading()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, Call{Method: "WorkspaceWork", Issue: issue, Role: role})
+	r.calls = append(r.calls, Call{Method: "WorkspaceWork", Issue: issue, Role: role, MergedHeads: slices.Clone(mergedHeads)})
 	return r.workspaceWork(issue)
 }
 
@@ -451,11 +455,11 @@ func (r *Runtime) reading() {
 // holds at the call (ScriptIssuePod, followed through the replacements the fake made), as the
 // Sandbox runtime names the pod its launcher read, error or not. An issue no ScriptIssuePod named
 // names no pod.
-func (r *Runtime) PodWorkspaceWork(_ context.Context, issue string, allHeads bool) (runtime.WorkspaceWork, error) {
+func (r *Runtime) PodWorkspaceWork(_ context.Context, issue string, allHeads bool, mergedHeads []string) (runtime.WorkspaceWork, error) {
 	r.reading()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, Call{Method: "PodWorkspaceWork", Issue: issue, AllHeads: allHeads})
+	r.calls = append(r.calls, Call{Method: "PodWorkspaceWork", Issue: issue, AllHeads: allHeads, MergedHeads: slices.Clone(mergedHeads)})
 	pod := ""
 	if scripted, ok := r.issuePods[issue]; ok && scripted != "" {
 		if now, live := r.podNow(scripted); live {

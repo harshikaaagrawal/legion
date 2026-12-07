@@ -677,6 +677,7 @@ export function IssueHeader({
                 <h1
                   className={`break-words rounded-lg border px-2 py-1 text-[22px] leading-7 font-semibold tracking-tight md:py-0 ${borderTransparent} ${textPrimaryOnSurface}`}
                   id={titleId}
+                  {...{ elementtiming: "issue-page-content" }}
                 >
                   {drafts.title}
                 </h1>

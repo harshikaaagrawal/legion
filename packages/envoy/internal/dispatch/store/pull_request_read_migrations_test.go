@@ -52,6 +52,7 @@ const catalogOfTheSchema = `
 // applies them all, keeps every row, writes no owed read and ends with the schema of a store
 // migrated from empty.
 func TestThePullRequestReadMigrationsApplyOverAStoreAtTheMigrationBeforeThem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	embedded, err := pgmigrate.Load(migrationFiles, "migrations")
 	if err != nil {
@@ -72,10 +73,7 @@ func TestThePullRequestReadMigrationsApplyOverAStoreAtTheMigrationBeforeThem(t *
 	}
 	t.Logf("a store migrated through %d, the newest migration below them, applies %v", before, among)
 
-	upgraded := openEmptyTestStore(t)
-	if err := upgraded.migrate(ctx, migrationsThrough(t, before)); err != nil {
-		t.Fatalf("migrate through %d: %v", before, err)
-	}
+	upgraded := openMigratedTestStore(t, before)
 	if _, err := upgraded.Pool.Exec(ctx, `
 		insert into projects (key, name, default_assignee) values ('ACME', 'Acme', 'alice@example.com');
 		insert into issues (key, project_key, number, title, created_by, rank) values

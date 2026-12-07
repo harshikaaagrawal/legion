@@ -131,7 +131,7 @@ func TestAnAskTheCloseKeptFromItsRoleIsSentOnceAtTheReopen(t *testing.T) {
 			}
 			wantToldThrough(t, pool, "after the reopen", tc.toldThrough)
 			if got := messagesOfStep(t, pool, record.MergeForwardHold); len(got) != holds+1 ||
-				got[holds] != heldIn(claim.RoleTester, phase.Testing, record.ConflictRequiresCurrent) {
+				!reflect.DeepEqual(got[holds], heldIn(claim.RoleTester, phase.Testing, record.ConflictRequiresCurrent)) {
 				t.Fatalf("after the reopen the holds are %+v, want the tester held once more", got)
 			}
 			wantOwed(t, pool, "after the reopen", claim.RoleImplementer)

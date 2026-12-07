@@ -959,8 +959,11 @@ func sqlTables(t *testing.T, sql string) []string {
 // TestTheTablesTheQuestionMapReadsAreTheTablesItsTriggersWatch records every statement of a 200
 // map read (including a copy block) and of a scope read of every source kind (artifact, ask,
 // comment with reply chain + ask reply, message) and verifies that every table they name is
-// either in the revision-table list or carries a trigger installed by this migration, and that
-// this migration installs triggers on no other table besides projects and project_access.
+// either in the revision-table list or carries a trigger whose function calls one of the four
+// bumps, and that no other table carries one besides projects and project_access. messages is
+// watched by 20261201082432's messages_search_items_queue, whose function the question-map
+// revisions migration gives the bumps of a message's owner, so a trigger is found by what its
+// function calls and not by its name.
 func TestTheTablesTheQuestionMapReadsAreTheTablesItsTriggersWatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1057,8 +1060,9 @@ func TestTheTablesTheQuestionMapReadsAreTheTablesItsTriggersWatch(t *testing.T) 
 		t.Fatal("recorded no tables from map/scope reads")
 	}
 
-	// Find every table carrying an enabled trigger of the question-map revisions migration: a
-	// trigger that runs one of its functions, which are named <table>_question_revisions.
+	// Find every table carrying an enabled trigger that moves a question-map revision: a trigger
+	// whose function's source calls one of the four bumps. The question-map revisions migration's
+	// own functions are named <table>_question_revisions; messages' is messages_search_items_queue.
 	rows, err := pool.Query(ctx, `
 		select distinct c.relname::text
 		from pg_trigger t
@@ -1066,7 +1070,7 @@ func TestTheTablesTheQuestionMapReadsAreTheTablesItsTriggersWatch(t *testing.T) 
 		join pg_proc p on p.oid = t.tgfoid
 		where not t.tgisinternal
 		  and t.tgenabled <> 'D'
-		  and p.proname::text like '%\_question\_revisions'
+		  and p.prosrc ~ 'question_(document|owner|project|version)_bump\('
 		order by 1
 	`)
 	if err != nil {
@@ -1099,17 +1103,17 @@ func TestTheTablesTheQuestionMapReadsAreTheTablesItsTriggersWatch(t *testing.T) 
 			continue
 		}
 		if !watchedTables[tbl] {
-			t.Errorf("source table %q is read by the question map or scope statements but carries no trigger of the question-map revisions migration", tbl)
+			t.Errorf("source table %q is read by the question map or scope statements but carries no trigger that moves a question-map revision", tbl)
 		}
 	}
 	for _, tbl := range slices.Sorted(maps.Keys(watchedTables)) {
 		if !readTables[tbl] && !accessOnly[tbl] {
-			t.Errorf("trigger of the question-map revisions migration watches %q, which no map/scope statement reads and is not in %v", tbl, questionMapAccessOnlyTables)
+			t.Errorf("a trigger that moves a question-map revision watches %q, which no map/scope statement reads and is not in %v", tbl, questionMapAccessOnlyTables)
 		}
 	}
 	for _, tbl := range questionMapAccessOnlyTables {
 		if !watchedTables[tbl] {
-			t.Errorf("access-rule table %q carries no trigger of the question-map revisions migration", tbl)
+			t.Errorf("access-rule table %q carries no trigger that moves a question-map revision", tbl)
 		}
 	}
 }

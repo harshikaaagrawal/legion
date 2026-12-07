@@ -335,7 +335,7 @@ func (r *Reconciler) takeUpHead(ctx context.Context, writer Writer, head unreadH
 			"retry_in", retry.String(), "error", err)
 	}
 	token, statuses, err := r.GitHub.RepositoryTokenWithStatuses(ctx, owner, name)
-	if at := stopAt(err, githubapp.AppScope); at != nil {
+	if at := r.stopAt(err, githubapp.AppScope); at != nil {
 		return at
 	}
 	if err != nil {
@@ -351,7 +351,7 @@ func (r *Reconciler) takeUpHead(ctx context.Context, writer Writer, head unreadH
 	pull := pullHead{token: token, scope: scope, owner: owner, repo: name, number: number, sha: head.sha, statuses: statuses}
 	answer, err := r.readWhole(ctx, pull, c)
 	if err != nil {
-		if at := stopAt(err, scope); at != nil {
+		if at := r.stopAt(err, scope); at != nil {
 			return at
 		}
 		if !r.cutShort(ctx, c) {

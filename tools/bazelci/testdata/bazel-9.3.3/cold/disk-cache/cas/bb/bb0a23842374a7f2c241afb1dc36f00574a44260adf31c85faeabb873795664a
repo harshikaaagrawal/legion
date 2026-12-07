@@ -1,0 +1,26 @@
+
+-external/bazel_tools/tools/test/test-setup.sh
+./pass_test>
+JAVA_RUNFILES-bazel-out/k8-fastbuild/bin/pass_test.runfiles$
+PATH/bin:/usr/bin:/usr/local/bin@
+PYTHON_RUNFILES-bazel-out/k8-fastbuild/bin/pass_test.runfiles=
+RUNFILES_DIR-bazel-out/k8-fastbuild/bin/pass_test.runfiles
+RUN_UNDER_RUNFILES1
+TEST_BINARY./pass_testi
+ TEST_INFRASTRUCTURE_FAILURE_FILEEbazel-out/k8-fastbuild/testlogs/pass_test/test.infrastructure_failurek
+TEST_LOGSPLITTER_OUTPUT_FILEKbazel-out/k8-fastbuild/testlogs/pass_test/test.raw_splitlogs/test.splitlogs]
+TEST_PREMATURE_EXIT_FILEAbazel-out/k8-fastbuild/testlogs/pass_test/test.exited_prematurely
+	TEST_SIZEmedium<
+TEST_SRCDIR-bazel-out/k8-fastbuild/bin/pass_test.runfiles
+TEST_TARGET//:pass_test
+TEST_TIMEOUT3004
+TEST_TMPDIR%_tmp/bbb994006a201e70ea51a76491bba66br
+#TEST_UNDECLARED_OUTPUTS_ANNOTATIONSKbazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifest/ANNOTATIONSj
+'TEST_UNDECLARED_OUTPUTS_ANNOTATIONS_DIR?bazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifestU
+TEST_UNDECLARED_OUTPUTS_DIR6bazel-out/k8-fastbuild/testlogs/pass_test/test.outputsl
+ TEST_UNDECLARED_OUTPUTS_MANIFESTHbazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifest/MANIFESTc
+TEST_UNUSED_RUNFILES_LOG_FILEBbazel-out/k8-fastbuild/testlogs/pass_test/test.unused_runfiles_logT
+TEST_WARNINGS_OUTPUT_FILE7bazel-out/k8-fastbuild/testlogs/pass_test/test.warnings
+TEST_WORKSPACE_main	
+TZUTCE
+XML_OUTPUT_FILE2bazel-out/k8-fastbuild/testlogs/pass_test/test.xml:Abazel-out/k8-fastbuild/testlogs/pass_test/test.exited_prematurely:Ebazel-out/k8-fastbuild/testlogs/pass_test/test.infrastructure_failure:6bazel-out/k8-fastbuild/testlogs/pass_test/test.outputs:Kbazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifest/ANNOTATIONS:Nbazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifest/ANNOTATIONS.pb:Hbazel-out/k8-fastbuild/testlogs/pass_test/test.outputs_manifest/MANIFEST:Kbazel-out/k8-fastbuild/testlogs/pass_test/test.raw_splitlogs/test.splitlogs:Bbazel-out/k8-fastbuild/testlogs/pass_test/test.unused_runfiles_log:7bazel-out/k8-fastbuild/testlogs/pass_test/test.warnings:2bazel-out/k8-fastbuild/testlogs/pass_test/test.xml

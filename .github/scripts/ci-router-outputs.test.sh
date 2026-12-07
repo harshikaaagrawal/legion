@@ -47,6 +47,19 @@
 # copy_with, which stops the harness, naming the text, when the text it is to change is not in the
 # file exactly once.
 #
+# It holds the worker-image job across the events ci.yaml runs on and the changes that do and do
+# not reach the image's build. Each row is one changed file on one event: the worker_image
+# filter's verdict on that file, read from the computed filters as paths-filter reads them, the
+# output the changes job computes from it, whether the job's own if: runs it
+# (ci_router_outputs.py --job-if), and ci-ok.sh's verdict over that run as the ci-ok job reaches
+# it: the classes ci-ok-classes.sh reads off ci.yaml, under the names the verdict step hands them
+# by, changes' outputs as computed, worker-image's result as its if: gave it, and success for
+# every other job ci-ok needs, so the verdict turns on worker-image alone. A merge group whose
+# change reaches the build runs the job, and ci-ok fails a skip or a failure of it there; every
+# other run skips it, and ci-ok passes. One case holds that the job's if: skips it on that merge
+# group's second attempt, and one reads ci.yaml for the job's needs: changes alone, and no job but
+# ci-ok needing it.
+#
 # Run from anywhere: .github/scripts/ci-router-outputs.test.sh
 # CI runs it in ci.yaml's test job.
 set -euo pipefail
@@ -669,14 +682,34 @@ broken=$(copy_with "$work/two-builds-no-go-term" ci.yaml \
   "steps.filter.outputs.dispatch_two_builds_go")
 got=$(outputs_of "$broken" --event workflow_dispatch --ref refs/tags/legion-envoy-v1.2.3 --input two-builds-previous="$old" --verdicts false)
 check "no term on the Go output: the Go step's output is off" "$(is "$(on_of "$got")" "dispatch_two_builds ")"
-broken=$(copy_with "$work/two-builds-every-job" ci.yaml '[ -z "$t" ] && [ "$GITHUB_EVENT_NAME"' '[ "$GITHUB_EVENT_NAME"')
+broken=$(copy_with "$work/two-builds-every-job" ci.yaml '[ -z "$t" ] && [ -z "$d" ] && [ "$GITHUB_EVENT_NAME"' '[ "$GITHUB_EVENT_NAME"')
 got=$(outputs_of "$broken" --event workflow_dispatch --ref refs/tags/legion-envoy-v1.2.3 --input two-builds-previous="$old" --verdicts false)
 check "a scope step that selects every job beside it: a release's tag then selects every job" "$(is "$(off_of "$got")" "")"
 broken=$(copy_with "$work/two-builds-filter-runs" ci.yaml \
-  "if: \${{ !steps.scope.outputs.every_job && !steps.scope.outputs.two_builds_alone }}" "if: \${{ !steps.scope.outputs.every_job }}")
+  "if: \${{ !steps.scope.outputs.every_job && !steps.scope.outputs.two_builds_alone && !steps.scope.outputs.formal_models_deep }}" \
+  "if: \${{ !steps.scope.outputs.every_job && !steps.scope.outputs.formal_models_deep }}")
 got=$(outputs_of "$broken" --event workflow_dispatch --ref refs/heads/feature --input two-builds-previous="$old" --verdicts true)
 check "a filter step that runs: a branch whose filters all say yes then selects all $n_selecting" \
   "$(is "$(on_of "$got" | wc -w)" "$n_selecting")"
+
+echo "case: a branch dispatch with formal-models-deep selects only that lane without consulting the filters"
+for branch in feature main; do
+  for verdicts in true false; do
+    got=$(outputs --event workflow_dispatch --ref "refs/heads/$branch" --input formal-models-deep=true --verdicts "$verdicts")
+    check "$branch with filters $verdicts: only formal_models" "$(is "$(on_of "$got")" "formal_models ")"
+  done
+done
+check "the filter step is skipped" \
+  "$(contains "$(filter_step --event workflow_dispatch --ref refs/heads/feature --input formal-models-deep=true)" '^runs=false ')"
+for refused in "--ref refs/tags/v1" \
+  "--ref refs/heads/feature --input every-job=true" "--ref refs/heads/feature --input two-builds-previous=$old"; do
+  status=0
+  # shellcheck disable=SC2086 # $refused is the argument list, split on purpose
+  said=$("$script_dir/ci_router_outputs.py" "$ci" --filters "$filters" --event workflow_dispatch $refused \
+    --input formal-models-deep=true 2>&1) || status=$?
+  check "$refused: refused" "$(is "$status" 2)"
+  check "$refused: naming why" "$(contains "$said" 'step scope exited 1: ::error::formal-models-deep runs alone')"
+done
 
 echo "case: the filter generation measures a change against the commit it lands onto"
 # The generation holds a change to how the filters are computed against the base tree's filters
@@ -696,6 +729,8 @@ check "an approval's run (pull_request_review, large-pr-lanes.yaml's call): the 
   "$(is "$(generate_step_of "$ci" --event pull_request_review --base "$merge_base" --pull-base "$event_base")" "filters-base=$merge_base")"
 check "a dispatch of main: none, since it selects every job" \
   "$(is "$(generate_step_of "$ci" --event workflow_dispatch --ref refs/heads/main --base "$merge_base")" "filters-base=")"
+check "a deep dispatch of main: no migration base is needed" \
+  "$(is "$(generate_step_of "$ci" --event workflow_dispatch --ref refs/heads/main --input formal-models-deep=true --base "$merge_base")" "filters-base=")"
 check "every-job: none" \
   "$(is "$(generate_step_of "$ci" --event workflow_dispatch --ref refs/heads/feature --input every-job=true --base "$merge_base")" "filters-base=")"
 check "a dispatch of a tag: none" \
@@ -724,6 +759,9 @@ check "  while another branch is another group" \
   "$(is "$(concurrency_of "$ci" --event workflow_dispatch --ref refs/heads/other)" "group=ci-refs/heads/other cancel-in-progress=true ")"
 check "a branch spelled Main keys on its commit, since the expression ignores case, and is never cancelled" \
   "$(is "$(concurrency_of "$ci" --event workflow_dispatch --ref refs/heads/Main --sha "$old")" "group=ci-$old cancel-in-progress=false ")"
+check "a branch's deep dispatch does not cancel and has its own run-level group" \
+  "$(is "$(concurrency_of "$ci" --event workflow_dispatch --ref refs/heads/feature --sha "$old" --run-id 7654321 --input formal-models-deep=true)" \
+    "group=ci-formal-models-deep-7654321 cancel-in-progress=false ")"
 
 echo "case: a scheduled run is a group of its own, keyed on its run id, and is never cancelled"
 check "a scheduled run keys on its run id" \
@@ -836,7 +874,7 @@ check "a pull request then hands the generation the event's older base" \
   "$(is "$(generate_step_of "$broken" --event pull_request --base "$merge_base" --pull-base "$event_base")" "filters-base=$event_base")"
 
 # The base step's condition as the workflow holds it, which the copies below change.
-base_if="if: \${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !steps.scope.outputs.every_job) }}"
+base_if="if: \${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !steps.scope.outputs.every_job && !steps.scope.outputs.formal_models_deep) }}"
 echo "case: a base step that runs on no pull request fails the pull-request case"
 broken=$(copy_with "$work/base-no-pull-request" ci.yaml "$base_if" "${base_if/"github.event_name == 'pull_request' || "/}")
 check "a pull request then hands the generation no base" \
@@ -1228,7 +1266,7 @@ generated_tree() {
 }
 generated_tree "$work/forced-all-tree"
 # No repository at all, so the base commit can be neither read nor fetched.
-GIT_DIR="$work/no-such-repository" GITHUB_OUTPUT="$work/forced-all.out" GITHUB_STEP_SUMMARY= \
+GIT_DIR="$work/no-such-repository" GITHUB_OUTPUT="$work/forced-all.out" GITHUB_STEP_SUMMARY='' \
   CI_FILTERS_BASE=0123456789abcdef0123456789abcdef01234567 \
   "$work/forced-all-tree/.github/scripts/ci-filters-generate.sh" "$work/forced-all.yaml" >/dev/null 2>&1 || true
 check "the script wrote an every-filter FORCED file for a base it cannot read" \
@@ -1256,7 +1294,7 @@ import sys, yaml
 filters = yaml.safe_load(open(sys.argv[1]))
 filters["envoy_go_race"] = list(filters["envoy_go_race"]) + ["packages/no-such-package/**"]
 yaml.safe_dump(filters, open(sys.argv[2], "w"))' "$filters" "$work/forced-names-base/ci-filters.yaml"
-GITHUB_OUTPUT="$work/forced-names.out" GITHUB_STEP_SUMMARY= CI_FILTERS_BASE="$forced_base" CI_FILTERS_BASE_COMPUTED="$work/forced-names-base" \
+GITHUB_OUTPUT="$work/forced-names.out" GITHUB_STEP_SUMMARY='' CI_FILTERS_BASE="$forced_base" CI_FILTERS_BASE_COMPUTED="$work/forced-names-base" \
   "$work/forced-names-tree/.github/scripts/ci-filters-generate.sh" "$work/forced-names.yaml" >/dev/null 2>&1 || true
 check "the script wrote a FORCED file naming envoy_go_race, whose base differs" \
   "$(is "$(head -1 "$work/forced-names.yaml")" "# FORCED: envoy_go_race differ from the base tree's filters, so each matches every path.")"
@@ -1267,4 +1305,174 @@ check "  the race suite's line says its filter was widened" \
   "$(contains "$said" '^envoy-go-race: does not run on this head: its filter was widened to every path')"
 check "  and the other $((${#held[@]} - 1)) say their paths matched" "$(is "$(lines_with ': does not run on this head: its paths matched')" "$((${#held[@]} - 1))")"
 
-summary "ci.yaml's changes outputs turn on what the lane labels and a dispatch's ref and diff name, the statement step says what decided each slow suite, its filter generation is measured against each diff's base, its cancel key cancels only a branch's older dispatch, and the test job's steps run on what their filters name"
+# The worker-image job across events and changes, through the job's own if: and ci-ok's verdict.
+# outputs_json <outputs text>: what ci_router_outputs.py printed, in its order, as the JSON object
+# toJSON(needs.changes.outputs) is. A line that starts `<name>=` begins an output, and any other
+# line goes on the value before it, as the filter's own verdicts, JSON over several lines, do.
+outputs_json() {
+  python3 -c '
+import json, re, sys
+out, name = {}, None
+for line in sys.argv[1].split("\n"):
+    match = re.match(r"([a-z0-9_]+)=(.*)$", line)
+    if match:
+        name = match.group(1)
+        out[name] = match.group(2)
+    elif name is not None:
+        out[name] += "\n" + line
+print(json.dumps(out))
+' "$1"
+}
+# verdict_needs <outputs JSON> <worker-image result>: the NEEDS the ci-ok job hands ci-ok.sh with
+# toJSON(needs), over the jobs its needs: names (ci_ok_needs, read below): changes succeeded with
+# those outputs, worker-image ended with the result given, and every other job succeeded. ci-ok
+# accepts a success whether changes selected the job or not, and the daily run and a dispatch of
+# main select every job, so a skip for the others would fail those runs on them; with their
+# success the verdict turns on worker-image alone.
+verdict_needs() {
+  jq -cn --argjson needs "$ci_ok_needs" --argjson outputs "$1" --arg image "$2" '
+    {changes: {result: "success", outputs: $outputs}}
+    + ([$needs[] | select(. != "changes")
+        | {key: ., value: {result: (if . == "worker-image" then $image else "success" end), outputs: {}}}]
+       | from_entries)'
+}
+# The classes ci-ok-classes.sh reads off ci.yaml, as its --outputs lines, each handed to ci-ok.sh
+# under the name ci.yaml's verdict step gives the step output that carries it, one NAME=value
+# element each: a class that step hands on under no name reaches no verdict here either.
+mapfile -t verdict_env < <(python3 -c '
+import re, sys, yaml
+classes = dict(line.split("=", 1) for line in sys.argv[2].splitlines() if "=" in line)
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["ci-ok"]["steps"]
+verdict = [step for step in steps if str(step.get("run", "")).strip() == ".github/scripts/ci-ok.sh"]
+if len(verdict) != 1:
+    sys.exit(f"the ci-ok job holds {len(verdict)} steps that run .github/scripts/ci-ok.sh, not one")
+for name, value in (verdict[0].get("env") or {}).items():
+    read = re.fullmatch(r"\$\{\{\s*steps\.classes\.outputs\.([A-Za-z0-9_]+)\s*\}\}", str(value).strip())
+    if read:
+        value = classes.get(read.group(1), "")
+        print(f"{name}={value}")
+' "$ci" "$("$script_dir/ci-ok-classes.sh" "$ci" --outputs)")
+# ci-ok's needs:, read off ci.yaml once, as a JSON array.
+ci_ok_needs=$(python3 -c '
+import json, sys, yaml
+print(json.dumps(yaml.safe_load(open(sys.argv[1]))["jobs"]["ci-ok"]["needs"]))
+' "$ci")
+# The stand-in GitHub of the verdict runs: the head carries no check run, so a failure is read as
+# a failure and never as a runner shutdown (runner-shutdown.sh), and any other call is refused.
+mkdir "$work/verdict-bin"
+cat > "$work/verdict-bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *"/commits/abc123/check-runs"*) ;;
+  *) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+GH
+chmod +x "$work/verdict-bin/gh"
+# image_verdict <event> <outputs JSON> <worker-image result>: ci-ok.sh run as ci.yaml's verdict
+# step runs it on that event, over verdict_needs; sets verdict_out and verdict_status.
+image_verdict() {
+  local needs_json
+  needs_json=$(verdict_needs "$2" "$3")
+  : > "$work/verdict-summary"
+  set +e
+  verdict_out=$(env "${verdict_env[@]}" PATH="$work/verdict-bin:$PATH" NEEDS="$needs_json" EVENT="$1" \
+    GH_TOKEN=t GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=41 GH_RETRY_SECONDS=0 HEAD_SHA=abc123 \
+    GITHUB_STEP_SUMMARY="$work/verdict-summary" "$script_dir/ci-ok.sh" 2>&1)
+  verdict_status=$?
+  set -e
+}
+
+echo "case: worker-image needs changes alone, and no job but ci-ok needs it"
+# The image job stands beside the suites: it waits for nothing but changes, and no work job waits
+# for it, so the build adds nothing to the time before the verdict but its own.
+needs_facts=$(python3 -c '
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+def needs(job):
+    value = (jobs[job] or {}).get("needs") or []
+    return [value] if isinstance(value, str) else [str(need) for need in value]
+print(" ".join(needs("worker-image")) + "|" + " ".join(sorted(job for job in jobs if "worker-image" in needs(job))))
+' "$ci")
+check "worker-image needs changes alone" "$(is "${needs_facts%%|*}" changes)"
+check "no job but ci-ok needs worker-image" "$(is "${needs_facts#*|}" ci-ok)"
+
+echo "case: the worker-image job runs on a merge group whose change reaches its build, and ci-ok holds it there alone"
+# <event>|<ref, or - for the event's own>|<the changed file, or - where every job is selected>|
+# <the filter's verdict>|<worker_image's output>|<whether the job's if: runs it>|<the results of
+# worker-image ci-ok must fail, beside the one the if: gives>
+image_rows=()
+for row in "packages/daemon/docker/worker.Dockerfile|true|skipped failure" \
+  ".github/workflows/worker-image.yaml|true|" \
+  "packages/daemon/internal/prompts/roles/planner.md|true|" \
+  ".github/workflows/ci.yaml|true|skipped" \
+  ".github/ci-gates/worker-image.py|true|skipped" \
+  "packages/daemon/internal/api/acceptance_status_test.go|false|" \
+  "packages/daemon/internal/api/testdata/entry-fixtures/20990303030303_pair-add.json|false|"; do
+  IFS='|' read -r change verdict fails <<<"$row"
+  image_rows+=("merge_group|-|$change|$verdict|$verdict|$verdict|$fails")
+  image_rows+=("pull_request|-|$change|$verdict|$verdict|false|")
+done
+image_rows+=("pull_request_review|-|packages/daemon/docker/worker.Dockerfile|true|true|false|"
+  "schedule|-|-|-|true|false|"
+  "workflow_dispatch|refs/heads/main|-|-|true|false|"
+  "workflow_dispatch|refs/heads/feature|packages/daemon/docker/worker.Dockerfile|true|true|false|")
+# The worker_image filter's verdict on each path a row changes, worked out once per path, as the
+# changes job's paths-filter step reads it (predicate-quantifier: some-with-excludes).
+declare -A image_verdicts=()
+while IFS= read -r line; do
+  image_verdicts[${line%=*}]=${line##*=}
+done < <(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$script_dir" python3 -c '
+import sys, yaml
+from workflow_paths import PathsFilter
+covers = PathsFilter(yaml.safe_load(open(sys.argv[1]))["worker_image"], "some-with-excludes").covers
+for path in dict.fromkeys(row.split("|")[2] for row in sys.argv[2:]):
+    if path != "-":
+        print(f"{path}={str(covers(path)).lower()}")
+' "$filters" "${image_rows[@]}")
+for row in "${image_rows[@]}"; do
+  IFS='|' read -r event ref change want_verdict want_output want_runs fails <<<"$row"
+  args=(--event "$event" --verdicts false)
+  label=$event
+  if [ "$ref" != - ]; then
+    args+=(--ref "$ref")
+    label+=" of $ref"
+  fi
+  if [ "$change" != - ]; then
+    verdict=${image_verdicts[$change]-}
+    check "$label ($change): the filter's verdict is $want_verdict" "$(is "$verdict" "$want_verdict")"
+    args+=(--verdict "worker_image=$verdict")
+    label+=" ($change)"
+  else
+    label+=", every job selected"
+  fi
+  got=$("$script_dir/ci_router_outputs.py" "$ci" --filters "$filters" "${args[@]}")
+  got_json=$(outputs_json "$got")
+  check "$label: worker_image's output is $want_output" "$(is "$(value "$got" worker_image)" "$want_output")"
+  job_if=$("$script_dir/ci_router_outputs.py" "$ci" --filters "$filters" "${args[@]}" --job-if worker-image)
+  check "$label: the job's if: $([ "$want_runs" = true ] && echo runs it || echo skips it)" \
+    "$(is "$job_if" "runs=$want_runs")"
+  image_result=skipped
+  [ "$job_if" != runs=true ] || image_result=success
+  image_verdict "$event" "$got_json" "$image_result"
+  check "$label: ci-ok passes with worker-image $image_result" "$(is "$verdict_status" 0)"
+  check "$label:   with no ::error:: line" "$(is "$(contains "$verdict_out" '^::error::')" false)"
+  check "$label:   and no job named as not run at this head" "$(is "$(contains "$verdict_out" 'not run at this head')" false)"
+  read -r -a fail_results <<<"$fails"
+  for image_result in "${fail_results[@]}"; do
+    image_verdict "$event" "$got_json" "$image_result"
+    check "$label: ci-ok fails with worker-image $image_result" "$(is "$verdict_status" 1)"
+    check "$label:   its ::error:: naming worker-image $image_result, which changes selected" \
+      "$(contains "$verdict_out" "^::error::worker-image ended $image_result, but changes selected it")"
+    check "$label:   and no ::error:: line naming another job beside worker-image $image_result" \
+      "$(is "$(grep '^::error::' <<<"$verdict_out" | grep -vc '^::error::worker-image ' || true)" 0)"
+  done
+done
+
+echo "case: the worker-image job does not run on a merge group's second attempt"
+# A re-run attempt hands the job changes' outputs again, so the job's run_attempt term alone holds
+# it back there; the first attempt above runs it.
+check "a second attempt of a merge group whose change reaches the build skips it" \
+  "$(is "$("$script_dir/ci_router_outputs.py" "$ci" --filters "$filters" --event merge_group --verdicts false \
+    --verdict worker_image=true --run-attempt 2 --job-if worker-image)" runs=false)"
+
+summary "ci.yaml's changes outputs turn on what the lane labels and a dispatch's ref and diff name, the statement step says what decided each slow suite, its filter generation is measured against each diff's base, its cancel key cancels only a branch's older dispatch, the test job's steps run on what their filters name, and the worker-image job runs on a merge group whose change reaches its build alone"

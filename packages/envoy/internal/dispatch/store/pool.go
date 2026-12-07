@@ -525,7 +525,7 @@ func (p *Pool) Dedicated(ctx context.Context, applicationName string) (*pgx.Conn
 // (api.RunMaintenanceSweep, which keeps the lease name suggestion-outcomes the suggestion sweep
 // carried that work under), the reference-excerpt reconciliation, the block-index reconciliation,
 // the reference forms drain (docs.RefsFormsLease, beside the block index on a goroutine of its
-// own, one lease for its three queues), the term-statistics refresh, the GitHub webhook
+// own, one lease for its four queues), the term-statistics refresh, the GitHub webhook
 // redelivery sweep, the CI reconcile pass
 // (cireconcile.Lease), the CI verify loop (cireconcile.VerifyLease, taken only by a pass with a
 // verify request to answer, beside a reconcile pass that holds its own for minutes), the
@@ -589,7 +589,7 @@ func (p *Pool) Dedicated(ctx context.Context, applicationName string) (*pgx.Conn
 //
 // Nothing counts the callers by hand. Each of them reserves one of these connections by name
 // before the server starts any of its loops, whether or not this configuration runs that loop
-// (LeaseCallers.For, cmd/dispatch/main.go), and the server refuses to serve unless the
+// (LeaseCallers.For, cmd/dispatch/startup_leases.go), and the server refuses to serve unless the
 // reservations are exactly LeasePoolSize (LeaseCallers.Complete). So a leased loop or a hold
 // added without a connection here, and a connection added here without a caller, stops the
 // process at its start rather than leaving a renewal to wait behind a pass that runs for

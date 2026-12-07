@@ -1,0 +1,19 @@
+kind: Changed
+body: |-
+  The reply and comment forms that the controller, architect, worker and retro skills give agents
+  for a Dispatch write AskGate reviews say in plain words what each issue, tree, ask or comment
+  is, with its link after those words, as AskGate's rule 7 asks. Each form keeps its first words:
+  `Filed the issue that fixes <what> (<link>)`, `Not filed: Legion already works on the issue
+  that delivers <what> (<link>), …`, `Admitted the issue that <what it delivers> (<link>)`,
+  `Parked the tree that <what its root delivers> (<link>)` and the other park, defer and
+  parked-decision replies. The architect's `Spec review of` line names the child and the parent
+  issue in words, each with its link. The second line of a park comment, the key of the wait,
+  says in words which issue is held, whose acceptance fails, or which event outside Legion the
+  tree waits on, with its link or URL. The controller's start-up reads, triage, the park
+  comment's read, and the worker's and the architect's reads of these replies take both the older
+  lines and the new ones. Triage adds the `legion` label with `dispatch issue-update --labels-add
+  legion`, which keeps every label the issue holds, so the controller copies no label into a
+  command and no longer asks a person to add the label for an issue whose label holds an
+  apostrophe or a line break.
+custom:
+    Issue: pr6999

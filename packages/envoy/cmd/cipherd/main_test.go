@@ -220,12 +220,12 @@ func TestTheWaitLimitEndsInsideTheRequestDeadline(t *testing.T) {
 	}
 }
 
-// airlockTestSettings is the seventeen test-only settings of the broker's local stack: the
-// airlock's eleven, the result grant's one, the lease's one, the proxy chain's three and the
-// judge's one, each as a Config the refusal below reads and as the environment a real broker is
-// started with, with what else that environment needs for the setting to load at all (with). One
-// row per setting: the refusal has to name whichever one it found, since an operator reads from it
-// which setting to take out.
+// airlockTestSettings is the eighteen test-only settings of the broker's local stack: the
+// airlock's eleven, the result grant's one, the time unit's one, project access's one, the proxy
+// chain's three and the judge's one, each as a Config the refusal below reads and as the
+// environment a real broker is started with, with what else that environment needs for the setting
+// to load at all (with). One row per setting: the refusal has to name whichever one it found,
+// since an operator reads from it which setting to take out.
 func airlockTestSettings() []struct {
 	name string
 	cfg  func(*config.Config)
@@ -254,7 +254,8 @@ func airlockTestSettings() []struct {
 		{"BROKER_AIRLOCK_TEST_AZURE_AUTHORITY", func(c *config.Config) { c.AirlockTestAzureAuthority = "microsoft.airlock.test" }, "microsoft.airlock.test", nil},
 		{"BROKER_AIRLOCK_TEST_GITHUB_API_HOST", func(c *config.Config) { c.AirlockTestGitHubAPIHost = "api.github.test" }, "api.github.test", nil},
 		{"BROKER_RESULT_GRANT_TEST_SECONDS", func(c *config.Config) { c.ResultGrantTestSeconds = 2 }, "2", nil},
-		{"BROKER_LEASE_TEST_SECONDS", func(c *config.Config) { c.LeaseTestSeconds = 30 }, "30", nil},
+		{"BROKER_TEST_SECOND", func(c *config.Config) { c.TestSecond = 50 * time.Millisecond }, "50ms", nil},
+		{"BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL", func(c *config.Config) { c.ProjectAccessTestFailureTTL = 50 * time.Millisecond }, "50ms", []string{"BROKER_PROJECT_ACCESS_URL=http://127.0.0.1:18084", "BROKER_PROJECT_ACCESS_TOKEN_FILE=/run/stack/token"}},
 		{"BROKER_PROXY_TEST_CA_URL", func(c *config.Config) { c.ProxyTestCAURL = "http://127.0.0.1:18082" }, "http://127.0.0.1:18082", pool},
 		{"BROKER_PROXY_TEST_CLOCK_OFFSET_FILE", func(c *config.Config) { c.ProxyTestClockOffsetFile = "/run/stack/clock-offset" }, "/run/stack/clock-offset", nil},
 		{"BROKER_PROXY_TEST_RENEWAL_MARGIN", func(c *config.Config) { c.ProxyTestRenewalMargin = &margin }, "0s", pool},
@@ -262,10 +263,10 @@ func airlockTestSettings() []struct {
 	}
 }
 
-// TestEachAirlockTestSettingIsRefusedInProduction: every one of the seventeen points the broker at
-// a stand-in, lets it dial what no production proxy may, shortens a grant or a lease below what
-// production gives it, moves its clock, or turns a check off, so each on its own refuses a start
-// that is not a local run, naming itself.
+// TestEachAirlockTestSettingIsRefusedInProduction: every one of the eighteen points the broker at
+// a stand-in, lets it dial what no production proxy may, shortens a grant, time unit or failure
+// cache below what production gives it, moves its clock, or turns a check off, so each on its own
+// refuses a start that is not a local run, naming itself.
 func TestEachAirlockTestSettingIsRefusedInProduction(t *testing.T) {
 	t.Parallel()
 	for _, setting := range airlockTestSettings() {
@@ -282,7 +283,7 @@ func TestEachAirlockTestSettingIsRefusedInProduction(t *testing.T) {
 	}
 }
 
-// TestEveryAirlockTestSettingIsFineForALocalRun: all seventeen at once, on the development store
+// TestEveryAirlockTestSettingIsFineForALocalRun: all eighteen at once, on the development store
 // that makes a start a local run, are accepted - and a production start naming none of them is
 // accepted too, since this refusal must not stand in the way of an ordinary boot.
 func TestEveryAirlockTestSettingIsFineForALocalRun(t *testing.T) {
@@ -292,7 +293,7 @@ func TestEveryAirlockTestSettingIsFineForALocalRun(t *testing.T) {
 		setting.cfg(&cfg)
 	}
 	if err := refuseAirlockTestSettingsInProduction(cfg, localStore); err != nil {
-		t.Fatalf("all seventeen on the memory store: want nil, got %v", err)
+		t.Fatalf("all eighteen on the memory store: want nil, got %v", err)
 	}
 	if err := refuseAirlockTestSettingsInProduction(config.Config{}, productionStore); err != nil {
 		t.Fatalf("a production start naming none of them: want nil, got %v", err)
@@ -318,7 +319,7 @@ func awsSecretsConfig(t *testing.T, prefix string) secretstore.Config {
 }
 
 // TestMainRefusesAnAirlockTestSettingInProduction drives the REAL compiled binary with each of
-// the seventeen, as the port-0 row above drives it: the helper's rows prove it is correct, and this
+// the eighteen, as the port-0 row above drives it: the helper's rows prove it is correct, and this
 // proves the broker runs it at boot, before it migrates the database or binds a socket. The
 // database it is given is unreachable, so a broker that read these settings later would fail on
 // the host instead of on the setting.
@@ -334,6 +335,50 @@ func TestMainRefusesAnAirlockTestSettingInProduction(t *testing.T) {
 			}, setting.with...)...)
 			if !strings.Contains(out, setting.name) || !strings.Contains(out, "local stack") {
 				t.Fatalf("broker refused, but its output does not name %s as a local-stack setting: %s", setting.name, out)
+			}
+		})
+	}
+}
+
+// TestBrokerSchedulersUseTheConfiguredTimeUnit pins that both newBrokerSweeper and newServingClock
+// derive their intervals and NotServingAfter from cfg.SweepSeconds * cfg.TimeUnit(), keeping
+// production's seconds when TestSecond is unset and scaling all three together when set.
+func TestBrokerSchedulersUseTheConfiguredTimeUnit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		cfg            config.Config
+		wantSweep      time.Duration
+		wantClock      time.Duration
+		wantNotServing time.Duration
+	}{
+		{
+			name:           "unset keeps seconds",
+			cfg:            config.Config{SweepSeconds: 5},
+			wantSweep:      5 * time.Second,
+			wantClock:      5 * time.Second,
+			wantNotServing: 15 * time.Second,
+		},
+		{
+			name:           "50ms scales sweeper, clock and not-serving threshold",
+			cfg:            config.Config{TestSecond: 50 * time.Millisecond, SweepSeconds: 1},
+			wantSweep:      50 * time.Millisecond,
+			wantClock:      50 * time.Millisecond,
+			wantNotServing: 150 * time.Millisecond,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sweeper := newBrokerSweeper(tc.cfg, nil, nil, nil, nil, nil)
+			if sweeper.Interval != tc.wantSweep {
+				t.Errorf("newBrokerSweeper().Interval = %s, want %s", sweeper.Interval, tc.wantSweep)
+			}
+			clock := newServingClock(tc.cfg, nil, nil)
+			if clock.Interval != tc.wantClock {
+				t.Errorf("newServingClock().Interval = %s, want %s", clock.Interval, tc.wantClock)
+			}
+			if clock.NotServingAfter != tc.wantNotServing {
+				t.Errorf("newServingClock().NotServingAfter = %s, want %s", clock.NotServingAfter, tc.wantNotServing)
 			}
 		})
 	}
@@ -536,17 +581,36 @@ func buildBroker(t *testing.T) string {
 	return cmdtest.BuildCommand(t, cmdtest.Command{Name: "broker", Env: append(os.Environ(), "GOTOOLCHAIN=go1.27.3")})
 }
 
-// runRefusedBroker runs the broker binary with env and returns its output, failing t unless it
-// exits non-zero without ever logging "broker listening". The run reads no AWS configuration of
-// the machine's (noAWSEnv) and no Postgres password from outside its URL: PGPASSWORD is empty and
-// PGPASSFILE an empty file, since a password from either makes an IAM-form BROKER_DATABASE_URL
-// sign in by password (config.databaseIAM), and the IAM refusals these tests read would not come.
-func runRefusedBroker(t *testing.T, binPath string, env ...string) string {
+// buildBrokerWithTestTimeUnit builds cmd/cipherd with the cipher_test_time_unit tag so tests that
+// run the broker on BROKER_TEST_SECOND or BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL can use it.
+func buildBrokerWithTestTimeUnit(t *testing.T) string {
+	t.Helper()
+	return cmdtest.BuildCommand(t, cmdtest.Command{
+		Name:  "cipherd-test-time-unit",
+		Flags: []string{"-tags", "cipher_test_time_unit"},
+		Env:   append(os.Environ(), "GOTOOLCHAIN=go1.27.3"),
+	})
+}
+
+// refusedBrokerEnv is the environment of a broker start that must be refused: the test's own
+// (os.Environ), then the configuration every broker of this package needs (productionEnv), no AWS
+// configuration of the machine's (noAWSEnv) and no Postgres password from outside its URL, then
+// env over all of them. PGPASSWORD is empty and PGPASSFILE an empty file, since a password from
+// either makes an IAM-form BROKER_DATABASE_URL sign in by password (config.databaseIAM), and the
+// IAM refusals these tests read would not come.
+func refusedBrokerEnv(t *testing.T, env []string) []string {
 	t.Helper()
 	noPassfile := writeTempFile(t, "pgpass", nil)
-	cmd := exec.Command(binPath)
-	cmd.Env = append(append(append(append(os.Environ(), productionEnv(t, env)...), noAWSEnv(t)...),
+	return append(append(append(append(os.Environ(), productionEnv(t, env)...), noAWSEnv(t)...),
 		"PGPASSWORD=", "PGPASSFILE="+noPassfile), env...)
+}
+
+// runRefusedBroker runs the broker binary in refusedBrokerEnv(t, env) and returns its output,
+// failing t unless it exits non-zero without ever logging "broker listening".
+func runRefusedBroker(t *testing.T, binPath string, env ...string) string {
+	t.Helper()
+	cmd := exec.Command(binPath)
+	cmd.Env = refusedBrokerEnv(t, env)
 	out, err := cmd.CombinedOutput()
 	exitErr, isExit := err.(*exec.ExitError)
 	if err == nil || !isExit || exitErr.ExitCode() == 0 {
@@ -832,6 +896,26 @@ func (p *brokerProcess) AwaitRecord(t *testing.T, message string, fields map[str
 		return log, len(found) != 0
 	})
 	return found[0]
+}
+
+// awaitLogCaughtUp waits until broker's log holds every line it wrote while answering what this
+// test has sent it so far, so that a count of a line read next counts all of them. A line is in
+// the log only once the process's stderr has been copied into it, which can come after the answer
+// it was written for has reached the test. So this sends broker one call it refuses, a request
+// with no proof, and waits for that refusal's own line, which the broker writes after every line
+// of the calls answered before it, under the answer id the refusal's body names.
+func awaitLogCaughtUp(t *testing.T, broker *brokerProcess) {
+	t.Helper()
+	pods := podBroker{t: t, base: "http://" + broker.Addr}
+	status, body := pods.post("/v1/requests", nil, map[string]any{})
+	var refused struct {
+		AnswerID string `json:"answer_id"`
+	}
+	pods.decode(body, &refused)
+	if status != http.StatusUnauthorized || refused.AnswerID == "" {
+		t.Fatalf("a request with no proof to %s = %d %s, want 401 naming its answer_id", pods.base, status, strings.TrimSpace(string(body)))
+	}
+	broker.AwaitRecord(t, answer.RefusalMessage, map[string]any{"answer_id": refused.AnswerID})
 }
 
 // MetricsAddr answers the address the broker's "broker metrics listening" line names, waiting for

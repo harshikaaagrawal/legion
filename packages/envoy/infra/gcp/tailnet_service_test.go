@@ -290,6 +290,7 @@ const (
 // exit fails by name. Nothing reads that sleep after the exit, since a correct trap may end and
 // reap it before exiting, and a check that it still runs would then fail a right advertiser.
 func TestTailnetServiceAdvertiserExitsOnSIGTERM(t *testing.T) {
+	t.Parallel()
 	realSleep, err := exec.LookPath("sleep")
 	require.NoError(t, err, "sleep is not on PATH")
 	r := newTailnetRig(t, "")
@@ -330,6 +331,7 @@ func TestTailnetServiceAdvertiserExitsOnSIGTERM(t *testing.T) {
 // moment before, with the node advertised, it is absent. The capability's other Service and
 // another capability naming this Service count for nothing.
 func TestTailnetServiceIsReadyOnlyOnceApproved(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode)
 	r.hook(t, `if [ "$now" -ge 1100 ] && [ ! -e $d/approved ]; then touch $d/approved; echo "$now approved" >>$d/calls; fi`)
 	ev, out := r.run(t, 200)
@@ -353,6 +355,7 @@ func TestTailnetServiceIsReadyOnlyOnceApproved(t *testing.T) {
 // tailnetDrainPauseSeconds and advertises again, logging the attempt, and waits twice as long
 // before the next. It never writes the ready file.
 func TestTailnetServiceRecoversAStuckAdvertisement(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode)
 	ev, out := r.run(t, tailnetAdvertiseStuckSeconds)
 	if tailnetIndexOf(ev, 0, tailnetAdvertiseCall) < 0 || tailnetIndexOf(ev, 0, "serve drain") >= 0 {
@@ -387,6 +390,7 @@ func TestTailnetServiceRecoversAStuckAdvertisement(t *testing.T) {
 // the advertiser does nothing: no advertisement and no drain. Once the file is older, it is
 // removed and the node is advertised again, with no one deleting the pod.
 func TestTailnetServiceStaysQuietWhileDraining(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode)
 	r.set(t, "approved", "")
 	require.NoError(t, os.WriteFile(r.host.paths.draining(), []byte(fmt.Sprintf("%s %d\n", tailnetRigNode, tailnetRigStart)), 0o644))
@@ -414,6 +418,7 @@ func TestTailnetServiceStaysQuietWhileDraining(t *testing.T) {
 // it, writes the new id, advertises the new node and is ready as it, with no one deleting the pod.
 // The negative control: an id that is not alphanumeric is never written and never advertised.
 func TestTailnetServiceFollowsANewNode(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode)
 	r.set(t, "approved", "")
 	r.hook(t, fmt.Sprintf(`if [ -e %s ] && [ ! -e $d/switched ]; then
@@ -445,6 +450,7 @@ fi`, r.host.paths.ready()))
 // three refusals are the negative controls; the drained one runs only as long as its draining file
 // holds.
 func TestTailnetServiceWithACertificateAdvertisesOnlyTheFlaggedNode(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ flag, draining string }{
 		"no flag":                 {},
 		"a flag for another node": {flag: "nOLDCNTRL"},
@@ -495,6 +501,7 @@ func TestTailnetServiceWithACertificateAdvertisesOnlyTheFlaggedNode(t *testing.T
 // succeeds. An approved node whose name tailscaled still refuses (`invalid domain`) orders again
 // without counting the refusals, and is never ready.
 func TestTailnetServiceWithACertificateIsReadyOnlyApprovedAndHoldingIt(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode, tailnetWithCertificate)
 	r.set(t, "cert-mode", "ok")
 	r.flag(t, tailnetRigNode)
@@ -530,6 +537,7 @@ func TestTailnetServiceWithACertificateIsReadyOnlyApprovedAndHoldingIt(t *testin
 // Orders that fail for a reason other than `invalid domain` are bounded: tailnetCertOrderAttempts
 // of them, then the pod drains the Service, orders no more and never becomes ready.
 func TestTailnetServiceWithACertificateBoundsItsOrders(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode, tailnetWithCertificate)
 	r.set(t, "cert-mode", "fail")
 	r.set(t, "approved", "")
@@ -551,6 +559,7 @@ func TestTailnetServiceWithACertificateBoundsItsOrders(t *testing.T) {
 // the Service, waits tailnetPreStopWaitSeconds and logs the node out, each bounded and each
 // through the pod's own socket.
 func TestTailnetServicePreStopDrainsThenLogsOut(t *testing.T) {
+	t.Parallel()
 	r := newTailnetRig(t, tailnetRigNode)
 	r.set(t, "advertised", "")
 	for _, f := range []string{r.host.paths.nodeID(), r.host.paths.ready()} {
@@ -590,6 +599,7 @@ func TestTailnetServicePreStopDrainsThenLogsOut(t *testing.T) {
 // The hook and containerboot's own shutdown fit a 60 s grace period, with time left for
 // tailscaled to exit on its SIGTERM.
 func TestTailnetServiceShutdownFitsTheGracePeriod(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, tailnetPreStopDrainSeconds+tailnetPreStopWaitSeconds+tailnetPreStopLogoutSeconds, tailnetPreStopSeconds)
 	require.Equal(t, tailnetPreStopSeconds+tailnetContainerbootShutdownSeconds, tailnetShutdownSeconds)
 	require.LessOrEqual(t, tailnetShutdownSeconds, 60)
@@ -624,6 +634,7 @@ func tailnetEnvOf(t *testing.T, h tailnetServiceHost) map[string]corev1.EnvVarAr
 // automatic advertisement, a pod-named node, the socket on the state volume, and a SOCKS5 server
 // only when one is asked for.
 func TestTailnetServiceEnv(t *testing.T) {
+	t.Parallel()
 	h := tailnetServiceHost{
 		paths: tailnetServicePaths{mount: "/var/lib/example"}, name: tailnetRigService,
 		authKeySecret: "example-auth-key", authKeyKey: "TS_AUTHKEY", tags: []string{"tag:example", "tag:example-two"},
@@ -677,6 +688,7 @@ func TestTailnetServiceEnv(t *testing.T) {
 // The serve configs, byte for byte: an HTTPS Service terminating TLS on 443 and proxying to an
 // in-cluster URL, and a TCP Service forwarding two ports.
 func TestTailnetServeConfigs(t *testing.T) {
+	t.Parallel()
 	require.Equal(t,
 		`{"Services":{"svc:example-web":{"TCP":{"443":{"HTTPS":true}},"Web":{"example-web.example-tailnet.ts.net:443":{"Handlers":{"/":{"Proxy":"http://example-web.example.svc.cluster.local:8080"}}}}}}}`,
 		tailnetServeHTTPS("example-web", "example-tailnet.ts.net", "http://example-web.example.svc.cluster.local:8080"))
@@ -702,6 +714,7 @@ func tailnetProbeCommand(t *testing.T, p *corev1.ProbeArgs) []string {
 // and nothing more; readiness passes only with the ready file, run here under the shell; startup
 // reads containerboot's /healthz.
 func TestTailnetServiceProbes(t *testing.T) {
+	t.Parallel()
 	h := tailnetServiceHost{paths: tailnetServicePaths{mount: t.TempDir()}, name: tailnetRigService}
 
 	live := tailnetServiceLiveness(h)
@@ -727,6 +740,7 @@ func TestTailnetServiceProbes(t *testing.T) {
 
 // A restricted pod runs every container unprivileged as its one uid.
 func TestRestrictedSecurityContexts(t *testing.T) {
+	t.Parallel()
 	pod := restrictedPodSecurity(999)
 	require.Equal(t, pulumi.Int(999), pod.RunAsUser)
 	require.Equal(t, pulumi.Int(999), pod.RunAsGroup)

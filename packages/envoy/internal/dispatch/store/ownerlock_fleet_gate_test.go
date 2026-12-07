@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,10 +27,22 @@ import (
 // owner_lock_legacy_registration). It goes on once that transaction commits, and the next owner
 // lock reads the earlier build in the fleet and takes the owner's row, without the gate; a second
 // arrival then waits for nothing, though that writer is between its owner lock and its write too.
+//
+// The arrival is read waiting for the gate as the writer is first between its lock and its write
+// (awaitGateWait), and then must not end for 300 ms (testwait.Quiet): a wait that a
+// timer ends - a lock_timeout the arrival's gate function sets and catches, or a timeout that ends
+// the writer's session and so lets the gate go - ends only once that time has passed, and no state
+// the test reads shows a timer that has not fired, so no read of one instant stands in for the
+// span. The arrival is read waiting again as the writer is about to commit, its gate functions
+// catch no error (gateWaitsEndOnlyByTheLock), and it must end without one once the writer commits.
+// Each writer's mode is read as the process recorded it (lastOwnerLockMode) and as its own
+// statement answered it (modeTx).
 func TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild(t *testing.T) {
+	// Not parallel: it reads the mode the process's latest owner lock took (lastOwnerLockMode), which every owner lock of the test binary writes.
 	for _, arrival := range earlierBuildArrivals {
 		t.Run(arrival.name, func(t *testing.T) {
 			s, owners := openFleetStore(t)
+			gateWaitsEndOnlyByTheLock(t, s)
 			ctx := context.Background()
 			waitRegistrationsOut(ctx, t, s)
 			writer, err := s.Pool.Begin(ctx)
@@ -37,11 +50,15 @@ func TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild(t *tes
 				t.Fatal(err)
 			}
 			defer writer.Rollback(ctx)
-			if err := LockOwner(ctx, writer, owners.issueA); err != nil {
+			lock := recordModes(writer)
+			if err := LockOwner(ctx, lock, owners.issueA); err != nil {
 				t.Fatal(err)
 			}
 			if mode := lastOwnerLockMode(); mode != ownerLockAdvisory {
 				t.Fatalf("the writer took the %s mode with no earlier build in the fleet, want %s", mode, ownerLockAdvisory)
+			}
+			if mode := lock.mode(); mode != ownerLockAdvisory {
+				t.Fatalf("the writer answered the %s mode in its own fleet read with no earlier build in the fleet, want %s", mode, ownerLockAdvisory)
 			}
 			if gate, granted := gateLock(t, s, writer.Conn().PgConn().PID()); gate != "ShareLock" || !granted {
 				t.Fatalf("the writer holds the gate as %q (granted %t), want it held shared", gate, granted)
@@ -60,17 +77,17 @@ func TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild(t *tes
 			arrived := make(chan error, 1)
 			go func() { arrived <- arriveOn(ctx, t, conn, arrival, uuid.NewString()) }()
 			awaitGateWait(t, s, arrivalPID, arrived, arrival.name)
-			select {
-			case err := <-arrived:
-				t.Fatalf("%s ended (%v) while the writer was between its owner lock and its write", arrival.name, err)
-			case <-time.After(300 * time.Millisecond):
-			}
+			testwait.Quiet(t, arrival.name+"'s end while the writer is between its owner lock and its write", arrived, 300*time.Millisecond,
+				"the arrival's wait for the gate, or the writer's hold of it, can be ended by a timer inside a database backend (a lock_timeout the gate function sets and catches, a timeout that ends the writer's session), which no state the test reads shows before it fires; synctest cannot hold a real database, and no later action is ordered after a timer that has not fired. Main held the same 300 ms")
 
 			if _, err := writer.Exec(ctx, ownerLock, OwnerLockNamespace, owners.issueA.LockKey()); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := writer.Exec(ctx, `update issues set last_seq = $2 where key = $1`, owners.issueA.Key, seq+1); err != nil {
 				t.Fatal(err)
+			}
+			if gate, granted := gateLock(t, s, arrivalPID); gate != "ExclusiveLock" || granted {
+				t.Fatalf("%s holds the gate as %q (granted %t) as the writer is about to commit, want it still waiting for it exclusively: it gave its wait up", arrival.name, gate, granted)
 			}
 			if err := writer.Commit(ctx); err != nil {
 				t.Fatal(err)
@@ -84,11 +101,15 @@ func TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild(t *tes
 				t.Fatal(err)
 			}
 			defer next.Rollback(ctx)
-			if err := LockOwner(ctx, next, owners.issueA); err != nil {
+			nextLock := recordModes(next)
+			if err := LockOwner(ctx, nextLock, owners.issueA); err != nil {
 				t.Fatal(err)
 			}
 			if mode := lastOwnerLockMode(); mode != ownerLockAdvisoryAndRow {
 				t.Errorf("the writer after %s took the %s mode, want %s", arrival.name, mode, ownerLockAdvisoryAndRow)
+			}
+			if mode := nextLock.mode(); mode != ownerLockAdvisoryAndRow {
+				t.Errorf("the writer after %s answered the %s mode in its own fleet read, want %s", arrival.name, mode, ownerLockAdvisoryAndRow)
 			}
 			if !ownerRowHeld(t, s, owners.issueA) {
 				t.Errorf("the writer after %s holds no row of %s, want it held beside the advisory lock", arrival.name, owners.issueA.LockKey())
@@ -111,6 +132,25 @@ func TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild(t *tes
 				t.Fatalf("a second arrival beside a writer in the mode beside an earlier build: %v", answer.err)
 			}
 		})
+	}
+}
+
+// gateWaitsEndOnlyByTheLock fails t unless every function that takes the owner lock gate for an
+// earlier build's arrival (owner_lock_legacy_arrival, owner_lock_legacy_registration) takes it
+// with the waiting pg_advisory_xact_lock and catches no error: its wait then ends only when the
+// gate is granted, or with the error its lock_timeout raises (55P03), and never by giving the
+// wait up and going on without the gate, which a wait read as an order of events cannot see.
+func gateWaitsEndOnlyByTheLock(t *testing.T, s *Store) {
+	t.Helper()
+	for _, function := range []string{"owner_lock_legacy_arrival", "owner_lock_legacy_registration"} {
+		var source string
+		if err := s.Pool.QueryRow(context.Background(), `select prosrc from pg_proc where proname = $1`, function).Scan(&source); err != nil {
+			t.Fatalf("read %s's body: %v", function, err)
+		}
+		body := strings.ToLower(source)
+		if !strings.Contains(body, "pg_catalog.pg_advisory_xact_lock(") || strings.Contains(body, "pg_try_advisory") || strings.Contains(body, "exception") {
+			t.Fatalf("%s takes the owner lock gate in a way that can end its wait without the gate: want pg_catalog.pg_advisory_xact_lock and no exception handler or try lock in\n%s", function, source)
+		}
 	}
 }
 
@@ -185,17 +225,18 @@ func pauseFleetReadsAt(t *testing.T, s *Store, instance string) (role string, pa
 }
 
 // dropRoleAfterTestDatabase is the cleanup of a role a test creates in s, a database of the
-// test's own (openEmptyTestStore), and is registered as soon as the role exists
-// (pauseFleetReadsAt, and the census's roles in census_test.go). It drops that database and then
-// the role, each a statement of its own on a connection of its own to the server's postgres
+// test's own (openMigratedTestStore or openEmptyTestStore), and is registered as soon as the role
+// exists (pauseFleetReadsAt, and the census's roles in census_test.go). It drops that database and
+// then the role, each a statement of its own on a connection of its own to the server's postgres
 // database, and runs the role's drop whatever the database's did. A role spans the cluster, and
 // what a test grants it or lets it own is in the test database, so once that database is gone
 // nothing depends on the role and its drop takes it, whatever the test left there: a table the
 // role owns that a view of the login depends on refuses `drop owned by` of the role (2BP01) and a
-// drop of the role, and not the database's drop. The test database's own drop (testdb.DatabaseOn)
-// was registered before the role existed, so it runs after this cleanup and finds the database
-// gone. A database whose drop fails is still there, and so are the role's grants in it, which
-// refuse the role's drop: the cleanup then drops them first (`drop owned by`, in that database).
+// drop of the role, and not the database's drop. The test database's own drop (openDatabaseCopy's
+// or testdb.DatabaseOn's) was registered before the role existed, so it runs after this cleanup
+// and finds the database gone. A database whose drop fails is still there, and so are the role's
+// grants in it, which refuse the role's drop: the cleanup then drops them first (`drop owned by`,
+// in that database).
 func dropRoleAfterTestDatabase(t *testing.T, s *Store, role string) {
 	t.Helper()
 	ctx := context.Background()
@@ -267,7 +308,10 @@ func awaitFleetReadPause(t *testing.T, s *Store, pid uint32, done <-chan struct{
 // the second read can have told it. With no arrival the writer, stopped and let go alike, takes the
 // advisory lock alone: the row the pause stops at counts for nothing. A second read that answered
 // the first read's result again would leave the writer in the advisory mode beside the arrival.
+// The writer's mode is read as the process recorded it (lastOwnerLockMode) and as its own
+// statement answered it (modeTx).
 func TestTheFleetReadAfterTheGateSeesAnArrivalCommittedAfterTheFirstRead(t *testing.T) {
+	// Not parallel: it reads the mode the process's latest owner lock took (lastOwnerLockMode), which every owner lock of the test binary writes.
 	cases := []struct {
 		name    string
 		arrival *earlierBuildArrival
@@ -298,15 +342,16 @@ func TestTheFleetReadAfterTheGateSeesAnArrivalCommittedAfterTheFirstRead(t *test
 				t.Fatal(err)
 			}
 			writerPID := writer.Conn().PgConn().PID()
+			lock := recordModes(writer)
 			locked := make(chan error, 1)
 			done := make(chan struct{})
 			go func() {
-				locked <- LockOwner(ctx, writer, owners.issueA)
+				locked <- LockOwner(ctx, lock, owners.issueA)
 				close(done)
 			}()
 			defer func() {
 				_ = pause.Rollback(ctx)
-				<-done
+				testwait.Receive(t, "the writer's LockOwner to return once the pause rolled back", done)
 				_ = writer.Rollback(ctx)
 			}()
 			awaitFleetReadPause(t, s, writerPID, done)
@@ -342,6 +387,9 @@ func TestTheFleetReadAfterTheGateSeesAnArrivalCommittedAfterTheFirstRead(t *test
 			}
 			if mode := lastOwnerLockMode(); mode != want {
 				t.Errorf("the writer after %s took the %s mode, want %s", c.name, mode, want)
+			}
+			if mode := lock.mode(); mode != want {
+				t.Errorf("the writer after %s answered the %s mode in its own fleet read, want %s", c.name, mode, want)
 			}
 			if held := ownerRowHeld(t, s, owners.issueA); held != (c.arrival != nil) {
 				t.Errorf("after %s the writer holds the row of %s: %t, want %t", c.name, owners.issueA.LockKey(), held, c.arrival != nil)
@@ -392,8 +440,10 @@ func awaitUnblockedAnswer(t *testing.T, s *Store, pid uint32, answered <-chan er
 // Postgres's record of whom its backend waits for is read (awaitUnblockedAnswer), and a writer seen
 // waiting for another backend fails the row naming it. With the gate waited for rather than tried,
 // the first of them queues behind the arrival until the transaction it waits for ends, and that
-// read sees it.
+// read sees it. Each writer's mode is read as the process recorded it (lastOwnerLockMode) and as
+// its own statement answered it (modeTx).
 func TestAWriterStartedWhileAnArrivalWaitsForTheGateTakesTheOwnersRowsAtOnce(t *testing.T) {
+	// Not parallel: it reads the mode the process's latest owner lock took (lastOwnerLockMode), which every owner lock of the test binary writes.
 	for _, arrival := range earlierBuildArrivals {
 		t.Run(arrival.name, func(t *testing.T) {
 			s, owners := openFleetStore(t)
@@ -446,8 +496,9 @@ func TestAWriterStartedWhileAnArrivalWaitsForTheGateTakesTheOwnersRowsAtOnce(t *
 				if err != nil {
 					t.Fatal(err)
 				}
+				lock := recordModes(tx)
 				locked := make(chan error, 1)
-				go func() { locked <- writer.lock(tx) }()
+				go func() { locked <- writer.lock(lock) }()
 				answer := awaitUnblockedAnswer(t, s, writerPID, locked, writer.name)
 				if !answer.answered {
 					t.Errorf("%s waited for backend(s) %v while %s (backend %d) waited for the gate; want it to try the gate, not queue behind the arrival",
@@ -462,6 +513,9 @@ func TestAWriterStartedWhileAnArrivalWaitsForTheGateTakesTheOwnersRowsAtOnce(t *
 				}
 				if mode := lastOwnerLockMode(); mode != ownerLockAdvisoryAndRow {
 					t.Errorf("%s while %s waited for the gate took the %s mode, want %s", writer.name, arrival.name, mode, ownerLockAdvisoryAndRow)
+				}
+				if mode := lock.mode(); mode != ownerLockAdvisoryAndRow {
+					t.Errorf("%s while %s waited for the gate answered the %s mode in its own fleet read, want %s", writer.name, arrival.name, mode, ownerLockAdvisoryAndRow)
 				}
 				if !ownerRowHeld(t, s, writer.owner) {
 					t.Errorf("%s while %s waited for the gate holds no row of %s, want it held beside the advisory lock", writer.name, arrival.name, writer.owner.LockKey())

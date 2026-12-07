@@ -124,7 +124,7 @@ func TestATesterStartedByTheSignOffWithdrawsTheImplementersAsk(t *testing.T) {
 		t.Fatalf("after the owner's sign-off the issue is in %s, want testing", got)
 	}
 	why := record.ConflictCheckNotGreen
-	want := []record.MergeForwardMessage{implementerAsked(phase.Accepting, why), withdrawnIn(phase.Testing, why)}
+	want := []record.MergeForwardMessage{withChecks(implementerAsked(phase.Accepting, why), "ci"), withdrawnIn(phase.Testing, why)}
 	asked := mergeForwardMessages(t, pool)
 	if !reflect.DeepEqual(asked, want) {
 		t.Errorf("the merge-forward messages are %+v, want %+v: the tester's round withdraws the ask and holds nobody", asked, want)
@@ -153,7 +153,7 @@ func TestAPlannerAfterTheImplementerIsHeldAndFenced(t *testing.T) {
 		t.Fatalf("after the implementer's completion the issue is in %s, want planning", got)
 	}
 	unread := record.ConflictRulesUnread
-	want := []record.MergeForwardMessage{implementerAsked(phase.Implementing, record.ConflictCheckNotGreen),
+	want := []record.MergeForwardMessage{withChecks(implementerAsked(phase.Implementing, record.ConflictCheckNotGreen), "ci"),
 		implementerAsked(phase.Planning, unread), heldIn(claim.RolePlanner, phase.Planning, unread)}
 	asked := mergeForwardMessages(t, pool)
 	if !reflect.DeepEqual(asked, want) {

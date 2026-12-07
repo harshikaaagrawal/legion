@@ -1,0 +1,1 @@
+reports_test: a nested undeclared output

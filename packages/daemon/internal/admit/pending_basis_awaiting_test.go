@@ -167,6 +167,7 @@ func waitingRootFor(t *testing.T, ownRequest bool) (*pgxpool.Pool, *Admission, s
 // (Admission.HoldForCatchUp), so the person's approval comes before the resume, the opening sends
 // no notice, and the resume names the ancestor's version 4 as the basis.
 func TestAPendingBasisMeetsARootWaitingOnAPerson(t *testing.T) {
+	t.Parallel()
 	const ancestorDocument = "the primary document of LEGION-150 (dispatch://LEGION-150/spec)"
 	for _, tc := range []struct {
 		name string

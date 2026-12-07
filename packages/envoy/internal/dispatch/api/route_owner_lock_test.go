@@ -509,17 +509,18 @@ func readyDesignGates(t *testing.T, base routeFixture) lockedItemWrite {
 		})
 }
 
-// readyRoleHolders drives PUT /api/v1/issues/{key}/role-holders. The route takes the issue's owner
-// lock with its read of the issue, reads the set it replaces under that lock, then deletes the
-// stored pair, inserts the new one and appends issue.role_holders_changed.
-func readyRoleHolders(t *testing.T, base routeFixture) lockedItemWrite {
+// roleHolderRouteWrite drives a role-holder write route at path, its {key} filled with the issue's
+// key, as its owner-lock and xid-window fixtures ask of it: it seeds the issue's tester with ses-a
+// through the route, publishes ses-b, and asserts the one fold row and that ses-b holds the tester.
+// holder builds the body's one holder from a session, the shape the route's PUT takes.
+func roleHolderRouteWrite(t *testing.T, base routeFixture, path string, holder func(session string) any) lockedItemWrite {
 	t.Helper()
-	fixture := base.issue(t, "Role holders")
-	project, _, _ := strings.Cut(fixture.issueKey, "-")
+	fixture := base.issue(t, "Role holder "+path)
+	project := legionProjectOf(fixture.issueKey)
+	url := strings.ReplaceAll(path, "{key}", fixture.issueKey)
 	publish := func(handler http.Handler, session string) *httptest.ResponseRecorder {
-		return putRoleHoldersAs(t, handler, fixture.issueKey, map[string]any{
-			"holders": []issueRoleHolder{{Role: "tester", Session: session}}, "actor": daemonSessionOf(project),
-		})
+		return bearerRequest(t, handler, http.MethodPut, url,
+			map[string]any{"holders": []any{holder(session)}, "actor": daemonSessionOf(project)})
 	}
 	if seeded := publish(fixture.handler, "ses-a"); seeded.Code != http.StatusOK {
 		t.Fatalf("seed the issue's tester: status=%d body=%s", seeded.Code, seeded.Body.String())
@@ -536,6 +537,15 @@ func readyRoleHolders(t *testing.T, base routeFixture) lockedItemWrite {
 			}
 			requireHeldRole(t, fixture.database, fixture.issueKey, "ses-b", "tester")
 		})
+}
+
+// readyRoleHolders drives PUT /api/v1/issues/{key}/role-holders, which takes the issue's owner lock
+// with its read of the issue, reads the set it replaces under that lock, then rewrites both
+// role-holder tables and appends issue.role_holders_changed (roleHolderRouteWrite).
+func readyRoleHolders(t *testing.T, base routeFixture) lockedItemWrite {
+	t.Helper()
+	return roleHolderRouteWrite(t, base, "/api/v1/issues/{key}/role-holders",
+		func(session string) any { return map[string]any{"role": "tester", "session": session} })
 }
 
 // readyProjectDefaultAssignee drives PUT /api/v1/projects/{key}/default-assignee, which updates

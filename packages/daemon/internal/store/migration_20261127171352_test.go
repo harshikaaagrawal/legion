@@ -87,7 +87,7 @@ func TestTheLookIDColumnsArriveEmptyAndTheWayBackStripsWhatTheReleaseBeforeRefus
 		var got *record.ProductionCheck
 		if err := Transact(ctx, store.Pool(), func(ctx context.Context, tx pgx.Tx) error {
 			var err error
-			got, err = record.NewStore().ProductionCheck(ctx, tx, "LEGION-208")
+			got, err = record.NewStore().NewestProductionCheck(ctx, tx, "LEGION-208")
 			return err
 		}); err != nil || got == nil {
 			t.Fatalf("read LEGION-208's check: %+v, %v", got, err)
@@ -113,7 +113,11 @@ func TestTheLookIDColumnsArriveEmptyAndTheWayBackStripsWhatTheReleaseBeforeRefus
 	if got := check().CurrentLookID(); got != "LOOKIDOFLOOKTWOOFTHECHECK" {
 		t.Fatalf("the current look id after this release's write = %q, want look 2's", got)
 	}
+	// The old binary requires the one-row-per-issue key. Roll back the later migration
+	// before using its unmodified upsert, then restore the schema for the current reader.
+	exec(wayBackOf(t, checkOfEachMergeVersion, "production check of each merge"))
 	exec(releaseBeforesUpsert, opened, 3)
+	migrateThrough(t, store, checkOfEachMergeVersion)
 	if got := check(); got.LookID != "LOOKIDOFLOOKTWOOFTHECHECK" || got.OpenedGeneration != 3 || got.CurrentLookID() != "" {
 		t.Fatalf("the check after the release before's upsert of look 3 = %+v, want look 2's id and the generation kept, and no current look id", got)
 	}

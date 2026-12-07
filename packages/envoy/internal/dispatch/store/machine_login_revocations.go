@@ -26,9 +26,16 @@ import (
 // Dispatch gave up on before the broker answered may still commit after the record, while the
 // broker's handler of it runs; so a row settles only to a claim that came the broker's bound on
 // that handler after the record (Settle's after), whose list holds every such login. Both times
-// are this database's.
+// are this database's: a deployment judges and stamps every claim on this database's clock, and a
+// test of this package may name the instant Claim and Sendable judge at instead (judgeAt).
 type MachineLoginRevocations struct {
 	pool *Pool
+	// judgeAt is the instant Claim and Sendable judge a claim's age at, and the one Claim stamps
+	// tried_at with. Nil, as NewMachineLoginRevocations leaves it and every deployment runs, is the
+	// database's clock (Claim's now(), Sendable's clock_timestamp()); a test of this package names
+	// one to judge a claim 1 s inside and 1 s past its window, on no clock that moves while the
+	// test runs.
+	judgeAt *time.Time
 }
 
 // NewMachineLoginRevocations returns the owed machine-login revocations held in pool's database.
@@ -129,24 +136,24 @@ func HoldMachineLoginApprovals(ctx context.Context, tx pgx.Tx, email string) (ow
 }
 
 // Claim takes up to limit owed revocations no pass claimed within retry, those never tried first,
-// then the longest untried, and stamps each tried now in the statement that picks them, so a pass of
-// another process woken by the same commit leaves them to this one. A row another transaction holds
-// (a removal recording it again) is skipped rather than waited for: its commit wakes a pass of its
-// own.
+// then the longest untried, and stamps each tried, at the instant it judged them at, in the
+// statement that picks them, so a pass of another process woken by the same commit leaves them to
+// this one. A row another transaction holds (a removal recording it again) is skipped rather than
+// waited for: its commit wakes a pass of its own.
 func (m *MachineLoginRevocations) Claim(ctx context.Context, retry time.Duration, limit int) ([]OwedMachineLoginRevocation, error) {
 	rows, err := m.pool.Query(ctx, `
 		with picked as (
 			select r.email from machine_login_revocations r
-			where r.done_at is null and (r.tried_at is null or r.tried_at <= now() - make_interval(secs => $1))
+			where r.done_at is null and (r.tried_at is null or r.tried_at <= coalesce($3::timestamptz, now()) - make_interval(secs => $1))
 			order by r.tried_at is not null, r.tried_at, r.recorded_at
 			limit $2
 			for update of r skip locked
 		)
-		update machine_login_revocations r set tried_at = now()
+		update machine_login_revocations r set tried_at = coalesce($3::timestamptz, now())
 		from picked
 		where r.email = picked.email
 		returning r.email, r.generation, r.recorded_at, r.tried_at
-	`, retry.Seconds(), limit)
+	`, retry.Seconds(), limit, m.judgeAt)
 	if err != nil {
 		return nil, fmt.Errorf("claim the owed machine-login revocations: %w", err)
 	}
@@ -186,8 +193,8 @@ func (m *MachineLoginRevocations) Sendable(ctx context.Context, owed OwedMachine
 	err := m.pool.QueryRow(ctx, `
 		select exists (select 1 from machine_login_revocations
 			where email = $1 and generation = $2 and done_at is null
-				and tried_at > clock_timestamp() - make_interval(secs => $3))
-	`, owed.Email, owed.Generation, within.Seconds()).Scan(&sendable)
+				and tried_at > coalesce($4::timestamptz, clock_timestamp()) - make_interval(secs => $3))
+	`, owed.Email, owed.Generation, within.Seconds(), m.judgeAt).Scan(&sendable)
 	if err != nil {
 		return false, fmt.Errorf("read whether the revocation of %s's machine logins may still be sent: %w", owed.Email, err)
 	}

@@ -22,8 +22,10 @@ import (
 // a disk a project's pause holds unused takes ReadAllWork, which reads more of jj's and Git's
 // commits.
 
-// WorkRevset is the work the read counts: every commit under a workspace's working copy or a
-// local bookmark, less three kinds of commit that are not work.
+// WorkRevset is the work the read counts where its caller names no merged head: every commit
+// under a workspace's working copy or a local bookmark, less three kinds of commit that are not
+// work. Where the caller names the final heads of the issue's merged pull requests, the read
+// subtracts a fourth kind, those heads and their ancestors (lessMerged).
 //
 // A commit origin holds is not work: one under a remote bookmark or a tag is already pushed, and
 // the replacement pod's fetch gets it back. Tags are subtracted beside remote bookmarks because a
@@ -51,49 +53,110 @@ import (
 // pause uses ReadAllWork until a role runs again.
 const WorkRevset = `(::(working_copies() | bookmarks()) ~ ::(remote_bookmarks() | tags())) ~ (empty() & description(exact:""))`
 
+// lessMerged is revset, the work a read counts, given mergedHeads, the final head of each of the
+// issue's merged pull requests as the daemon recorded it: revset less each head and every ancestor
+// of one (mergedAncestry), which for WorkRevset is each head subtracted beside origin's branches and
+// tags.
+//
+// A merged pull request's commits are not work: their change is on the base, and it belongs to the
+// pull request, not to this workspace. Origin's branches do not say so after a squash merge, which
+// writes a new commit on the base rather than taking the pull request's own: once GitHub deletes the
+// pull request's branch, its final head is on no branch of origin, while Legion's clones keep it
+// visible (git.abandon-unreachable-commits = false, ensureFetchConfiguration), and a working copy a
+// role left on it, or on an empty commit over it, reaches it. Without the heads, the idle release
+// and the update round would read that commit as work origin does not hold and keep the pod for
+// ever. A commit over a merged head is still work, as is a change in a working copy over one.
+func lessMerged(revset string, mergedHeads []string) string {
+	if len(mergedHeads) == 0 {
+		return revset
+	}
+	return "(" + revset + ") ~ " + mergedAncestry(mergedHeads)
+}
+
+// mergedAncestry is the revset of every merged head and every ancestor of one,
+// `::(present(commit_id(<head>)) | …)`, for one or more heads CheckMergedHeads has passed. jj takes
+// a bare symbol as a tag, then a bookmark, then a Git ref, and as a commit id only after those, and
+// a role can give a bookmark or a tag any name: under a bookmark named with a head's id, a bare
+// ::<head> would be the ancestry of that bookmark's commit and subtract the work under it.
+// commit_id() names the commit alone. present() answers none for a commit the clone does not hold,
+// as a fresh pod's clone lacks a head its fetch found on no branch after a squash merge deleted the
+// branch, where jj would answer `Revision "<id>" doesn't exist` and the read fail. A head jj holds
+// hidden still names its commit, and jj takes that commit and its ancestors as visible in the one
+// revset that names it, all() included, where the subtraction takes them out again
+// (TestTheAllHeadReadLeavesOutAMergedHeadOnlyGitHolds).
+func mergedAncestry(mergedHeads []string) string {
+	named := make([]string, len(mergedHeads))
+	for i, head := range mergedHeads {
+		named[i] = "present(commit_id(" + head + "))"
+	}
+	return "::(" + strings.Join(named, " | ") + ")"
+}
+
+// CheckMergedHeads refuses a merged head that is not a commit id, 40 lowercase hexadecimal digits
+// (commitID), naming it. ReadWork and ReadAllWork run it before any command (readWork), since each
+// head goes into a jj revset and a git command line, so a value of any other shape is never put
+// into either: a revset such as `all()` in a head's place would subtract every commit and read a
+// workspace full of work as none. The daemon's frame is held to the same shape
+// (shimwire.WorkspaceWork.Validate); this is the read's own guard, which the launcher's read in a
+// namespace of its own also runs on the heads its command line carries (internal/launcher's
+// WorkspaceRead).
+func CheckMergedHeads(mergedHeads []string) error {
+	for _, head := range mergedHeads {
+		if !commitID.MatchString(head) {
+			return fmt.Errorf("the merged head %q is not a commit id: the read takes the final head of each merged pull request as a whole commit id, 40 lowercase hexadecimal digits", head)
+		}
+	}
+	return nil
+}
+
 // leftBehindRevset is the work a start of the working copy at the issue's branch would leave
 // behind (StartAtBranch): every commit the working copy reaches that no local bookmark, remote
 // bookmark, tag, other workspace's working copy, or the merged head reaches, less a commit with no
-// change and no description, the exclusions WorkRevset makes. It differs from WorkRevset in three
+// change and no description, the exclusions WorkRevset makes. It differs from WorkRevset in two
 // ways. It reaches from this workspace's working copy alone, the one a start moves. It also
 // subtracts every commit a local bookmark or another workspace's working copy reaches: such work
 // stays counted by the release and the round after the move, through that bookmark or that working
 // copy (WorkRevset), so the start need not refuse it. What this workspace's working copy alone
 // reaches they count only while it is the working copy, so a move would let them take the pod with
-// it. And it subtracts the ancestry of mergedHead, the pull request's final head, not the merge or
-// squash commit GitHub writes on the base: a squash merge's head is a commit the branch no longer
-// reaches, which no bookmark holds once a fetch has moved the branch off it, but its work is on the
-// base and belongs to the merged pull request, not to this workspace, so the start must not name
-// it. mergedHead is a commit id the caller has already validated, named through present() so it is
-// a revset symbol wherever the clone holds it: a fresh pod clone after a release fetches origin's
-// branches, and after a squash merge that deleted or moved the branch no branch holds the merged
-// head, so the clone lacks that commit; a bare ::<mergedHead> would make jj answer
-// `Revision "<id>" doesn't exist` and the read error at every start, while present() answers none
-// for a commit the clone does not hold. A start needs the merged head — without it the start cannot
-// tell the merged pull request's commits from work only this workspace holds — so an empty mergedHead
-// is refused before the revset is built (StartAt.MergedHead, shimwire.StartAtBranch.Validate,
-// StartAtBranch).
+// it. And, as the read does with the merged heads its caller names (lessMerged), it subtracts the
+// ancestry of mergedHead, the pull request's final head, not the merge or squash commit GitHub
+// writes on the base: a squash merge's head is a commit the branch no longer reaches, which no
+// bookmark holds once a fetch has moved the branch off it, but its work is on the base and belongs
+// to the merged pull request, not to this workspace, so the start must not name it. mergedHead is a
+// commit id the caller has already validated, named as mergedAncestry names a merged head. A start
+// needs the merged head — without it the start cannot tell the merged pull request's commits from
+// work only this workspace holds — so an empty mergedHead is refused before the revset is built
+// (StartAt.MergedHead, shimwire.StartAtBranch.Validate, StartAtBranch), where the read takes no head
+// as no merged pull request to leave out.
 func leftBehindRevset(mergedHead string) string {
-	return fmt.Sprintf(`(::@ ~ ::(bookmarks() | remote_bookmarks() | tags() | (working_copies() ~ @) | present(%s))) ~ (empty() & description(exact:""))`, mergedHead)
+	return fmt.Sprintf(`(::@ ~ (::(bookmarks() | remote_bookmarks() | tags() | (working_copies() ~ @)) | %s)) ~ (empty() & description(exact:""))`, mergedAncestry([]string{mergedHead}))
 }
 
-// ReadWork runs the read's two jj commands in the workspace dir with jj, through run, which runs
+// ReadWork runs the read's jj commands in the workspace dir with jj, through run, which runs
 // one command and answers its trimmed standard output (RunCommand under the caller's budget and
-// environment, which for the pod's launcher holds no configuration of anyone's). global are jj
-// options the caller puts before each command's own. The first command
-// reads the working copy's commit and whether it is empty, and it is the one jj snapshot the read
-// makes; the second is --ignore-working-copy, so both describe one state of the workspace. It
-// answers the working copy's commit, whether that commit holds a change, and every work commit
-// (WorkRevset), newest first. The snapshot is what the read writes, as every jj command that reads
-// the working copy does: jj records an operation and, where files of the working copy changed, a
-// new working-copy commit and the git ref jj keeps for it (refs/jj/keep). The read changes no file
-// of the working copy, moves no bookmark and pushes nothing, and it needs no git.
-func ReadWork(run func(args ...string) (string, error), jj, dir string, global ...string) (head string, changed bool, work []string, err error) {
-	return readWork(run, jj, dir, WorkRevset, global...)
+// environment, which for the pod's launcher holds no configuration of anyone's). mergedHeads are
+// the final heads of the issue's merged pull requests, which the read leaves out with their
+// ancestors (lessMerged); a head that is not a commit id is refused before any command runs
+// (CheckMergedHeads). global are jj options the caller puts before each command's own. The first
+// command reads the working copy's commit and whether it is empty, and it is the one jj snapshot
+// the read makes; every later one is --ignore-working-copy, so all describe one state of the
+// workspace. Where heads are given and the working copy is not empty, a second command reads
+// whether the working copy's commit is a merged head or an ancestor of one, such as a working copy
+// a role made of the head itself with `jj edit`: that commit holds the merged pull request's
+// change, not one of this workspace's, so the read answers it unchanged. With no head that command
+// does not run. The last command lists the work. It answers the working copy's commit, whether
+// that commit holds a change, and every work commit (WorkRevset, lessMerged), newest first. The
+// snapshot is what the read writes, as every jj command that reads the working copy does: jj
+// records an operation and, where files of the working copy changed, a new working-copy commit and
+// the git ref jj keeps for it (refs/jj/keep). The read changes no file of the working copy, moves
+// no bookmark and pushes nothing, and it needs no git.
+func ReadWork(run func(args ...string) (string, error), jj, dir string, mergedHeads []string, global ...string) (head string, changed bool, work []string, err error) {
+	return readWork(run, jj, dir, WorkRevset, mergedHeads, global...)
 }
 
 // allWorkRevset is the jj half of ReadAllWork: every visible commit, less what origin's branches
-// and tags reach and less each commit with neither a change nor a description.
+// and tags reach and less each commit with neither a change nor a description. ReadAllWork reads it
+// through lessMerged, less each merged head it is given and that head's ancestors.
 const allWorkRevset = `(all() ~ ::(remote_bookmarks(remote=exact:"origin") | remote_tags(remote=exact:"origin"))) & (~empty() | ~description(exact:""))`
 
 // ReadAllWork is the read of a disk a project's pause holds unused: ReadWork's head and change, and
@@ -119,6 +182,15 @@ const allWorkRevset = `(all() ~ ::(remote_bookmarks(remote=exact:"origin") | rem
 // holds it as unowned_unpushed_work, and a round keeps it, until a role of the issue runs again and
 // the ordinary read applies.
 //
+// mergedHeads, refused before any command as ReadWork refuses them (CheckMergedHeads), are left out
+// with their ancestors from both halves, for the reason lessMerged gives: from jj's (allWorkRevset
+// through lessMerged), and from Git's walk, which subtracts each head beside origin's branches and
+// tags. A head the clone's Git does not hold leaves nothing out and fails nothing: the walk would
+// fail on it (`fatal: bad object`), so where heads are given the read first lists those Git holds
+// (heldHeads) and hands the walk them alone, and the walk still fails on any other object the clone
+// lacks. The working copy's change is ReadWork's: a working copy whose commit is a merged head or an
+// ancestor of one holds none.
+//
 // Every git the read runs is plumbing over the guarded clone's Git directory, never a .git a role
 // wrote in the workspace, with the options gitReadOptions gives. One more file of the clone's .git
 // has no option: info/grafts, whose entries change a commit's parents, so run's environment must
@@ -133,8 +205,8 @@ const allWorkRevset = `(all() ~ ::(remote_bookmarks(remote=exact:"origin") | rem
 //
 // Each of them takes a deliberate write by a role that could delete the work as easily. A git that
 // fails fails the read, and so does a git that does not know an option of gitReadOptions.
-func ReadAllWork(run func(args ...string) (string, error), jj, dir string, global ...string) (head string, changed bool, work []string, err error) {
-	head, changed, work, err = readWork(run, jj, dir, allWorkRevset, global...)
+func ReadAllWork(run func(args ...string) (string, error), jj, dir string, mergedHeads []string, global ...string) (head string, changed bool, work []string, err error) {
+	head, changed, work, err = readWork(run, jj, dir, allWorkRevset, mergedHeads, global...)
 	if err != nil {
 		return "", false, nil, err
 	}
@@ -154,8 +226,12 @@ func ReadAllWork(run func(args ...string) (string, error), jj, dir string, globa
 	if err != nil {
 		return "", false, nil, err
 	}
+	held, err := heldHeads(git, mergedHeads)
+	if err != nil {
+		return "", false, nil, err
+	}
 	args := append([]string{"rev-list", "--exclude=refs/jj/*", "--all"}, stashes...)
-	args = append(append(args, "--not", "--remotes=origin"), OutputLines(tags)...)
+	args = append(append(append(args, "--not", "--remotes=origin"), OutputLines(tags)...), held...)
 	refs, err := git(args...)
 	if err != nil {
 		return "", false, nil, fmt.Errorf("read Git refs: %w", err)
@@ -223,6 +299,25 @@ func stashReflog(git func(args ...string) (string, error)) ([]string, error) {
 	return OutputLines(entries), nil
 }
 
+// heldHeads is each of mergedHeads that the clone's Git holds as a commit, through git, which runs
+// one git of ReadAllWork's, and none without running git where no head is given. `git rev-list
+// --no-walk --ignore-missing` prints each named commit and skips a name Git does not hold, where
+// the walk ReadAllWork makes would fail on it (`fatal: bad object`): a clone lacks a merged head
+// its fetch found on no branch, as mergedAncestry says. An object that is no commit prints nothing
+// either, so the walk is handed commits alone. Git takes 40 hexadecimal digits as an object id
+// before any ref, so here and in the walk a head named bare is its commit, whatever ref a role
+// named with its id.
+func heldHeads(git func(args ...string) (string, error), mergedHeads []string) ([]string, error) {
+	if len(mergedHeads) == 0 {
+		return nil, nil
+	}
+	held, err := git(append([]string{"rev-list", "--no-walk", "--ignore-missing"}, mergedHeads...)...)
+	if err != nil {
+		return nil, fmt.Errorf("read which merged heads Git holds: %w", err)
+	}
+	return OutputLines(held), nil
+}
+
 // gitCommitIsWork decides commit id, which only Git holds, as WorkRevset decides a jj commit,
 // through git: it is work where it has a description or a change. The description is the text
 // after the first blank line of the commit object (git cat-file): a header's continuation line,
@@ -243,7 +338,14 @@ func gitCommitIsWork(git func(args ...string) (string, error), id string) (bool,
 	return changes != "", nil
 }
 
-func readWork(run func(args ...string) (string, error), jj, dir, revset string, global ...string) (head string, changed bool, work []string, err error) {
+// readWork is the jj read ReadWork and ReadAllWork share, with revset the work it lists; ReadWork
+// says which commands it runs. A check of the working copy against the merged heads that answers
+// anything but the working copy's commit leaves the change counted, so a reading jj does not answer
+// as expected keeps the pod rather than taking it.
+func readWork(run func(args ...string) (string, error), jj, dir, revset string, mergedHeads []string, global ...string) (head string, changed bool, work []string, err error) {
+	if err := CheckMergedHeads(mergedHeads); err != nil {
+		return "", false, nil, err
+	}
 	command := func(args ...string) []string {
 		return append(append([]string{jj}, global...), args...)
 	}
@@ -255,11 +357,19 @@ func readWork(run func(args ...string) (string, error), jj, dir, revset string, 
 	if head == "" || (empty != "true" && empty != "false") {
 		return "", false, nil, fmt.Errorf("jj answered %q for the working copy, not its commit and whether it is empty", at)
 	}
-	listed, err := run(command("log", "-R", dir, "--ignore-working-copy", "-r", revset, "--no-graph", "-T", `commit_id ++ "\n"`)...)
+	changed = empty == "false"
+	if changed && len(mergedHeads) > 0 {
+		merged, err := run(command("log", "-R", dir, "--ignore-working-copy", "-r", "@ & "+mergedAncestry(mergedHeads), "--no-graph", "-T", "commit_id")...)
+		if err != nil {
+			return "", false, nil, fmt.Errorf("read whether the working copy is a merged head or an ancestor of one: %w", err)
+		}
+		changed = merged != head
+	}
+	listed, err := run(command("log", "-R", dir, "--ignore-working-copy", "-r", lessMerged(revset, mergedHeads), "--no-graph", "-T", `commit_id ++ "\n"`)...)
 	if err != nil {
 		return "", false, nil, err
 	}
-	return head, empty == "false", OutputLines(listed), nil
+	return head, changed, OutputLines(listed), nil
 }
 
 // SnapshotTaskWorkingCopies records the working copy of each task of issue that the clone of the

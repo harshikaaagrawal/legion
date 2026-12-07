@@ -849,6 +849,8 @@ if census.jobs:
 if problems:
     for annotation in problems:
         print(annotation)
+    # Keep the stderr summary out of buffered stdout annotation lines.
+    sys.stdout.flush()
     print(
         f"{len(problems)} problem(s) across the {len(targets)} workflow file(s) under {WORKFLOWS}"
         + (f" and the {len(actions)} action file(s) under {ACTIONS}" if actions else ""),

@@ -38,13 +38,28 @@ func WithKeepClock(c clock.Clock) ConnectOption {
 	return clientOption(func(o *connectOpts) { o.keepClock = c })
 }
 
-// withKeeperStepGuard sets the hang guard of each step of the keeper's passes in place of
-// startHangGuard. It is a seam for this package's tests whose own work runs inside a step: a test
-// that holds the keeper's update until its own read of the stream has come back
-// (holdKeeperUpdates) gives the step what is left of its deadline, so the guard does not count the
-// test's hold. No program sets it.
+// withKeeperStepGuard sets the hang guard of each step of the keeper's passes in place of the
+// start's hang guard (startHangGuard, unless WithStartHangGuard set another). It is a seam for this
+// package's tests whose own work runs inside a step: a test that holds the keeper's update until
+// its own read of the stream has come back (holdKeeperUpdates) gives the step what is left of its
+// deadline, so the guard does not count the test's hold. No program sets it.
 func withKeeperStepGuard(guard time.Duration) ConnectOption {
 	return clientOption(func(o *connectOpts) { o.keeperStepGuard = guard })
+}
+
+// WithStartHangGuard sets the start's hang guard of the client in place of startHangGuard: the
+// bound of each step of a start that waits on the cluster, which each open of a bucket on the
+// client's connection (EnsureKeyValue), each update of such a bucket's age (SetKeyValueMaxAge) and
+// the client's own ensure of the stream (ensureStreamWithConfig) arm, and which each step of its
+// keeper's passes arms too, unless withKeeperStepGuard set that one. A d of zero or less keeps
+// startHangGuard. It serves two kinds of caller: a test build of a program that connects through
+// this package, whose process no clock or option of a test reaches (cmd/listener's main sets it
+// only from its test-build variable, storeRequestWaitBuild, which is empty in every deployed
+// build), and a client in a test's own process whose start the row needs answered, which sets the
+// time left to the shared give-up. No deployment sets it, and production keeps startHangGuard's
+// 36 s.
+func WithStartHangGuard(d time.Duration) ConnectOption {
+	return clientOption(func(o *connectOpts) { o.startGuard = d })
 }
 
 // startKeeper starts the keeper of a client whose start reconciled the stream with cfg
@@ -121,11 +136,12 @@ func (c *Client) keepPass(cfg *nats.StreamConfig, buckets []string) {
 	// Each step's first read of the stream, and the read after an update that drew no answer, is
 	// sent again while the server leaves it unanswered (readAgain, updateStream), and those reads
 	// end when the client stops or the step's hang guard passes, the one a start's step takes
-	// (startHangGuard), or a test's (withKeeperStepGuard), armed on the client's clock (WithClock);
-	// each read's own limit stays on the wall clock (readLimitOf). The step's update is one send
-	// under the JetStream context's own wait, which the connection's close at a stop ends too
-	// (awaitKeeper); the next pass, 30 s later, makes the step again either way.
-	guard := startHangGuard
+	// (startHangGuard, unless WithStartHangGuard set another), or a test's (withKeeperStepGuard),
+	// armed on the client's clock (WithClock); each read's own limit stays on the wall clock
+	// (readLimitOf). The step's update is one send under the JetStream context's own wait, which
+	// the connection's close at a stop ends too (awaitKeeper); the next pass, 30 s later, makes the
+	// step again either way.
+	guard := c.ownStartGuard()
 	if c.keeperStepGuard > 0 {
 		guard = c.keeperStepGuard
 	}

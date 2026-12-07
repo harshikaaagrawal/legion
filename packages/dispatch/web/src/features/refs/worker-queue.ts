@@ -1,39 +1,34 @@
 /**
- * One Web Worker, one job at a time, for the two surfaces of this folder that own one: the parse
- * worker a long Markdown body goes to (`markdown-engine.ts`) and the renderer a mermaid diagram
- * goes to (`mermaid-diagrams.ts`). Both wanted the same queue - a ready handshake before the
- * first job, one job in flight, a deadline that starts when the worker can begin, terminate and
- * replace, drop what nobody waits for on a microtask, ignore an answer to a job already dropped -
- * and had written it twice, so a fix to either reached one of them (sjawhar/legion#2519). They
- * speak one protocol too (`WorkerReply`), so the queue reads a reply's `ready` and `id` itself
- * and neither owner writes that twice.
+ * One Web Worker, one job at a time, for Markdown parsing (`markdown-engine.ts`), Mermaid
+ * drawing (`mermaid-diagrams.ts`) and syntax colours (`code-highlighting.ts`).
+ * The queue owns the ready handshake, one job in flight, policy-selected deadlines after ready,
+ * worker replacement and cancellation. It drops abandoned queued work on a microtask and ignores
+ * answers from replaced workers. Every owner speaks `WorkerReply`, so none repeats that lifecycle.
  *
  * What differs is the policy, which `WorkerQueuePolicy` carries: what the worker is, what a job
  * is posted as, and above all what becomes of a job the worker cannot answer. The diagram
  * renderer refuses such a source, because the only thing it could do on the page is the layout
  * the worker could not finish; the parse falls back to the page's own thread, because a body
- * must end formatted whatever happened to the worker.
+ * must end formatted whatever happened to the worker. Syntax colours leave the code plain.
  *
- * A job the worker is already holding cannot be taken back, so a job the page has moved on from
- * is the one place the two still differ (`stopAnAbandonedJob`): a diagram's layout can run for
- * seconds, so the renderer is terminated and replaced, while a fresh parse worker costs more
- * than the parse it would save - the worker holds a module of its own and builds a headless
- * engine before it can answer anything - so the parse queue lets the worker finish. Its answer
- * is dropped where nobody wants it, and kept where the owner asked to keep a posted job
- * (`keepIfPosted`), which is how a streaming turn is shown the frame the worker was holding.
+ * Whether to stop a job the page has moved on from depends on the owner's policy
+ * (`stopAnAbandonedJob`). A diagram's layout can run for seconds,
+ * so the renderer is terminated and replaced. Parsing and syntax colours keep the worker's
+ * engine and let an abandoned job finish. Its answer is dropped where nobody wants it, and kept
+ * where the owner asked to keep a posted job (`keepIfPosted`), which is how a streaming turn is
+ * shown the parse the worker was holding.
  * Either way the next job waits for that one rather than being posted behind it: a turn
  * streaming into the live view hands the worker one stale frame, never one per frame.
  */
 
-/** Every job carries the key it is queued and cached under: two renders of the same body, or two
- *  blocks of the same diagram, wait on one job. */
+/** Every job carries the key it is queued and cached under. Matching bodies or blocks share a job. */
 export interface WorkerJob {
   readonly key: string;
 }
 
 /**
- * What a worker of this folder posts, which is the one protocol both of them speak: the ready
- * handshake, once its imports have loaded and before it answers anything, and then one answer
+ * What every worker of this folder posts: the ready handshake, once its module has loaded
+ * and before it answers anything, and then one answer
  * per job, naming the job by the id it was posted under. `Answered` is what the worker has to
  * say about a job, which its owner's policy turns into the answer the page keeps
  * (`WorkerQueuePolicy.answerOf`); the queue itself reads nothing of a reply but `ready` and
@@ -67,7 +62,7 @@ function anyoneIsWaiting<Job extends WorkerJob, Answer>(entry: Queued<Job, Answe
   return entry.waiters.some((waiter) => !waiter.kept);
 }
 
-/** What a queue does that its two owners do differently. */
+/** What a queue does that its owners do differently. */
 export interface WorkerQueuePolicy<Job extends WorkerJob, Answered, Answer> {
   /**
    * Terminates the worker holding a job nobody waits for any more, rather than letting it
@@ -93,8 +88,9 @@ export interface WorkerQueuePolicy<Job extends WorkerJob, Answered, Answer> {
   /** Told once, when the queue gives up on having a worker at all, so the owner can report it
    *  and arrange whatever brings one back (`recover`). */
   noWorkerFrom(error: unknown): void;
-  /** How long the worker may hold one job, read per job so a test can shorten it. */
-  limitMs(): number;
+  /** How long the worker may hold one job, or undefined for no deadline.
+   *  Read per job so a test can shorten a policy-selected deadline. */
+  limitMs(): number | undefined;
   /** Told after every change that can have emptied the queue, for an owner that answers whether
    *  its work has settled. */
   settled?(): void;
@@ -105,12 +101,12 @@ export class WorkerQueue<Job extends WorkerJob, Answered, Answer> {
   /** The jobs waiting to be posted, oldest first; the one in flight is not among them. */
   private queued: Queued<Job, Answer>[] = [];
   /** The job the worker is holding: posted and not answered. Nothing else is posted until it is
-   *  answered, its deadline runs out, or the worker is replaced. */
+   *  answered, its policy-selected deadline runs out, or the worker is replaced. */
   private inFlight: Queued<Job, Answer> | undefined;
   private worker: Worker | undefined;
   /** The worker has posted its ready handshake: it starts on a job as soon as it has one. */
   private ready = false;
-  /** The deadline of the job in flight. */
+  /** The policy-selected deadline of the job in flight, if any. */
   private timer: number | undefined;
   /** No worker will run for this page until `recover`. */
   private noWorker = false;
@@ -248,9 +244,12 @@ export class WorkerQueue<Job extends WorkerJob, Answered, Answer> {
     }
     this.queued.shift();
     this.inFlight = next;
-    this.timer = window.setTimeout(() => {
-      this.expire(next);
-    }, this.policy.limitMs());
+    const limitMs = this.policy.limitMs();
+    if (typeof limitMs === "number") {
+      this.timer = window.setTimeout(() => {
+        this.expire(next);
+      }, limitMs);
+    }
     this.policy.post(this.worker, next.id, next.job);
   }
 

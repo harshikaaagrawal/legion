@@ -221,6 +221,9 @@ func (b *liveDispatch) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if b.approvals.serve(w, req) {
 		return
 	}
+	if serveFixtureRank(b.t, w, req, b.project, b.rankIssue) {
+		return
+	}
 	if servedBootCall(b.t, w, req, b.project) {
 		return
 	}

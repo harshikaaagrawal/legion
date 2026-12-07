@@ -14,7 +14,7 @@ import (
 func TestOnlyTheTickNoticeCarriesASlotsReading(t *testing.T) {
 	oldest := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
 	reading := SlotsReading{InUse: 1, Cap: 2, Working: StateCount{Count: 1, Oldest: &oldest},
-		BelowFirstWaiting: BelowFirstWaiting{First: "ACME-2"}}
+		BelowFirstWaiting: &BelowFirstWaiting{First: "ACME-2"}}
 	reading.Line = SlotsLine(reading)
 
 	tick, err := NewOutboxRow("ACME", ControllerNotice{Kind: TickNotice, Slots: &reading}, oldest)

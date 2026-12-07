@@ -41,7 +41,7 @@ CHUNKED = ("text_of", "issue_items", "document_items")
 PROGRESS = re.compile(r"  [a-z ]+: \d+/\d+$")
 
 
-class StandInDispatch(dispatch_read.ReadOnlyDispatch):
+class StandInDispatch:
 
     def __init__(self, routes):
         self.routes = routes
@@ -101,7 +101,7 @@ def harvest_routes():
     routes = {"/api/v1/projects": [{"key": key, "name": key.title(), "default_assignee": "someone"}
                                    for key in issues]}
     for key, rows in issues.items():
-        routes[f"/api/v1/issues?project={key}&limit=200&offset=0"] = {"issues": rows, "total": len(rows)}
+        routes[f"/api/v1/issues?project={key}"] = rows
     routes.update({
         "/api/v1/projects/ALPHA/artifacts": [
             artifact("plan", "ALPHA", "plan"), notes, artifact("stray", "ALPHA", "stray", issue_key="ALPHA-9"),

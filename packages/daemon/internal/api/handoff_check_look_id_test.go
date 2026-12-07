@@ -233,7 +233,7 @@ func holdLooks(h *harness) {
 			if issue, err = record.NewStore().Issue(ctx, tx, key); err != nil {
 				return err
 			}
-			check, err = record.NewStore().ProductionCheck(ctx, tx, key)
+			check, err = record.NewStore().NewestProductionCheck(ctx, tx, key)
 			return err
 		}); err != nil {
 			return false, err

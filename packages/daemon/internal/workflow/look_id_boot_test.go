@@ -46,6 +46,34 @@ func putProductionCheck(t *testing.T, pool *pgxpool.Pool, check record.Productio
 	seedRecord(t, pool, func(tx pgx.Tx) error { return record.NewStore().PutProductionCheck(t.Context(), tx, check) })
 }
 
+// putLookBootCheckRead writes issue's newest read of its checks as the record holds it, at the
+// issue's generation, read and recorded at lookBootWoken: a read that failed with failure, or,
+// where failure is "", a read whose answer lists checks (putLookBootCheckAnswer).
+func putLookBootCheckRead(t *testing.T, pool *pgxpool.Pool, issue record.Issue, failure string, checks []dispatch.CheckBlock) {
+	t.Helper()
+	putLookBootCheckAnswer(t, pool, issue, failure, answerOf(issue.Key, nil, checks...))
+}
+
+// putLookBootCheckAnswer writes issue's newest read of its checks as the record holds it, at the
+// issue's generation, read and recorded at lookBootWoken: a read that failed with failure, or,
+// where failure is "", a read that answered answer, stored as json.Marshal encodes it, as the
+// daemon stores the answer of its close read.
+func putLookBootCheckAnswer(t *testing.T, pool *pgxpool.Pool, issue record.Issue, failure string, answer record.CheckReadAnswer) {
+	t.Helper()
+	read := record.CheckRead{Issue: issue.Key, Generation: issue.Generation, ReadAt: lookBootWoken, Failure: failure, RecordedAt: lookBootWoken}
+	if failure == "" {
+		encoded, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Answer = encoded
+	}
+	seedRecord(t, pool, func(tx pgx.Tx) error {
+		_, err := record.NewStore().PutCheckRead(t.Context(), tx, read)
+		return err
+	})
+}
+
 // lookBootOpened is when the check of each row of the boot's look tests opened, and
 // lookBootWoken when its look 2 started, under an older daemon: the boot comes half an hour into
 // that look.
@@ -161,7 +189,11 @@ func queueLookBootStart(t *testing.T, rig checkRig, issue record.Issue, check re
 // look id, marked as the new task of an open look (record.SuperviseRequest.LookReissue), and the
 // task checkTask writes now from the record's last wake and its last mark, which gives
 // check_opened_at and the look id. The look keeps its number, the check stays open, nothing else
-// of the check changes, and no other row is queued. The kinds: a look with no id; an id made for
+// of the check changes, and no other row is queued but one read of the issue's checks, queued
+// first, where the issue's newest stored read of them is not usable: none, or one that failed
+// (lookChecks). The new task then names that cause, and tells the role to read the checks itself
+// with dispatch results. Over a decoded read the boot asks for no read, and the task lists each
+// check a look runs, or says the read names none. The kinds: a look with no id; an id made for
 // the previous look; an id made for a check a later merge replaced; a look whose task an older
 // daemon wrote with no check_opened_at, whose start row stays as it was beside the new one; a
 // last look, whose new task says it is the last; and the look of an issue that runs again, a
@@ -200,10 +232,12 @@ func TestTheBootGivesEachOpenLookWithoutItsOwnIDAnIDAndATask(t *testing.T) {
 		reissues bool
 		// says is what the new task says beside check_opened_at and the look id.
 		says []string
-		// read is the checks the issue's newest stored read of its checks holds, nil for no read,
-		// and listed those of them the new task lists: the after_merge and default_branch ones no
-		// CI job runs (lookChecks).
+		// read is the checks the issue's newest stored read of its checks holds, nil for no read
+		// or one that failed, and listed those of them the new task lists: the after_merge and
+		// default_branch ones no CI job runs (lookChecks).
 		read, listed []dispatch.CheckBlock
+		// failure is why the issue's newest stored read of its checks failed, "" for none.
+		failure string
 	}{
 		{name: "no id", reissues: true, says: []string{"Look 2, woken by the wake named at the last look — production does not carry merge-43 yet."}},
 		{name: "no id, with a stored read of the issue's checks", reissues: true,
@@ -214,6 +248,12 @@ func TestTheBootGivesEachOpenLookWithoutItsOwnIDAnIDAndATask(t *testing.T) {
 			},
 			listed: []dispatch.CheckBlock{{BlockID: "c-after", ArtifactID: "verification", When: dispatch.CheckAfterMerge}},
 			says:   []string{"\nCheck c-after, when after_merge: record its result at "}},
+		{name: "no id, with a stored read of the issue's checks that failed", reissues: true, failure: "502 BAD_GATEWAY"},
+		{name: "no id, with a stored read whose checks are each before_merge or CI's", reissues: true,
+			read: []dispatch.CheckBlock{
+				{BlockID: "c-before", ArtifactID: "verification", When: dispatch.CheckBeforeMerge},
+				{BlockID: "c-after-ci", ArtifactID: "verification", When: dispatch.CheckAfterMerge, CICheck: "deploy"},
+			}},
 		{name: "an id made for the previous look", reissues: true, check: func(c record.ProductionCheck) record.ProductionCheck {
 			c.LookID, c.LookIDLook, c.LookIDOpenedAt = "PREVIOUSLOOKIDABCDEFGHIJKL", 1, c.OpenedAt
 			return c
@@ -289,16 +329,17 @@ func TestTheBootGivesEachOpenLookWithoutItsOwnIDAnIDAndATask(t *testing.T) {
 			if tc.queued != nil {
 				queueLookBootStart(t, rig, child, seeded, *tc.queued)
 			}
-			if tc.read != nil {
-				answer, err := json.Marshal(record.CheckReadAnswer{Results: dispatch.IssueResults{Issue: child.Key, Checks: tc.read}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				seedRecord(t, rig.pool, func(tx pgx.Tx) error {
-					_, err := record.NewStore().PutCheckRead(t.Context(), tx, record.CheckRead{Issue: child.Key, Generation: child.Generation,
-						ReadAt: lookBootWoken, Answer: answer, RecordedAt: lookBootWoken})
-					return err
-				})
+			if tc.read != nil || tc.failure != "" {
+				putLookBootCheckRead(t, rig.pool, child, tc.failure, tc.read)
+			}
+			// unread is why the issue's newest stored read of its checks is not usable, as the
+			// look's task names it, "" for a read whose answer decodes.
+			unread := ""
+			switch {
+			case tc.failure != "":
+				unread = "the read failed: " + tc.failure
+			case tc.read == nil:
+				unread = "no read of the checks"
 			}
 			before := productionCheck(t, rig.pool, child.Key)
 			olderStarts := lookStarts(t, rig.pool, child.Key)
@@ -328,8 +369,21 @@ func TestTheBootGivesEachOpenLookWithoutItsOwnIDAnIDAndATask(t *testing.T) {
 			if !reflect.DeepEqual(*check, kept) || !check.Open() || !check.LookOpen || check.Looks != before.Looks {
 				t.Fatalf("the check after the boot = %+v, want it open at look %d with its look open, as it was but for the look id: %+v", check, before.Looks, kept)
 			}
-			if len(queued) != 1 || queued[0] != string(record.OutboxKindSupervise) {
-				t.Fatalf("rows the boot queued = %q, want one start row of the look", queued)
+			want := []string{string(record.OutboxKindSupervise)}
+			if unread != "" {
+				want = append([]string{string(record.OutboxKindCloseRead)}, want...)
+			}
+			if !slices.Equal(queued, want) {
+				t.Fatalf("rows the boot queued = %q, want %q: one start row of the look, after one read of the checks where the newest read is not usable (%q)", queued, want, unread)
+			}
+			reads := issueOutboxOf(t, rig.pool, child.Key, string(record.OutboxKindCloseRead))
+			if unread != "" {
+				var asked record.CloseRead
+				if len(reads) != 1 || json.Unmarshal(reads[0].payload, &asked) != nil || asked.Generation != child.Generation || reads[0].nextAt.After(rig.clock.now) {
+					t.Fatalf("%s's reads of its checks after the boot = %+v, want one at its generation %d, due now (%s)", child.Key, reads, child.Generation, rig.clock.now)
+				}
+			} else if len(reads) != 0 {
+				t.Fatalf("%s's reads of its checks after the boot = %+v, want none: its newest read decodes", child.Key, reads)
 			}
 			starts := lookStarts(t, rig.pool, child.Key)
 			if len(starts) != len(olderStarts)+1 || !slices.EqualFunc(starts[:len(olderStarts)], olderStarts, func(a, b record.SuperviseRequest) bool { return reflect.DeepEqual(a, b) }) {
@@ -342,8 +396,21 @@ func TestTheBootGivesEachOpenLookWithoutItsOwnIDAnIDAndATask(t *testing.T) {
 					start, before.Role, before.Looks, before.OpenedAt, child.Generation)
 			}
 			openedAt := before.OpenedAt.UTC().Format(time.RFC3339Nano)
-			if want := checkTask(child, *check, id, before.LastWakeKind, before.LastWakeDetail, before.Last, tc.listed); start.Task != want {
+			if want := checkTask(child, *check, id, before.LastWakeKind, before.LastWakeDetail, before.Last, tc.listed, unread); start.Task != want {
 				t.Fatalf("the boot's task =\n%s\nwant checkTask's text of now:\n%s", start.Task, want)
+			}
+			switch {
+			case unread != "":
+				for _, line := range []string{unread, "`dispatch results --issue " + child.Key + "`"} {
+					if !strings.Contains(start.Task, line) {
+						t.Fatalf("the boot's task over a read that is not usable =\n%s\nwant it to say %q", start.Task, line)
+					}
+				}
+				if strings.Contains(start.Task, checkTaskNamesNoCheck) {
+					t.Fatalf("the boot's task over a read that is not usable =\n%s\nwant no word that the document names no check", start.Task)
+				}
+			case len(tc.listed) == 0 && !strings.Contains(start.Task, checkTaskNamesNoCheck):
+				t.Fatalf("the boot's task over a decoded read that names no check a look runs =\n%s\nwant it to say %q", start.Task, checkTaskNamesNoCheck)
 			}
 			for _, line := range append([]string{"your report names it with check_opened_at `" + openedAt + "`.", intake.LookIDLine(id)}, tc.says...) {
 				if !strings.Contains(start.Task, line) {

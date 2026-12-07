@@ -125,7 +125,7 @@ func WriteAskResolutionAt(ctx context.Context, tx pgx.Tx, ask model.Ask, kind, r
 
 // PlanAskResolution decides the close of ask as WriteAskResolutionAt writes it - the kind, the
 // reason, who closed it, and the Dispatch words a decline alone carries, made at at
-// (askResolution) - and plans it through the one writer of an ask's answer state (planSettle:
+// (AskResolution) - and plans it through the one writer of an ask's answer state (planSettle:
 // from the ledger joined to ctx where one queues tx's writes, which records the plan as the ask's
 // latest), writing nothing. It answers the planned write, which the caller queues where it makes
 // the write (asks.Settled.Queue), and the ask as that write leaves it. What the write states on
@@ -133,7 +133,7 @@ func WriteAskResolutionAt(ctx context.Context, tx pgx.Tx, ask model.Ask, kind, r
 // before its first write: the close of an issue plans the withdrawal of each open ask before its
 // own update, and queues each after it.
 func PlanAskResolution(ctx context.Context, tx pgx.Tx, ask model.Ask, kind, reason string, actor model.Actor, at time.Time, held *graphstore.Uncaused) (asks.Settled, model.Ask, error) {
-	resolution := askResolution(kind, reason, actor, at)
+	resolution := AskResolution(kind, reason, actor, at)
 	change := asks.Resolved(resolution)
 	change.Who, change.At, change.Held = actor, resolution.At, held
 	settled, err := planSettle(ctx, tx, ask.ID, change)
@@ -144,10 +144,12 @@ func PlanAskResolution(ctx context.Context, tx pgx.Tx, ask model.Ask, kind, reas
 	return settled, ask, nil
 }
 
-// askResolution is the resolution that a close of an ask with kind and reason makes in actor's
+// AskResolution is the resolution that a close of an ask with kind and reason makes in actor's
 // name at at, as the one writer of an ask's answer state stores it on the ask's node and its row:
-// made at at in UTC, and carrying model.DeclineDispatchWords under a decline alone.
-func askResolution(kind, reason string, actor model.Actor, at time.Time) model.AskResolution {
+// made at at in UTC, and carrying model.DeclineDispatchWords under a decline alone. The seed's
+// resolved, withdrawn and declined asks (cmd/dispatch-seed's drawAsk and transitionAsk) are built
+// with it too, so they hold what a close through this package would.
+func AskResolution(kind, reason string, actor model.Actor, at time.Time) model.AskResolution {
 	resolution := model.AskResolution{Kind: kind, Reason: reason, Actor: actor, At: at.UTC()}
 	if kind == model.AskResolutionDeclined {
 		resolution.DispatchWords = model.DeclineDispatchWords

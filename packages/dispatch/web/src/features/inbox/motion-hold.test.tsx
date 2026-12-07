@@ -14,10 +14,12 @@ import { useMotionHold } from "./motion-hold";
 function Harness({
   card = "none",
   data,
+  onPick,
   settleMs = 400,
 }: {
   card?: "none" | "other" | "own";
   data: string;
+  onPick?: (data: string) => void;
   settleMs?: number;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -33,6 +35,9 @@ function Harness({
           owner
         </a>
         <span data-testid="motion-data">{listed}</span>
+        <button onClick={() => onPick?.(listed)} type="button">
+          Pick
+        </button>
       </div>
       {card === "none" ? null : <div data-testid="ref-card" id="ref-preview" role="tooltip" />}
     </>
@@ -117,23 +122,63 @@ test("pointerleave adopts held data immediately", () => {
   }
 });
 
-test("a press after movement adopts data immediately", () => {
+test("a press after movement keeps held data through its click, then adopts the latest data", () => {
   jest.useFakeTimers();
-  const view = render(<Harness data="first" />);
+  const picked: string[] = [];
+  const onPick = (data: string) => picked.push(data);
+  const view = render(<Harness data="first" onPick={onPick} />);
 
   try {
-    const root = screen.getByTestId("motion-root");
-    // user-event has no bare pointermove: hover sends a fixed mouse sequence, not the one move this hold arms on.
-    fireEvent.pointerMove(root);
-    view.rerender(<Harness data="second" />);
+    const pick = screen.getByRole("button", { name: "Pick" });
+    // Bare events let the read land between movement and the press, and the settle timer expire
+    // while the button is down, without user-event adding a different pointer sequence.
+    fireEvent.pointerMove(pick);
+    view.rerender(<Harness data="second" onPick={onPick} />);
     expect(shown()).toBe("first");
-    // user-event has no bare pointerdown: click would follow it with mouseup, click and a focus the hold never sees.
-    fireEvent.pointerDown(root);
-    expect(shown()).toBe("second");
+    fireEvent.pointerDown(pick);
+    expect(shown()).toBe("first");
+    act(() => jest.advanceTimersByTime(400));
+    expect(shown()).toBe("first");
+    view.rerender(<Harness data="third" onPick={onPick} />);
+    // Release the raw down without user-event adding another press or advancing the held clock.
+    fireEvent.pointerUp(pick);
+    // Send this press's click in the same task as pointerup, before advancing the release timer.
+    fireEvent.click(pick);
+    expect(picked).toEqual(["first"]);
+    expect(shown()).toBe("first");
+    act(() => jest.advanceTimersByTime(0));
+    expect(shown()).toBe("third");
   } finally {
     view.unmount();
   }
 });
+
+test.each(["pointerUp", "pointerCancel"] as const)(
+  "a press released outside the list by %s ends the hold",
+  (release) => {
+    jest.useFakeTimers();
+    const view = render(<Harness data="first" />);
+    try {
+      const root = screen.getByTestId("motion-root");
+      // user-event's hover sends a mouse sequence; arm only the motion hold before the read lands.
+      fireEvent.pointerMove(root);
+      view.rerender(<Harness data="second" />);
+      // Send only pointerdown so the press stays held; user-event's click would release it too.
+      fireEvent.pointerDown(root);
+      // user-event's unhover sends a mouse sequence; send only pointerleave with an outside relatedTarget.
+      fireEvent.pointerLeave(root, { relatedTarget: document.body });
+      // user-event's hover adds mouse transitions; send only a move while this raw press stays down.
+      fireEvent.pointerMove(root);
+      act(() => jest.advanceTimersByTime(400));
+      expect(shown()).toBe("first");
+      fireEvent[release](document.body);
+      act(() => jest.advanceTimersByTime(0));
+      expect(shown()).toBe("second");
+    } finally {
+      view.unmount();
+    }
+  }
+);
 test("without pointer movement, the next render adopts data synchronously", () => {
   const view = render(<Harness data="first" />);
 

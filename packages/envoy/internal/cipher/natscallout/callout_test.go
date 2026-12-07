@@ -18,6 +18,7 @@ import (
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/cipher/oauthwire"
 	"github.com/sjawhar/envoy/internal/cipherclient"
+	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/logtest"
 	"github.com/sjawhar/envoy/internal/metrics"
 	"github.com/sjawhar/envoy/internal/testnats"
@@ -39,6 +40,58 @@ func startServiceWith(t *testing.T, settings Settings, deps Deps, decide decideF
 	t.Cleanup(service.Close)
 	require.NoError(t, service.Ready(testwait.Context(t)), "the auth service's subscription never reached the server")
 	return service
+}
+
+// replicaOption sets one of a test replica's own settings (replicaSettings). Each replica reads
+// only its own, so the tests that tune one run beside each other.
+type replicaOption func(*replicaSettings)
+
+func (s Settings) withReplica(options ...replicaOption) Settings {
+	rs := deployed()
+	for _, option := range options {
+		option(&rs)
+	}
+	s.replica = &rs
+	return s
+}
+
+func startTuned(t *testing.T, url string, keys testnats.CalloutKeys, deps Deps, decide decideFunc, options ...replicaOption) *Service {
+	t.Helper()
+	return startServiceWith(t, serviceSettings(t, url, keys).withReplica(options...), deps, decide)
+}
+
+func replicaSlots(n int) replicaOption {
+	return func(rs *replicaSettings) { rs.slots = n }
+}
+
+func replicaWaitingBound(n int) replicaOption {
+	return func(rs *replicaSettings) { rs.maxWaiting = n }
+}
+
+func replicaRefusingBound(n int) replicaOption {
+	return func(rs *replicaSettings) { rs.maxRefusing = n }
+}
+
+func replicaLiveness(tick, bound time.Duration) replicaOption {
+	return func(rs *replicaSettings) { rs.tick, rs.bound = tick, bound }
+}
+
+func replicaBudget(d time.Duration) replicaOption {
+	return func(rs *replicaSettings) { rs.budget = d }
+}
+
+// replicaRefusalWork uses a sleep to stand in for the CPU each refusal costs, so a storm's worth
+// of refusals would take much longer if they ran one at a time on the delivery goroutine.
+func replicaRefusalWork(cost time.Duration) replicaOption {
+	return func(rs *replicaSettings) { rs.refusalWork = func() { time.Sleep(cost) } }
+}
+
+func replicaRedialWait(take func(pass int, wait time.Duration) time.Duration) replicaOption {
+	return func(rs *replicaSettings) { rs.redialWait = take }
+}
+
+func replicaHoldDelivery(h *deliveryHold) replicaOption {
+	return func(rs *replicaSettings) { rs.holdDelivery = h.hold }
 }
 
 // serviceSettings are the settings of an auth service that connects to the server at url with
@@ -278,16 +331,15 @@ func TestRequestsAreEncryptedToTheServiceKey(t *testing.T) {
 	}
 }
 
-// A request in the clear is refused under its own label and logged at error whatever else is true
-// of it, a request the hub has already given up on included: the label is how an operator learns
-// the hub's callout lost its curve key, which a drop would hide. A hub with no curve key sends two
-// requests; the second is held past its lifetime, after the first has shown the replica the hub's
-// clock, and both are refused as unsealed, none dropped. The first is in the reporter's first
-// line; the late one, inside the same minute, is in the line the replica writes as it closes, at
-// error too.
+// A request in the clear is refused and logged at error even when the hub has given up on it.
+// A drop would hide from the operator that the hub lost its curve key. Wait for the reporter's
+// first ERROR line so the two refusals cannot be counted on the same line. Only seven seconds
+// pass on the replica's clock, so the reporter leaves the second ERROR line for Close to write.
 func TestAnUnsealedRequestIsRefusedEvenWhenTheHubHasGivenUpOnIt(t *testing.T) {
-	// Not parallel: holdDeliveries writes holdDelivery, a package variable a replica reads
-	target, entered, release := holdDeliveries(t)
+	t.Parallel()
+	start := time.Now()
+	fake := clocktest.New(start)
+	hold := newDeliveryHold()
 	keys := testnats.NewCalloutKeys(t)
 	config := keys
 	config.XKeyPublic = ""
@@ -295,27 +347,26 @@ func TestAnUnsealedRequestIsRefusedEvenWhenTheHubHasGivenUpOnIt(t *testing.T) {
 	first, late := newSession(t, "ses_first", 15*time.Minute), newSession(t, "ses_late", 15*time.Minute)
 	log := &logtest.Buffer{}
 	registry := metrics.New()
-	service := startService(t, url, keys, Deps{Introspect: introspector(first, late), Log: slog.New(slog.NewTextHandler(log, nil)), Metrics: NewMetrics(registry)}, Decide)
+	deps := Deps{Introspect: introspector(first, late), Log: slog.New(slog.NewTextHandler(log, nil)), Metrics: NewMetrics(registry), Clock: fake}
+	service := startTuned(t, url, keys, deps, Decide, replicaHoldDelivery(hold), replicaLiveness(20*time.Millisecond, 10*time.Second))
+	t.Cleanup(hold.release)
 
 	_, err := connectSession(t, url, first, nil)
 	require.ErrorIs(t, err, nats.ErrAuthorization)
-	target.Store(service)
-	refused := make(chan error, 1)
-	go func() {
-		_, err := connectSession(t, url, late, nil)
-		refused <- err
-	}()
-	<-entered
-	time.Sleep(7 * time.Second)
-	release()
-	require.ErrorIs(t, <-refused, nats.ErrAuthorization)
-	testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "both requests refused as unsealed", func() bool {
-		return strings.Contains(scrape(t, registry), `outcome="refused",reason="unsealed"} 2`)
+	testwait.Next(t, "the first unsealed refusal reported at error", log.Stream(), func(line string) bool {
+		return strings.Contains(line, "unsealed=1") && strings.Contains(line, "level=ERROR")
 	})
-	testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the first request in the clear logged at error", func() bool {
-		return strings.Contains(log.String(), "arrived in the clear")
+	hold.arm()
+	refused := connectSessionInBackground(t, url, late)
+	testwait.Receive(t, "the late request to reach the delivery hold", hold.entered)
+	fake.Advance(7 * time.Second)
+	hold.release()
+	require.ErrorIs(t, testwait.Receive(t, "the late client's refusal", refused), nats.ErrAuthorization)
+	testwait.Until(t, "both requests counted as unsealed refusals", func() (string, bool) {
+		measured := scrape(t, registry)
+		require.NotContains(t, measured, `reason="hub_gave_up"`, "the request in the clear was dropped")
+		return measured, strings.Contains(measured, `outcome="refused",reason="unsealed"} 2`)
 	})
-	require.NotContains(t, scrape(t, registry), `reason="hub_gave_up"`, "the request in the clear was dropped")
 	service.Close()
 	lines := log.Lines("arrived in the clear")
 	require.Equal(t, 2, strings.Count(lines, "level=ERROR"), "each request in the clear was not logged at error:\n%s", lines)
@@ -366,9 +417,8 @@ func TestASessionCannotSubscribeTheAuthSubject(t *testing.T) {
 
 // Two replicas answer in one queue group, so the server sends each request to one of them: with
 // both up, every connection is decided once. After one closes, every client is still admitted:
-// the closed replica left the group, so the server sends it nothing. The control closes the healthy
-// replica too, then lets the sole queued replica receive a request without answering it. Its
-// callback proves the plant fired, and the client's refusal proves the missing answer mattered.
+// the closed replica left the group, so the server sends it nothing. The control's subscriber
+// never answers; its callback distinguishes a missing answer from a request never routed to it.
 func TestOneStoppedReplicaDelaysNoConnection(t *testing.T) {
 	t.Parallel()
 	keys := testnats.NewCalloutKeys(t)
@@ -386,7 +436,7 @@ func TestOneStoppedReplicaDelaysNoConnection(t *testing.T) {
 		}}
 	}
 	stopped := startService(t, url, keys, deps(&stoppedDecided), Decide)
-	healthy := startService(t, url, keys, deps(&healthyDecided), Decide)
+	startService(t, url, keys, deps(&healthyDecided), Decide)
 
 	for _, s := range sessions[:10] {
 		nc, err := connectSession(t, url, s, nil)
@@ -406,23 +456,17 @@ func TestOneStoppedReplicaDelaysNoConnection(t *testing.T) {
 		"the closed replica decided %d authorization requests after it left the queue group", stoppedDecided.Load()-stoppedAtClose)
 
 	t.Run("control: the sole replica receives but does not answer", func(t *testing.T) {
-		healthy.Close()
+		t.Parallel()
+		_, url := startQuickCalloutServer(t, keys)
 		hung, err := testnats.ConnectSeed(t, url, keys.ServiceSeed)
 		require.NoError(t, err)
 		defer hung.Close()
 		received := make(chan struct{})
 		_, err = hung.QueueSubscribe(authSubject, queueGroup, func(*nats.Msg) { close(received) })
 		require.NoError(t, err)
-		require.NoError(t, hung.Flush())
+		require.NoError(t, hung.FlushWithContext(testwait.Context(t)))
 
-		result := make(chan error, 1)
-		go func() {
-			nc, err := connectSession(t, url, sessions[0], nil)
-			if err == nil {
-				nc.Close()
-			}
-			result <- err
-		}()
+		result := connectSessionInBackground(t, url, sessions[0])
 		testwait.Receive(t, "the non-answering replica to receive the broker's authorization request", received)
 		require.Error(t, testwait.Receive(t, "the client connection to be refused after its auth request had no answer", result))
 	})

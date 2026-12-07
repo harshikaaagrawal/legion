@@ -1,0 +1,32 @@
+kind: Changed
+body: |-
+  The listener recognises a Legion daemon's own broker token: a token whose session is
+  `legion-daemon:<P>`, under the named project scope, with the one project `P`, that carries the
+  broker's Legion status (the scope `legion-status`, which the broker grants only to a daemon's
+  own exchange entry). Such a token may make the daemon's clean stop of another session's
+  registration (`DELETE /v1/sessions/<session>` naming `if_not_registered_after`), as the shared
+  bearer may, if the stop's moment is no more than five minutes past the listener's clock. That
+  bound catches a daemon whose clock runs ahead; it does not narrow the power, since a stop dated
+  now removes any registration standing, so a daemon's token can remove the current registration
+  of any session, as the shared bearer can. The sender limit does not count its messages. The
+  same token's unconditional delete of another session, a delete that names only
+  `client_instance_id`, and a stop dated further ahead are refused 403. Every other broker token
+  is held to its own session as before, and so is a token without the Legion status, whatever its
+  session, scope and projects: a self-named `legion-daemon:<P>` token that an older broker
+  minted, or the token of an entry that fixes such a session and is not a daemon's own.
+
+  The listener answers a broker token that the broker no longer holds as live 401 with
+  `code: BROKER_TOKEN_NOT_ACTIVE`, as Dispatch does, so the Go token transport drops it and trades
+  again. Every other refused credential gets the same plain 401 as before.
+
+  The secrets broker refuses a session that opens `legion-daemon:` in an exchange whose request
+  names its own session, and refuses a pod-session registration of one (400 `SESSION_INVALID`).
+  Only the fixed session of an exchange entry may be such a name, and the broker grants the Legion
+  status only to a daemon's own entry, so only that entry mints a token the listener takes for a
+  daemon's. An older broker's self-named `legion-daemon:<P>` token carries no Legion status, so
+  this listener does not take it for a daemon's. Deploy the broker (`cipherd`) of this release
+  before, or with, its listener: an older broker lets a caller name such a session for itself,
+  which this release's broker refuses.
+time: 2026-11-21T02:44:40Z
+custom:
+    Issue: pr7242

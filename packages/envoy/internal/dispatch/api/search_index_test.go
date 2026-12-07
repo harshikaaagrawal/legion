@@ -231,8 +231,8 @@ func TestTheCrossProjectQuestionStatementReadsTheHNSWIndex(t *testing.T) {
 // through embeddings_kind_project (migration 20261110155257) and a sort of them, not a walk of
 // embeddings_cosine filtered down to them: on the load-test deployment that is 800 of 800
 // windows in 13.7 ms against 2 of 800 in 225 ms (INFRA-988). The unscoped statement's own plan
-// is the test above, which reads embeddings_cosine for all five arms; one "$2 is empty, or it
-// matches" predicate would have to be planned once for all of them and can lose any.
+// is the test above, which reads each arm's HNSW index (searchMeaningArmIndexes); one "$2 is
+// empty, or it matches" predicate would have to be planned once for all of them and can lose any.
 //
 // It is also the switch's other side. The statement explained is the one the read path itself
 // picks for this project (meaningStatementFor) over the flag it itself reads

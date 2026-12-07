@@ -207,6 +207,21 @@ Biome formats, lints and organizes the copies as it does every file of `src/`, a
     In `adopt`, the editor makes its `EditorUndoManager`, passes it to `yUndoOpts` immediately before connecting, and then moves the collab plugins to the front of the view and `prosePluginsCtx`.
     The handle's `destroy` releases the manager after disconnecting the collab service.
 
+67. `src/lib.ts` installs `sublistOnMarkerLineSchema` from `./empty-list-paragraph` right after the block-id plugins, and `src/lib-headless.ts` gets it right after the block-id schemas through `createProofSchema` (`./proof-schema.ts`).
+    `sublistOnMarkerLineSchema` keeps block ids and writes a list item that opens with an empty paragraph and holds a sublist next without that paragraph, so the sublist's first line goes on the item's marker line, as the Go renderer writes it.
+    It does so only where that line can interrupt a paragraph: the sublist is a bullet list or an ordered list starting at 1, and the first line of its first item holds more than list markers.
+    It writes a task whose first child is an empty paragraph and whose second child is a bullet list or an ordered list as a plain item, which that rule then takes as any other item: a task's box cannot stand before a line break, no Markdown reads an empty task back as a task, and the Go renderer writes an empty task as a plain empty item and refuses one that holds more.
+    It writes every other task as the preset writes it.
+    Both files also give their markdown writer that module's `nonInterruptingSublistJoin` as a `join` rule beside its `handlers`: `src/lib.ts` in `remarkStringifyOptionsCtx`, `src/lib-headless.ts` in `serializeProcessor`'s remark-stringify options.
+    It writes one blank line after a list item's paragraph that holds text, when the block right after that paragraph is a list that cannot interrupt it: an ordered list starting at a number other than 1, or a list whose first item still opens with an empty paragraph followed by nothing or by a list (an item that `sublistOnMarkerLineSchema` writes on its marker's line reaches remark without that paragraph).
+    The block before the list must be that paragraph itself, not a list or a quote that ends in one, which the Go renderer's `blockEndsInParagraph` also takes.
+    The blank line makes the sublist read back as a list and not as more of the paragraph.
+
+68. `src/lib.ts` installs `codeHighlightingPlugin` from `./code-highlighting-plugin`, passes the host's optional `highlightCode`, and re-exports only the `CodeHighlighter` and `CodeToken` types from `./code-highlighting`.
+    It colours code with view decorations, without changing document nodes.
+    `src/lib.css` replaces the unused Prism token rules with the foreground-only `.proof-code-token` rule.
+    Dispatch owns the language table, Shiki worker, request queue and read-only styles.
+
 ## The two micromark copies
 
 `src/directive-factories.ts` and `src/html-flow.ts` have no counterpart in the fork.

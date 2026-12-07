@@ -69,12 +69,15 @@ jobs:
     # CPU of this runner, so it lasts as long as its slowest worker. That is the one that runs
     # scripts/skill-scenarios/rig.test.ts, whose row "a notice kept before the launch reaches a
     # child owner's RPC session as a card and starts its turn, and one kept for another role does
-    # not" runs a child owner's whole run, the label's build included, and then its control's one
-    # run, which waits out its 60 s bound: the row took 243 s to 328 s, and the file ended 306 s to
-    # 398 s into steps of 308 s to 398 s, in the five runs of probe run 46049571159 (2026-11-27,
-    # jobs 140677236784, 140677236930, 140677236584, 140677236787 and 140677236872); 500 of the 520
-    # above is over the slowest of them. The earlier single Test pi-legion command took 442 s
-    # (run 46871977679, job 143429515410), also under 500 s. Before the control's three runs became one,
+    # not" runs one rig batch of two cells: a child owner's whole run, the labels' one build
+    # included, and then its control's one run, which waits out its 10 s bound; both owners claim
+    # their role 1 s after claims/ready. When it ran two batches in series, both owners claimed at
+    # the plugin's 30 s first-turn bound and the control waited out a 60 s bound: the row took
+    # 243 s to 328 s, and the file ended 306 s to 398 s into steps of 308 s to 398 s, in the five
+    # runs of probe run 46049571159 (2026-11-27, jobs 140677236784, 140677236930, 140677236584,
+    # 140677236787 and 140677236872); 500 of the 520 above is over the slowest of them. The earlier
+    # single Test pi-legion command took 442 s (run 46871977679, job 143429515410), also under
+    # 500 s. Before the control's three runs became one,
     # the step took a median 492 s and at most 567 s on the 37 green merge groups of that day.
     # The row's own limit is 1,200 s, so a row that reaches it still
     # leaves the job under the 40 minutes below. Run one after another, the files took a median

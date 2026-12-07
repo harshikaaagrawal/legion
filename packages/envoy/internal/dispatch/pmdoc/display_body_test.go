@@ -1,7 +1,6 @@
 package pmdoc
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -248,38 +247,41 @@ func commentsAgainstEachOther(size int) string {
 	return strings.Repeat("<!---->", size/len("<!---->"))
 }
 
-// commentsAgainstEachOtherFull is the full size of the body TestDisplayBodyIsLinearInItsComments
-// grows to: 280,000 characters, the body raw-html-import.test.ts holds the browser's scan to.
+// commentsAgainstEachOtherFull is the 280,000-character body raw-html-import.test.ts holds the
+// browser's scan to.
 const commentsAgainstEachOtherFull = 280_000
 
 // A body of comments written against each other costs its length, not its length squared: any
-// commenter can write one. The scan reads the seam off the end of one buffer, so its CPU time grows
-// less than growthBound times over each growthScale-fold step up to those 280,000 characters
-// (timeGrowsLinearly); a scan that walked back over what it kept at every seam grows about
-// growthScale² times and fails at the first step. The row is timed, not counted, for the call its
-// fault would repeat (bodyCommentScan).
+// commenter can write one. The row counts the scan at two sizes growthStep apart: the statements
+// it runs, the bytes it allocates and the bytes its searches for an opener or a closer reach
+// (ScanWork). A scan that starts over for each comment, for either its opener or its closer,
+// reads about growthStep² times as many bytes at the larger size and fails.
 func TestDisplayBodyIsLinearInItsComments(t *testing.T) {
-	t.Parallel()
-	growEachLinearly(t, bodyCommentRows())
+	runLinearRow(t)
 }
 
-// bodyCommentRows are TestDisplayBodyIsLinearInItsComments's rows.
-func bodyCommentRows() []linearRow {
-	return []linearRow{{"dropping comments written against each other", commentsAgainstEachOtherFull, bodyCommentScan, func(size int) func() (string, error) {
+// displayBodyCommentShapes is TestDisplayBodyIsLinearInItsComments's one leaf, which fails when
+// anything of the body draws.
+func displayBodyCommentShapes() []countedShape {
+	leaf := linearShape("dropping comments written against each other", "withoutHTMLComments", "byte")
+	// Five comments (35 bytes) are the smallest input with a nonzero allocation count.
+	// The harness rejects four comments (28 bytes) because the counted build allocates nothing.
+	const small = 36
+	leaf.sizes = [2]int{small, small * growthStep}
+	// Go 1.27.3 reading.
+	leaf.reading = countedReading{past: 4.714285714285714, most: 5.527777777777778, scanMost: 0.9444444444444444, pastMost: 18.857142857142858, bytesPastMost: 3.8095238095238093, targetC: 0.5, bytesTargetC: 0.5}
+	leaf.prepare = func(t *testing.T, size int) (int, int, func() countedResult) {
 		body := commentsAgainstEachOther(size)
-		return func() (string, error) {
-			if shown := withoutHTMLComments(body); shown != "" {
-				return "", fmt.Errorf("%d characters of comments draw as %.40q, want nothing", len(body), shown)
+		return size, len(body), func() countedResult {
+			shown := withoutHTMLComments(body)
+			if shown != "" {
+				t.Fatalf("%d characters of comments draw as %.40q, want nothing", len(body), shown)
 			}
-			return "nothing drawn", nil
+			return countedResult{text: shown}
 		}
-	}}}
+	}
+	return []countedShape{leaf}
 }
-
-// bodyCommentScan is the call the row of TestDisplayBodyIsLinearInItsComments would repeat were
-// the scan to read the value again at every comment: withoutHTMLComments searches the rest of the
-// value for the next opener, and htmlCommentEnd for the closer, each in one call.
-const bodyCommentScan = "strings.Index for the next opener or closer over the rest of the value"
 
 // The same body at its full size draws as nothing: the scan answers no text, and the body reading
 // draws the one empty paragraph a document holding nothing is (displayDocument).

@@ -84,6 +84,10 @@ type stepRecordsRig struct {
 	// confirmations is each fact that a role's agent took its work, once a boot of the daemon has
 	// applied it (overrides.taskConfirmedApplied), which startTurn waits on.
 	confirmations taskConfirmations
+	// clock, where it is set, is the clock each later boot's daemon runs on (overrides.clock) in
+	// place of fakeRuntime's stillClock, whose timers never fire. A test sets it where a hold it
+	// reaches lapses only at a timer, as an adoption held for a turn's report does at its grace.
+	clock supervise.Clock
 }
 
 // taskConfirmations counts, by claim and delivery, each fact that a role's agent took its work
@@ -334,6 +338,9 @@ func (r *stepRecordsRig) boot() {
 	}
 	o.taskConfirmedApplied = r.confirmations.add
 	o.totalsClock = r.readClock
+	if r.clock != nil {
+		o.clock = r.clock
+	}
 	logger := slog.New(slog.NewMultiHandler(r.log().Handler(), slog.NewJSONHandler(r.logs, nil)))
 	r.d = startDaemonLogging(r.t, r.cfg, o, logger)
 }

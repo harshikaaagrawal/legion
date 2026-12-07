@@ -3,11 +3,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	neturl "net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/sjawhar/envoy/internal/pgmigrate"
 	"github.com/sjawhar/envoy/internal/pgmigrate/pgmigratetest"
 	"github.com/sjawhar/envoy/internal/testpg/testdb"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 var censusBase = fstest.MapFS{
@@ -297,7 +301,9 @@ func TestCensusExemptsNoMigrationTheRunnerReadsAsOtherStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		testwait.Returns(t, "every connection of the runner's one-connection pool to come back, so the pool closes", pool.Close)
+	})
 	runner := &Store{Pool: NewPool(pool)}
 	if err := runner.migrate(ctx, set); err != nil {
 		t.Fatalf("migrate the set the census exempted: %v", err)
@@ -410,7 +416,9 @@ func TestCensusAndTheRunnerResolveNamesAlikeAfterStoredCodeChangesTheSession(t *
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(pool.Close)
+				t.Cleanup(func() {
+					testwait.Returns(t, "every connection of the runner's one-connection pool to come back, so the pool closes", pool.Close)
+				})
 				return &Store{Pool: NewPool(pool)}
 			}
 			store, url := database()
@@ -839,13 +847,15 @@ func TestCensusRefusesALockHolderWhoseAgeItCannotSee(t *testing.T) {
 	}
 }
 
-// A WAL sender holding a lock on a touched table in a transaction older than the bound refuses,
-// though it is of the census's own role and its state is visible: Postgres never records a WAL
-// sender's transaction start, to any role, and a replication=database connection runs SQL, so
-// the census cannot rule out the long transaction it exists to catch. It is listed with the long
-// transactions, and nothing names it as in no transaction. A replication=database connection
-// needs a role with REPLICATION and a server with max_wal_senders above 0 (the default is 10),
-// not wal_level=logical, which only logical decoding needs.
+// A WAL sender holding a lock on a touched table in a transaction refuses, whatever the
+// transaction's age, though it is of the census's own role and its state is visible: Postgres
+// never records a WAL sender's transaction start, to any role, and a replication=database
+// connection runs SQL, so the census cannot rule out the long transaction it exists to catch. So
+// the census is taken at once, with no wait for the sender's transaction to pass the 1 s bound,
+// whose passing the census cannot see. It is listed with the long transactions, and nothing names
+// it as in no transaction. A replication=database connection needs a role with REPLICATION and a
+// server with max_wal_senders above 0 (the default is 10), not wal_level=logical, which only
+// logical decoding needs.
 func TestCensusRefusesAWALSenderHoldingALockInATransaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -873,7 +883,7 @@ func TestCensusRefusesAWALSenderHoldingALockInATransaction(t *testing.T) {
 	if backendType != "walsender" || state != "idle in transaction" || !noStart {
 		t.Fatalf("the holder reads as backend_type %q, state %q, xact_start null %v; want a walsender idle in transaction with no xact_start", backendType, state, noStart)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	// No wait for the sender's transaction to grow old: the census reads no age for it to judge.
 	report, err := census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{LongTransaction: time.Second})
 	if err != nil {
 		t.Fatalf("census: %v", err)
@@ -1129,12 +1139,18 @@ func TestCensusAdmitsTheSplitProjectKeyMigrationsAndRefusesTheOldIndexShape(t *t
 }
 
 // pendingCensus is the census, under options, of the embedded set's migrations numbered up to
-// through, over a database at base. It answers the report, the index of version's entry in
-// report.Pending, and that entry. It fails the test when the census returns an error, and when
-// version is not pending.
+// through, over a copy of the template at base (pendingEntry).
 func pendingCensus(t *testing.T, base, through, version int, options pgmigrate.CensusOptions) (*pgmigrate.Report, int, *pgmigrate.MigrationCensus) {
 	t.Helper()
-	store := openMigratedTestStore(t, base)
+	return pendingEntry(t, openMigratedTestStore(t, base), through, version, options)
+}
+
+// pendingEntry is the census, under options, of the embedded set's migrations numbered up to
+// through, over store's database. It answers the report, the index of version's entry in
+// report.Pending, and that entry. It fails the test when the census returns an error, and when
+// version is not pending. The census writes nothing, so two of them may read one database.
+func pendingEntry(t *testing.T, store *Store, through, version int, options pgmigrate.CensusOptions) (*pgmigrate.Report, int, *pgmigrate.MigrationCensus) {
+	t.Helper()
 	report, err := census(context.Background(), store.Pool.Config().ConnString(), migrationsThrough(t, through), options)
 	if err != nil {
 		t.Fatalf("census: %v", err)
@@ -1253,6 +1269,92 @@ func TestCensusAdmitsTheMeaningArmIndexesAtAnyTableSize(t *testing.T) {
 			t.Errorf("%s at a table limit of 1 byte: refusals %q, concurrent index %v; want no refusal and the concurrent build admitted",
 				entry.Migration.Name, entry.Refusals, entry.ConcurrentIndex)
 		}
+	}
+}
+
+// The census a deploy takes before the two migrations of a project's delivery-rank setting admits
+// both and finds neither touching projects, whose reads production's serving release holds almost
+// always, so a migration that locks projects above a reader's ACCESS SHARE waits behind them
+// (TestTheProjectRankOrderMigrationsRunBesideAnExclusiveLockOnProjects). Over production's
+// database (openBeforeTheRankOrderSetting, first false), holding projects, the census of the whole
+// embedded set, under the options store.Census gives (pgmigrate.CensusOptions{}), holds exactly
+// those two pending, neither refused, and no table any pending entry touches is projects. The
+// first text of 20261201141645, an ALTER TABLE of projects, touches it.
+func TestCensusAdmitsTheProjectRankOrderMigrationsTouchingNoProjects(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := openBeforeTheRankOrderSetting(t, false)
+	if _, err := store.Pool.Exec(ctx, `
+		insert into projects (key, name, default_assignee) values ('CORE', 'Core', 'alice'), ('WEB', 'Web', 'bob')
+	`); err != nil {
+		t.Fatalf("create the projects: %v", err)
+	}
+	report, err := census(ctx, store.Pool.Config().ConnString(), migrationFiles, pgmigrate.CensusOptions{})
+	if err != nil {
+		t.Fatalf("census: %v", err)
+	}
+	text := reportText(report)
+	var pending []int
+	for _, entry := range report.Pending {
+		pending = append(pending, entry.Migration.Version)
+		if len(entry.Refusals) != 0 {
+			t.Errorf("the census refuses %s: %q; report:\n%s", entry.Migration.Name, entry.Refusals, text)
+		}
+		for _, table := range entry.Tables {
+			if table.Name == "projects" {
+				t.Errorf("%s touches projects (%+v), want no lock on it above ACCESS SHARE; report:\n%s", entry.Migration.Name, table, text)
+			}
+		}
+	}
+	if want := []int{rankOrderVersion, rankOrderCarryVersion}; !slices.Equal(pending, want) {
+		t.Fatalf("the census holds %v pending, want exactly %v; report:\n%s", pending, want, text)
+	}
+}
+
+// The carry of the old column's request keys, 20261206082611, leaves a later pending migration of
+// its release the exemptions of the census. A statement that names a relation of pg_catalog takes
+// every table-size exemption, a concurrent index build's among them, from each pending migration
+// after it (pgmigrate's takesLaterExemptions), so a carry gated on a read of pg_attribute would
+// have a later concurrent index build on a table above the limit refused, and the deploy stopped
+// on it; its gate reads messages instead. Over a database at the version before the carry
+// (migrationBefore), the census at a limit of one byte reads the embedded set through the carry
+// and, after it, a marked, non-unique CREATE INDEX CONCURRENTLY IF NOT EXISTS on embeddings written
+// here at 20261206082612: the carry is pending before it, and the index build is admitted with no
+// refusal. Only those two entries are read, never the verdict of the whole set, for the reason
+// TestCensusAdmitsTheSplitProjectKeyMigrationsAndRefusesTheOldIndexShape gives: at that limit the
+// carry's own insert is refused for the size of message_send_request_keys.
+func TestTheSendRequestKeysCarryLeavesALaterConcurrentIndexItsExemption(t *testing.T) {
+	t.Parallel()
+	const carry, later = 20261206082611, 20261206082612
+	set := migrationsThrough(t, carry)
+	set["migrations/20261206082612_embeddings_kind_after_carry.up.sql"] = &fstest.MapFile{Data: []byte(
+		"-- pgmigrate:non-transactional\ncreate index concurrently if not exists embeddings_kind_after_carry on embeddings (kind);\n")}
+	set["migrations/20261206082612_embeddings_kind_after_carry.census.sql"] = &fstest.MapFile{Data: []byte("select 0;\n")}
+	store := openMigratedTestStore(t, migrationBefore(t, carry))
+	report, err := census(context.Background(), store.Pool.Config().ConnString(), set, pgmigrate.CensusOptions{TableLimit: 1})
+	if err != nil {
+		t.Fatalf("census: %v", err)
+	}
+	carryAt, laterAt := -1, -1
+	for i, entry := range report.Pending {
+		switch entry.Migration.Version {
+		case carry:
+			carryAt = i
+		case later:
+			laterAt = i
+		}
+	}
+	if carryAt < 0 || laterAt < carryAt {
+		t.Fatalf("the carry is pending at %d and the later index build at %d, want both pending and the carry first; report:\n%s",
+			carryAt, laterAt, reportText(report))
+	}
+	entry := report.Pending[laterAt]
+	if len(entry.Tables) != 1 || entry.Tables[0].Name != "embeddings" || !entry.Tables[0].Exists || entry.Tables[0].Bytes <= 1 {
+		t.Fatalf("%s touches %+v, want embeddings alone above the 1-byte limit; report:\n%s", entry.Migration.Name, entry.Tables, reportText(report))
+	}
+	if len(entry.Refusals) != 0 || !entry.ConcurrentIndex {
+		t.Fatalf("%s after the carry at a table limit of 1 byte: refusals %q, concurrent index %v; want no refusal and the concurrent build admitted",
+			entry.Migration.Name, entry.Refusals, entry.ConcurrentIndex)
 	}
 }
 
@@ -1427,6 +1529,7 @@ func TestTheAnswersAndBacklogIndexMigrationsCreateNoExtension(t *testing.T) {
 // limit, so only a concurrent build's exemption admits an index on it, and so would a block table
 // that grows past it.
 func TestCensusAdmitsTheBackfillIndexes(t *testing.T) {
+	t.Parallel()
 	requireCensusAdmitsLateIndexes(t, 20261119020700, 20261119020800, 20261119020900, 20261119021000)
 }
 
@@ -1440,6 +1543,18 @@ func TestCensusAdmitsTheBackfillIndexes(t *testing.T) {
 // migration runs a DO block: one voids the exemption of every later pending migration
 // (pgmigrate.Census, laterEventTrigger). Only each entry is read, never the verdict of the whole
 // set, for the reason TestCensusAdmitsTheSplitProjectKeyMigrationsAndRefusesTheOldIndexShape gives.
+//
+// The database is a copy of the newest template, which many tests take, with each version's down
+// file run and its row taken out of schema_migrations. Before it runs a version's down file, the
+// test checks three things on the texts with their comments blanked (pgmigrate.WithoutComments):
+// that the down file holds one statement (pgmigrate.Statements) and that statement is one drop
+// index of one index (lateIndexDrop); that the version's own up migration builds an index of the
+// name that statement drops (lateIndexBuild), each name read as Postgres reads it (sqlName) and
+// the drop's schema left out; and that no other forward migration of the shipped set holds that
+// name, in any case, with no ASCII letter, digit, _ or $ on either side. The other versions' down
+// and census files are not read: no runner applies them. So the copy holds what applying every
+// other migration in order holds. Applying them in order needed a template at the version before
+// the first, which no other test asks for, and every migration above it, one at a time.
 func requireCensusAdmitsLateIndexes(t *testing.T, versions ...int) {
 	t.Helper()
 	ctx := context.Background()
@@ -1447,15 +1562,60 @@ func requireCensusAdmitsLateIndexes(t *testing.T, versions ...int) {
 	for _, version := range versions {
 		late[version] = true
 	}
-	store := openMigratedTestStore(t, versions[0]-1)
 	migrations := shippedMigrations(t)
-	for _, migration := range migrations {
-		if migration.Version < versions[0] || late[migration.Version] {
-			continue
+	texts := make([]string, len(migrations))
+	for i, migration := range migrations {
+		texts[i] = pgmigrate.WithoutComments(migration.SQL)
+	}
+	store := openMigratedTestStore(t, latestVersion)
+	for _, version := range versions {
+		names, err := fs.Glob(migrationFiles, fmt.Sprintf("migrations/%d_*.down.sql", version))
+		if err != nil || len(names) != 1 {
+			t.Fatalf("the down files of %d are %v (%v), want one", version, names, err)
 		}
-		if err := store.applyMigration(ctx, migrations, migration); err != nil {
-			t.Fatalf("apply %s: %v", migration.Name, err)
+		down, err := migrationFiles.ReadFile(names[0])
+		if err != nil {
+			t.Fatal(err)
 		}
+		statements := pgmigrate.Statements(string(down))
+		if len(statements) != 1 {
+			t.Fatalf("migration %d: %s holds %d statements, comments aside, want one drop index: %q", version, names[0], len(statements), statements)
+		}
+		drop := lateIndexDrop.FindStringSubmatch(statements[0])
+		if drop == nil {
+			t.Fatalf("migration %d: %s holds %q, which is not one drop index of one index (lateIndexDrop)", version, names[0], statements[0])
+		}
+		index := sqlName(drop[1])
+		mentions := regexp.MustCompile(`(?i)(?:^|[^a-z0-9_$])` + regexp.QuoteMeta(index) + `(?:[^a-z0-9_$]|$)`)
+		built := false
+		var namers []string
+		for i, migration := range migrations {
+			if migration.Version == version {
+				for _, build := range lateIndexBuild.FindAllStringSubmatch(texts[i], -1) {
+					built = built || sqlName(build[1]) == index
+				}
+				continue
+			}
+			if mentions.MatchString(texts[i]) {
+				namers = append(namers, migration.Name)
+			}
+		}
+		if !built {
+			t.Fatalf("migration %d: %s builds no index %s, the index %s drops, comments aside", version, strings.TrimSuffix(names[0], ".down.sql")+".up.sql", index, names[0])
+		}
+		if len(namers) != 0 {
+			t.Fatalf("migration %d: other forward migrations name %s, the index %s drops, comments aside: %s; so a copy of the newest template with that down file run does not hold what applying every other migration in order holds", version, index, names[0], strings.Join(namers, ", "))
+		}
+		if _, err := store.Pool.Exec(ctx, string(down)); err != nil {
+			t.Fatalf("%s: %v", names[0], err)
+		}
+	}
+	forgotten, err := store.Pool.Exec(ctx, "delete from schema_migrations where version = any($1)", versions)
+	if err != nil {
+		t.Fatalf("take %v out of schema_migrations: %v", versions, err)
+	}
+	if forgotten.RowsAffected() != int64(len(versions)) {
+		t.Fatalf("took %d rows of %v out of schema_migrations, want %d: the newest template does not record each", forgotten.RowsAffected(), versions, len(versions))
 	}
 	report, err := census(ctx, store.Pool.Config().ConnString(), migrationFiles, pgmigrate.CensusOptions{TableLimit: 1})
 	if err != nil {
@@ -1484,19 +1644,48 @@ func requireCensusAdmitsLateIndexes(t *testing.T, versions ...int) {
 	}
 }
 
+// lateIndexDrop matches one whole drop index statement as pgmigrate.Statements cuts it, with its
+// comments blanked and no semicolon: drop index, then concurrently and if exists where it has
+// them, then the index under its schema or not, and nothing after it, so a drop of a list of
+// indexes, or with cascade or restrict, is no match. Each name is a SQL identifier, bare or quoted
+// (sqlIdentifier, read through sqlName). It captures the index's own name, without its schema.
+var lateIndexDrop = regexp.MustCompile(`(?i)^drop\s+index\s+(?:concurrently\s+)?(?:if\s+exists\s+)?` +
+	`(?:` + sqlIdentifier + `\s*\.\s*)?(` + sqlIdentifier + `)$`)
+
+// lateIndexBuild matches the head of a create index statement on text whose comments are blanked:
+// create, then unique where it has it, then index, then concurrently and if not exists where it has
+// them, then the name of the index it builds, which takes no schema (sqlIdentifier, read through
+// sqlName), then on. It captures that name.
+var lateIndexBuild = regexp.MustCompile(`(?i)\bcreate\s+(?:unique\s+)?index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?` +
+	`(` + sqlIdentifier + `)\s+on\b`)
+
+// sqlIdentifier matches one SQL identifier: a bare one, or a quoted one, inside which a doubled
+// quote stands for one.
+const sqlIdentifier = `(?:[a-z_][a-z0-9_$]*|"(?:[^"]|"")+")`
+
+// sqlName is the name an identifier sqlIdentifier matched names, as Postgres reads it: a bare
+// one folded to lower case, a quoted one as written, without its quotes.
+func sqlName(identifier string) string {
+	if quoted, ok := strings.CutPrefix(identifier, `"`); ok {
+		return strings.ReplaceAll(strings.TrimSuffix(quoted, `"`), `""`, `"`)
+	}
+	return strings.ToLower(identifier)
+}
+
 // blockRefsIndexCensus is the census of the two migrations of block_refs' index of targets - the
 // build of block_refs_to_source (blockRefsSourceIndex) and the drop of block_refs_to, the index it
-// replaces (dropBlockRefsTargetIndex) - over a database at beforeBlockRefsSourceIndex, a version
-// before them, under options; every migration numbered between the two is pending there too, from
-// 20261118115645 to 20261120122700, main's 20261120021308_search_text_versions and the backfill's
-// four indexes (20261119020700 to 20261119021000) among them.
+// replaces (dropBlockRefsTargetIndex) - over store's database, a copy of the template at
+// beforeBlockRefsSourceIndex, a version before them, under options; every migration numbered
+// between the two is pending there too, from 20261118115645 to 20261120122700,
+// 20261120021308_search_text_versions and the backfill's four indexes (20261119020700 to
+// 20261119021000) among them.
 // Only version's entry is read, never the verdict of the whole set, for the reason
 // TestCensusAdmitsTheSplitProjectKeyMigrationsAndRefusesTheOldIndexShape gives. It answers that
 // entry, and fails the test when that migration is not pending or touches a table of one byte or
 // less, which no limit the tests set could refuse.
-func blockRefsIndexCensus(t *testing.T, version int, options pgmigrate.CensusOptions) *pgmigrate.MigrationCensus {
+func blockRefsIndexCensus(t *testing.T, store *Store, version int, options pgmigrate.CensusOptions) *pgmigrate.MigrationCensus {
 	t.Helper()
-	report, _, entry := pendingCensus(t, beforeBlockRefsSourceIndex, dropBlockRefsTargetIndex, version, options)
+	report, _, entry := pendingEntry(t, store, dropBlockRefsTargetIndex, version, options)
 	if len(entry.Tables) == 0 {
 		t.Fatalf("%s touches no table; report:\n%s", entry.Migration.Name, reportText(report))
 	}
@@ -1513,17 +1702,19 @@ func blockRefsIndexCensus(t *testing.T, version int, options pgmigrate.CensusOpt
 // pgmigrate.CensusTableLimit when the options name none, and refuses it on block_refs' size above
 // the limit, as it refuses any index on such a table
 // (TestCensusStillRefusesAnIndexOrAColumnDefaultOnATableAboveTheLimit): the build is then to take
-// the concurrent form, which has the size exception of its own.
+// the concurrent form, which has the size exception of its own. Both censuses read one copy, which
+// neither writes.
 func TestCensusAdmitsTheBlockRefsSourceIndexUnderTheTableLimitAndRefusesItAbove(t *testing.T) {
 	t.Parallel()
-	under := blockRefsIndexCensus(t, blockRefsSourceIndex, pgmigrate.CensusOptions{})
+	store := openMigratedTestStore(t, beforeBlockRefsSourceIndex)
+	under := blockRefsIndexCensus(t, store, blockRefsSourceIndex, pgmigrate.CensusOptions{})
 	if len(under.Refusals) != 0 || under.TableSizeExemption != "" || under.ConcurrentIndex {
 		t.Errorf("under the limit: refusals %q, exemption %q, concurrent index %v; want the plain build admitted, with no exemption", under.Refusals, under.TableSizeExemption, under.ConcurrentIndex)
 	}
 	if len(under.Tables) != 1 || under.Tables[0].Name != "block_refs" {
 		t.Errorf("tables = %+v, want block_refs alone", under.Tables)
 	}
-	above := blockRefsIndexCensus(t, blockRefsSourceIndex, pgmigrate.CensusOptions{TableLimit: 1})
+	above := blockRefsIndexCensus(t, store, blockRefsSourceIndex, pgmigrate.CensusOptions{TableLimit: 1})
 	if len(above.Refusals) != 1 || !strings.Contains(above.Refusals[0], "block_refs is ") || !strings.Contains(above.Refusals[0], "above the 1 bytes a table a migration touches may be") {
 		t.Errorf("above the limit: refusals = %q, want block_refs refused on its size", above.Refusals)
 	}
@@ -1539,7 +1730,7 @@ func TestCensusAdmitsTheBlockRefsSourceIndexUnderTheTableLimitAndRefusesItAbove(
 // both kinds.
 func TestCensusExemptsTheDropOfTheBlockRefsTargetIndexAtAnyTableSize(t *testing.T) {
 	t.Parallel()
-	entry := blockRefsIndexCensus(t, dropBlockRefsTargetIndex, pgmigrate.CensusOptions{TableLimit: 1})
+	entry := blockRefsIndexCensus(t, openMigratedTestStore(t, beforeBlockRefsSourceIndex), dropBlockRefsTargetIndex, pgmigrate.CensusOptions{TableLimit: 1})
 	if len(entry.Refusals) != 0 {
 		t.Errorf("refusals = %q, want none", entry.Refusals)
 	}
@@ -1663,9 +1854,24 @@ func TestCensusStillRefusesAnIndexOrAColumnDefaultOnATableAboveTheLimit(t *testi
 // things; the test then lets the census go on to 0003, which touches things. Read through the
 // census's first copy, the holder showed "idle" with no transaction start and refused as hidden
 // from the census's role, naming pg_read_all_stats, which changes nothing for its own role.
+//
+// The census pauses inside its one transaction only by waiting for a lock, and every lock wait of
+// the census ends at its lock_timeout: its read-only transaction takes no row lock, and
+// lock_timeout ends a wait for any heavyweight lock. So the census's wait on blocker is the only
+// window for the holder's begin, its lock of things and the release of blocker. The census reads
+// under the store's lock discipline (censusUnder) with a Timeout that does not end before the
+// test's shared waits give up (lockTimeoutPastTheGiveUp), so its lock_timeout does not close that
+// window while the test can still act: a step slowed past it fails the test where testwait gives
+// up, naming the wait. The census's wait on blocker is a statement of the census, the migration's
+// own census, so pgmigrate.CensusStatementTimeout bounds it too: production's minute, which bounds
+// every statement of every deployment's census and which the three steps, a statement each, do not
+// outlast. The load of the parallel tests can slow the steps but not make them miss the window,
+// so the test runs beside them.
 func TestCensusReadsTheAgeOfAHolderOfItsOwnRoleWhoseTransactionBeganDuringTheCensus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, url := migratedToOne(t)
+	store.locking.Timeout = lockTimeoutPastTheGiveUp(t)
 	if _, err := store.Pool.Exec(ctx, "create table others (id integer); create table blocker (id integer)"); err != nil {
 		t.Fatal(err)
 	}
@@ -1698,7 +1904,7 @@ func TestCensusReadsTheAgeOfAHolderOfItsOwnRoleWhoseTransactionBeganDuringTheCen
 	}
 	done := make(chan result, 1)
 	go func() {
-		report, err := census(ctx, url, set, pgmigrate.CensusOptions{})
+		report, err := censusUnder(ctx, store.locking, url, set, pgmigrate.CensusOptions{})
 		done <- result{report, err}
 	}()
 	// Wait until the census is queued on blocker, which it reaches only after reading others' holders.
@@ -1720,7 +1926,7 @@ func TestCensusReadsTheAgeOfAHolderOfItsOwnRoleWhoseTransactionBeganDuringTheCen
 	if err := blocked.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got := <-done
+	got := testwait.Receive(t, "the census to return once blocker was released", done)
 	if got.err != nil {
 		t.Fatalf("census: %v", got.err)
 	}
@@ -1747,17 +1953,19 @@ func TestCensusReadsTheAgeOfAHolderOfItsOwnRoleWhoseTransactionBeganDuringTheCen
 // EXCLUSIVE holder under a statement timeout shorter than the lock timeout, so Postgres cancels it
 // as a statement timeout (57014), as it cancels a slow count of a large table.
 //
-// The held read never ends while the holder holds its lock, so it outlasts TableReadTimeout
-// however long that is, and at 1 s, under the census's 5 s lock_timeout, it ends as 57014 however
-// loaded the machine is: the statement timeout starts with the statement, lock_timeout only once
-// the read waits, and Postgres reports the one due first when both have run out. That 1 s bounds
-// the held read alone: the read fails, which aborts its savepoint, and Postgres gives the
-// transaction back CensusStatementTimeout, a minute, for every other statement of the census. The
-// migration's census shows it: it answers 0 only when the statement timeout it runs under is that
-// minute. So a short bound that reached the census's other statements again adds a refusal on
-// every machine, and not only on one too loaded to read pg_event_trigger within a second, as CI's
-// was. LongTransaction is an hour, so the holder, opened just before the census, is never old
-// enough to refuse.
+// The held read never ends while the holder holds its lock, which it does until the test ends, so
+// it outlasts TableReadTimeout however long that is, and at 100 ms, under the census's 5 s
+// lock_timeout, it ends as 57014 however loaded the machine is: the statement timeout starts with
+// the statement, lock_timeout only once the read waits, and Postgres reports the one due first
+// when both have run out. That 100 ms bounds the held read alone: the read fails, which aborts its
+// savepoint, and Postgres gives the transaction back CensusStatementTimeout, a minute, for every
+// other statement of the census. The migration's census shows it: it answers 0 only when the
+// statement timeout it runs under is that minute. So a short bound that reached the census's other
+// statements again adds a refusal on every machine, and not only on one too loaded to read
+// pg_event_trigger within a second, as CI's was. The held read is the one statement the bound
+// ends, and it outlasts any bound, so no verdict depends on how short the bound is, and the test
+// waits out 100 ms rather than a second. LongTransaction is an hour, so the holder, opened just
+// before the census, is never old enough to refuse.
 func TestCensusRefusesATouchedTableWhoseReadOutlastsTheStatementTimeout(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1765,15 +1973,15 @@ func TestCensusRefusesATouchedTableWhoseReadOutlastsTheStatementTimeout(t *testi
 	pid := "pid " + strconv.FormatUint(uint64(holdLock(t, store, "things", "access exclusive")), 10)
 	underTheCensusBound := "select case when current_setting('statement_timeout')::interval = interval '" +
 		strconv.FormatInt(pgmigrate.CensusStatementTimeout.Milliseconds(), 10) + " milliseconds' then 0 else 1 end"
-	report, err := census(ctx, url, withCheck(underTheCensusBound), pgmigrate.CensusOptions{TableReadTimeout: time.Second, LongTransaction: time.Hour})
+	report, err := census(ctx, url, withCheck(underTheCensusBound), pgmigrate.CensusOptions{TableReadTimeout: 100 * time.Millisecond, LongTransaction: time.Hour})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
-	if got := refusals(report); len(got) != 1 || !strings.Contains(got[0], "could not read things within the 1s statement timeout (SQLSTATE 57014)") || !strings.Contains(got[0], pid) {
+	if got := refusals(report); len(got) != 1 || !strings.Contains(got[0], "could not read things within the 100ms statement timeout (SQLSTATE 57014)") || !strings.Contains(got[0], pid) {
 		t.Errorf("refusals = %v, want one naming the table, 57014 and %s", got, pid)
 	}
 	out := reportText(report)
-	if !strings.Contains(out, "touches things: not read, its read outlasted the 1s statement timeout;") || !strings.HasSuffix(out, "census: REFUSED (1 reason)\n") {
+	if !strings.Contains(out, "touches things: not read, its read outlasted the 100ms statement timeout;") || !strings.HasSuffix(out, "census: REFUSED (1 reason)\n") {
 		t.Errorf("report:\n%s", out)
 	}
 }
@@ -1782,34 +1990,76 @@ func TestCensusRefusesATouchedTableWhoseReadOutlastsTheStatementTimeout(t *testi
 // a database migrated through N-1, and the set cut at N, so N is the one pending migration. The
 // census refuses a census naming what its schema lacks, so a shipped one that did would refuse
 // every deploy carrying it; this catches it at review instead.
+//
+// One database walking every census in turn took 111.6 s on CI and ended its leg alone, so the
+// censuses are split into storeTestParallelism runs of consecutive ones, each
+// a parallel subtest named by the versions of its first and last census. A run's database is a
+// copy of the ladder's template migrated through its first census's version less one
+// (openMigratedTestStore), and it walks as the one database did: before each census it applies the
+// migrations below that census's version that it has not applied, so each census is still taken on
+// a database carrying exactly the shipped migrations below its own. Every census is in exactly one
+// run, and a run applies each migration once.
+//
+// Each census takes the shipped set as the test binary loaded it once (shippedMigrations), cut
+// after the census's own migration (censusOf). Load reads each file alone and orders the set by
+// version, so a load of the files through that version, what a binary built then carries
+// (migrationsThrough), is exactly that cut; loaded again for each census, as a load of those files,
+// it cost 1.09 ms per shipped migration through the census's version under -race, about 75 s of
+// CPU over the walk.
+//
+// Each run holds as many censuses as the others, but the last, which holds the rest. With the runs
+// at once, in an issue pod under -race, a step (a census and the migrations a run applies before
+// it) took about a second at any version, so runs of as many censuses take about as long: the
+// eight ended between 37 s and 43 s.
+//
+// Each run asks the ladder for its template before it waits for the others (t.Parallel), so the
+// asks come in version order and each template is built from the one of the run before; asked
+// once the runs start, in whatever order they start, a template could be built from an empty
+// database, applying the history again. A set that declares no census fails before any run starts.
+// answered counts the censuses of every run, and is read once they have all ended: when no run
+// failed, it is every census the set declares, so a census no run took fails the test.
 func TestEveryShippedCensusAnswersAtTheSchemaBeforeItsMigration(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	migrations := shippedMigrations(t)
-	store := openEmptyTestStore(t)
-	url := store.Pool.Config().ConnString()
-	answered := 0
-	// The one database moves forward from census to census, applying only the migrations
-	// between, so each migration of the history is applied once rather than judged again before
-	// every later census.
-	through := 0
-	for _, migration := range migrations {
-		if migration.Census == "" {
-			continue
+	shipped := shippedMigrations(t)
+	// censused is the index in shipped of each migration that declares a census.
+	var censused []int
+	for i, migration := range shipped {
+		if migration.Census != "" {
+			censused = append(censused, i)
 		}
-		migrateAbove(t, store, through, migration.Version-1)
-		through = migration.Version - 1
-		report, err := census(ctx, url, migrationsThrough(t, migration.Version), pgmigrate.CensusOptions{})
-		if err != nil {
-			t.Fatalf("census of %s: %v", migration.CensusName, err)
-		}
-		if len(report.Pending) != 1 || report.Pending[0].Count == nil || report.Refused() {
-			t.Errorf("%s did not answer one integer at schema %d:\n%s", migration.CensusName, migration.Version-1, reportText(report))
-		}
-		answered++
 	}
-	if answered == 0 {
+	if len(censused) == 0 {
 		t.Fatal("the set declares no census")
+	}
+	var answered atomic.Int64
+	t.Run("runs", func(t *testing.T) {
+		for run := range slices.Chunk(censused, max(1, (len(censused)+storeTestParallelism-1)/storeTestParallelism)) {
+			first, last := shipped[run[0]], shipped[run[len(run)-1]]
+			t.Run(fmt.Sprintf("%d-%d", first.Version, last.Version), func(t *testing.T) {
+				migratedTemplates.template(t, adminDatabaseURL(t), first.Version-1)
+				t.Parallel()
+				ctx := context.Background()
+				store := openMigratedTestStore(t, first.Version-1)
+				url := store.Pool.Config().ConnString()
+				through := first.Version - 1
+				for _, i := range run {
+					migration := shipped[i]
+					migrateAbove(t, store, through, migration.Version-1)
+					through = migration.Version - 1
+					report, err := censusOf(ctx, pgmigrate.Locking{}, url, shipped[:i+1:i+1], pgmigrate.CensusOptions{})
+					if err != nil {
+						t.Fatalf("census of %s: %v", migration.CensusName, err)
+					}
+					if len(report.Pending) != 1 || report.Pending[0].Count == nil || report.Refused() {
+						t.Errorf("%s did not answer one integer at schema %d:\n%s", migration.CensusName, migration.Version-1, reportText(report))
+					}
+					answered.Add(1)
+				}
+			})
+		}
+	})
+	if got := answered.Load(); !t.Failed() && got != int64(len(censused)) {
+		t.Fatalf("the runs answered %d censuses, but the set declares %d", got, len(censused))
 	}
 }
 
@@ -1974,8 +2224,93 @@ func holdLock(t *testing.T, store *Store, table, mode string) uint32 {
 	return holder.PgConn().PID()
 }
 
+// oldTransaction is the LongTransaction of a census whose holder must be old. It is short because
+// the test waits until the holder's transaction reads older than it on the database's clock
+// (waitUntilOpenFor) before it takes the census, which reads that transaction older still: so no
+// verdict that reads only the holders' refusals depends on how short it is. A verdict on every
+// transaction the census lists keeps a longer bound
+// (TestCensusRefusesALockHeldOnATouchedTableByAnOldTransaction says why).
+const oldTransaction = 100 * time.Millisecond
+
+// waitUntilOpenFor waits until the transaction of the backend pid has been open at least open on
+// the database's clock, clock_timestamp() - xact_start, read afresh from pg_stat_activity, which is
+// how the census reads a transaction's age. The transaction is open when it is called, so a pid
+// that shows no transaction start, or no row, fails the test at once.
+func waitUntilOpenFor(t *testing.T, store *Store, pid uint32, open time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	testwait.Until(t, fmt.Sprintf("the transaction of pid %d to be open %s on the database's clock", pid, open), func() (time.Duration, bool) {
+		var age *time.Duration
+		if err := store.Pool.QueryRow(ctx, "select clock_timestamp() - xact_start from pg_stat_activity where pid = $1", pid).Scan(&age); err != nil {
+			t.Fatalf("read the transaction start of pid %d: %v", pid, err)
+		}
+		if age == nil {
+			t.Fatalf("pid %d shows no transaction start, so its transaction never reads old", pid)
+		}
+		return *age, *age >= open
+	})
+}
+
+// waitUntilAloneAndOpenFor closes every connection of store's pool, each idle, and waits until the
+// backend pid is the one client session of store's database and its transaction has been open at
+// least open on the database's clock, read as waitUntilOpenFor reads it. It reads pg_stat_activity
+// on a connection of its own to the server's admin database (adminDatabaseURL), a session of
+// another database, which no census of store's database lists. Until the test uses the pool again,
+// the pool holds no session of the database, so no idle connection of it can show a census a
+// transaction of its own (TestCensusRefusesALockHeldOnATouchedTableByAnOldTransaction says how one
+// can).
+func waitUntilAloneAndOpenFor(t *testing.T, store *Store, pid uint32, open time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	for _, conn := range store.Pool.AcquireAllIdle(ctx) {
+		if err := conn.Hijack().Close(ctx); err != nil {
+			t.Fatalf("close a connection of the store's pool: %v", err)
+		}
+	}
+	admin := adminDatabaseURL(t)
+	reader, err := pgx.Connect(ctx, admin.String())
+	if err != nil {
+		t.Fatalf("connect to the admin database: %v", err)
+	}
+	defer reader.Close(ctx)
+	database := store.Pool.Config().ConnConfig.Database
+	what := fmt.Sprintf("pid %d to be the one client session of its database, its transaction open %s on the database's clock", pid, open)
+	testwait.Until(t, what, func() (string, bool) {
+		var clients []uint32
+		var age *time.Duration
+		if err := reader.QueryRow(ctx, `select coalesce(array_agg(pid order by pid) filter (where backend_type = 'client backend'), '{}'),
+				max(clock_timestamp() - xact_start) filter (where pid = $2)
+			from pg_stat_activity where datname = $1`, database, pid).Scan(&clients, &age); err != nil {
+			t.Fatalf("read the client sessions of the database: %v", err)
+		}
+		if !slices.Contains(clients, pid) || age == nil {
+			t.Fatalf("pid %d shows no transaction start in its database (client sessions %v), so its transaction never reads old", pid, clients)
+		}
+		return fmt.Sprintf("client sessions %v, the transaction of pid %d open %s", clients, pid, *age), len(clients) == 1 && *age >= open
+	})
+}
+
 // A session that has held a lock on a touched table for longer than the bound refuses, naming the
-// session; the same hold on a table no pending migration touches does not.
+// session; the same hold on a table no pending migration touches does not, and the census lists
+// that holder alone with the long transactions. Each census is taken once its holder reads older
+// than its bound on the database's clock.
+//
+// Before the first census the test closes the connections of its store's pool and waits until the
+// holder is the one client session of the database (waitUntilAloneAndOpenFor). An idle session runs
+// a transaction of its own while it catches up on the shared invalidation messages that DDL in any
+// database of the server queues (ProcessCatchupInterrupt, sinval.c), and pg_stat_activity shows
+// that session idle with a transaction start at the start of its last statement (StartTransaction,
+// xact.c). So, beside such a load, a census listed the pool's connection, idle since create table
+// untouched, as a transaction open longer than the bound beside the holder. The census lists such
+// a session by design, since an idle session can hold a transaction that a migration waits for
+// (TestCensusListsAnIdleSessionHeldInATransactionByNotificationsItDoesNotRead), so the test leaves
+// the database no client session but the holder.
+//
+// The first census keeps a bound of a second, since its verdict reads every transaction open on
+// the test's database, and an autovacuum worker visits a database soon after it is created: at
+// oldTransaction, 4 of 200 runs in an issue pod beside a load of DDL listed a worker that had been
+// open 113 to 215 ms beside the holder. The second census reads only refusals, which
+// an autovacuum worker's age does not cause, so it takes oldTransaction.
 func TestCensusRefusesALockHeldOnATouchedTableByAnOldTransaction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1983,22 +2318,21 @@ func TestCensusRefusesALockHeldOnATouchedTableByAnOldTransaction(t *testing.T) {
 	if _, err := store.Pool.Exec(ctx, "create table untouched (id integer)"); err != nil {
 		t.Fatal(err)
 	}
-	holdLock(t, store, "untouched", "access share")
-	options := pgmigrate.CensusOptions{LongTransaction: time.Second}
-	time.Sleep(1100 * time.Millisecond)
-	report, err := census(ctx, url, withCheck("select 0"), options)
+	untouched := holdLock(t, store, "untouched", "access share")
+	waitUntilAloneAndOpenFor(t, store, untouched, time.Second)
+	report, err := census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{LongTransaction: time.Second})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
 	if report.Refused() {
 		t.Fatalf("a hold on an untouched table refused: %v", refusals(report))
 	}
-	if len(report.LongTransactions) != 1 {
-		t.Errorf("long transactions = %v, want the holder reported", report.LongTransactions)
+	if len(report.LongTransactions) != 1 || report.LongTransactions[0].PID != untouched {
+		t.Errorf("long transactions = %v, want the holder reported, pid %d, and no other", report.LongTransactions, untouched)
 	}
 	pid := holdLock(t, store, "things", "access share")
-	time.Sleep(1100 * time.Millisecond)
-	report, err = census(ctx, url, withCheck("select 0"), options)
+	waitUntilOpenFor(t, store, pid, oldTransaction)
+	report, err = census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{LongTransaction: oldTransaction})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
@@ -2028,8 +2362,8 @@ func TestCensusRefusesALockHolderWithItsDiagnosis(t *testing.T) {
 	if _, err := held.Exec(ctx, "select count(*) from things where kind = '"+sentinel+"'"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1100 * time.Millisecond)
-	report, err := census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{LongTransaction: time.Second})
+	waitUntilOpenFor(t, store, holder.PgConn().PID(), oldTransaction)
+	report, err := census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{LongTransaction: oldTransaction})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
@@ -2059,6 +2393,7 @@ func TestCensusRefusesALockHolderWithItsDiagnosis(t *testing.T) {
 // parent that cascades, and 0003 deletes from parent: an old transaction holding things refuses
 // 0003 as well as 0002, which names things itself. 0002 adds the key in each form a migration
 // writes it: in an alter table, inside a DO block, and behind the usual guard on pg_constraint.
+// Each form has a database of its own, so the three run at once.
 func TestCensusFollowsAForeignKeyAnEarlierPendingMigrationAdds(t *testing.T) {
 	t.Parallel()
 	for name, adds := range map[string]string{
@@ -2072,6 +2407,7 @@ func TestCensusFollowsAForeignKeyAnEarlierPendingMigrationAdds(t *testing.T) {
 			end $$`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			store, url := migratedToOne(t)
 			if _, err := store.Pool.Exec(ctx, "create table parent (id integer primary key)"); err != nil {
@@ -2082,9 +2418,10 @@ func TestCensusFollowsAForeignKeyAnEarlierPendingMigrationAdds(t *testing.T) {
 				"migrations/0002_things_parent.up.sql": {Data: []byte(adds)},
 				"migrations/0003_parent_purge.up.sql":  {Data: []byte("delete from parent where id < 0")},
 			}
-			pid := "pid " + strconv.FormatUint(uint64(holdLock(t, store, "things", "access share")), 10)
-			time.Sleep(1100 * time.Millisecond)
-			report, err := census(ctx, url, set, pgmigrate.CensusOptions{LongTransaction: time.Second})
+			holder := holdLock(t, store, "things", "access share")
+			pid := "pid " + strconv.FormatUint(uint64(holder), 10)
+			waitUntilOpenFor(t, store, holder, oldTransaction)
+			report, err := census(ctx, url, set, pgmigrate.CensusOptions{LongTransaction: oldTransaction})
 			if err != nil {
 				t.Fatalf("census: %v", err)
 			}
@@ -2100,19 +2437,54 @@ func TestCensusFollowsAForeignKeyAnEarlierPendingMigrationAdds(t *testing.T) {
 	}
 }
 
+// censusWaitingOnALock takes the census of set on url, under the zero Locking (census), on a
+// goroutine of its own, while the test holds the one table lock it waits for. It reads when that
+// wait began, on the database's clock (lockWaitBegan), and answers the census's report and how long
+// that wait lasted at least: from its start to the census's return (waitedSince).
+func censusWaitingOnALock(t *testing.T, store *Store, url string, set fs.FS) (*pgmigrate.Report, time.Duration) {
+	t.Helper()
+	type taken struct {
+		report *pgmigrate.Report
+		err    error
+	}
+	done := make(chan taken, 1)
+	go func() {
+		report, err := census(context.Background(), url, set, pgmigrate.CensusOptions{})
+		done <- taken{report, err}
+	}()
+	began := lockWaitBegan(t, store, "relation", func() bool { return len(done) > 0 })
+	got := testwait.Receive(t, "the census waiting on the lock the test holds to return", done)
+	waited := waitedSince(t, store, began)
+	if got.err != nil {
+		t.Fatalf("census: %v (after its wait of %s)", got.err, waited.Round(time.Millisecond))
+	}
+	return got.report, waited
+}
+
 // A touched table the census cannot read within the lock timeout - another session holds ACCESS
 // EXCLUSIVE on it, which every read of its size or rows waits behind - refuses naming the table,
 // the SQLSTATE and the holder, and the census still finishes its report: the wait gave up inside a
 // savepoint, so it left the transaction usable.
+//
+// The census reads under production's lock_timeout, 5 s, the zero Locking's that census gives it.
+// Under a shorter one a census whose read gives up sooner passes - one that sets a
+// shorter lock_timeout after its own, reads NOWAIT, or bounds the read by anything else short of
+// 5 s - and no assertion that ends sooner fails on each of those. So the test waits out the 5 s:
+// the refusal names 5s, and the census's wait for things lasts at
+// least 5 s on the database's clock, from the start pg_locks gives it to the census's return
+// (censusWaitingOnALock), which each of those fails. The wall clock from the census's start would
+// not do: where the census is the test binary's first parse, it holds the compile of the census's
+// WebAssembly parser (pgmigrate's TestMain describes it), which took 13 s under -race in this pod.
+// The test holds the one lock the census waits for until the census has returned, so the refusal
+// is the server's 55P03 at that bound however slowly the server runs.
 func TestCensusRefusesATouchedTableItCannotReadWithinTheLockTimeout(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	store, url := migratedToOne(t)
 	pid := holdLock(t, store, "things", "access exclusive")
-	started := time.Now()
-	report, err := census(ctx, url, withCheck("select 0"), pgmigrate.CensusOptions{})
-	if err != nil {
-		t.Fatalf("census: %v (after %s)", err, time.Since(started).Round(time.Millisecond))
+	report, waited := censusWaitingOnALock(t, store, url, withCheck("select 0"))
+	if waited < pgmigrate.LockTimeout {
+		t.Errorf("the census's wait for things lasted %s on the database's clock, short of the %s lock_timeout it waits under: something shorter ended that wait",
+			waited.Round(time.Millisecond), pgmigrate.LockTimeout)
 	}
 	if got := refusals(report); len(got) != 1 || !strings.Contains(got[0], "could not read things within 5s (SQLSTATE 55P03)") || !strings.Contains(got[0], "pid "+strconv.FormatUint(uint64(pid), 10)) {
 		t.Errorf("refusals = %v, want one naming the table, 55P03 and pid %d", got, pid)
@@ -2161,8 +2533,8 @@ func TestCensusChecksTheTablesAForeignKeyReachesFromARowTheMigrationWrites(t *te
 	if _, err := held.Exec(ctx, "update ask_followers set since = now()"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1100 * time.Millisecond)
-	report, err := census(ctx, url, set, pgmigrate.CensusOptions{LongTransaction: time.Second})
+	waitUntilOpenFor(t, store, holder.PgConn().PID(), oldTransaction)
+	report, err := census(ctx, url, set, pgmigrate.CensusOptions{LongTransaction: oldTransaction})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
@@ -2180,10 +2552,19 @@ func TestCensusChecksTheTablesAForeignKeyReachesFromARowTheMigrationWrites(t *te
 		t.Fatal(err)
 	}
 
+	// The second census waits for the lock the test holds on ask_followers under production's
+	// lock_timeout, 5 s, for the reason TestCensusRefusesATouchedTableItCannotReadWithinTheLockTimeout
+	// gives: no assertion that ends sooner fails on every census whose read gives up sooner. So it
+	// waits out the 5 s, and its wait lasts at least that on the
+	// database's clock (censusWaitingOnALock). The test holds that one lock until the census has
+	// returned, so the refusal is the server's 55P03 at that bound however slowly the server runs.
+	// The first census waited for no lock: the row lock the old transaction held leaves every read
+	// of the census through.
 	exclusive := "pid " + strconv.FormatUint(uint64(holdLock(t, store, "ask_followers", "access exclusive")), 10)
-	report, err = census(ctx, url, set, pgmigrate.CensusOptions{})
-	if err != nil {
-		t.Fatalf("census: %v", err)
+	report, waited := censusWaitingOnALock(t, store, url, set)
+	if waited < pgmigrate.LockTimeout {
+		t.Errorf("the census's wait for ask_followers lasted %s on the database's clock, short of the %s lock_timeout it waits under: something shorter ended that wait",
+			waited.Round(time.Millisecond), pgmigrate.LockTimeout)
 	}
 	if got := refusals(report); len(got) != 1 || !strings.Contains(got[0], "could not read ask_followers within 5s (SQLSTATE 55P03)") || !strings.Contains(got[0], exclusive) {
 		t.Errorf("refusals = %v, want one naming ask_followers, 55P03 and %s", got, exclusive)

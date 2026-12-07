@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { DeliveryPR } from "../../../api/types";
-import { buildPRListRows, compareIssueSort } from "./prList";
+import { buildPRListRows, compareIssueSort, leadTimeMinutes } from "./prList";
 
 /** A delivery row as the server answers it: `priority` is already the resolved label. */
 function pr(number: number, priority: DeliveryPR["priority"], priority_from: string | null = null) {
@@ -52,4 +52,27 @@ test("the PR list sorts an inherited P0 with P0 and names its source", () => {
   expect(sorted[1]?.issueLabel, "PR list's Issue cell for the inherited P0").toBe(
     "ACME-2 · P0 · from ACME-1"
   );
+});
+
+// A pull request merged before its repository's first recorded deploy reads deployed, but the
+// server sends `lead_timed: false`: Dispatch has no record of the deploy that shipped it first.
+// A Dispatch of the release before sends no `lead_timed`, which reads as lead-timed.
+test("a pull request that is not lead-timed has no lead time", () => {
+  const deployed = {
+    ...pr(1, null),
+    deploy_run: 7,
+    deployed_at: "2024-06-01T03:00:00Z",
+    deployed_status: "deployed",
+  };
+  const notLeadTimed = { ...deployed, lead_timed: false };
+  const leadTimed = { ...deployed, lead_timed: true };
+  expect(leadTimeMinutes(notLeadTimed), "lead_timed false").toBeUndefined();
+  expect(leadTimeMinutes(leadTimed), "lead_timed true").toBe(120);
+  expect(leadTimeMinutes(deployed), "no lead_timed").toBe(120);
+  expect(
+    buildPRListRows([notLeadTimed, leadTimed, deployed], ["acme/widgets"], []).map(
+      (row) => row.leadTimeMinutes
+    ),
+    "the PR list's Lead time column"
+  ).toEqual([undefined, 120, 120]);
 });

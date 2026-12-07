@@ -17,9 +17,11 @@ type DriftKind string
 // The kinds of drift, one per facet PodDrift reads (the Sandbox runtime's podShapeDrift,
 // leakCheckDrift, accountDrift, driftedInPod and rolesDrift), one for a recorded shape that cannot
 // be read, one for the floor of the daemon contracts whose pods this daemon can still run roles
-// in, and one for the repository a pod was built from where the issue's record has left it, a
-// reason the daemon decides itself (internal/daemon's repositoryDrift). The exchange identity is
-// two kinds: the drift under which a launch into the pod is refused until a round replaces it, and
+// in, one for the repository a pod was built from where the issue's record has left it, and one
+// for a pod made below the first contract whose shim and launcher leave a workspace read's merged
+// heads out where the issue's record names a merged head, the two reasons the daemon decides
+// itself (internal/daemon's repositoryDrift and mergedHeadsDrift). The exchange identity is two
+// kinds: the drift under which a launch into the pod is refused until a round replaces it, and
 // every other drift of it.
 const (
 	DriftImage                  DriftKind = "image"
@@ -42,6 +44,7 @@ const (
 	DriftGhNoPairs              DriftKind = "gh_no_pairs"
 	DriftFloor                  DriftKind = "floor"
 	DriftRepository             DriftKind = "repository"
+	DriftMergedHeads            DriftKind = "merged_heads"
 )
 
 // DriftDeclaration is one kind's answer, whether a pod's roles keep working under it, with the
@@ -98,14 +101,17 @@ var driftDeclarations = []DriftDeclaration{
 		"pod can be shown to hold, so it starts without the rest and can still push and answer."},
 	{Kind: DriftEnrollment, Reason: "The secrets broker's enrollment is the token a role's agent-secrets " +
 		"calls carry, and the shim refuses to start a role without its token file."},
-	{Kind: DriftExchangeIdentity, Reason: "The pod carries no identity the exchange trades while the " +
-		"deployment sets dispatch_token_broker and names no dispatch_token_transition_file, so a " +
-		"launch of a role into it is refused until a round replaces it (ErrAwaitingPodRound), and a " +
-		"pod kept for work would leave a claim that waits on it with no way to run again."},
+	{Kind: DriftExchangeIdentity, Reason: "The pod carries no identity the exchange trades while a role " +
+		"launched into it would hold no credential without one: for Dispatch where the deployment " +
+		"sets dispatch_token_broker and names no dispatch_token_transition_file, or for the Envoy " +
+		"listener where the daemon holds no Envoy bearer (no envoy_token_file), whatever transition " +
+		"file Dispatch has. So a launch of a role into it is refused until a round replaces it " +
+		"(ErrAwaitingPodRound), and a pod kept for work would leave a claim that waits on it with no " +
+		"way to run again."},
 	{Kind: DriftExchangeIdentityServed, Drains: true, Reason: "Every other drift of the exchange identity leaves each role " +
-		"its Dispatch credential: a token of another lifetime still trades, and where the identity is " +
-		"missing and no launch is refused, a role keeps the credential it had or carries the " +
-		"transition token."},
+		"its Dispatch and its listener credential: a token of another lifetime still trades, and where " +
+		"the identity is missing and no launch is refused, a role keeps the credential it had, carries " +
+		"the Dispatch transition token, or carries the Envoy bearer."},
 	{Kind: DriftSessionStore, Reason: "The session store is where each role writes its conversation, so a " +
 		"pod on another store writes where the daemon no longer reads."},
 	{Kind: DriftGhOwner, Drains: true, Reason: "An owner the daemon newly serves and the pod lacks leaves only the gh calls " +
@@ -125,6 +131,11 @@ var driftDeclarations = []DriftDeclaration{
 		"workspace once, and holds that repository's owner's gh directories and token for its whole " +
 		"life, so no role can move the work onto the repository the issue's record has moved to in " +
 		"it."},
+	{Kind: DriftMergedHeads, Reason: "A pod made below the workspace-merged-heads entry runs a shim and a " +
+		"launcher that ignore the merged heads of the workspace-work frame for its whole life, so its " +
+		"read of the workspace counts a squash-merged pull request's final head as work that origin " +
+		"does not hold, a commit no role's push can land, and that read keeps the pod for ever. Only a " +
+		"pod made on the current image reads the heads."},
 }
 
 // DriftDeclarations is every kind's declaration, in its declared order.

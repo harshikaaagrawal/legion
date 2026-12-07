@@ -52,6 +52,7 @@ func seedStarted(t *testing.T, pool *pgxpool.Pool, key string, at phase.Phase, s
 // candidate may start in spite of its links, so an issue carrying a run — which every issue in a
 // worker phase does — gives its row back like any other.
 func TestAWaitingIssueHoldsNoSlot(t *testing.T) {
+	t.Parallel()
 	const (
 		blocker     = "LEGION-90"
 		finished    = "LEGION-91"
@@ -248,6 +249,7 @@ func TestAWaitingIssueHoldsNoSlot(t *testing.T) {
 // which reads record.NeedsSlot over every marked issue), and the issue leaves the waiting line
 // rather than standing in it for a slot it does not need.
 func TestAReleasedIssueThatPassesItsReviewLeavesTheLine(t *testing.T) {
+	t.Parallel()
 	const (
 		key     = "LEGION-40"
 		blocker = "LEGION-49"

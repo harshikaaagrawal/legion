@@ -1,0 +1,28 @@
+kind: Changed
+body: |-
+  Dispatch marks a merged pull request deployed by the first deploy of its repository, recorded and
+  deployed at or after the merge, whose commit holds its merge commit, for a pull request of any
+  repository that has deploys. The delivery reconcile's new attribution step stores that deploy in
+  `pull_request_deploys` (at most 200 pull requests and 100 GitHub calls a pass), and every reader
+  (the delivery timeline and measures, the waiting line and `issue.deployed`) reads the stored row;
+  before, the first deploy run GitHub created after the merge shipped it. A pull request merged
+  before the release reads `waiting` until the step reaches it. One merged before its repository's
+  first recorded deploy reads deployed, but Dispatch has no record of the deploy that shipped it
+  first, so the measures count no lead time to production for it; its open to merge still counts.
+  The delivery timeline sends `lead_timed: false` for it, and the Delivery page's list and details
+  show it no lead time.
+  A deploy write now takes the lock of its repository and program alone and no issue-owner lock;
+  a worker appends its `deploy.recorded` events after the commit, 50 issues to a transaction.
+  `POST /api/v1/deploys` and `POST /api/v2/deploys` take an optional `generation`, `image_digest`
+  and `config_fingerprint`: a deploy with a generation is keyed by repository, program and
+  generation, so a config-only roll records a new deploy and opens a new observation window, and a
+  generation below the program's newest, or one deployed before the program's current deploy, is
+  refused `409 DEPLOY_NOT_NEWEST`. A deploy recorded at a commit its repository does not hold delays
+  the attribution of no pull request. One type holds GitHub's 11 conclusions with one class each,
+  by which the measures and the results read class a conclusion; the intake stores only the
+  conclusions its columns take (`success`, `failure` and `cancelled`, and for a job `skipped` and
+  `timed_out` too) and any other as none. The intake applies each effect of a GitHub delivery once,
+  keyed by its delivery id, for seven days.
+time: 2026-12-03T08:55:03Z
+custom:
+    Issue: deploy-attribution-by-ancestry

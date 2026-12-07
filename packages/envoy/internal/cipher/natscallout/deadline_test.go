@@ -18,35 +18,30 @@ import (
 	"github.com/sjawhar/envoy/internal/testwait"
 )
 
-// raisedBudget is what the control raises decideBudget to: past the two seconds a Go client's
+// raisedBudget is the control replica's budget: past the two seconds a Go client's
 // connect allows, so the same blocking stub makes that client fail rather than be refused.
 const raisedBudget = 2500 * time.Millisecond
 
-// A client's connect allows two seconds (nats.go sets one deadline of Opts.Timeout over the whole
-// handshake, processConnectInit; the server gives up at its own AUTH_TIMEOUT, also two seconds),
-// so every decision is answered inside the budget: a stub that blocks for three seconds is
-// refused with the budget's reason, naming the step, inside two seconds, and the server logs no
-// authorization timeout. A stub that answers in 100 ms is admitted.
-//
-// The control is what makes the budget mean anything: raise decideBudget to 2.5 s with the same
-// blocking stub, and the client fails its connect rather than being refused, and the server logs
-// giving up on the request (hubGaveUp, which the server writes to its debug log only). Without it
-// a shorter budget would look like caution; with it, an answer the budget would have stopped is
-// shown to cost the connection, and the server's log is shown to name it.
+// The deployed decision budget must admit a fast verifier and refuse a slow one inside the
+// Go client's and the hub's two-second authorization deadlines. The hub's refusal log
+// distinguishes a reply it read from a timeout. With a 2.5-second budget, the same slow
+// verifier must outlast both deadlines; the control waits for the hub's give-up line before
+// releasing the verifier so an early answer cannot hide the missing reply.
 func TestTheServiceAnswersInsideTheGoClientsConnectDeadline(t *testing.T) {
-	// Not parallel: it writes decideBudget itself, a package variable a replica reads
-	keys := testnats.NewCalloutKeys(t)
-	server, url := startDebugCalloutServer(t, keys)
+	// Not parallel: the deployed decision budget (decideBudget) must refuse a slow verifier inside the Go client's and the hub's two-second authorization deadlines (testnats.CalloutAuthTimeout).
 	account := "system:serviceaccount:example-ns:example-daemon"
 
-	// blockingFor is a ServiceToken that takes wait, as a verifier waiting on a key set would,
-	// and answers a live token of the listed account after it.
-	blockingFor := func(wait time.Duration) Deps {
+	// blockingFor simulates a verifier waiting on a key set. It answers a live token after
+	// wait unless the decision ends first. The control can also release the verifier early.
+	blockingFor := func(wait time.Duration, released context.Context) Deps {
 		return Deps{ServiceToken: func(ctx context.Context, _ string) (identity.Caller, error) {
-			select {
-			case <-ctx.Done():
-				return identity.Caller{}, ctx.Err()
-			case <-time.After(wait):
+			verifying, cancel := context.WithCancel(ctx)
+			defer cancel()
+			stop := context.AfterFunc(released, cancel)
+			defer stop()
+			testwait.Within(verifying.Done(), wait)
+			if err := ctx.Err(); err != nil {
+				return identity.Caller{}, err
 			}
 			now := time.Now()
 			return identity.Caller{Account: inCluster(account), IssuedAt: now, Expiry: now.Add(time.Hour)}, nil
@@ -54,7 +49,7 @@ func TestTheServiceAnswersInsideTheGoClientsConnectDeadline(t *testing.T) {
 	}
 	// connectService connects as that daemon, as a service with a platform token does, and
 	// answers how long the connect took.
-	connectService := func(t *testing.T) (error, time.Duration) {
+	connectService := func(t *testing.T, url string) (error, time.Duration) {
 		t.Helper()
 		token := unsignedServiceToken(account, time.Hour)
 		began := time.Now()
@@ -67,35 +62,42 @@ func TestTheServiceAnswersInsideTheGoClientsConnectDeadline(t *testing.T) {
 	}
 
 	t.Run("a verifier that answers in 100ms", func(t *testing.T) {
-		service := startService(t, url, keys, blockingFor(100*time.Millisecond), Decide)
-		t.Cleanup(service.Close)
-		err, took := connectService(t)
+		t.Parallel()
+		keys := testnats.NewCalloutKeys(t)
+		_, url := startDebugCalloutServer(t, keys)
+		startService(t, url, keys, blockingFor(100*time.Millisecond, context.Background()), Decide)
+		err, took := connectService(t, url)
 		require.NoError(t, err, "a connection decided in 100 ms was not admitted (%s)", took)
 	})
 
 	t.Run("a verifier that blocks for 3s is refused inside the client's deadline", func(t *testing.T) {
-		service := startService(t, url, keys, blockingFor(3*time.Second), Decide)
-		t.Cleanup(service.Close)
+		t.Parallel()
+		keys := testnats.NewCalloutKeys(t)
+		server, url := startDebugCalloutServer(t, keys)
+		startService(t, url, keys, blockingFor(3*time.Second, context.Background()), Decide)
 		before := len(server.Log())
-		err, took := connectService(t)
+		err, took := connectService(t, url)
 		require.ErrorIs(t, err, nats.ErrAuthorization,
 			"the client failed its connect after %s rather than being refused", took)
 		require.Less(t, took, 2*time.Second, "the refusal reached the client after %s, past its connect's own deadline", took)
-		// The server gives up one authorization timeout after it sent the request, so by then it
-		// has said so, had it given up.
-		time.Sleep(testnats.CalloutAuthTimeout*time.Second - took + 100*time.Millisecond)
-		require.Zero(t, strings.Count(server.Log()[before:], hubGaveUp),
+		reason := budgetRefusal("the service token's verification").Reason
+		testwait.Until(t, "the hub to log the decision budget refusal", func() (int, bool) {
+			read := hubReadRefusalsIn(server.Log()[before:], reason)
+			return read, read == 1
+		})
+		require.Zero(t, hubGaveUpsIn(server.Log()[before:]),
 			"the server gave up on the service rather than reading its refusal")
 	})
 
 	t.Run("control: the same stub with the budget raised to 2.5s", func(t *testing.T) {
-		was := decideBudget
-		decideBudget = raisedBudget
-		t.Cleanup(func() { decideBudget = was })
-		service := startService(t, url, keys, blockingFor(3*time.Second), Decide)
-		t.Cleanup(service.Close)
+		t.Parallel()
+		keys := testnats.NewCalloutKeys(t)
+		server, url := startDebugCalloutServer(t, keys)
+		released, release := context.WithCancel(t.Context())
+		startTuned(t, url, keys, blockingFor(3*time.Second, released), Decide, replicaBudget(raisedBudget))
+		t.Cleanup(release)
 		before := len(server.Log())
-		err, took := connectService(t)
+		err, took := connectService(t, url)
 		// The client is gone before the raised budget would have answered. Which of the two
 		// two-second timers fires first — nats.go's own handshake deadline or the server giving
 		// up and refusing — is a race, and the point is that neither waits for the answer: it
@@ -103,9 +105,11 @@ func TestTheServiceAnswersInsideTheGoClientsConnectDeadline(t *testing.T) {
 		require.Error(t, err, "a client admitted with the budget at %s: the budget would be arbitrary", raisedBudget)
 		require.Less(t, took, raisedBudget,
 			"the client waited %s, so the answer at %s could still have reached it and the control proves nothing", took, raisedBudget)
-		testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the server's log to say it gave up on the request", func() bool {
-			return strings.Contains(server.Log()[before:], hubGaveUp)
+		testwait.Until(t, "the hub to log that it gave up on the request", func() (int, bool) {
+			gaveUp := hubGaveUpsIn(server.Log()[before:])
+			return gaveUp, gaveUp == 1
 		})
+		release()
 	})
 }
 

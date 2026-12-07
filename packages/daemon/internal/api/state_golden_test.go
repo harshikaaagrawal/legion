@@ -258,6 +258,13 @@ func composedFixture(t *testing.T, path string) State {
 		t.Fatalf("%s does not read back as it was written (run %s): line %d holds %q, and the state read from it writes %q",
 			path, apifixture.StateFixturesRewrite, line, held, read)
 	}
+	// The composed fixture shows only the current wire shape. Its starting members are roots,
+	// whose own board place is also the legacy root place used by the serving-down tests.
+	for key, issue := range state.Issues {
+		if line := issue.WaitingLine; line != nil && line.RootKey == key {
+			line.LegacyRootRank = line.OwnRank
+		}
+	}
 	return state
 }
 

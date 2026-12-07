@@ -144,19 +144,25 @@ func (s rollBackStore) recordID(place string) string {
 // (docs/rollbacks/20261203085337_phase_step_key.md), and after the way back of each migration
 // above it that the store recorded, since a rollback undoes the newest migration first. It writes
 // the key (issue, role) again: the earlier release's upsert of a phases row names it, and no
-// unique index of the newer key answers it. The ten migrations above it,
+// unique index of the newer key answers it. The twelve migrations above it,
+// 20261207001429_production_check_of_each_merge, 20261205212853_claim_launch_failure_times,
 // 20261205174728_release_cyber_policy_holds, 20261205154717_claim_starting_since,
 // 20261204085751_cap_prompt, 20261204000500_stacked_merge_snapshots, 20261204000400_tree_run,
 // 20261204000300_delivery_branch, 20261204000201_waited_starts, 20261204000200_step_wait,
-// 20261204000100_task_held and 20261203110224_claim_session_agent, are recorded here too, and
-// wayBack leaves their ways back out. The release holds' and the stacked merge snapshots' delete
-// only their version rows, and the cap prompt's deletes the queued cap_prompt rows and that kind's
+// 20261204000100_task_held and 20261203110224_claim_session_agent, are recorded here too,
+// and wayBack leaves their ways back out. The production check of each merge's touches
+// production_checks and queued check_bound rows, which the tests do not seed. The claim
+// launch failure times' takes the key readmission off the queued supervise rows and drops two
+// columns of claims, three of issues (issues.readmitted_generation, issues.readmitted_seq and
+// issues.children_wait_readmission) and two of plan_tasks, none of which a test here reads,
+// and its version row. The release holds' and the stacked merge snapshots' delete only their
+// version rows, and the cap prompt's deletes the queued cap_prompt rows and that kind's
 // row of outbox_kinds beside its version row. The tree run's writes step_run_witness back as
-// 20261117004117_step_starts wrote it, and the rest of what it writes back no test here reads; left
-// out, the witness the step records' way back keeps and the one the roll forward reads are both
-// the tree run's step_run_witness, since the roll forward applies only the two migrations these
-// ways back re-arm. The other six touch only plan_tasks, pending_task_deliveries, claims, the
-// queued supervise starts and the function claim_agent_from_steps, which
+// 20261117004117_step_starts wrote it, and the rest of what it writes back no test here reads;
+// left out, the witness the step records' way back keeps and the one the roll forward reads are
+// both the tree run's step_run_witness, since the roll forward applies only the two migrations
+// these ways back re-arm. The other six touch only plan_tasks, pending_task_deliveries,
+// claims, the queued supervise starts and the function claim_agent_from_steps, which
 // 20261203110224_claim_session_agent creates over step_starts and plan_steps and whose way back
 // drops it. None of rollBackStore's tests seeds a supervise row, a cap_prompt row or a pending
 // delivery, or calls the function, and the two ways back here, the roll forward and each test of

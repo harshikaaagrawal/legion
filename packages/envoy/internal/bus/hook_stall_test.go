@@ -22,11 +22,21 @@ import (
 // itself. So the failed run reports at WARN, the whole restart logs no ERROR at all, and
 // HookStall, which /healthz reads, is back to no stall and no error once the retry has covered
 // the reconnect.
+//
+// The reconnect is the test's alone: the client waits an hour between its rounds of reconnect
+// attempts (WithReconnectWait), so nats.go never redials on its own, and the test waits for the
+// client to read the server's stop, starts the server again, and then ends that wait with
+// ForceReconnect, which on a connection that is reconnecting dials at once. That forced dial, made
+// once the server is back, is the only one: nats.go counts as a reconnect each dial the stopped
+// server's relay accepts and closes, so a redial of its own during the outage would add to the
+// count of one restart this test reads, and one that restored the connection before the call would
+// have ForceReconnect start a second reconnect. No verdict depends on the hour: it only stops the
+// client's own redial.
 func TestRewatchRetryAfterAReconnectLogsNoError(t *testing.T) {
 	t.Parallel()
 	srv, uri := testnats.Start(t)
 	clientLogs := captureBusLogs()
-	client, err := bus.ConnectOwningStream([]string{uri}, bus.WithLogger(clientLogs.logger))
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t, bus.WithLogger(clientLogs.logger), bus.WithReconnectWait(time.Hour))...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -45,7 +55,11 @@ func TestRewatchRetryAfterAReconnectLogsNoError(t *testing.T) {
 
 	logs := clientLogs.fromHere()
 	srv.Stop(t)
+	waitFor(t, "the client to read the server's stop as a lost connection", client.Conn.IsReconnecting)
 	srv.Start(t)
+	if err := client.Conn.ForceReconnect(); err != nil {
+		t.Fatalf("end the reconnect's back-off: %v", err)
+	}
 	testwait.Receive(t, "the reconnect hooks' failed run", hooked)
 	testwait.Receive(t, "the reconnect hooks' retry", hooked)
 	// The retry clears the stall as it records the events it covered, just after the hook returned.
@@ -76,7 +90,7 @@ func TestHookStallReportsTheStallAndTheLastHookError(t *testing.T) {
 	_, uri := testnats.Start(t)
 	clock := &reconnectErrClock{now: time.Now()}
 	// The failing hook's lines are no part of what this test reads.
-	client, err := bus.ConnectOwningStream([]string{uri}, bus.WithReconnectErrClock(clock.Now), bus.WithLogger(slog.New(slog.DiscardHandler)))
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t, bus.WithReconnectErrClock(clock.Now), bus.WithLogger(slog.New(slog.DiscardHandler)))...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

@@ -86,6 +86,7 @@ func runExistingClusterOnMocks(t *testing.T, m *pulumitest.Mocks) error {
 // comparison is of the whole registration set, so a Cluster registered while one is named, or any
 // resource the default does not register, is a line it does not hold.
 func TestDispatchExistingClusterRegistersNoClusterOfItsOwn(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, existingClusterArgs(), true)
 	require.NoError(t, err)
 	require.Equal(t, dispatchGoldenWithout(t, dispatchResourceName{clusterType, "example-dispatch"}), dispatchRegistrations(m))
@@ -98,6 +99,7 @@ func TestDispatchExistingClusterRegistersNoClusterOfItsOwn(t *testing.T) {
 // were. The kubeconfig waits on plain values and the component's Network's name alone, so it is
 // known in a preview as well, where an unknown kubeconfig would replace the provider.
 func TestDispatchExistingClusterProviderTakesTheLookedUpCluster(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, existingClusterArgs(), true)
 	require.NoError(t, err)
 	provider := m.Named(t, kubernetesProviderType, "example-dispatch-kubernetes")
@@ -129,6 +131,7 @@ func TestDispatchExistingClusterProviderTakesTheLookedUpCluster(t *testing.T) {
 // Identity pool. TestConstructTakesAnExistingCluster holds the serviceAccountIssuer and principal
 // outputs to the same issuer and principal.
 func TestDispatchExistingClusterChildrenTakeTheLookedUpCluster(t *testing.T) {
+	t.Parallel()
 	args := existingClusterArgs()
 	args.OidcAudience = dispatchOidcAudience
 	m, err := runDispatch(t, args, true)
@@ -180,6 +183,7 @@ func TestDispatchExistingClusterChildrenTakeTheLookedUpCluster(t *testing.T) {
 // name locations/us-central1. An issuer built from the region names a cluster that does not exist,
 // so a federated credential that trusts serviceAccountIssuer would refuse the cluster's tokens.
 func TestDispatchExistingClusterIssuerTakesTheClustersLocationNotTheRegion(t *testing.T) {
+	t.Parallel()
 	args := existingClusterArgs()
 	args.Region = "us-west1"
 	args.OidcAudience = dispatchOidcAudience
@@ -209,6 +213,7 @@ func TestDispatchExistingClusterIssuerTakesTheClustersLocationNotTheRegion(t *te
 // before the lookup asks for them, when they do not have the shape GKE gives them, each refusal a
 // core.InputError naming the field's path. The shapes GKE does give resolve.
 func TestDispatchResolverRefusesAnExistingClusterGKECannotName(t *testing.T) {
+	t.Parallel()
 	const (
 		nameRule     = " must be a GKE cluster name: a lowercase letter, then lowercase letters, digits and hyphens, ending in a letter or digit, at most 40 characters"
 		locationRule = " must be a region or a zone, such as us-central1 or us-central1-a"
@@ -262,6 +267,7 @@ func TestDispatchResolverRefusesAnExistingClusterGKECannotName(t *testing.T) {
 // existingCluster, and the cluster and its location. A cluster on the legacy datapath with network
 // policy on enforces NetworkPolicy, and is taken.
 func TestDispatchRefusesAnExistingClusterDispatchCannotRunIn(t *testing.T) {
+	t.Parallel()
 	none := resource.NewArrayProperty([]resource.PropertyValue{})
 	const refused = "envoy-infra:gcp:Dispatch example-dispatch: existingCluster: cluster example-existing in us-central1 "
 	for _, row := range []struct {
@@ -335,6 +341,7 @@ func TestDispatchRefusesAnExistingClusterDispatchCannotRunIn(t *testing.T) {
 // component then registers no SecretProviderClass at all. Each refusal leaves nothing of the
 // component registered, as TestDispatchRefusesAnExistingClusterDispatchCannotRunIn's do.
 func TestDispatchWithNatsAudienceRefusesAnExistingClusterByWhatItStillNeeds(t *testing.T) {
+	t.Parallel()
 	none := resource.NewArrayProperty([]resource.PropertyValue{})
 	addOnOff := func(c resource.PropertyMap) error {
 		c["secretManagerConfigs"] = oneBlock(resource.PropertyMap{"enabled": resource.NewProperty(false)})
@@ -392,6 +399,7 @@ func TestDispatchWithNatsAudienceRefusesAnExistingClusterByWhatItStillNeeds(t *t
 // name resolves, so a cluster on another network fails the run there, naming existingCluster: the
 // Cloud SQL proxy reaches the instance's private address on the component's network.
 func TestDispatchRefusesAnExistingClusterOnAnotherNetwork(t *testing.T) {
+	t.Parallel()
 	m := existingClusterMocks(func(c resource.PropertyMap) error {
 		c["network"] = resource.NewProperty("projects/example-project/global/networks/example-other-network")
 		return nil

@@ -49,9 +49,10 @@ type Limiter struct {
 }
 
 // New builds a limiter of rate wakes a minute in bursts of burst, spreading each paced release by
-// jitter, which is handed the interval one wake costs. The daemon passes math/rand/v2's
-// rand.N[time.Duration], a draw from [0, interval); a caller that wants an exact spacing — a test,
-// mostly — passes nil, which adds nothing.
+// jitter, which is handed the interval one wake costs and returns a uniform draw from [0,
+// interval): a jitter's mean is so half an interval, which is what Pace counts a turn at. The
+// daemon passes math/rand/v2's rand.N[time.Duration], which is such a draw; a caller that wants an
+// exact spacing — a test, mostly — passes nil, which adds nothing.
 //
 // A rate of zero or less turns the pacing off: every Reserve then returns its own now. A burst
 // below 1 is treated as 1. The configuration layer refuses a smaller one by name, and a burst of
@@ -68,6 +69,26 @@ func New(rate, burst int, jitter func(interval time.Duration) time.Duration) *Li
 // Interval is what one wake costs at this limiter's rate, time.Minute / rate: the least spacing
 // between two releases at a burst of one, before jitter. Zero is the pacing off.
 func (l *Limiter) Interval() time.Duration { return l.interval }
+
+// Pace is what one turn of this limiter costs on average: the interval plus the mean of its
+// jitter, which is the spacing a caller should expect between one paced release and the next. A
+// jitter is a uniform draw from [0, interval) (New), whose mean is half an interval, so a limiter
+// with a jitter paces at an interval and a half and one with none at its interval exactly.
+//
+// The pace is that contract, not a mean of the draws made so far: the first wave a fresh limiter
+// paces reads every estimate before the limiter has drawn more than one turn, and a mean of one
+// draw would count that draw for every turn of the wave (TestAColdWaveIsEstimatedAsItRuns).
+//
+// It is here, beside the arithmetic that spends it, because the pace is one fact: a caller that
+// estimates when a wake of a queue of n will run multiplies by this (Pacer.Estimate). A long wave
+// at a burst of 1 so runs at about two thirds of the operator's rate, the figure the operator's
+// docs give.
+func (l *Limiter) Pace() time.Duration {
+	if l.jitter == nil {
+		return l.interval
+	}
+	return l.interval + l.interval/2
+}
 
 // Reserve returns the moment this wake may run, given the caller's own now: now itself while the
 // rate is unspent — a fresh limiter, a burst still open, or a queue that has been idle long enough

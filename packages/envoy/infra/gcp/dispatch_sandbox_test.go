@@ -91,6 +91,7 @@ func dispatchSandboxGolden(t *testing.T) string {
 // comparison below is of the whole registration set, so a front-door resource registering, or any
 // other resource going missing, is a line it does not hold and fails naming it.
 func TestDispatchSandboxRegistrations(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchSandboxArgs(), true)
 	require.NoError(t, err)
 	require.Equal(t, dispatchSandboxGolden(t), dispatchRegistrations(m))
@@ -103,6 +104,7 @@ func TestDispatchSandboxRegistrations(t *testing.T) {
 // consumer's SDK reads it on. A browser the app sends somewhere and a client the output sends
 // somewhere then arrive at the same server.
 func TestDispatchSandboxServesInTheCluster(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchSandboxArgs(), true)
 	require.NoError(t, err)
 
@@ -113,6 +115,7 @@ func TestDispatchSandboxServesInTheCluster(t *testing.T) {
 // setting to read, and the client secret is not a key of its Secret, so nothing in the cluster
 // holds an OAuth credential the deployment never got.
 func TestDispatchSandboxRendersNoSignIn(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchSandboxArgs(), true)
 	require.NoError(t, err)
 
@@ -144,6 +147,7 @@ func dispatchTailnetWithoutSignInArgs() *gcp.DispatchArgs {
 // earlier sign-in minted, since its DISPATCH_SIGNING_KEY still verifies them and no membership
 // check is left (cmd/dispatch's TestABootWithNoSignInRefusesACookieIssuedWhileSignInWasOn).
 func TestDispatchSandboxSignInGroupUnsetKeepsTheFrontDoor(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchTailnetWithoutSignInArgs(), true)
 	require.NoError(t, err)
 
@@ -160,6 +164,7 @@ func TestDispatchSandboxSignInGroupUnsetKeepsTheFrontDoor(t *testing.T) {
 // SOCKS5 proxy at all, the key being absent rather than empty, since the binaries read an empty
 // one as a proxy to use. There is no front door to run such a proxy here.
 func TestDispatchSandboxDialsTheInClusterHub(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchSandboxArgs(), true)
 	require.NoError(t, err)
 
@@ -175,6 +180,7 @@ func TestDispatchSandboxDialsTheInClusterHub(t *testing.T) {
 // there, and a rule with an empty from, which would admit every pod in the cluster, is not what
 // the mode renders.
 func TestDispatchSandboxAdmitsOnlyTheAllowedNamespaces(t *testing.T) {
+	t.Parallel()
 	args := dispatchSandboxArgs()
 	args.AllowedNamespaces = []string{"envoy", "legion"}
 	m, err := runDispatch(t, args, true)
@@ -202,6 +208,7 @@ func TestDispatchSandboxAdmitsOnlyTheAllowedNamespaces(t *testing.T) {
 // tailnet inputs. An identity alone is also refused: it asks for a front door without the rest
 // of its group. The resolver is what refuses, and it needs no engine.
 func TestDispatchSandboxRefusesWhatItDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	type refusal struct {
 		name, input string
 		set         func(*gcp.DispatchArgs)
@@ -278,6 +285,7 @@ func setDispatchTailnetGroup(args *gcp.DispatchArgs) {
 // against a whole tailnet group, since a sign-in input with no tailnet is refused for being sent
 // at all (TestDispatchSandboxRefusesWhatItDoesNotBuild).
 func TestDispatchPartialTailnetGroupNamesEveryMissingInput(t *testing.T) {
+	t.Parallel()
 	// Each credential satisfies the same row. Expect the entire unset clause so tests
 	// catch a credential incorrectly named as missing as well as a missing name.
 	missingName := func(input string) string {

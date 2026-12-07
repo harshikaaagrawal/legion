@@ -99,8 +99,19 @@ export const GOING_WORDS_MAX = 2000;
  *  with `GOING_ERROR_ANSWER_DID_NOT_ARRIVE`. Generated into Go as `contracts.GoingRunWindow`. */
 export const GOING_RUN_MS = 30_000;
 
-/** How long a run's rows are kept, so a reader that reconnects still finds its answer and a
- *  finished run is not kept for ever. Generated into Go as `contracts.GoingRequestTTL`. */
+/** The request header a write made for a run names the run in: the run's id, the uuid its POST
+ *  answered. The server holds the run to the caller's whole credential and to its window, and
+ *  answers anything else `404 GOING_REQUEST_NOT_FOUND` with nothing stored; the nodes a write it
+ *  accepts creates or changes each carry a `changed_by_run` tuple to the run's interaction. A
+ *  write sent again under the `Idempotency-Key` of a write already committed is answered that
+ *  committed answer, even after the run has ended, and nothing runs again. The key's comparison
+ *  of the two requests includes this header, so the key reused with another run, or with none,
+ *  is `422 KEY_REUSED`. Generated into Go as `contracts.GoingRunHeader`. */
+export const GOING_RUN_HEADER = "Dispatch-Going-Run";
+
+/** How long a run is readable, from its POST: a reader that reconnects still finds its answer for
+ *  an hour. Then the sweep states the run's node gone and removes its rows, and the node, its
+ *  words and its frames stay in the store. Generated into Go as `contracts.GoingRequestTTL`. */
 export const GOING_REQUEST_TTL_MS = 3_600_000;
 
 /** The next piece of the answer's text, as plain text whose every ASCII punctuation byte is

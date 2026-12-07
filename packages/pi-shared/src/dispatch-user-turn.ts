@@ -115,6 +115,7 @@ export function typedInputReply(text: string, outcome: TypedInputOutcome): strin
       ? undefined
       : `${typed} was not run: this session's agent, version ${outcome.hostVersion}, cannot run commands sent from Dispatch; nothing was sent.`;
   }
+  if (outcome.handled === "withdrawn") return undefined;
   if (outcome.handled === "terminal-only") {
     return `${command} runs only in the session's own terminal; nothing was sent.`;
   }

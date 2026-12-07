@@ -14,12 +14,14 @@ import (
 )
 
 func TestCloudConfigMatchesTheGoldenByteForByte(t *testing.T) {
+	t.Parallel()
 	_, text, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 	require.Equal(t, readGolden(t, "cloud-config.golden"), text)
 }
 
 func TestCloudConfigWithoutListenerOrSessionUserMatchesTheGoldenByteForByte(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Listener, args.SessionUser = nil, nil
 	_, text, err := gcp.CloudConfigOf(args)
@@ -30,6 +32,7 @@ func TestCloudConfigWithoutListenerOrSessionUserMatchesTheGoldenByteForByte(t *t
 // cloud-init reads the user data as a cloud-config only when its first line is #cloud-config,
 // and YAML reads that line as a comment, so the rest is the document itself.
 func TestCloudConfigParsesBackIntoTheSameDocument(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 	golden := readGolden(t, "cloud-config.golden")
@@ -49,6 +52,7 @@ func TestCloudConfigParsesBackIntoTheSameDocument(t *testing.T) {
 // opened before NATS starts. The golden pins each entry's text; these are the relations between
 // them.
 func TestCloudConfigOrdersBootcmdFilesAndUnits(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 
@@ -117,6 +121,7 @@ func fileOf(t *testing.T, doc gcp.CloudConfig, path string) string {
 // filters with nf_tables, so Tailscale's own accept rule, written with iptables-legacy, does not
 // admit 4222; the tailnet's rule names tailscale0, so 4222 stays closed on the VPC interface.
 func TestCloudConfigOpensTheHostFirewallToTheHealthChecksAndTheTailnet(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 
@@ -140,6 +145,7 @@ func TestCloudConfigOpensTheHostFirewallToTheHealthChecksAndTheTailnet(t *testin
 // session user, with the session's set and no seed, which a client presenting no credential
 // becomes.
 func TestCloudConfigNatsConfigurationIsCoresRenderingOfTheUsers(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 
@@ -167,6 +173,7 @@ func TestCloudConfigNatsConfigurationIsCoresRenderingOfTheUsers(t *testing.T) {
 // Without a listener or a session user the configuration holds users alone, and a client
 // presenting no credential is no user at all.
 func TestCloudConfigNatsConfigurationWithUsersAlone(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Listener, args.SessionUser = nil, nil
 	doc, _, err := gcp.CloudConfigOf(args)
@@ -179,6 +186,7 @@ func TestCloudConfigNatsConfigurationWithUsersAlone(t *testing.T) {
 }
 
 func TestCloudConfigUnitsFollowTheHostnameTagsAndImages(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Hostname = "other-hub"
 	args.Tags = []string{"tag:example-host", "tag:example-hub"}
@@ -206,6 +214,7 @@ func TestCloudConfigUnitsFollowTheHostnameTagsAndImages(t *testing.T) {
 // after NATS. Serve's configuration forwards the listener's port, sits in a directory of its own
 // that the Tailscale container mounts, and is the file TS_SERVE_CONFIG names.
 func TestCloudConfigRunsTheListenerBehindTailscaleServe(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 
@@ -233,6 +242,7 @@ func TestCloudConfigRunsTheListenerBehindTailscaleServe(t *testing.T) {
 // further address the listener's allowedHosts names follows the hub's own, comma-joined and as
 // written.
 func TestCloudConfigServesTheHubsTailnetNameAndEveryFurtherAllowedHost(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	own := core.TailnetHostName(args.Hostname, args.TailnetDnsName)
 	doc, _, err := gcp.CloudConfigOf(args)
@@ -255,6 +265,7 @@ func TestCloudConfigServesTheHubsTailnetNameAndEveryFurtherAllowedHost(t *testin
 // this input replaces no existing hub's VM: the rest of the document is the golden's, the three
 // variables cut out.
 func TestCloudConfigRendersTheListenersBrokerCheck(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	_, unset, err := gcp.CloudConfigOf(args)
 	require.NoError(t, err)
@@ -285,6 +296,7 @@ var brokerCheckVars = []string{"ENVOY_AGENT_SECRETS_URL", "ENVOY_AGENT_SECRETS_G
 // its state on the data disk, so TS_SERVE_CONFIG must name that empty configuration to clear a
 // forward a prior listener rendered.
 func TestCloudConfigWithoutAListenerClearsTailscaleServe(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Listener = nil
 	doc, _, err := gcp.CloudConfigOf(args)

@@ -1,0 +1,12 @@
+kind: Added
+body: |-
+  Project responses and `project.updated` events now report `rank_order`. An unset project reports
+  `priority_first`, which uses resolved priority before board rank. A project set to
+  `board_rank_alone` reports that it uses only board rank. No route writes the setting in this release.
+
+  Dispatch serves a read-only delivery rank decision for a project's returned and starting issues.
+  The decision names the first issue that waits for a slot and whether it ranks above each slot holder.
+  It also stores the rank in Legion admission blocks and lists the latest blocks for a release check.
+time: 2026-12-01T14:16:45Z
+custom:
+    Issue: INFRA-7240

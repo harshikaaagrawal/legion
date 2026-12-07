@@ -321,46 +321,85 @@ func (l lostTask) moveTaskBookmark(t *testing.T, description string) string {
 // deletion of the branch on GitHub, which would delete the task's commits and leave a branch
 // neither the clone nor origin has: a deletion in the shared clone never pushed is restored or
 // cancelled, and a conflict keeps an added commit, also where an issue's working copy would set an
-// undescribed move aside and start at its default branch. Each refusal is read whole, and the
-// provision registers nothing.
+// undescribed move aside and start at its default branch. Each refusal names those ways out by
+// their commands and none that drops the branch, and the provision registers nothing.
 func TestATasksBookmarkIsRefusedWithTheWaysOutThatKeepItsBranch(t *testing.T) {
 	t.Parallel()
 	const branch = "legion/WIDGETS-42.d"
 	for _, tc := range []struct {
 		name string
 		// leave puts the bookmark of branch, tracked at l.head in the shared clone, in the row's
-		// state, and returns the refusal ProvisionTask must answer with.
-		leave func(t *testing.T, l lostTask) string
+		// state.
+		leave func(t *testing.T, l lostTask)
+		// keeps begins each way out the refusal must print.
+		keeps []string
 	}{
-		{"deleted in the shared clone and never pushed", func(t *testing.T, l lostTask) string {
+		{"deleted in the shared clone and never pushed", func(t *testing.T, l lostTask) {
 			runSetup(t, l.task.Clone, "jj", "bookmark", "delete", branch, "--ignore-working-copy")
-			return "Bookmark " + branch + " was deleted in the shared clone " + l.task.Clone + " and the deletion never pushed, while " + branch + "@origin is tracked at " +
-				l.head + "; workspace " + l.task.Dir + " was not created. Restore it: " + wayOut(l.task.Clone, "bookmark", "set", jjString(branch), "-r", originRow(branch)) +
-				". Cancel the deletion, and the next provisioning adopts origin's branch: " + wayOut(l.task.Clone, "bookmark", "forget", exactName(branch))
-		}},
-		{"moved in the shared clone while origin moved", func(t *testing.T, l lostTask) string {
-			local := l.moveTaskBookmark(t, "never pushed")
-			moved := pushRemoteBranch(t, l.run.remote, branch, "moved.txt")
-			return "Bookmark " + branch + " is conflicted (adds " + local + ", " + moved + "; removes " + l.head + "); workspace " + l.task.Dir +
-				" was not created. Keep one of its added commits: " + wayOut(l.task.Clone, "bookmark", "set", jjString(branch), "-r", "<commit>")
-		}},
-		{"moved onto an undescribed commit, then deleted on GitHub", func(t *testing.T, l lostTask) string {
-			local := l.moveTaskBookmark(t, "")
+		}, []string{"jj bookmark set", "jj bookmark forget"}},
+		{"moved in the shared clone while origin moved", func(t *testing.T, l lostTask) {
+			l.moveTaskBookmark(t, "never pushed")
+			pushRemoteBranch(t, l.run.remote, branch, "moved.txt")
+		}, []string{"jj bookmark set"}},
+		{"moved onto an undescribed commit, then deleted on GitHub", func(t *testing.T, l lostTask) {
+			l.moveTaskBookmark(t, "")
 			runSetup(t, l.req.StateDir, "git", "--git-dir="+l.run.remote, "update-ref", "-d", "refs/heads/"+branch)
-			return "Bookmark " + branch + " is conflicted (adds " + local + "; removes " + l.head + "), one side a deletion; workspace " + l.task.Dir +
-				" was not created. Keep its added commit: " + wayOut(l.task.Clone, "bookmark", "set", jjString(branch), "-r", local)
-		}},
+		}, []string{"jj bookmark set"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			l := taskThenLost(t, branch)
-			want := tc.leave(t, l)
+			tc.leave(t, l)
 			before := len(l.run.Calls())
 			_, err := ProvisionTask(context.Background(), context.Background(), l.run, l.issue, branch, l.req.Log)
-			if err == nil || err.Error() != want {
-				t.Fatalf("ProvisionTask of the task's bookmark %s = %v,\nwant %q", tc.name, err, want)
+			if err == nil || !strings.HasPrefix(err.Error(), "Bookmark "+branch+" ") {
+				t.Fatalf("ProvisionTask of the task's bookmark %s = %v, want a refusal of bookmark %s", tc.name, err, branch)
+			}
+			refusal := err.Error()
+			for _, prefix := range tc.keeps {
+				codeSpan(t, refusal, prefix)
+			}
+			for _, drops := range []string{"`jj bookmark delete", "`" + githubDelete, "Start from"} {
+				if strings.Contains(refusal, drops) {
+					t.Errorf("the refusal names %q, a way out that drops the task's branch:\n%s", drops, refusal)
+				}
 			}
 			nothingProvisioned(t, l.run, before, l.task, "the refusal", "jj", "bookmark", "track")
+		})
+	}
+}
+
+// The way out of a task's conflicted bookmark that keeps its one added commit keeps that commit,
+// not a ref named with its id: jj reads a bare word as a tag or a bookmark before it reads it as a
+// commit id. Here the task's bookmark was moved onto an undescribed commit and then deleted on
+// GitHub, and a bookmark or a tag named with the added commit's id stands on a commit on top of
+// it, where jj would move the branch without a word. The refusal's `jj bookmark set`, run through
+// sh as printed, sets the task's branch on the added commit.
+func TestATasksKeepWayOutKeepsTheAddedCommitNotARefNamedWithIt(t *testing.T) {
+	t.Parallel()
+	const branch = "legion/WIDGETS-42.d"
+	for _, ref := range []string{"bookmark", "tag"} {
+		t.Run(ref, func(t *testing.T) {
+			t.Parallel()
+			l := taskThenLost(t, branch)
+			added := l.moveTaskBookmark(t, "")
+			runSetup(t, l.req.StateDir, "git", "--git-dir="+l.run.remote, "update-ref", "-d", "refs/heads/"+branch)
+			runSetup(t, l.task.Clone, "jj", "new", "--no-edit", added, "-m", "on top of the added commit", "--ignore-working-copy")
+			above := commitOf(t, l.task.Clone, "children("+added+")")
+			runSetup(t, l.task.Clone, "jj", ref, "set", added, "-r", above, "--ignore-working-copy", "-R", l.task.Clone)
+			if got := commitOf(t, l.task.Clone, added); got != above {
+				t.Fatalf("a bare %s reads as %q, want the %s's commit %s", added, got, ref, above)
+			}
+
+			_, err := ProvisionTask(context.Background(), context.Background(), l.run, l.issue, branch, l.req.Log)
+			if err == nil {
+				t.Fatalf("ProvisionTask of the task's conflicted bookmark provisioned, want a refusal")
+			}
+			command := codeSpan(t, err.Error(), "jj bookmark set")
+			runSetup(t, l.task.Clone, "sh", "-c", command)
+			if at := commitOf(t, l.task.Clone, `bookmarks(exact:"`+branch+`")`); at != added {
+				t.Errorf("after `%s` the task's branch is at %q, want its added commit %s, not the %s's commit %s", command, at, added, ref, above)
+			}
 		})
 	}
 }

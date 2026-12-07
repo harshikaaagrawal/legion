@@ -1,19 +1,30 @@
 import { expect, test } from "bun:test"
 import {
+  AGENT_STREAM_LIMITS,
   AGENT_STREAM_PROTOCOL,
   type AgentStreamFrame,
   type AgentStreamReplay,
   agentStreamControlSubject,
   agentStreamFramesSubject,
+  isAgentStreamTurnFrame,
+  parseAgentStreamInterruptAnswer,
 } from "@legion/contracts"
 import type { ModCallArguments, ModCallName, ModCallResults, ModEvent } from "../hooks/mod-protocol"
-import { type AgentStreamRunner, startAgentStream } from "../src/agent-stream-runner"
+import {
+  type AgentStreamOptions,
+  type AgentStreamRunner,
+  startAgentStream,
+} from "../src/agent-stream-runner"
 import { sessionAdmission } from "../src/channel-connection"
+import type { ClaudeStop, ClaudeStopOutcome } from "../src/claude-stop"
+import type { BridgeTurn } from "../src/legion-inbox"
 import type { ModLink } from "../src/mod-link"
 import { FakeNats, waitFor } from "./channel-session-harness"
 
 const SESSION = "0c3b6f6e-0000-4000-8000-000000000001"
 const CLEARED = "0c3b6f6e-0000-4000-8000-000000000002"
+const TURN = "bridge-turn"
+const WITHDRAWN = "33000000-0000-4000-8000-000000000001"
 
 const MODEL_ROW = {
   isLocked: false,
@@ -38,14 +49,17 @@ interface LinkHarness {
   readonly moveSession: (sessionId: string) => void
   readonly calls: ModCallName[]
   readonly close: () => void
+  readonly setConnected: (next: boolean) => void
 }
 
 function fakeLink(): LinkHarness {
   const queued: ModEvent[] = []
   const listeners: ((sessionId: string) => void)[] = []
+  const connectedListeners: (() => void)[] = []
   const calls: ModCallName[] = []
   let waiter: PromiseWithResolvers<void> | undefined
   let ended = false
+  let connected = true
   let sessionId: string | undefined = SESSION
 
   const events = (async function* (): AsyncGenerator<ModEvent> {
@@ -75,10 +89,10 @@ function fakeLink(): LinkHarness {
       ended = true
       waiter?.resolve()
     },
-    connected: () => !ended,
+    connected: () => connected && !ended,
     events,
     onSessionId: (listener) => void listeners.push(listener),
-    onConnected: () => undefined,
+    onConnected: (listener) => void connectedListeners.push(listener),
     request: <N extends ModCallName>(
       call: N,
       _args: ModCallArguments[N],
@@ -102,10 +116,17 @@ function fakeLink(): LinkHarness {
     moveSession: (next) => {
       sessionId = next
       for (const listener of listeners) listener(next)
+      queued.push({ kind: "session-id", sessionId: next })
+      waiter?.resolve()
     },
     push: (...events_) => {
       queued.push(...events_)
       waiter?.resolve()
+    },
+    setConnected: (next) => {
+      const reconnected = next && !connected
+      connected = next
+      if (reconnected) for (const listener of connectedListeners) listener()
     },
   }
 }
@@ -122,7 +143,11 @@ interface Running {
   readonly frames: (session: string) => AgentStreamFrame[]
 }
 
-function running(admitted?: (session: string) => Promise<void>, sessionId = SESSION): Running {
+function running(
+  admitted?: (session: string) => Promise<void>,
+  sessionId = SESSION,
+  stopOptions?: Pick<AgentStreamOptions, "isPane" | "liveView" | "turnStop">,
+): Running {
   const nats = new FakeNats()
   const mod = fakeLink()
   const warnings: string[] = []
@@ -135,6 +160,7 @@ function running(admitted?: (session: string) => Promise<void>, sessionId = SESS
     sessionId,
     warn: (text) => void warnings.push(text),
     ...(admitted === undefined ? {} : { admitted }),
+    ...stopOptions,
   })
   return {
     answered: (reply) => {
@@ -161,6 +187,34 @@ function running(admitted?: (session: string) => Promise<void>, sessionId = SESS
 
 const replayRequest = { type: "replay", v: AGENT_STREAM_PROTOCOL } as const
 const watchRequest = { type: "watch", v: AGENT_STREAM_PROTOCOL } as const
+const interruptRequest = (turnId = TURN) =>
+  ({ type: "interrupt", turnId, v: AGENT_STREAM_PROTOCOL }) as const
+
+function wireAnswer(nats: FakeNats, reply: string) {
+  return parseAgentStreamInterruptAnswer(JSON.parse(nats.repliesOn(reply).at(-1) ?? "null"))
+}
+
+function stopController(
+  stop: (turn: string) => Promise<ClaudeStopOutcome>,
+  path: "bridge" | "tmux" = "bridge",
+) {
+  let report: ((turn: BridgeTurn | undefined) => void) | undefined
+  const calls: string[] = []
+  const controller: ClaudeStop = {
+    capability: { stoppable: true, path },
+    stopTurn(turn) {
+      calls.push(turn)
+      return stop(turn)
+    },
+    watchTurns(watcher) {
+      report = watcher
+      return () => {
+        report = undefined
+      }
+    },
+  }
+  return { calls, controller, report: (turn: BridgeTurn | undefined) => report?.(turn) }
+}
 
 function prompt(uuid: string, text: string): ModEvent {
   return {
@@ -250,10 +304,11 @@ test("a control message that is neither a replay nor a watch is ignored", async 
   live.runner.stop()
 })
 
-test("an old Claude session ignores interrupt and still answers the next replay", async () => {
+test("an unsupported Claude session explains why it cannot stop and still answers the next replay", async () => {
   const live = running()
   try {
     live.mod.push(prompt("row-1", "keep this conversation"))
+    live.mod.push({ kind: "turn-start", turnId: "running-turn" })
     await settle()
     await live.control(SESSION, watchRequest)
     await live.control(
@@ -263,9 +318,19 @@ test("an old Claude session ignores interrupt and still answers the next replay"
     )
     await live.control(SESSION, replayRequest, "_INBOX.after-interrupt")
 
-    expect(live.answered("_INBOX.interrupt")).toBeUndefined()
+    const answer = wireAnswer(live.nats, "_INBOX.interrupt")
+    expect(answer).toMatchObject({
+      outcome: "cannot_stop",
+      reason: expect.stringContaining("pane"),
+    })
     const replay = live.answered("_INBOX.after-interrupt")
     expect(replay?.session_id).toBe(SESSION)
+    expect(replay?.frames.find(isAgentStreamTurnFrame)).toMatchObject({
+      running: true,
+      turnId: "running-turn",
+      stoppable: false,
+      reason: answer?.reason,
+    })
     expect(replay?.frames).toContainEqual(
       expect.objectContaining({
         kind: "message",
@@ -274,6 +339,375 @@ test("an old Claude session ignores interrupt and still answers the next replay"
         }),
       }),
     )
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("a bridge without Stop support reports its refusal and never uses the mod's turn id", async () => {
+  const reason = "this Legion bridge does not advertise Stop for its inbox socket"
+  const live = running(undefined, SESSION, {
+    isPane: true,
+    turnStop: {
+      capability: { stoppable: false, reason },
+      stopTurn: async () => {
+        throw new Error("an unsupported bridge must not receive a Stop")
+      },
+    },
+  })
+  try {
+    live.mod.push({ kind: "turn-start", turnId: "mod-turn" })
+    await live.control(SESSION, watchRequest)
+    await live.control(SESSION, interruptRequest("mod-turn"), "_INBOX.unsupported-bridge")
+    expect(live.frames(SESSION).filter(isAgentStreamTurnFrame)).toMatchObject([
+      { running: false, stoppable: false, reason },
+    ])
+    expect(wireAnswer(live.nats, "_INBOX.unsupported-bridge")).toEqual({
+      v: AGENT_STREAM_PROTOCOL,
+      outcome: "cannot_stop",
+      reason,
+    })
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("a press answered without a stop writes its stop line, naming no stop path or the one in use", async () => {
+  const pathless = running()
+  const stop = stopController(async () => {
+    throw new Error("a stale turn must not reach the bridge")
+  })
+  const bridged = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  const stopLine = (warnings: readonly string[]) => {
+    const lines = warnings.filter((line) => line.startsWith("stop "))
+    expect(lines).toHaveLength(1)
+    return JSON.parse(lines[0]?.slice("stop ".length) ?? "null")
+  }
+  try {
+    pathless.mod.push({ kind: "turn-start", turnId: "running-turn" })
+    await settle()
+    await pathless.control(SESSION, interruptRequest("running-turn"), "_INBOX.no-path")
+    expect(wireAnswer(pathless.nats, "_INBOX.no-path")?.outcome).toBe("cannot_stop")
+    expect(stopLine(pathless.warnings)).toEqual({
+      session: SESSION,
+      path: "none",
+      turn: "running-turn",
+      outcome: "cannot_stop",
+      withdrawn: [],
+      ms: expect.any(Number),
+    })
+
+    stop.report({ running: true, turn: TURN })
+    await bridged.control(SESSION, interruptRequest("an-earlier-turn"), "_INBOX.stale")
+    expect(wireAnswer(bridged.nats, "_INBOX.stale")?.outcome).toBe("nothing_to_stop")
+    expect(stop.calls).toEqual([])
+    expect(stopLine(bridged.warnings)).toEqual({
+      session: SESSION,
+      path: "bridge",
+      turn: "an-earlier-turn",
+      outcome: "nothing",
+      withdrawn: [],
+      ms: expect.any(Number),
+    })
+  } finally {
+    pathless.runner.stop()
+    bridged.runner.stop()
+  }
+})
+
+test("a valid interrupt answers with Dispatch message ids without arming a viewer", async () => {
+  const stop = stopController(async () => ({ outcome: "stopped", withdrawn: [WITHDRAWN] }))
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: TURN })
+    live.mod.push({ kind: "turn-start", turnId: "not-the-bridge-turn" })
+    await live.control(SESSION, interruptRequest(), "_INBOX.stop")
+    expect(stop.calls).toEqual([TURN])
+    expect(wireAnswer(live.nats, "_INBOX.stop")).toEqual({
+      v: AGENT_STREAM_PROTOCOL,
+      outcome: "stopped",
+      withdrawn: [WITHDRAWN],
+    })
+    expect(live.frames(SESSION)).toEqual([])
+    await live.control(SESSION, replayRequest, "_INBOX.first")
+    expect(live.answered("_INBOX.first")?.frames).toEqual([])
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("interrupts without a reply or with invalid versions or turn ids neither act nor arm a viewer", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }))
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: TURN })
+    await live.control(SESSION, interruptRequest())
+    await live.control(SESSION, interruptRequest(), "")
+    await live.control(SESSION, { ...interruptRequest(), v: 2 }, "_INBOX.invalid")
+    await live.control(SESSION, interruptRequest(""), "_INBOX.invalid")
+    const longId = "\u{1f989}".repeat(AGENT_STREAM_LIMITS.turnIdChars + 1)
+    await live.control(SESSION, interruptRequest(longId), "_INBOX.invalid")
+    expect(stop.calls).toEqual([])
+    expect(live.nats.published).toEqual([])
+    await live.control(SESSION, replayRequest, "_INBOX.unarmed")
+    expect(live.answered("_INBOX.unarmed")?.frames).toEqual([])
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("a pending Stop does not hold watch or replay and answers on the replacement connection", async () => {
+  const pending = Promise.withResolvers<ClaudeStopOutcome>()
+  const stop = stopController(() => pending.promise)
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: TURN })
+    await live.control(SESSION, interruptRequest(), "_INBOX.stop")
+    expect(stop.calls).toEqual([TURN])
+    expect(live.nats.repliesOn("_INBOX.stop")).toEqual([])
+    await live.control(SESSION, watchRequest)
+    expect(live.frames(SESSION).find(isAgentStreamTurnFrame)).toMatchObject({ turnId: TURN })
+    await live.control(SESSION, replayRequest, "_INBOX.replay")
+    expect(live.answered("_INBOX.replay")?.frames.find(isAgentStreamTurnFrame)).toMatchObject({
+      turnId: TURN,
+    })
+    await live.nats.closeForGood()
+    const swapped = new FakeNats()
+    live.runner.useConnection(swapped)
+    pending.resolve({ outcome: "nothing" })
+    await settle()
+    expect(live.nats.repliesOn("_INBOX.stop")).toEqual([])
+    expect(wireAnswer(swapped, "_INBOX.stop")).toEqual({
+      v: AGENT_STREAM_PROTOCOL,
+      outcome: "nothing_to_stop",
+    })
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("queued controls from a replaced connection or a cleared session cannot stop or arm a viewer", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }))
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  const swapped = new FakeNats()
+  try {
+    stop.report({ running: true, turn: TURN })
+    const queued = live.control(SESSION, interruptRequest(), "_INBOX.old-connection")
+    live.runner.useConnection(swapped)
+    await queued
+    expect(stop.calls).toEqual([])
+    expect(swapped.repliesOn("_INBOX.old-connection")).toEqual([])
+    const old = agentStreamControlSubject(SESSION)
+    const cleared = agentStreamControlSubject(CLEARED)
+    swapped.emit(old, JSON.stringify(watchRequest))
+    swapped.emit(old, JSON.stringify(interruptRequest()), "_INBOX.old-session")
+    live.mod.moveSession(CLEARED)
+    await settle()
+    expect(swapped.repliesOn("_INBOX.old-session")).toEqual([])
+    swapped.emit(cleared, JSON.stringify(replayRequest), "_INBOX.unarmed")
+    await settle()
+    expect(swapped.repliesOn("_INBOX.unarmed").map((answer) => JSON.parse(answer))).toEqual([
+      { frames: [], session_id: CLEARED, v: AGENT_STREAM_PROTOCOL },
+    ])
+    stop.report({ running: true, turn: TURN })
+    swapped.emit(cleared, JSON.stringify(replayRequest), "_INBOX.reset")
+    await settle()
+    const replay = JSON.parse(swapped.repliesOn("_INBOX.reset")[0] ?? "null") as AgentStreamReplay
+    expect(replay.frames.find(isAgentStreamTurnFrame)).toMatchObject({ running: false })
+    stop.report({ running: true, turn: "next-turn" })
+    swapped.emit(cleared, JSON.stringify(interruptRequest()), "_INBOX.late")
+    await settle()
+    expect(wireAnswer(swapped, "_INBOX.late")?.outcome).toBe("nothing_to_stop")
+    expect(stop.calls).toEqual([])
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("a Stop settling after clear cannot answer under either the old or new session", async () => {
+  const pending = Promise.withResolvers<ClaudeStopOutcome>()
+  const stop = stopController(() => pending.promise)
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: TURN })
+    await live.control(SESSION, interruptRequest(), "_INBOX.before-clear")
+    live.mod.moveSession(CLEARED)
+    stop.report({ running: true, turn: "new-session-turn" })
+    pending.resolve({ outcome: "stopped", withdrawn: [WITHDRAWN] })
+    await settle()
+    expect(live.nats.repliesOn("_INBOX.before-clear")).toEqual([])
+    await live.control(CLEARED, interruptRequest(), "_INBOX.stale-turn")
+    expect(wireAnswer(live.nats, "_INBOX.stale-turn")?.outcome).toBe("nothing_to_stop")
+    expect(stop.calls).toEqual([TURN])
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("a cleared terminal stream ignores queued turn events even if tmux verification repeats them", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }), "tmux")
+  const live = running(undefined, SESSION, { turnStop: stop.controller })
+  try {
+    live.mod.push({ kind: "turn-start", turnId: "old-mod-turn" })
+    live.mod.moveSession(CLEARED)
+    await settle()
+    stop.report({ running: true, turn: "old-mod-turn" })
+    await live.control(CLEARED, watchRequest)
+    expect(live.frames(CLEARED).filter(isAgentStreamTurnFrame)).toMatchObject([{ running: false }])
+    live.mod.push({ kind: "turn-start", turnId: "new-mod-turn" })
+    await settle()
+    expect(live.frames(CLEARED).filter(isAgentStreamTurnFrame)).toMatchObject([{ running: false }])
+    stop.report({ running: true, turn: "verified-main-loop-turn" })
+    expect(live.frames(CLEARED).filter(isAgentStreamTurnFrame).at(-1)).toMatchObject({
+      running: true,
+      turnId: "verified-main-loop-turn",
+      stoppable: true,
+    })
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("turn frames report bridge watch loss and reconnect, and lead the replay tail", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }))
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    await live.control(SESSION, watchRequest)
+    stop.report({ running: false })
+    live.mod.push(prompt("row-1", "start the turn"))
+    stop.report({ running: true, turn: TURN })
+    await settle()
+    await live.control(SESSION, replayRequest, "_INBOX.running")
+    const replay = live.answered("_INBOX.running")?.frames
+    expect(replay?.map((frame) => frame.kind)).toEqual(["message", "turn", "settings", "commands"])
+    expect(replay?.find(isAgentStreamTurnFrame)).toMatchObject({
+      running: true,
+      stoppable: true,
+      turnId: TURN,
+    })
+    stop.report(undefined)
+    stop.report({ running: true, turn: TURN })
+    stop.report({ running: false })
+    const frames = live.frames(SESSION).filter(isAgentStreamTurnFrame)
+    expect(frames).toMatchObject([
+      { running: false, stoppable: false, reason: expect.stringContaining("bridge") },
+      { running: false, stoppable: true },
+      { running: true, stoppable: true, turnId: TURN },
+      { running: false, stoppable: false, reason: expect.stringContaining("bridge") },
+      { running: true, stoppable: true, turnId: TURN },
+      { running: false, stoppable: true },
+    ])
+    expect(frames.map((frame) => frame.seq)).toEqual(
+      [...new Set(frames.map((frame) => frame.seq))].sort((a, b) => a - b),
+    )
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("the tmux stream clears a lost mod's turn and waits for verified state on reconnect", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }), "tmux")
+  const live = running(undefined, SESSION, { turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: "main-loop-id" })
+    await live.control(SESSION, watchRequest)
+    expect(live.frames(SESSION).find(isAgentStreamTurnFrame)).toMatchObject({
+      stoppable: true,
+      turnId: "main-loop-id",
+    })
+    live.mod.setConnected(false)
+    await live.control(SESSION, watchRequest)
+    expect(live.frames(SESSION).filter(isAgentStreamTurnFrame).at(-1)).toMatchObject({
+      running: false,
+      stoppable: false,
+    })
+    live.mod.setConnected(true)
+    await live.control(SESSION, interruptRequest("main-loop-id"), "_INBOX.unverified")
+    expect(wireAnswer(live.nats, "_INBOX.unverified")?.outcome).toBe("cannot_stop")
+    expect(stop.calls).toEqual([])
+    stop.report({ running: true, turn: "main-loop-id" })
+    await live.control(SESSION, interruptRequest("main-loop-id"), "_INBOX.verified")
+    expect(wireAnswer(live.nats, "_INBOX.verified")?.outcome).toBe("nothing_to_stop")
+    expect(stop.calls).toEqual(["main-loop-id"])
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("wire refusals keep a known turn stoppable and cap reasons by code point", async () => {
+  const prefix = `${"\u{1f989}".repeat(AGENT_STREAM_LIMITS.stopReasonChars - 1)}\u{10437}`
+  const turnId = "\u{1f98b}".repeat(AGENT_STREAM_LIMITS.turnIdChars)
+  const withdrawn = Array.from(
+    { length: AGENT_STREAM_LIMITS.withdrawnMessages },
+    (_, i) => `33000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+  )
+  const outcomes: ClaudeStopOutcome[] = [
+    { outcome: "cannot_stop", reason: `${prefix}extra` },
+    { outcome: "cannot_stop", reason: "" },
+    { outcome: "stopped", withdrawn },
+    { outcome: "stopped", withdrawn: [...withdrawn, "33000000-0000-4000-8000-000000000999"] },
+  ]
+  const stop = stopController(async () => {
+    const outcome = outcomes.shift()
+    if (outcome === undefined) throw new Error("the bridge returned an invalid answer")
+    return outcome
+  })
+  const live = running(undefined, SESSION, { isPane: true, turnStop: stop.controller })
+  try {
+    stop.report({ running: true, turn: turnId })
+    await live.control(SESSION, watchRequest)
+    await live.control(SESSION, interruptRequest(turnId), "_INBOX.long")
+    expect(wireAnswer(live.nats, "_INBOX.long")).toMatchObject({
+      outcome: "cannot_stop",
+      reason: prefix,
+    })
+    await live.control(SESSION, interruptRequest(turnId), "_INBOX.empty")
+    expect(wireAnswer(live.nats, "_INBOX.empty")).toMatchObject({
+      outcome: "cannot_stop",
+      reason: expect.stringMatching(/\S/),
+    })
+    await live.control(SESSION, interruptRequest(turnId), "_INBOX.full")
+    expect(wireAnswer(live.nats, "_INBOX.full")).toEqual({
+      outcome: "stopped",
+      withdrawn,
+      v: AGENT_STREAM_PROTOCOL,
+    })
+    await live.control(SESSION, interruptRequest(turnId), "_INBOX.overflow")
+    expect(wireAnswer(live.nats, "_INBOX.overflow")).toMatchObject({
+      outcome: "cannot_stop",
+      reason: expect.stringMatching(/\S/),
+    })
+    await live.control(SESSION, interruptRequest(turnId), "_INBOX.invalid-answer")
+    expect(wireAnswer(live.nats, "_INBOX.invalid-answer")).toMatchObject({
+      outcome: "cannot_stop",
+      reason: "the bridge returned an invalid answer",
+    })
+    expect(live.frames(SESSION).filter(isAgentStreamTurnFrame).at(-1)).toMatchObject({
+      stoppable: true,
+      turnId,
+    })
+  } finally {
+    live.runner.stop()
+  }
+})
+
+test("relay mode takes no control subject and opens no turn watch", async () => {
+  const stop = stopController(async () => ({ outcome: "nothing" }))
+  const live = running(undefined, SESSION, {
+    isPane: true,
+    liveView: false,
+    turnStop: {
+      ...stop.controller,
+      watchTurns: () => {
+        throw new Error("relay mode cannot open a live view")
+      },
+    },
+  })
+  try {
+    await settle()
+    expect(live.nats.subscriptions.size).toBe(0)
+    expect(live.nats.published).toEqual([])
+    expect(stop.calls).toEqual([])
   } finally {
     live.runner.stop()
   }

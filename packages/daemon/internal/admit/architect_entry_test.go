@@ -148,6 +148,7 @@ func sameWait(got *record.Awaiting, want record.Awaiting) bool {
 // A root's architect holds that row exactly as every phase worker does, so the work survives the
 // outbox row that carried it: the record alone says what this architect was handed.
 func TestAFirstAdmissionRaisesItsArchitectEntryAndCarriesItOnTheStart(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 
@@ -167,6 +168,7 @@ func TestAFirstAdmissionRaisesItsArchitectEntryAndCarriesItOnTheStart(t *testing
 // (workflow.Engine.ClearTreeGeneration), so the record would otherwise name an entry whose work
 // nothing could send.
 func TestAReadmittedQueuedRootRaisesItsArchitectEntryAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	parkedRoot(t, pool)
@@ -200,6 +202,7 @@ func TestAReadmittedQueuedRootRaisesItsArchitectEntryAgain(t *testing.T) {
 // issue. The derived task keeps no wait a resume answered, so a send of that entry again derives
 // it once more.
 func TestAHandOverRaisesTheCarriedRootsArchitectEntryAtThePhaseItCarries(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 	const oldRoot, root = "LEGION-700", "LEGION-301"
@@ -246,6 +249,7 @@ func TestAHandOverRaisesTheCarriedRootsArchitectEntryAtThePhaseItCarries(t *test
 // answers and no text, since its task is rendered at its send; the row keeps that wait beside the
 // text the resume rendered, and the sweep builds the same start from it when that start is lost.
 func TestAnAnsweredRootsResumeAwaitedRootRaisesItsArchitectEntry(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-RUN", "A")
@@ -294,6 +298,7 @@ func TestAnAnsweredRootsResumeAwaitedRootRaisesItsArchitectEntry(t *testing.T) {
 // ever given, with no work on the row to send it: the start carries no task, so the outbox
 // delivers nothing for it.
 func TestAQueuedRootTheDerivationServesNoTaskRaisesNoArchitectEntry(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 	const root = "LEGION-302"
@@ -325,6 +330,7 @@ func TestAQueuedRootTheDerivationServesNoTaskRaisesNoArchitectEntry(t *testing.T
 // promotion starts the planner of that child again (startMidPhaseMembers). What tells it is the
 // member that runs (workflow.ArchitectStart.MembersRun, at a generation after the first).
 func TestAReadmittedTreeWhoseMemberRunsGetsTheEarlierGenerationsShapeThoughItsArchitectServedNothing(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	const root, child = "LEGION-841", "LEGION-842"

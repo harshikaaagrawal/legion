@@ -65,15 +65,109 @@ func putProductionCheck(t *testing.T, pool *store.Pool, records record.Store, ch
 
 func readProductionCheck(t *testing.T, pool *store.Pool, records record.Store, issue string) record.ProductionCheck {
 	t.Helper()
+	return readCheckOpenedAt(t, pool, records, record.ProductionCheck{Issue: issue})
+}
+
+// readCheckOpenedAt reads the named check, or the newest row for a fixture that supplies no opening.
+func readCheckOpenedAt(t *testing.T, pool *store.Pool, records record.Store, want record.ProductionCheck) record.ProductionCheck {
+	t.Helper()
 	var check *record.ProductionCheck
-	if err := store.Transact(context.Background(), pool, func(ctx context.Context, tx pgx.Tx) error {
+	if err := store.Transact(t.Context(), pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		check, err = records.ProductionCheck(context.Background(), tx, issue)
+		if want.OpenedAt.IsZero() {
+			check, err = records.NewestProductionCheck(ctx, tx, want.Issue)
+		} else {
+			check, err = records.ProductionCheckAt(ctx, tx, want.Issue, want.OpenedAt)
+		}
 		return err
 	}); err != nil || check == nil {
-		t.Fatalf("read production check of %s = %v, %v", issue, check, err)
+		t.Fatalf("read check of %s at %s = %+v, %v", want.Issue, want.OpenedAt, check, err)
 	}
 	return *check
+}
+
+func twoOpenChecks(t *testing.T, pool *store.Pool, records record.Store, root record.Issue, first record.ProductionCheck) record.ProductionCheck {
+	t.Helper()
+	second := openCheck(root, "f00dfeed")
+	second.OpenedAt = first.OpenedAt.Add(time.Minute)
+	second.Number++
+	second.Generation = root.Generation
+	putProductionCheck(t, pool, records, first)
+	putProductionCheck(t, pool, records, second)
+	return second
+}
+
+func TestTheBoundRowOfTheFirstOfTwoChecksStartsItsLastLook(t *testing.T) {
+	t.Parallel()
+	pool, records, root := isolatedOutboxPool(t), record.NewStore(), checkRoot()
+	putOutboxIssue(t, pool, records, root)
+	first := openCheck(root, "first")
+	first.Generation, first.LookOpen, first.BoundAt = root.Generation, false, time.Now().Add(-time.Minute)
+	second := twoOpenChecks(t, pool, records, root, first)
+	engine := workflow.New(records, workflow.Config{Project: "legion", Steps: config.DesignGateRootIssues.Steps()}, quietLogger())
+	runner := &outbox{pool: pool, dispatchProject: "LEGION", records: records, handlers: []intake.Handler{engine}, log: quietLogger(), now: time.Now}
+	row := mustOutboxRow(t, root.Key, record.CheckBound{OpenedAt: first.OpenedAt}, time.Now())
+	row.ID = 62
+	if err := runner.execute(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCheckOpenedAt(t, pool, records, first); !got.Last || !got.LookOpen || got.Looks != 2 {
+		t.Fatalf("first check = %+v, want its second and last look open", got)
+	}
+	if got := readCheckOpenedAt(t, pool, records, second); got.Last || !got.LookOpen || got.Looks != 1 {
+		t.Fatalf("second check = %+v, want its first look unchanged", got)
+	}
+}
+
+func TestTheStartOfALookOfTheFirstCheckActsWhileASecondIsOpen(t *testing.T) {
+	t.Parallel()
+	pool, records, root := isolatedOutboxPool(t), record.NewStore(), checkRoot()
+	putOutboxIssue(t, pool, records, root)
+	first := openCheck(root, "first")
+	first.Generation = root.Generation
+	second := twoOpenChecks(t, pool, records, root, first)
+	sup, rt := newOutboxSupervisor(t, "legion", t.TempDir())
+	machine, _ := suspendedImplementer(t, sup, root, supervise.SuspendedByDaemon)
+	runner := &outbox{pool: pool, dispatchProject: "LEGION", records: records, supervisor: sup, tokens: outboxTokens{}, project: "legion", stateDir: t.TempDir(),
+		handlers: []intake.Handler{&outboxFactHandler{}}, log: quietLogger(), now: time.Now}
+	start := mustOutboxRow(t, root.Key, record.SuperviseRequest{Op: "start", Tree: root.Tree, Role: first.Role, Generation: root.Generation,
+		CheckLook: 1, CheckOpenedAt: first.OpenedAt, LookID: first.CurrentLookID(), Task: "Production check of " + root.Key}, time.Now())
+	start.ID = 58
+	if err := runner.execute(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	if got := machine.Claim(); got.LastStartRow != 58 || len(rt.CallsOf("Resume")) != 1 {
+		t.Fatalf("implementer after start = %s with last start %d and %d resumes, want one resume from row 58", got.State, got.LastStartRow, len(rt.CallsOf("Resume")))
+	}
+	if got := readCheckOpenedAt(t, pool, records, second); !got.LookOpen || got.Looks != 1 {
+		t.Fatalf("second check = %+v, want its first look unchanged", got)
+	}
+}
+
+func TestTheLookBoundRowOfEachOfTwoChecksEndsThatChecksLook(t *testing.T) {
+	t.Parallel()
+	pool, records, root := isolatedOutboxPool(t), record.NewStore(), checkRoot()
+	putOutboxIssue(t, pool, records, root)
+	first := openCheck(root, "first")
+	first.Generation = root.Generation
+	second := twoOpenChecks(t, pool, records, root, first)
+	engine := workflow.New(records, workflow.Config{Project: "legion", Steps: config.DesignGateRootIssues.Steps()}, quietLogger())
+	runner := &outbox{pool: pool, dispatchProject: "LEGION", records: records, handlers: []intake.Handler{engine}, log: quietLogger(), now: time.Now}
+	for i, check := range []record.ProductionCheck{first, second} {
+		row := mustOutboxRow(t, root.Key, record.CheckLook{Look: 1, OpenedAt: check.OpenedAt}, time.Now())
+		row.ID = int64(61 + i)
+		if err := runner.execute(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		if got := readCheckOpenedAt(t, pool, records, check); got.LookOpen || !got.Open() {
+			t.Fatalf("after look bound: %+v, want only the look ended", got)
+		}
+		if i == 0 {
+			if got := readCheckOpenedAt(t, pool, records, second); !got.LookOpen {
+				t.Fatalf("first bound ended the second look: %+v", got)
+			}
+		}
+	}
 }
 
 // suspendedImplementer is issue's implementer as the close or the linger left it: suspended by the
@@ -375,7 +469,10 @@ func olderDaemonsCheck(issue record.Issue) record.ProductionCheck {
 
 // bootOpenChecks runs the daemon's boot step over the open production checks
 // (workflowRuntime.repairOpenChecks) on pool, as the boot runs it before the outbox runs any row,
-// with the workflow's clock at at, and answers the look id it gave issue's open look.
+// with the workflow's clock at at, and answers the look id it gave issue's open look. The issue
+// holds no read of its checks, so the boot also asks for a fresh one (a close_read row, workflow's
+// lookChecks), which these runners hold no Dispatch client to run: the tests that call it count the
+// issue's supervise rows (outboxRowsOfKind), the starts they are about.
 func bootOpenChecks(t *testing.T, pool *store.Pool, records record.Store, at time.Time, issue string) string {
 	t.Helper()
 	engine := workflow.New(records, workflow.Config{Project: "LEGION", Repositories: testRepositories, Clock: func() time.Time { return at }}, quietLogger())
@@ -434,9 +531,9 @@ func TestAReissuedLookStartWaitsOutAnOperatorHold(t *testing.T) {
 			}
 			machine.Wait()
 			if got := machine.Claim(); got.State != supervise.StateSuspended || got.SuspendedBy != by || got.LastStartRow != 0 || got.Pending != nil ||
-				len(resumesOf(rt, token)) != 0 || outboxRows(t, pool) != 1 {
-				t.Fatalf("under the %s's hold the implementer is %s by %s with last start %d, pending %+v, %d resumes and %d rows; want it held, nothing queued, the row waiting",
-					by, got.State, got.SuspendedBy, got.LastStartRow, got.Pending, len(resumesOf(rt, token)), outboxRows(t, pool))
+				len(resumesOf(rt, token)) != 0 || outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise) != 1 {
+				t.Fatalf("under the %s's hold the implementer is %s by %s with last start %d, pending %+v, %d resumes and %d start rows; want it held, nothing queued, the row waiting",
+					by, got.State, got.SuspendedBy, got.LastStartRow, got.Pending, len(resumesOf(rt, token)), outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise))
 			}
 			if got := facts.facts(); len(got) != 0 {
 				t.Fatalf("facts applied under the %s's hold = %+v, want none: the hold ends no look", by, got)
@@ -453,10 +550,10 @@ func TestAReissuedLookStartWaitsOutAnOperatorHold(t *testing.T) {
 				t.Fatalf("run the boot's start row after the resume: %v", err)
 			}
 			machine.Wait()
-			if got := machine.Claim(); outboxRows(t, pool) != 0 || got.LastStartRow != row || got.Pending == nil || got.Pending.LookID != id ||
+			if got := machine.Claim(); outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise) != 0 || got.LastStartRow != row || got.Pending == nil || got.Pending.LookID != id ||
 				got.Pending.CheckLook.Look != 1 || !strings.Contains(got.Pending.Task, intake.LookIDLine(id)) {
-				t.Fatalf("after the %s's resume: %d rows, last start %d, pending %+v; want the boot's row %d run and look 1's new task held for the implementer",
-					by, outboxRows(t, pool), got.LastStartRow, got.Pending, row)
+				t.Fatalf("after the %s's resume: %d start rows, last start %d, pending %+v; want the boot's row %d run and look 1's new task held for the implementer",
+					by, outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise), got.LastStartRow, got.Pending, row)
 			}
 			if got := facts.facts(); len(got) != 0 {
 				t.Fatalf("facts applied = %+v, want none", got)
@@ -505,10 +602,10 @@ func TestAnOlderDaemonsLookStartFinishesWithoutActingInEitherOrder(t *testing.T)
 			}
 			machine.Wait()
 			got := machine.Claim()
-			if outboxRows(t, pool) != 0 || got.LastStartRow != row || len(resumesOf(rt, token)) != 1 || got.Pending == nil || got.Pending.LookID != id ||
+			if outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise) != 0 || got.LastStartRow != row || len(resumesOf(rt, token)) != 1 || got.Pending == nil || got.Pending.LookID != id ||
 				!strings.Contains(got.Pending.Task, intake.LookIDLine(id)) || got.Pending.Task == olderTask {
-				t.Fatalf("after both rows: %d rows, last start %d, %d resumes, pending %+v; want both run, the implementer resumed once by the boot's row %d, holding look 1's new task",
-					outboxRows(t, pool), got.LastStartRow, len(resumesOf(rt, token)), got.Pending, row)
+				t.Fatalf("after both rows: %d start rows, last start %d, %d resumes, pending %+v; want both run, the implementer resumed once by the boot's row %d, holding look 1's new task",
+					outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise), got.LastStartRow, len(resumesOf(rt, token)), got.Pending, row)
 			}
 			for _, delivered := range got.DeliveredRows {
 				if delivered != row {
@@ -551,9 +648,9 @@ func TestTheBootsNewTaskOfALookOfAnIssueThatRunsAgainFinishesAtItsFence(t *testi
 	if err := runner.RunOnce(context.Background()); err != nil {
 		t.Fatalf("run the boot's start row: %v", err)
 	}
-	if got := machine.Claim(); got.State != supervise.StateSuspended || got.LastStartRow != 0 || got.Pending != nil || len(resumesOf(rt, token)) != 0 || outboxRows(t, pool) != 0 {
-		t.Fatalf("implementer = %s with last start %d, pending %+v, %d resumes and %d rows; want it left suspended with nothing started, the row done",
-			got.State, got.LastStartRow, got.Pending, len(resumesOf(rt, token)), outboxRows(t, pool))
+	if got := machine.Claim(); got.State != supervise.StateSuspended || got.LastStartRow != 0 || got.Pending != nil || len(resumesOf(rt, token)) != 0 || outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise) != 0 {
+		t.Fatalf("implementer = %s with last start %d, pending %+v, %d resumes and %d start rows; want it left suspended with nothing started, the row done",
+			got.State, got.LastStartRow, got.Pending, len(resumesOf(rt, token)), outboxRowsOfKind(t, pool, root.Key, record.OutboxKindSupervise))
 	}
 	if log := logged.String(); !strings.Contains(log, "production check start finishes without acting") || !strings.Contains(log, "the issue runs again (admitted, todo)") {
 		t.Fatalf("the log = %q, want the boot's row finished without acting because the issue runs again", log)

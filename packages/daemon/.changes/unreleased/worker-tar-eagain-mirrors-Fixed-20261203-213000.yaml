@@ -1,0 +1,15 @@
+kind: Fixed
+body: >-
+  The worker image's `/usr/bin/tar` no longer fails a member with "Cannot open: Resource temporarily
+  unavailable" when a rename elsewhere on the system races its `openat2(RESOLVE_BENEATH)` lookup. A
+  patch makes gnulib's `openat2` retry Linux's `EAGAIN` up to 16 calls, as `openat2(2)` allows, and
+  the image build runs GNU tar's `extrac31` case 2000 times under concurrent renames to verify it.
+  The `tar` stage's source downloads also no longer depend on a single host each: musl's release
+  falls back to Alpine's distfiles, and Ubuntu's two tar source files fall back to Ubuntu's snapshot
+  archive and the archive's pool. Each `curl` attempt is bounded at 15 seconds to connect and 60
+  seconds in all, each address gets one more attempt as every curl download of the image does, the
+  two attempts of an address are bounded at 125 seconds in all, and every downloaded file is still
+  checked against its pinned SHA-256.
+time: 2026-12-03T21:30:00Z
+custom:
+    Issue: worker-tar-eagain-mirrors

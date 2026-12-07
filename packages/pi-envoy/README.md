@@ -306,9 +306,40 @@ sessions. The request names that turn, so a late request cannot stop the next on
 confirms the stop when the turn ends. A build that does not let the plugin abort a turn reports
 that Stop is unavailable.
 
-Stop does not remove queued messages. A queued Send starts a new turn when the stopped turn
-ends. A queued follow-up waits for the next turn. You can also send a new message to the same
-session after a stop.
+On a host with `ctx.withdrawQueued`, Stop first withdraws that session's pending Dispatch Sends
+and Asides, then aborts the turn without awaiting anything between those steps.
+This includes accepted inputs whose pictures are still loading or whose ordered handoff has not
+started.
+The stopped answer names each withdrawn message once, and Dispatch shows it as **Not run**.
+Cards and inputs the host already wrote or sent to the model stay untouched.
+Once the abort call returns successfully, the plugin records the withdrawn frames as finished,
+so they do not return as cards, and writes one private `envoy-stop-withdrawn` transcript entry
+with the turn id, message ids and time. That entry reaches neither the model nor a card.
+If abort throws synchronously, the frames are released for redelivery without either record,
+as after Escape. Their canceled preparation cannot later hand them to the host.
+A stopped answer carrying withdrawals can arrive through Dispatch's late-answer window:
+the initial five-second deadline plus sixty seconds. Past that cutoff the reply expires, and its
+warning names each withdrawn message id, since those messages neither run nor show as **Not run**.
+Replies without withdrawals expire at the initial deadline. Neither path waits on the promise
+returned by abort.
+Automatic reference context also excludes those message ids, including fresh reads, cached lists
+and lists rebuilt after a restart.
+A subagent's inherited list uses its parent's withdrawal records.
+Other messages, answers and comments remain available.
+The filter changes no Dispatch history or stored message, and a later tagged delivery can run.
+
+These hosts reserve at most 100 pending model inputs before accepting them from Dispatch.
+At the bound, a new input gets a delivery error asking the person to resend later, without being
+accepted or queued.
+Writing, withdrawing or refusing an input frees its slot.
+Shell commands and cards use no slot.
+Before exempting a shell-looking frame, the plugin reads the message from Dispatch.
+Direct-message bodies cannot be edited, so that stored classification stays valid through
+acceptance; the frame's text alone never exempts model input from the bound.
+You can send a new message immediately after Stop, even while a withdrawn picture load finishes.
+
+On a host without the withdrawal operation, Stop only aborts, as before.
+Its queued Send can start another turn, and its queued follow-up waits for the next turn.
 
 ## The live view after a restart
 
@@ -390,15 +421,30 @@ blocks: the list, then the sentence "This list replaces every earlier list of pe
 in this conversation, and every earlier line saying the list could not be read: read only the
 newest one as current." The line saying the list could not be read is a message of one block,
 with no sentence. The session file records each answers message a request sends, with its exact
-text and the message it followed. Every later request of the session, in the same process or
-in one that resumed the session, carries each of them again right after that message, with the
-same bytes. So a request changes no byte that an earlier request sent, with two exceptions: a
-request made while a compaction runs (below), and a message the session file did not record,
-because the host moved to another session while the read waited or the write failed. The
-session's next request does not carry such a message again, and adds the list anew after its own
+text, structured items, the kind/id identities actually printed and the message it followed.
+Every later request of the session, in the same process or in one that resumed the session,
+carries each of them again right after that
+message, with the same bytes unless Stop withdrew an item it contains. Stop filters message
+items by Dispatch id, not by matching words in the rendered prompt. A request otherwise changes
+no byte that an earlier request sent, with two exceptions: a request made while a compaction
+runs (below), and a message the session file did not record, because the host moved to another
+session while the read waited or the write failed. The session's next request does not carry such
+a message again, and adds the list anew after its own
 last message when its read still shows it. A request whose read shows nothing new adds nothing
 and ends with its own last message, so the model does not take a list with nothing new in it
 for a new turn.
+
+After Stop, each affected historical list is rebuilt without the withdrawn message items.
+The stored snapshots and transcript remain unchanged.
+The current filtered list, or the list with no item, is still appended once when it shows a change.
+Unchanged historical lists keep their exact bytes.
+A withdrawn item that the character cap never showed does not rewrite the old list.
+A list Dispatch explicitly left out at a cut records an empty snapshot and keeps its omission notice byte for byte after Stop.
+The shared envoy-client helpers own window filtering and comparison-word decoding.
+An affected legacy list without structured items uses the current fresh or cached structured source.
+An explicit omission at a cut is no such source.
+If neither source exists, the request omits only that unsafe list and still carries the current list, the omission notice or the failure line.
+The plugin logs this exceptional legacy path once per session and never refuses the model request for it.
 
 A request adds an answers message after its last message when its read gives a list or the
 failure line and the request holds no answers message. Otherwise it adds one only when the read

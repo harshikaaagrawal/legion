@@ -26,7 +26,7 @@ func p0BoundChange(t *testing.T, pool *pgxpool.Pool, admission *Admission, event
 	t.Helper()
 	change := intake.P0BoundChanged{Change: store.P0BoundChange{Mode: mode, Bound: bound,
 		By: store.PauseActor{Kind: store.PauseByOperator}, Reason: "the gateway refuses whole sessions", At: fixedNow}}
-	if _, err := intake.ApplyFact(context.Background(), pool, "api", eventID, change, engineStub{}, admission); err != nil {
+	if _, err := applyRankedFact(t, context.Background(), pool, "api", eventID, change, engineStub{}, admission); err != nil {
 		t.Fatalf("apply the P0 bound change %s: %v", eventID, err)
 	}
 }
@@ -58,6 +58,7 @@ func p0HoldersNow(t *testing.T, pool *pgxpool.Pool) int {
 // With no bound in legion.yaml and none set, every P0 issue that waits only for a slot starts,
 // whatever the number of P0 holders already: here four hold a slot and five more wait.
 func TestWithNoBoundEveryP0IssueStarts(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	waiting := p0Line(t, pool, 4, 5)
@@ -81,6 +82,7 @@ func TestWithNoBoundEveryP0IssueStarts(t *testing.T) {
 // P0 issue starts no slot, waits first in the line, ahead of the P1 root, and the pass logs its
 // refusal with the bound.
 func TestAtTheBoundAP0IssueWaitsFirstInTheLineAndTheRefusalIsLogged(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 1, slog.New(slog.NewJSONHandler(&logged, nil)))
@@ -109,6 +111,7 @@ const p0BoundRefusalMessage = "admission holds a P0 issue at the P0 bound"
 // returns to legion.yaml's at the pass of its: the fixture's daemon never restarts. The bound is
 // 2 in legion.yaml, with two P0 holders and two P0 issues waiting.
 func TestABoundSetLiveReplacesTheConfiguredOneUntilItIsCleared(t *testing.T) {
+	t.Parallel()
 	t.Run("a number", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 1)
@@ -174,6 +177,7 @@ func TestABoundSetLiveReplacesTheConfiguredOneUntilItIsCleared(t *testing.T) {
 // legion.yaml's while no change stands, a set's number or none, and legion.yaml's again after a
 // clear.
 func TestTheBoundInForceIsTheNewestLiveValueElseTheConfiguredOne(t *testing.T) {
+	t.Parallel()
 	configured := new(5)
 	for _, tc := range []struct {
 		name   string

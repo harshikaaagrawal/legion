@@ -94,6 +94,7 @@ func withoutListenerDeployment(render string) (string, int) {
 // serves with no credential. The controls feed the check an environment that forces the flag back
 // in, and one that drops a part of the token check, and require it to see each.
 func TestClusteredNatsHubListenerOutsideTheTailnetEntryRequiresACredential(t *testing.T) {
+	t.Parallel()
 	insideHub := runClusteredHub(t, clusteredArgs())
 	args := clusteredArgs()
 	ownListener(args)
@@ -136,6 +137,7 @@ func TestClusteredNatsHubListenerOutsideTheTailnetEntryRequiresACredential(t *te
 // nothing else, it requires each caller's token, and the hub admits it to NATS and renders its
 // user; the hub's tailnet URLs stay null.
 func TestClusteredNatsHubRunsItsOwnListenerWithoutTailnet(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	standaloneListener(args).ClientNamespaces = []string{"legion", "agents"}
 	args.Listener.OidcAccounts = []string{clusteredListenerAccount, "system:serviceaccount:agents:envoy-client"}
@@ -172,6 +174,7 @@ func TestClusteredNatsHubRunsItsOwnListenerWithoutTailnet(t *testing.T) {
 // namespaces it renders what it always rendered (TestClusteredNatsHubListenerNetworkPolicy and
 // TestClusteredNatsHubListenerEnvironment).
 func TestClusteredNatsHubTailnetListenerWithClientNamespacesRequiresACredential(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	withCredential(listener(args)).ClientNamespaces = []string{"legion"}
 	m := runClusteredHub(t, args)
@@ -189,6 +192,7 @@ func TestClusteredNatsHubTailnetListenerWithClientNamespacesRequiresACredential(
 // its own name. Control: under its own name the tailnet listener with no clientNamespaces
 // requires no token and the other two require one, so the comparison sees both outcomes.
 func TestClusteredNatsHubListenerTokenCheckFollowsWhereItIsDeclared(t *testing.T) {
+	t.Parallel()
 	type resolved struct {
 		env              []string
 		issuer, audience string
@@ -233,6 +237,7 @@ func TestClusteredNatsHubListenerTokenCheckFollowsWhereItIsDeclared(t *testing.T
 // listener and renders it there, as it refuses it with no listener at all
 // (TestClusteredNatsHubResolverRefusesInvalidInputs).
 func TestClusteredNatsHubTakesNatsReplicasBesideItsOwnListener(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	standaloneListener(args)
 	args.NatsReplicas = pulumi.IntRef(3)
@@ -245,6 +250,7 @@ func TestClusteredNatsHubTakesNatsReplicasBesideItsOwnListener(t *testing.T) {
 // input of its own beside no tailnet entry, and Construct decodes and renders it as the direct
 // path does: no tailnet object, the listener's token check, and no tailnet URL.
 func TestConstructClusteredHubWithItsOwnListener(t *testing.T) {
+	t.Parallel()
 	inputs := clusteredPlainInputs()
 	delete(inputs, "tailnet")
 	inputs["kubeconfig"] = property.New(kubeconfig).WithSecret(true)

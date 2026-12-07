@@ -63,7 +63,7 @@ func planByOwner(t *testing.T, pool *pgxpool.Pool, key string, place record.Task
 func stopByOwner(t *testing.T, pool *pgxpool.Pool, admission *Admission, engine intake.Handler, key string) {
 	t.Helper()
 	stop := intake.TaskStopped{Issue: key, Task: "a", By: ownersArchitect(t, finishedRoot), Generation: issue(t, pool, key).Generation}
-	result, err := intake.ApplyFact(context.Background(), pool, "api", "stop-"+key, stop, engine, admission)
+	result, err := applyRankedFact(t, context.Background(), pool, "api", "stop-"+key, stop, engine, admission)
 	if err != nil || result.Refusal != nil {
 		t.Fatalf("the owner's stop of task a of %s = %+v, %v; want it taken", key, result.Refusal, err)
 	}
@@ -119,6 +119,7 @@ func workStarts(t *testing.T, pool *pgxpool.Pool, issue string) int {
 // plan rows: its member held from testing by a failed claim and its member in retro each start
 // their step again, and the one in retro gets its implementer's phase work, as today.
 func TestAStoppedTaskAndAHeldParentGetNoWorkFromAPromotion(t *testing.T) {
+	t.Parallel()
 	t.Run("a stopped task and a parent held for its children", func(t *testing.T) {
 		pool, admission, engine := seedFinishingTree(t)
 		planByOwner(t, pool, heldTesting, record.TaskPlace{Kind: record.PlaceStep, Position: 2})

@@ -36,6 +36,7 @@ const (
 // is read at is the admission's own (Admission.now), set far past every fact, so each quiet time
 // is a value only the fact it names could have given.
 func TestAQuietTreeIsMeasuredFromItsFactsAndItsSteps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)

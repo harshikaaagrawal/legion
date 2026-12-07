@@ -37,8 +37,6 @@ var Tables = []string{"instances", "history", "newevents", "newtasks"}
 // the engine's writes onto a single connection.
 const maxConnections = 5
 
-// Engine is durabletask-go running in one process: the backend, the worker that polls
-// it and the client that starts and signals instances.
 type Engine struct {
 	Backend backend.Backend
 	Worker  backend.TaskHubWorker
@@ -50,7 +48,6 @@ type Engine struct {
 // poll and per work item, which would bury the measured lines the experiments print.
 type Logger struct{ out *log.Logger }
 
-// NewLogger is that logger.
 func NewLogger() *Logger {
 	return &Logger{out: log.New(os.Stderr, "durabletask: ", log.LstdFlags)}
 }
@@ -66,10 +63,7 @@ func (l *Logger) Errorf(f string, v ...any) {
 	l.out.Printf(f, v...)
 }
 
-// Options is one process's view of the library.
 type Options struct {
-	// DSN is the PostgreSQL the command line named, and Schema the schema this run
-	// owns inside the evaluation database.
 	DSN    string
 	Schema string
 	// WorkflowLockTimeout is how long a locked workflow work item stays the
@@ -162,10 +156,7 @@ func portOf(u *url.URL) string {
 	return "5432"
 }
 
-// Instance is one row of the Instances table: where an instance stands, who holds it
-// and until when.
 type Instance struct {
-	// Found is false when no row exists for the instance at all.
 	Found bool
 	// InstanceID, ExecutionID and Name are the instance's identity.
 	InstanceID  string
@@ -186,7 +177,6 @@ type Instance struct {
 	Failure []byte
 }
 
-// String is the one-line form a fact prints.
 func (i Instance) String() string {
 	if !i.Found {
 		return "no row"
@@ -205,7 +195,6 @@ func (i Instance) Completed() bool {
 	return false
 }
 
-// ReadInstance reads one Instances row with SQL.
 func ReadInstance(ctx context.Context, db *sql.DB, instanceID string) (Instance, error) {
 	var i Instance
 	err := db.QueryRowContext(ctx, `SELECT instanceid, executionid, name, runtimestatus,
@@ -223,8 +212,6 @@ func ReadInstance(ctx context.Context, db *sql.DB, instanceID string) (Instance,
 	return i, nil
 }
 
-// WaitForInstance polls the Instances row until pass accepts it, and fails with the
-// last row it saw when the timeout passes first.
 func WaitForInstance(ctx context.Context, db *sql.DB, instanceID string, timeout time.Duration, pass func(Instance) bool) (Instance, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -248,7 +235,6 @@ func WaitForInstance(ctx context.Context, db *sql.DB, instanceID string, timeout
 // up, or picked up and not finished. NewEvents is what wakes an instance; NewTasks is
 // an activity to run.
 type Message struct {
-	// Table is which of the two tables the row is in.
 	Table string
 	// SequenceNumber is the row's identity, and Event names what it carries.
 	SequenceNumber int64
@@ -264,14 +250,12 @@ type Message struct {
 	VisibleTime    *time.Time
 }
 
-// String is the one-line form a fact prints.
 func (m Message) String() string {
 	return fmt.Sprintf("%s seq=%d event=%s DequeueCount=%d LockedBy=%s LockExpiration=%s VisibleTime=%s",
 		m.Table, m.SequenceNumber, m.Event, m.DequeueCount, orNone(m.LockedBy),
 		stamp(m.LockExpiration), stamp(m.VisibleTime))
 }
 
-// ReadNewEvents reads the NewEvents rows of one instance with SQL.
 func ReadNewEvents(ctx context.Context, db *sql.DB, instanceID string) ([]Message, error) {
 	return readMessages(ctx, db, instanceID, "newevents",
 		`SELECT sequencenumber, dequeuecount, lockedby, NULL::timestamp, visibletime, eventpayload
@@ -333,7 +317,6 @@ func ReadHistory(ctx context.Context, db *sql.DB, instanceID string) ([]string, 
 	return events, nil
 }
 
-// Events is a list of event names as one line, for a fact.
 func Events(names []string) string {
 	if len(names) == 0 {
 		return "none"
@@ -341,7 +324,6 @@ func Events(names []string) string {
 	return fmt.Sprintf("%d: %s", len(names), strings.Join(names, " "))
 }
 
-// CountEvents is how many of one event name the list holds.
 func CountEvents(names []string, name string) int {
 	n := 0
 	for _, e := range names {
@@ -352,7 +334,6 @@ func CountEvents(names []string, name string) int {
 	return n
 }
 
-// Messages is a list of rows as one line, for a fact.
 func Messages(messages []Message) string {
 	if len(messages) == 0 {
 		return "no rows"
@@ -364,8 +345,6 @@ func Messages(messages []Message) string {
 	return strings.Join(parts, " | ")
 }
 
-// eventNameOf is what a stored event payload is: the name of the protobuf oneof the
-// library put in it, which is the library's own name for the event.
 func eventNameOf(payload []byte) string {
 	e, err := backend.UnmarshalHistoryEvent(payload)
 	if err != nil {
@@ -381,8 +360,6 @@ func eventNameOf(payload []byte) string {
 	return name
 }
 
-// Result is what an experiment's activity reports: which performance of the side
-// effect this was, and the process that performed it.
 type Result struct {
 	Attempt int `json:"attempt"`
 	PID     int `json:"pid"`

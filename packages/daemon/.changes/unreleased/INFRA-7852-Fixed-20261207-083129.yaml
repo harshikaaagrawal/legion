@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  `legion gh`'s REST cache no longer counts a cache error, and no longer removes the stored answer, when another call of the pod stores an answer under a key just after a lookup found that key absent. The lookup now takes its open's own answer for a miss, rather than reading the key's path a second time, where it found the other call's answer and took it for a refused entry. The lookup also counts no error, and removes nothing, when another call replaces the entry it just opened with its own answer. An entry the open refuses is still counted as a cache error and left in place. `TestConcurrentCacheStoresKeepTheirRecordedTotalAndBound` failed on this race about once in 60 runs.
+time: 2026-12-07T08:31:29Z
+custom:
+  Issue: INFRA-7852

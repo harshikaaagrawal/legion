@@ -6,17 +6,28 @@
 # gives it, the same in every leg, and this file is written again to put it where its time belongs:
 # .github/scripts/go_legs_groups.py, from a run of the package on the runner the legs run on.
 # Times: throwaway runs 46045787549 (main 45c293ad, ubuntu-24.04-arm, job 140664593832: `go test -json -race` of the package beside delivery, 630 s) and 46045787166 (the package in two groups, each a leg of its own, jobs 140664592757 and 140664592533).
-# Modelled leg time, serial tests' sum plus parallel tests' sum over 8: group 1 295 s, group 2 295 s.
+# A time marked (pod) is a test changed or added after those runs, timed in a pod (`go test -race -p=1`, GOMAXPROCS=2, by name, the greatest Elapsed of the test and its subtests); TestCensusListsAnIdleSessionHeldInATransactionByNotificationsItDoesNotRead's is run 46194541002's (0f4c2f94, envoy-go-race leg 6, job 141134193998, 0.61 s, where it failed), whose log prints no other test's time.
+# A time marked (87671021) is a test added after those runs, timed by CI's runner in run 46247661664 of CI's own job files at 87671021's tree (envoy-go-race legs 5 and 6, jobs 141298380305 and 141298380124), the greatest Elapsed of the test and its subtests.
+# A test with no time is one added after 87671021, named in the group go_legs.py's rule (`placed`) gives it, which is the group that already ran each one main added, so no test moves; the next run of go_legs_groups.py times it.
+# Modelled leg time, serial tests' sum plus parallel tests' sum over 8, from the times below and the tests that call t.Parallel() first at 87671021: group 1 191 s, group 2 231 s.
 1:
   - TestABootCancelledWaitingForTheKeyClosesItsConnectionOutOfThePool  # 0.1 s
+  - TestACancelAfterTheRunnersLockWaitEndedIsNoLockTimeout  # 0.3 s (87671021)
+  - TestACheckResultTakesNoRoleOnlyAfter20261128161114
   - TestAClaimedMachineLoginRevocationIsSendableWithinItsWindow  # 4.4 s
   - TestAConcurrentWorkerKeepsAMarkOfItsOwn  # 0.0 s
   - TestADeletedProjectTakesItsSessionRowsWithIt  # 4.5 s
   - TestAFailedBuildEndsThePartAtItsStatement  # 0.0 s
+  - TestALadderAskWaitsForNoBuildItDoesNotStartFrom  # 0.6 s (87671021)
   - TestAMultiVersionInsertReVectorsItsIssueOnce  # 4.7 s
+  - TestARequestsLineCountsEveryStatementItRanAndTheirTime
   - TestARowInsertedAsTheReleaseBeforeThisOneInsertsItCarriesItsProject  # 10.9 s
+  - TestARunJudgesTheVersionsAnotherBootRecordsBetweenTwoOfItsMigrations  # 0.4 s (87671021)
   - TestASecondRenamePassOnAWrittenDatabaseRunsNoLine  # 4.5 s
+  - TestAStoreOpenReturnsKeepsTheRealClock  # 0.2 s (87671021)
+  - TestAStoreOpenReturnsRunsProductionsLockDiscipline  # 0.3 s (87671021)
   - TestATextCutToFitIsIndexedByWholeWords  # 0.7 s
+  - TestAWriteOfTheIssueAloneOwesNoReadAndKeepsTheMark
   - TestAWritePhasePastTheSendBoundRunsEveryStatementInOrder  # 0.5 s
   - TestAWriteThatClearsTheOwnerIsRefused  # 4.6 s
   - TestAWriterStartedWhileAnArrivalWaitsForTheGateTakesTheOwnersRowsAtOnce  # 9.3 s
@@ -27,12 +38,14 @@
   - TestAnOwnerIsANonEmptyLowercaseLogin  # 4.5 s
   - TestCensusAdmitsSplitWindowMigrationsAndRefusesTheOldIndexShape  # 2.5 s
   - TestCensusAdmitsTheAnswersAndBacklogIndexesOnceBtreeGinIsApplied  # 2.0 s
+  - TestCensusAdmitsTheAskTurnsAndStatusMarksIndexesAtAnyTableSize
   - TestCensusAdmitsTheBlockRefsSourceIndexUnderTheTableLimitAndRefusesItAbove  # 10.2 s
   - TestCensusAdmitsTheForeignIdentityIndexesAtAnyTableSize  # 6.1 s
   - TestCensusAdmitsTheTakenDeliveriesIndexAtAnyTableSize  # 2.6 s
   - TestCensusCountsAComponentWhoseProjectHasNoSource  # 2.8 s
   - TestCensusExemptsAMigrationOfOnlyCatalogStatementsFromTheTableLimit  # 1.0 s
   - TestCensusExemptsATriggerMigrationFromTheTableLimit  # 4.2 s
+  - TestCensusExemptsTheAnyRoleMigrationAtAnyTableSize
   - TestCensusExemptsTheIssuesSearchTriggerFromTheTableLimit  # 1.6 s
   - TestCensusExemptsTheQueuedStateMigrationAtAnyTableSize  # 3.1 s
   - TestCensusNeverPrintsARowValueAnInputFunctionQuotes  # 1.5 s
@@ -46,12 +59,14 @@
   - TestCensusStillRefusesAnIndexOrAColumnDefaultOnATableAboveTheLimit  # 3.0 s
   - TestCensusTakesEveryVersionTheRunnerHasNotRecordedAsPending  # 0.5 s
   - TestEachBeginRefusalIsKeyedToItsCaller  # 0.0 s
-  - TestEmbeddingsMigrationsLockOneTableAtATime  # 36.8 s
+  - TestEmbeddingsMigrationsLockOneTableAtATime  # 30.7 s (pod)
   - TestEveryMigrationFromTheCensusRuleOnDeclaresACensus  # 0.5 s
   - TestEveryMigrationLeavesANewDatabaseHoldingBtreeGin  # 0.4 s
+  - TestEveryTestCallsParallelOrSaysWhyNot
   - TestGraphEdgesCarryBlockMentionsAndPartOf  # 0.3 s
   - TestGraphEdgesUnionsMentionsWithEveryStructuralRelation  # 0.5 s
   - TestHealthyAnswersWhileCloseWaitsForAConnectionInUse  # 1.6 s
+  - TestHealthyOnEndsItsProbeAtTheBoundArmedOnItsClock  # 0.6 s (87671021)
   - TestIssuesSearchSpecMigrationReindexesTheIssuesStoredBeforeIt  # 15.6 s
   - TestItemBlockArmsAreGraphEdges  # 0.3 s
   - TestListenerIsServedWhileTheSharedPoolIsFullyAcquired  # 0.1 s
@@ -66,8 +81,9 @@
   - TestMigrateConcurrentIndexHoldsMigrationLockAndRetriesAnUnrecordedBuild  # 0.4 s
   - TestMigrateCreatesEmptySchemaAndIsIdempotent  # 16.6 s
   - TestMigrateFailsNamingTheWriterOnceEveryAttemptTimesOut  # 19.2 s
-  - TestMigratePrepareVersionTableBoundsItsAlterLock  # 45.4 s
-  - TestMigrateRecordsTheVersionAfterATimedOutConcurrentBuild  # 7.2 s
+  - TestMigrateFreesTheMigrationKeyBeforeItReturns  # 15.6 s (pod)
+  - TestMigratePrepareVersionTableBoundsItsAlterLock  # 15.4 s (pod)
+  - TestMigrateRecordsTheVersionAfterATimedOutConcurrentBuild  # 5.3 s (pod)
   - TestMigrateRecordsTheVersionUnderTheValuesResetGives  # 0.3 s
   - TestMigrateResetsSessionSettingsAMigrationLeftOnThePooledConnection  # 0.4 s
   - TestMigrateSkipsVersionRecordedOutsideTheRunner  # 12.1 s
@@ -83,6 +99,7 @@
   - TestMigrationDropsTheDefaultBranchCommits  # 5.6 s
   - TestMigrationGivesStoredIssueDocumentsTheirRole  # 3.5 s
   - TestMigrationKeepsAProjectsOneSourceAndItsComponents  # 2.3 s
+  - TestMigrationMarksNoStoredHeadAndAWriteOfTheReleaseBeforeTakesTheMarkAway
   - TestMigrationSetRefusesANewMigrationNumberedAfterTheShippedSet  # 0.5 s
   - TestMigrationStampsThePullRequestsAlreadyShipped  # 2.4 s
   - TestNoMigrationWritesAKeywordVersion  # 4.7 s
@@ -95,6 +112,7 @@
   - TestPgPeopleStoreSealsTheRefreshTokenAtRest  # 1.7 s
   - TestPoolRefusesASecondConnectionInsideATransaction  # 1.7 s
   - TestPoolRefusesASecondConnectionWhileOneIsHeld  # 0.0 s
+  - TestPriorityMembersMigrationsTakeNoAccessExclusiveLockOnReadTables
   - TestReadRepoRenamesAnswersOneLowerCasePairForEachOldName  # 10.7 s
   - TestReadRepoRenamesReadsNothingOnceRepoProjectsIsDropped  # 12.6 s
   - TestReadSideBySideAnswersTheFirstErrorAndEndsTheOtherReads  # 0.0 s
@@ -107,7 +125,15 @@
   - TestRetirePlainRefreshTokensRevokesEachThenForgetsIt  # 4.7 s
   - TestScannedTimestampsCarryUTCWhateverTheHostZone  # 0.0 s
   - TestSearchIndexesAPathologicalBodyInBoundedTime  # 7.4 s
-  - TestSearchMigrationsLockOneTableAtATime  # 32.5 s
+  - TestSearchMigrationsLockOneTableAtATime  # 33.7 s (pod)
+  - TestSearchTableFillCompleteFromTheMigration
+  - TestSearchTableFillKeepsWritesDuringTheFill
+  - TestSearchTableFillShrinksAfterABatchThatHeldTheLockLong
+  - TestSearchTableFillSizesItsBatchesByTheirTime
+  - TestSearchTableHoldsFixedValuesOnly
+  - TestSearchTableKeepsADocumentsWholeVectorBesideItsName
+  - TestSearchTableNormalizesNames
+  - TestSearchTableQueuesOnlyMessagesOnAnIssue
   - TestSearchTextKeepsEveryLexeme  # 5.8 s
   - TestSessionTitlesBootScale  # 0.0 s
   - TestSweepDeletesOnlyTheRecordsThatCanNoLongerBePresented  # 14.9 s
@@ -115,6 +141,7 @@
   - TestTextVersionsUnwrittenQueryMatchesMain  # 6.6 s
   - TestTextVersionsUnwrittenQueryReadsEventsThroughItsPrimaryKey  # 10.0 s
   - TestTheAnswersAndBacklogIndexMigrationsCreateNoExtension  # 0.0 s
+  - TestTheAnyRoleMigrationKeepsTheStoredHoldersAndTakesTheRoleGrammar
   - TestTheAskBlockMigrationsOweEveryStoredAsk  # 11.2 s
   - TestTheBlockEmbeddingMigrationsLockOneTableEach  # 0.5 s
   - TestTheBlockGrammarSeedOwesOlderText  # 13.1 s
@@ -127,15 +154,21 @@
   - TestTheDeployerTakesTheMigrationKeyThisPackageDefines  # 0.0 s
   - TestTheDeploysCensusAdmitsBothMigrationsOverIssuesWithEvents  # 7.2 s
   - TestTheDocumentsStateTheCountsThisPackageHolds  # 0.5 s
+  - TestTheDueDateMigrationKeepsEveryIssueAndAddsANullableDay
   - TestTheEmbeddedMigrationsPassEveryCheckLoadMakes  # 0.4 s
+  - TestTheEnqueueOnceMigrationPassesTheCensusAndEnqueuesAMultiVersionInsertOnce
   - TestTheFillStoresTheTitleTheEventsReadAnswered  # 0.6 s
   - TestTheFleetReadAfterTheGateSeesAnArrivalCommittedAfterTheFirstRead  # 13.9 s
   - TestTheGitHubReadAttemptsTableRefusesARowHealthCannotAnswer  # 18.0 s
+  - TestTheIssueResolvedFillLogsItsStartItsProgressAndItsFinish
+  - TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders
   - TestTheIssuesSearchFastupdateMigrationTouchesOnlyIssues  # 4.0 s
   - TestTheItemBlockMigrationsOweEveryStoredItem  # 16.4 s
   - TestTheKeywordRelationAnswersTheContractColumns  # 1.7 s
   - TestTheKeywordRelationGivesOneVersionPerItemAtEachTime  # 11.8 s
   - TestTheKeywordRelationUsesItsIndexes  # 11.4 s
+  - TestTheLadderBuildsOneTemplateForTwoAsksOfOneVersion  # 0.3 s (87671021)
+  - TestTheLadderDropLeavesNoTemplateAndNamesOneItCannotDrop  # 0.4 s (87671021)
   - TestTheLeasePoolIsCompleteOnlyAtOneCallerPerConnection  # 0.1 s
   - TestTheLeasePoolRefusesACallerNameTwice  # 0.0 s
   - TestTheLockAuditAcceptsWhatTheCensusReads  # 1.4 s
@@ -148,14 +181,21 @@
   - TestTheRefsFormsDrainReadsItsIndexInOrder  # 4.5 s
   - TestTheRefsFormsSeedOwesTextStoredBeforeIt  # 5.5 s
   - TestTheRefsGrammarTriggersOweWhatAnyBuildWrites  # 0.5 s
+  - TestTheRenamePassKeepsALinkReadWhoseTwinTheWindowEndsMeanwhile
   - TestTheRenamePassKeepsTheNewNameRowOfEachCollision  # 4.6 s
+  - TestTheRenamePassOwesAWindowLinkReadUnderTheNewName
   - TestTheRenamePassWritesEveryFieldAndASecondRunWritesNothing  # 4.4 s
   - TestTheSearchTermQueueMigrationsTouchOnlyWhatTheyMustLock  # 0.0 s
   - TestTheSearchTermQueueTriggersLockTheirTablesInOneOrder  # 0.0 s
   - TestTheShippedSetMatchesADatabaseAnEarlierRunnerMigrated  # 25.6 s
+  - TestTheSpecCheckRunReadsDownMigrationDropsAnEmptyTable
+  - TestTheSpecCheckRunReadsDownMigrationRefusesATableThatHoldsARead
+  - TestTheSpecCheckRunReadsMigrationCreatesItsTable
   - TestTheStorePrintsNoPartOfTheDatabasePassword  # 8.7 s
+  - TestTheTextsGoWithTheirResultsRow
   - TestTitleLexemesFillEveryStoredTitleAndFollowEveryRetitle  # 12.9 s
   - TestTouchedTablesOfEveryMigrationAreTheTablesItLocks  # 6.2 s
+  - TestTwoOpenTestStoresAreTwoDatabases  # 0.5 s (87671021)
   - TestTwoPresentationsOfOneProofAtOnceLeaveExactlyOneUnused  # 10.8 s
   - TestTwoTitledWritesOfOneSessionInOppositeLockOrdersBothCommit  # 0.3 s
   - TestUserThreadsCatchUpCountsAReplyTheSeedRaced  # 14.4 s
@@ -164,23 +204,32 @@
   - TestUserThreadsSeedStopsTheMessageWalkWhereTheTriggerDoes  # 12.7 s
   - TestWindowOwnerMigrationDropsAnInvalidLeftoverAndRebuilds  # 1.3 s
 2:
-  - TestABootAlreadyWaitingForTheKeyDoesNotDeadlockTheConcurrentBuild  # 0.3 s
+  - TestABootAlreadyWaitingForTheKeyDoesNotDeadlockTheConcurrentBuild  # 0.3 s (pod)
+  - TestABootJudgesOnlyTheMigrationsItsPrepareDidNotReadAsRecorded  # 0.4 s (87671021)
   - TestACancelledMigrationEndsTheKeyWithItsSessionAndLogsNoError  # 0.2 s
   - TestAClaimOfAnEarlierGenerationIsNotSettledAfterTheClockStepsBack  # 4.5 s
   - TestAClaimTooSoonAfterItsRemovalIsNotSettled  # 4.5 s
   - TestADPoPProofIsUsedOncePerTargetURI  # 10.8 s
+  - TestAFinishedFillTakesNoLockOnIssueSessions
   - TestARecordOfAMachineLoginRevocationTakesThePersonsApprovalLock  # 4.6 s
+  - TestARefusalStampLogsNoDeliveryChange
   - TestAReleasedConnectionKeepsNoLargeArguments  # 0.4 s
   - TestARemovalRecordedAgainIsNotSettledByAnEarlierClaim  # 4.6 s
+  - TestARenameMovesTheTexts
   - TestARenamePassLineThatFailsLeavesTheOthersWritten  # 4.4 s
   - TestARenamePassOutOfTimeStillCountsWhatItLeft  # 11.6 s
   - TestARenamePassWhoseCountFailsSaysTheRowsLeftAreUnknown  # 11.6 s
+  - TestARequestsLineCountsItsWaitForAPooledConnection
   - TestARowWhoseOwnerIsGoneIsInsertedWithNoProject  # 10.5 s
   - TestARunWrittenAfterTheMigrationStartsIncomplete  # 2.9 s
+  - TestAWriterOfSeveralIssuesAndSessionsWaitsForAtMostOneFillBatch
   - TestAnEarlierBuildsArrivalWaitsForATransactionThatReadNoEarlierBuild  # 9.8 s
+  - TestAnEventUpdateAndAnAppendOfItsPairKeepMainsFirstTime
   - TestAnInsertWithNoOwnerTakesTheDefaultAssignee  # 4.5 s
+  - TestAnIssueDeleteTakesItsIssueResolvedRow
   - TestAnOlderBuildsWriteLeavesTheAskBlocksOwed  # 0.2 s
   - TestAnUnlockThatDoesNotLandLogsAtErrorAndEndsItsConnection  # 0.1 s
+  - TestAnXidWindowIsOpenFromItsHookToTheEndOfItsTransaction  # 0.2 s (87671021)
   - TestAskReplyBackfillsMoveOnlyTheRepliesTheyOwn  # 3.9 s
   - TestAskReplyBackfillsTerminateOnACyclicReplyChain  # 2.2 s
   - TestBlockRefListedFindsItsTargetByTheNodeIDIndex  # 1.4 s
@@ -190,14 +239,16 @@
   - TestCensusAdmitsTheSplitProjectKeyMigrationsAndRefusesTheOldIndexShape  # 8.6 s
   - TestCensusAndTheRunnerResolveNamesAlikeAfterStoredCodeChangesTheSession  # 5.4 s
   - TestCensusCannotBeTakenWhereTheSearchPathNamesNoSchema  # 0.5 s
-  - TestCensusChecksTheTablesAForeignKeyReachesFromARowTheMigrationWrites  # 8.4 s
+  - TestCensusChecksTheTablesAForeignKeyReachesFromARowTheMigrationWrites  # 10.2 s (pod)
   - TestCensusDoesNotExemptACatalogMigrationAnEventTriggerRunsOn  # 0.8 s
   - TestCensusExemptsNoMigrationTheRunnerReadsAsOtherStatements  # 0.7 s
   - TestCensusExemptsTheDropOfTheBlockRefsTargetIndexAtAnyTableSize  # 4.8 s
   - TestCensusExemptsTheDropOfTheSentDeliveriesIndexAtAnyTableSize  # 2.8 s
+  - TestCensusExemptsTheSearchItemsQueueFromTheTableLimit
   - TestCensusExemptsTheSearchTermQueueTriggersFromTheTableLimit  # 4.1 s
   - TestCensusExemptsTheShippedEmbeddingTriggerDropsAtAnyTableSize  # 3.7 s
   - TestCensusFollowsAForeignKeyAnEarlierPendingMigrationAdds  # 5.5 s
+  - TestCensusListsAnIdleSessionHeldInATransactionByNotificationsItDoesNotRead  # 0.6 s
   - TestCensusNeverPrintsRowContentWhenACensusFails  # 0.5 s
   - TestCensusOnAMigratedDatabaseHasNothingPending  # 1.0 s
   - TestCensusPassesAtZeroAndNamesTheTouchedTable  # 0.5 s
@@ -210,7 +261,7 @@
   - TestCensusRefusesALockHolderWhoseAgeItCannotSee  # 0.9 s
   - TestCensusRefusesALockHolderWithItsDiagnosis  # 1.6 s
   - TestCensusRefusesAPendingMigrationWhoseCensusCountsRowsAndWritesNothing  # 0.4 s
-  - TestCensusRefusesATouchedTableItCannotReadWithinTheLockTimeout  # 5.6 s
+  - TestCensusRefusesATouchedTableItCannotReadWithinTheLockTimeout  # 6.1 s (pod)
   - TestCensusRefusesATouchedTableWhoseReadOutlastsTheStatementTimeout  # 1.5 s
   - TestCensusRefusesTheAnswersIndexBesideItsPendingExtension  # 3.1 s
   - TestCensusRefusesTheDropOverARowWhoseColumnDriftedFromTheList  # 1.3 s
@@ -220,11 +271,14 @@
   - TestDocumentEditNotices  # 14.8 s
   - TestEveryMigrationFileIsEmbedded  # 0.0 s
   - TestEveryProjectHasAnOwner  # 5.7 s
+  - TestEverySessionDispatchOpensRunsWithJITOff
   - TestEveryShippedCensusAnswersAtTheSchemaBeforeItsMigration  # 120.6 s
   - TestEveryShippedCensusNamesTheNewMigrationsItReads  # 9.6 s
   - TestGitHubReadAttemptsKeepOneRowPerReadWithTheNewestValues  # 13.3 s
   - TestHealthyAnswersAcrossTheWideningOfTheVersionColumn  # 0.3 s
   - TestHorizonIsServedWhileTheSharedPoolIsFullyAcquired  # 0.1 s
+  - TestIssueResolvedFillWaitsForTransactionsOlderThanTheMigration
+  - TestIssueResolvedRecomputeRefusesAFixedSnapshot
   - TestIssuesSearchFastupdateMigrationEmptiesTheListItInherits  # 4.4 s
   - TestIssuesSearchFastupdateMigrationStopsTheIndexBatchingItsWrites  # 5.1 s
   - TestMigrate0015BackfillsIssueRanksByProjectCreationOrder  # 14.5 s
@@ -234,26 +288,30 @@
   - TestMigrate0071AddressesAnAgentsArtifactsAndKeepsEveryOtherRefKey  # 13.6 s
   - TestMigrate0084KeepsEveryOwedSettlementAndStartsWithNoPendingAuthors  # 16.2 s
   - TestMigrateAppliesBothTimestampedMigrationsOnceOnAFreshDatabase  # 0.6 s
-  - TestMigrateBoundsTheWaitForALockAnotherTransactionHolds  # 19.2 s
+  - TestMigrateBoundsTheWaitForALockAnotherTransactionHolds  # 15.3 s (pod)
   - TestMigrateClearsThePgxStatementCacheItReset  # 0.4 s
-  - TestMigrateFromSeveralProcessesAtOnceOnAnEmptyDatabase  # 1.3 s
+  - TestMigrateFromSeveralProcessesAtOnceOnAnEmptyDatabase  # 1.6 s (pod)
   - TestMigrateGraphProjectionsGivesUpBeforeACommentWriteThatWritesBlocksDeadlocks  # 6.1 s
   - TestMigrateJudgesTheRecordedIdentityOfEveryVersion  # 1.6 s
   - TestMigrateLegionCurrentHoldsTheNewestRowOfEachFieldAlreadyStoredAndKeepsIt  # 11.0 s
   - TestMigrateMarksLegacyNonNotifyingEventsPublished  # 5.8 s
   - TestMigrateRefusesTwoMigrationsSharingAVersionBeforeApplyingAny  # 0.3 s
   - TestMigrateTransactionalFailureStillRollsBackTheWholeMigration  # 0.2 s
-  - TestMigrateTriesALockTimeoutAgainAndAppliesOnceTheWriterCommits  # 7.2 s
+  - TestMigrateTriesALockTimeoutAgainAndAppliesOnceTheWriterCommits  # 5.3 s (pod)
   - TestMigrationAddsPendingSince  # 3.2 s
   - TestMigrationAddsRunCreatedAt  # 2.0 s
   - TestMigrationCountsAnOverDeepIssueCommittedWhileItWaits  # 2.7 s
   - TestMigrationDropsTheProductionJobName  # 1.8 s
   - TestMigrationGivesApprovalAsksTheirDocumentList  # 3.7 s
   - TestMigrationIndexesAProjectsUnlinkedDocuments  # 1.8 s
+  - TestMigrationKeepsTheAnswerOfItsSecondWhoseReadBeganLater
   - TestMigrationLetsAnIssueNameAnyRepository  # 4.2 s
+  - TestMigrationOrdersTheAnswersOfASecondByThePlaceOfTheirReads
+  - TestMigrationOwesAReadWhereAnOlderAnswerReplacesANewerUnmarkedRow
   - TestMigrationRefusesAnIssueMoreThan32LinksBelowItsRoot  # 3.5 s
   - TestMigrationSetTakesNumbersThenTimestamps  # 0.5 s
   - TestMigrationTurnsTheProductionJobIntoAList  # 2.5 s
+  - TestMomentOnHandsNoMomentWithoutAClockAndTheClocksReadingWithOne  # 0.0 s (87671021)
   - TestPgPeopleStoreConfirmKeepsTheRowOfAnotherGoogleAccount  # 12.0 s
   - TestPgPeopleStoreEndsTheSessionsOfAnAddressAnotherGoogleAccountSignsInTo  # 4.6 s
   - TestPgPeopleStoreReadsARefreshTokenThatDoesNotOpenAsNone  # 2.4 s
@@ -261,13 +319,20 @@
   - TestPgPeopleStoreSignInRetiresThePlainTokenItReplaces  # 1.9 s
   - TestPgSessionStoreAdvancesGenerationOnRevocation  # 1.8 s
   - TestPoolRefusesASecondConnectionInsideAnOpenCursor  # 0.0 s
+  - TestPriorityMembersFillWaitsForTransactionsOlderThanTheMigration
   - TestReadSideBySideRefusesACallerHoldingAConnectionBeforeAnyRead  # 0.0 s
   - TestRecordingAGitHubReadAttemptNotifiesItsChannel  # 18.0 s
   - TestRetireKeepsASignInRecordedSinceTheRead  # 10.9 s
   - TestRetirePlainRefreshTokensLeavesATokenThePoolDidNotRevoke  # 4.6 s
   - TestRoomAppendsIsAPoolOfItsOwnThatUseCounts  # 0.1 s
+  - TestSearchItemsMigrationsTouchOnlyWhatTheyMustLock
+  - TestSearchItemsQueueTriggersLockTheirTablesInOneOrder
+  - TestSearchTableFillFillsEveryItem
+  - TestSearchTableFillResumesFromItsKey
+  - TestSearchTableReadsTextAsTodaysVectors
   - TestSearchTextMigrationKeepsEveryRowShapesVector  # 14.0 s
   - TestSearchVectorRunsInAQueryPostgresWouldRunInParallel  # 0.3 s
+  - TestStatementTimeoutSettingWritesWholeMilliseconds  # 0.2 s (87671021)
   - TestTextPastTheSearchVectorLimitIsWrittenAndIndexedFromItsOpening  # 2.4 s
   - TestTheBlockIndexTriggersOweWhatAnyBuildWrites  # 0.3 s
   - TestTheBlockRefsTargetIndexDropWaitsOutAReaderPastTheRunnersAttempts  # 31.4 s
@@ -277,7 +342,11 @@
   - TestTheEmbeddingProjectKeyBatchKeepsItsIndexConditionWhenPlannedWithoutTheCursor  # 16.5 s
   - TestTheEmbeddingProjectKeyBatchReadsOneBoundedIndexScan  # 12.6 s
   - TestTheEmbeddingProjectKeyFillLogsItsStartItsProgressAndItsFinish  # 4.5 s
+  - TestTheFillAndAConcurrentEventUpdateKeepTheUpdatedFirstTime
+  - TestTheFillNeverDeadlocksWithAWriter
+  - TestTheFillResumesAndFinishesOnce
   - TestTheFleetReadPauseRoleLeavesNoRoleWhenItsGrantsCannotBeDroppedFirst  # 12.7 s
+  - TestTheIssueResolvedMigrationsTakeNoAccessExclusiveLockOnReadTables
   - TestTheIssuesSearchSpecMigrationsTouchOnlyWhatTheyMustLock  # 0.0 s
   - TestTheIssuesSearchTriggerIndexesAVersionWrittenAfterIt  # 0.4 s
   - TestTheKeywordRelationAnswersEachDeletedPostsDeletedAt  # 10.5 s
@@ -285,23 +354,31 @@
   - TestTheLeasePoolKeepsOneRegistryPerPool  # 0.0 s
   - TestTheMarkExpiresWhileWritersOfBothModesAreInFlight  # 8.5 s
   - TestTheMigrationMarksAnEarlierBuildThatPublishedBeforeIt  # 23.3 s
+  - TestTheMigrationRefusesADatabaseItCannotRead
   - TestTheNewestEventFillNeverWaitsOnAHeldIssueRow  # 0.9 s
+  - TestTheOpenUnreadMigrationLeavesEveryOpenRowUnread
   - TestTheOwnerLockTakesTheOwnerRowWhileAnEarlierBuildIsInTheFleet  # 4.7 s
+  - TestThePriorityMembersFillLogsItsStartItsProgressAndItsFinish
+  - TestThePriorityMembersMigrationsApplyBesideWritesInBothLockOrders
+  - TestThePullRequestReadMigrationsApplyOverAStoreAtTheMigrationBeforeThem
   - TestTheReadTheOwnerLockGuardsSeesTheCommitOfAWriterOfAnEarlierBuild  # 23.4 s
   - TestTheRefsFormsSeedKeepsWhatATriggerAlreadyOwed  # 5.4 s
   - TestTheRefsFormsTriggersOweWhatAnyBuildWrites  # 4.5 s
   - TestTheRefsGrammarSeedKeepsWhatATriggerAlreadyOwed  # 12.1 s
   - TestTheRefsGrammarSeedOwesTextStoredBeforeIt  # 11.7 s
+  - TestTheRenamePassKeepsPullRequestCloseAttemptsByEntry
   - TestTheRenamePassWritesNothingOnceRepoProjectsIsDropped  # 10.9 s
   - TestTheReviewedTriggersAreTheOnesTheStoreHolds  # 4.5 s
   - TestTheRoleHolderMarksMigrationMarksEachProjectThatHasARoleHolder  # 5.5 s
+  - TestTheTextsTriggerReadsTheKeysFromTheTexts
   - TestTheTriggerMigrationsTouchOnlyWhatTheyMustLock  # 0.0 s
   - TestTheTriggerStoresTheTitleTheEventsReadAnswered  # 0.5 s
+  - TestTheTriggersWaitForAFillBatch
   - TestTheWrittenVersionBackfillFillsOlderRows  # 12.5 s
   - TestTheWrittenVersionTriggerRecordsWhatAnyBuildInserts  # 0.3 s
   - TestTouchedTablesOfEveryMigrationAreTablesTheSetCreates  # 2.9 s
   - TestTryLockOwnersSkipsAnOwnerWhoseRowAWriterOfAnEarlierBuildHolds  # 23.5 s
-  - TestTwoBootsAtOnceOverAnInvalidLeftoverNeverDeadlock  # 183.8 s
+  - TestTwoBootsAtOnceOverAnInvalidLeftoverNeverDeadlock  # 146.9 s (pod)
   - TestUserAgentReadBackfillMarksEveryExistingDirectConversationRead  # 2.2 s
   - TestUserThreadsCountAnAnswerAsAWrite  # 18.6 s
   - TestWindowOwnerMigrationBuildsAValidPartialIndex  # 0.6 s

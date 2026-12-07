@@ -217,7 +217,9 @@ this order, and needs no registered agent session:
    signed with the sign-in's key, answers not live. That read is made only for such a sign-in.
    The command then says so on stderr, in one line ending `; using the <source> source` where a
    later source serves, or `; tried the <source> source next` before that source's own refusal.
-   `renew` never passes a sign-in over: it reports the ended enrollment (exit 76).
+   `renew` never passes a sign-in over: without `--sign-in` or `--pod-token-file` it sends no
+   renewal for a person's sign-in and exits 1, since only `renew --sign-in` renews a sign-in; where
+   the sign-in's record names no enrollment, it registers one first.
 3. `helper`: `agent-secrets-helper`, asked first whether the caller is in a session it registered.
    Absent when there is no socket and no helper is expected (`AGENT_SECRETS_HELPER_SOCK` unset, no
    helper unit installed), or the helper answers `NOT_A_SESSION`, as it does for a process that

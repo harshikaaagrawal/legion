@@ -8,6 +8,7 @@ import {
 import { temporaryDirectories } from "@legion/test-fixtures/temporary-directories";
 import type { ServerWebSocket } from "bun";
 
+import { shellQuote } from "../../scripts/shell-quote";
 import { expectTimeout } from "../expect-timeout";
 import {
   awaitDecisionBlock,
@@ -19,7 +20,6 @@ import {
   type OpenAskRead,
   type SeededInboxRow,
   Supervisor,
-  shellQuote,
 } from "../local-instance-support";
 import { bounds, eventually, rowLimit, runBounded, watch } from "./bounded-subprocess";
 

@@ -142,6 +142,7 @@ func yamlUnmarshalGolden(t *testing.T, doc *gcp.CloudConfig) error {
 // acted on them. An answer that is not one JSON value is not Running either, though it holds a
 // Running value: the script asks again after it, and acts only on the whole Running answer.
 func TestTailnetJoinedWaitsForTheNodeToRunThenDropsTheKey(t *testing.T) {
+	t.Parallel()
 	run := runJoined(t, "down", "NeedsLogin", "Starting", "Running")
 	require.Equal(t, []string{"5", "5", "5"}, run.sleeps, "it asks again every 5 seconds")
 	require.Len(t, run.docker, 4)
@@ -175,6 +176,7 @@ func TestTailnetJoinedWaitsForTheNodeToRunThenDropsTheKey(t *testing.T) {
 }
 
 func TestTailnetJoinedAtOnceWhenTheNodeRuns(t *testing.T) {
+	t.Parallel()
 	run := runJoined(t, "Running")
 	require.Empty(t, run.sleeps)
 	require.Equal(t, []string{joinedUntouched}, run.effects, "the one call reads an untouched disk")
@@ -187,6 +189,7 @@ func TestTailnetJoinedAtOnceWhenTheNodeRuns(t *testing.T) {
 // sends the predicate's own errors to /dev/null, which would otherwise leave a machine without
 // jq waiting for ever with nothing said.
 func TestTailnetJoinedSaysSoOnAMachineWithoutJq(t *testing.T) {
+	t.Parallel()
 	h := newJoinedHarness(t)
 	out, err := h.runOn(t, h.bin, "Running")
 	require.Error(t, err, "a run that can read no status fails, so its unit runs it again")
@@ -207,6 +210,7 @@ func TestTailnetJoinedSaysSoOnAMachineWithoutJq(t *testing.T) {
 // (its path is a directory, which refuses the truncation whoever runs the script); the next run,
 // as the next boot, finds a key file it can empty and writes the marker.
 func TestTailnetJoinedWritesNoMarkerWhenTheKeyCannotBeDropped(t *testing.T) {
+	t.Parallel()
 	h := newJoinedHarness(t)
 	require.NoError(t, os.Remove(h.key))
 	require.NoError(t, os.Mkdir(h.key, 0o700))
@@ -230,6 +234,7 @@ func TestTailnetJoinedWritesNoMarkerWhenTheKeyCannotBeDropped(t *testing.T) {
 // disk, where the marker is; tailnet-joined starts after tailscaled and watches for the marker's
 // absence too.
 func TestCloudConfigFetchesTheKeyOnlyUntilTheHubHasJoined(t *testing.T) {
+	t.Parallel()
 	doc, _, err := gcp.CloudConfigOf(exampleArgs())
 	require.NoError(t, err)
 	fetch := fileOf(t, doc, "/etc/systemd/system/fetch-tailnet-key.service")

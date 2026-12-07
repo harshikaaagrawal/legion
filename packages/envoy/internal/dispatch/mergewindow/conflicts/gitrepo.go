@@ -927,7 +927,7 @@ func (r *repository) forwardMergeOnly(ctx context.Context, token, base string, p
 	if ancestor, err := g.isAncestor(ctx, pair.From, pair.To); err != nil || !ancestor {
 		return false, err
 	}
-	out, err := g.run(ctx, nil, "rev-list", "--parents", pair.From+".."+pair.To, "--not", base, "--")
+	out, err := g.run(ctx, nil, "rev-list", "--parents", "--end-of-options", pair.From+".."+pair.To, "^"+base, "--")
 	if err != nil {
 		return false, fmt.Errorf("read the commits that %s adds: %w", pair.To, err)
 	}
@@ -945,7 +945,7 @@ func (r *repository) forwardMergeOnly(ctx context.Context, token, base string, p
 	if len(others) == 0 {
 		return true, nil
 	}
-	outside, err := g.run(ctx, nil, append(append([]string{"rev-list", "--max-count=1"}, others...), "--not", base, "--")...)
+	outside, err := g.run(ctx, nil, append(append([]string{"rev-list", "--max-count=1", "--end-of-options"}, others...), "^"+base, "--")...)
 	if err != nil {
 		return false, fmt.Errorf("read whether the base holds what %s merges: %w", pair.To, err)
 	}
@@ -1059,7 +1059,7 @@ func (r *repository) writeRollUp(ctx context.Context, g gitRunner, trashes strin
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
-	out, err := g.execute(ctx, stdin.Bytes(), false, "pack-objects", "--stdin-packs", "--delta-base-offset", "-q", filepath.Join(tmp, "pack"))
+	out, err := g.execute(ctx, stdin.Bytes(), false, "pack-objects", "--stdin-packs", "--delta-base-offset", "-q", "--", filepath.Join(tmp, "pack"))
 	if err != nil {
 		return nil, err
 	}

@@ -17,7 +17,7 @@ import (
 // answers every denial) decodes as nil rather than as an empty sentence no line could tell from a
 // real one.
 func TestTheClientDecodesARefusalsDetail(t *testing.T) {
-	// Not parallel: it sets environment variables of the whole process (main.renewalSession, t.Setenv at renew_test.go:92).
+	// Not parallel: it sets environment variables of the whole process (main.renewalSession, t.Setenv at renew_test.go:69).
 	broker, _ := fakeBroker(t)
 	defer broker.Close()
 	c, signer, _, _ := renewalSession(t, broker.URL)

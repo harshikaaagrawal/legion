@@ -46,6 +46,7 @@ var settingRoles = map[string]settingRole{
 	"BROKER_ENVOY_TOKEN_FILE":     givesNone("a removed setting, refused when set"),
 	"BROKER_AIRLOCK_RULES_FILE":   givesNone("a removed setting, refused when set"),
 	"BROKER_FAKE_SECRETS_FILE":    givesNone("a removed setting, refused when set"),
+	"BROKER_LEASE_TEST_SECONDS":   givesNone("a removed setting, refused when set"),
 
 	"BROKER_DATABASE_URL": givesNone("the database's URL"),
 	"BROKER_SIGNIN":       givesNone("the person sign-in's switch"),
@@ -105,7 +106,9 @@ var settingRoles = map[string]settingRole{
 	"BROKER_AIRLOCK_TEST_GITHUB_API_HOST": givesNone("a test-only host"),
 	"BROKER_JUDGE_TEST_SKIP_CHECKS":       givesNone("a test-only switch"),
 	"BROKER_RESULT_GRANT_TEST_SECONDS":    givesNone("a test-only lifetime"),
-	"BROKER_LEASE_TEST_SECONDS":           givesNone("a test-only lifetime"),
+	"BROKER_TEST_SECOND":                  givesNone("a test-only duration"),
+
+	"BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL": givesNone("a test-only duration"),
 
 	"BROKER_SECRETS_KMS_KEY_ARN":    givesNone("a KMS key"),
 	"BROKER_SECRETS_KMS_KEY_NAME":   givesNone("a KMS key"),

@@ -57,6 +57,20 @@ func TestWaitingLinePartAndKeyReachTheProjectedView(t *testing.T) {
 		// neither waits on another issue (record.KeepsSlot); the other three members hold none.
 		slots: []record.Slot{{Issue: "LEGION-10", Index: 0, AdmittedAt: opened},
 			{Issue: "LEGION-40", Index: 1, AdmittedAt: answeredAt}},
+		// LEGION-10 and LEGION-40 hold slots, so the other three wait for one, LEGION-20 first.
+		rank: record.RankState{Decision: &record.RankDecision{
+			Project: "LEGION", Setting: record.PriorityFirst, ReadAt: projectedAt,
+			Bands: []record.RankBand{
+				{Band: "P0", Starting: []string{"LEGION-20"}},
+				{Band: "none", Returned: []string{"LEGION-10", "LEGION-12", "LEGION-40"}, Starting: []string{"LEGION-11"}},
+			},
+			First: "LEGION-20", Waiting: []string{"LEGION-11", "LEGION-12", "LEGION-20"},
+			Returned: []string{"LEGION-10", "LEGION-12", "LEGION-40"},
+			Holders: []record.RankHolder{
+				{Issue: "LEGION-10", BelowFirst: true},
+				{Issue: "LEGION-40", BelowFirst: true},
+			},
+		}},
 	}
 
 	got, err := Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
@@ -67,16 +81,17 @@ func TestWaitingLinePartAndKeyReachTheProjectedView(t *testing.T) {
 	if !reflect.DeepEqual(got.Admission.Waiting, line) {
 		t.Fatalf("admission.waiting = %#v, want %#v: this test reads each member of that line", got.Admission.Waiting, line)
 	}
+	if rank := got.Admission.Rank; rank == nil || rank.Setting != record.PriorityFirst ||
+		!reflect.DeepEqual(rank.Order, line) || rank.ReadAt == nil || !rank.ReadAt.Equal(projectedAt) || rank.Unread != nil {
+		t.Fatalf("admission.rank = %+v, want current priority-first decision for %v", rank, line)
+	}
 	holds, waits := true, false
-	// LEGION-20 is P0 of its own and waits at it. None of the other four has a priority, of its
-	// own or by its tree root, so each is placed after P3 and carries a null priority, and its
-	// sentence says so and counts within that band.
 	none, p0 := api.PriorityView(record.NoPriority), api.PriorityView(record.P0)
 	want := map[string]api.WaitingLineView{
 		"LEGION-20": {Place: 1, Length: 5, Part: "starting", Kind: "queued_root", PartPlace: 1, PartLength: 1,
-			HoldsSlot: &waits, RootRank: "A", OwnRank: "A", RootKey: "LEGION-20", Priority: &p0,
+			HoldsSlot: &waits, OwnRank: "A", RootKey: "LEGION-20", Priority: &p0, LegacyRootRank: "A",
 			Reason: "It has not started. It waits at P0, its own priority. " +
-				"It is 1st of 1 issue at P0 that has not started, by its own Dispatch rank."},
+				"It is 1st of 1 issue at P0 that has not started, in Dispatch's delivery rank."},
 		"LEGION-10": {Place: 2, Length: 5, Part: "returned", Kind: "first_phase", PartPlace: 1, PartLength: 3,
 			HoldsSlot: &holds, Since: &opened, Priority: &none,
 			Reason: "Its design gate opened at " + opened.UTC().Format(time.RFC3339) + ". " +
@@ -86,7 +101,7 @@ func TestWaitingLinePartAndKeyReachTheProjectedView(t *testing.T) {
 		"LEGION-12": {Place: 3, Length: 5, Part: "returned", Kind: "returning", PartPlace: 2, PartLength: 3,
 			HoldsSlot: &waits, Since: &owedAt, Priority: &none,
 			Reason: "Its work came back at " + owedAt.UTC().Format(time.RFC3339) + ". " +
-				"Neither it nor its tree root LEGION-10 has a priority, so it waits after every issue at P0 to P3. " +
+				"It has no priority, so it waits after every issue at P0 to P3. " +
 				"It is 2nd of 3 issues with no priority whose work came back, " +
 				"and they take the free slots before the issues with no priority that have not started."},
 		"LEGION-40": {Place: 4, Length: 5, Part: "returned", Kind: "answered", PartPlace: 3, PartLength: 3,
@@ -96,10 +111,10 @@ func TestWaitingLinePartAndKeyReachTheProjectedView(t *testing.T) {
 				"It is 3rd of 3 issues with no priority whose work came back. It already holds its admission slot, " +
 				"so it resumes at the next pass whatever the cap says."},
 		"LEGION-11": {Place: 5, Length: 5, Part: "starting", Kind: "first_phase", PartPlace: 1, PartLength: 1,
-			HoldsSlot: &waits, RootRank: "M", OwnRank: "N", RootKey: "LEGION-10", Priority: &none,
-			Reason: "It has not started. Neither it nor its tree root LEGION-10 has a priority, so it waits after every issue at P0 to P3. " +
+			HoldsSlot: &waits, OwnRank: "N", RootKey: "LEGION-10", Priority: &none, LegacyRootRank: "M",
+			Reason: "It has not started. It has no priority, so it waits after every issue at P0 to P3. " +
 				"It is 1st of 1 issue with no priority that has not started, " +
-				"by the Dispatch rank of its tree root LEGION-10, and 3 issues with no priority whose work came back stand ahead of all of them."},
+				"in Dispatch's delivery rank, and 3 issues with no priority whose work came back stand ahead of all of them."},
 	}
 	for _, member := range line {
 		view := got.Issues[member].WaitingLine
@@ -108,6 +123,58 @@ func TestWaitingLinePartAndKeyReachTheProjectedView(t *testing.T) {
 		}
 		if !reflect.DeepEqual(*view, want[member]) {
 			t.Errorf("%s's waitingLine = %s, want %s", member, lineViewSaid(*view), lineViewSaid(want[member]))
+		}
+	}
+
+	// Dispatch's board-only order puts the child before the P0 root. The two share a part,
+	// and the three returned members all stand ahead of the starting part.
+	store.rank.Decision.Setting = record.BoardRankAlone
+	store.rank.Decision.Bands = []record.RankBand{{
+		Band: "all", Returned: []string{"LEGION-10", "LEGION-12", "LEGION-40"},
+		Starting: []string{"LEGION-11", "LEGION-20"},
+	}}
+	store.rank.Decision.First = "LEGION-12"
+	got, err = Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
+	if err != nil {
+		t.Fatalf("Project with board rank alone: %v", err)
+	}
+	rank := got.Admission.Rank
+	if order := []string{"LEGION-10", "LEGION-12", "LEGION-40", "LEGION-11", "LEGION-20"}; rank == nil ||
+		rank.Setting != record.BoardRankAlone || !reflect.DeepEqual(rank.Order, order) || !reflect.DeepEqual(got.Admission.Waiting, order) {
+		t.Fatalf("board-only admission = %+v, rank = %+v, want order %v", got.Admission, rank, order)
+	}
+	for i, key := range got.Admission.Waiting {
+		view := got.Issues[key].WaitingLine
+		place, length := i+1, 3
+		if i >= 3 {
+			place, length = i-2, 2
+		}
+		if view == nil || view.Priority != nil || view.PartPlace != place || view.PartLength != length {
+			t.Errorf("%s: view = %+v, want no priority and part place %d of %d", key, view, place, length)
+		}
+	}
+	if reason := got.Issues["LEGION-11"].WaitingLine.Reason; reason != "It has not started. It is 1st of 2 issues that have not started, in Dispatch's delivery rank, and 3 issues whose work came back stand ahead of all of them." {
+		t.Errorf("board-only starting reason = %q", reason)
+	}
+
+	store.rank = record.RankState{}
+	got, err = Project(context.Background(), Inputs{Store: store, Project: "LEGION", Now: projectedAt})
+	if err != nil {
+		t.Fatalf("Project without a decision: %v", err)
+	}
+	// No rank row and no decision: the wait is dated at the zero time, never the projection's clock.
+	if rank := got.Admission.Rank; rank == nil || rank.Order == nil || len(rank.Order) != 0 ||
+		rank.ReadAt != nil || rank.Setting != "" || rank.Unread == nil || rank.Unread.Reason == "" || !rank.Unread.Since.IsZero() {
+		t.Fatalf("admission.rank = %+v, want a never-read decision", rank)
+	}
+	if len(got.Admission.Waiting) != len(line) {
+		t.Fatalf("unread decision left %v in the line, want %d members", got.Admission.Waiting, len(line))
+	}
+	for _, key := range got.Admission.Waiting {
+		view := got.Issues[key].WaitingLine
+		if view == nil || view.PartPlace != 0 || view.PartLength != 0 || view.Priority != nil ||
+			view.Reason != "The daemon starts no issue from the line until it reads Dispatch's delivery rank decision." {
+			t.Errorf("%s: view = %+v, want the unread reason and no ranked place", key, view)
 		}
 	}
 }

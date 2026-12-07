@@ -33,7 +33,7 @@ import {
 const READER = "alice";
 const ISSUE: WaitingIssue = issueBody;
 const ASKS: readonly IssueAskRow[] = asksOpenBody;
-const DECISIONS: IssueDecisions = decisionsBody;
+const DECISIONS = decisionsBody as IssueDecisions;
 const CHANGES: readonly Comment[] = changesBody;
 const COVERAGE: IssueCoverage = coverageBody;
 // Captured from a server of the release before `resolved_priority` and `priority_from`; each row

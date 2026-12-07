@@ -1,0 +1,15 @@
+kind: Changed
+body: |-
+  Dispatch answers a browser's edit as saved only once what the room integrated of it is stored:
+  ygo's answer after storage (`AnswerOnceStored`) holds each sync status until a committed
+  transaction holds that content, and an edit the store reports not stored, such as one of a
+  room that failed or one a closed issue's gate refuses, is answered 0 while its socket is open,
+  so the editor keeps it and sends it again. The room's other editors still receive the edit as
+  soon as the room applies it. The bytes an edit parks, which wait in the room for an edit it
+  has not received, are outside that answer: their answer stays with ygo's
+  `AnswerParkedNotApplied`, which is off, and INFRA-6205 holds parked content. During a roll, a
+  browser that a process of the build before serves is still answered when the room applies the
+  edit.
+time: 2026-12-02T20:10:34Z
+custom:
+    Issue: INFRA-7425

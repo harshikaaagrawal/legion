@@ -1,0 +1,49 @@
+[
+  {
+    "name": "no responder",
+    "valid": true,
+    "value": {
+      "code": "AGENT_NO_ANSWER",
+      "error": "no session is listening for the stop request",
+      "cause": "no_responder"
+    }
+  },
+  {
+    "name": "timeout",
+    "valid": true,
+    "value": {
+      "code": "AGENT_NO_ANSWER",
+      "error": "the session did not answer the stop request in time. The turn may still stop.",
+      "cause": "timeout"
+    }
+  },
+  {
+    "name": "unreadable answer",
+    "valid": true,
+    "value": {
+      "code": "AGENT_NO_ANSWER",
+      "error": "the session returned an invalid stop answer",
+      "cause": "unreadable"
+    }
+  },
+  {
+    "name": "older Dispatch omits the cause",
+    "valid": true,
+    "value": { "code": "AGENT_NO_ANSWER", "error": "no answer from session" }
+  },
+  {
+    "name": "future cause gives no known cause",
+    "valid": false,
+    "value": { "code": "AGENT_NO_ANSWER", "error": "no answer from session", "cause": "future" }
+  },
+  {
+    "name": "cause is not text",
+    "valid": false,
+    "value": { "code": "AGENT_NO_ANSWER", "error": "no answer from session", "cause": null }
+  },
+  {
+    "name": "another refusal is not a Stop no-answer response",
+    "valid": false,
+    "value": { "code": "STREAM_UNAVAILABLE", "error": "relay unavailable", "cause": "no_responder" }
+  }
+]

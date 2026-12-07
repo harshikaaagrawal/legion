@@ -255,6 +255,7 @@ func assertMembersBack(t *testing.T, pool *pgxpool.Pool, admission *Admission, l
 // come back then, in the registration's own fact and with no daemon restart. A later pass starts
 // none of them again. On 2026-11-23 INFRA-3118's members waited from 18:30:41Z to 20:33:51Z.
 func TestReadmittedMembersComeBackWhenTheGateOpensFirst(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, lines := readmittedAdmission(t, 1)
 	readmittedTree(t, pool, admission, false)
@@ -282,6 +283,7 @@ func TestReadmittedMembersComeBackWhenTheGateOpensFirst(t *testing.T) {
 // brings the members back as it always has, and the registration after it starts none of them
 // again. It passes before and after the change.
 func TestReadmittedMembersComeBackOnceWhenThePromotionComesFirst(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, lines := readmittedAdmission(t, 1)
 	readmittedTree(t, pool, admission, false)
@@ -304,6 +306,7 @@ func TestReadmittedMembersComeBackOnceWhenThePromotionComesFirst(t *testing.T) {
 // waits. Once the cleanup has confirmed, the promotion opens the tree's next epoch and brings the
 // members back.
 func TestReadmittedMembersOfACleanedTreeWaitForThePromotion(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, lines := readmittedAdmission(t, 1)
 	readmittedTree(t, pool, admission, true)
@@ -368,6 +371,7 @@ func TestReadmittedMembersOfACleanedTreeWaitForThePromotion(t *testing.T) {
 // (store's TestTheMembersOwedMarkComesOnlyOnRootsWhoseReadmissionHasStillToRun), which is the
 // record this test starts from.
 func TestReadmittedMembersOfATreePromotedBeforeTheChangeStartNothing(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	seedSlottedInPhase(t, pool, testProject, rmRoot, "B", phase.Admitted, func(root *record.Issue) { root.Generation = 2 })
@@ -395,6 +399,7 @@ func TestReadmittedMembersOfATreePromotedBeforeTheChangeStartNothing(t *testing.
 // first phase of its own, which would take a slot and start its work before its members' return.
 // The mark stands, and the members come back when the label does.
 func TestReadmittedMembersOfARootWhoseLabelIsOffWaitForTheLabel(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, lines := readmittedAdmission(t, 1)
 	readmittedTree(t, pool, admission, false)
@@ -427,6 +432,7 @@ func TestReadmittedMembersOfARootWhoseLabelIsOffWaitForTheLabel(t *testing.T) {
 // pass that sees its gate open brings nothing back, and the pass after the consumer reaches that
 // summary's position brings the members back.
 func TestReadmittedMembersOfARootTheConsumerStillHoldsWaitForTheRelease(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, lines := readmittedAdmission(t, 1)
 	readmittedTree(t, pool, admission, false)
@@ -460,6 +466,7 @@ func TestReadmittedMembersOfARootTheConsumerStillHoldsWaitForTheRelease(t *testi
 // wait mark. Once the root's gate has opened, the first pass of this release clears the
 // promotion mark and brings nothing back a second time.
 func TestReadmittedMembersOfARootAnEarlierReleasePromotedComeBackNoSecondTime(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name string
 		// movedOn is where the root stands after the earlier release's promotion: holding its
@@ -574,6 +581,7 @@ func slotChanges(t *testing.T, pool *pgxpool.Pool) []slotChange {
 // earlier release left and strand the members; a member's slot would fill the cap of one, so the
 // root would never be promoted.
 func TestReadmittedMembersOfARootMovedOutAndBackDuringAPauseComeBackAfterTheResume(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name string
 		// before is how the running tree stands when the pause comes.

@@ -1,9 +1,3 @@
-// The docs media tooling's shared harness: it boots Dispatch the way the e2e suite does, through
-// `packages/dispatch/e2e/harness-start.ts` (the fake Envoy, the fake GitHub, the fake secrets
-// broker, `run-server.sh`, which signs a browser in at its dev sign-in route, and the plain-HTTP
-// proxy) on ports the OS chooses, seeds example data, opens a signed-in browser context at a docs
-// viewport, and checks a page is ready and clean before it is captured. `shots.ts` and
-// `walkthrough.ts` both run on it, as does any section's own media.
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
@@ -25,7 +19,6 @@ export const WORK = join(import.meta.dir, ".work");
 
 /** The signed-in human every capture shows. `run-server.sh` allows alice and bob. */
 export const VIEWER = "alice";
-/** Playwright's assertions with the e2e suite's 15 s wait (`e2e/playwright.config.ts`). */
 export const expect = baseExpect.configure({ timeout: 15_000 });
 
 /** How long one step of a run may take: a set's reset and seed, or one shot from its `prepare` to
@@ -34,9 +27,6 @@ export const expect = baseExpect.configure({ timeout: 15_000 });
  *  job's own limit. */
 export const STEP_TIMEOUT_MS = 120_000;
 
-/** A step that ran past STEP_TIMEOUT_MS. `withHarness` answers it by having the Dispatch server
- *  dump its goroutines into its log, which shows what the server was waiting on, and the run
- *  fails. */
 export class HarnessHang extends Error {}
 
 /** Waits for `step`, and throws HarnessHang naming `what()` once it has taken STEP_TIMEOUT_MS. The
@@ -56,7 +46,6 @@ export async function withinStepTimeout<T>(what: () => string, step: Promise<T>)
 
 export interface Harness {
   readonly baseURL: string;
-  /** Truncates every table, empties the fake Envoy, and revokes every session cookie. */
   reset(): Promise<void>;
 }
 
@@ -96,7 +85,6 @@ export async function withHarness<T>(body: (harness: Harness) => Promise<T>): Pr
   const { startHarness } = await import("@legion/dispatch-e2e/harness-start");
   const interrupted = new AbortController();
   const starting = startHarness({ logDir: join(WORK, "harness"), signal: interrupted.signal });
-  // A stop while the harness starts ends what has started; after, it ends the whole harness.
   const onSignal = () => {
     interrupted.abort();
     void starting
@@ -151,7 +139,6 @@ export const dispatchApi = () => import("@legion/dispatch-e2e/api");
 export const fakeEnvoy = () => import("@legion/dispatch-e2e/agents");
 
 export interface DispatchWorkspace extends SeededWorkspace {
-  /** The Reviewer's comment anchored on the workflow spec's "seeded corpus", and alice's reply. */
   readonly marginThread: { readonly commentId: string; readonly markId: string };
 }
 
@@ -236,7 +223,6 @@ export type Theme = "light" | "dark";
 export interface ViewerOptions {
   readonly viewport: Viewport;
   readonly theme: Theme;
-  /** Overrides the desktop size (CSS pixels); a phone is always the iPhone 13 profile. */
   readonly size?: { readonly width: number; readonly height: number };
   readonly deviceScaleFactor?: number;
   readonly recordVideo?: {
@@ -283,15 +269,12 @@ export async function newViewerContext(
   return context;
 }
 
-/** Collects every uncaught exception the page throws; a capture with one is refused. */
 export function pageErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   return errors;
 }
 
-/** Waits until nothing on screen is loading: no visible `aria-busy` skeleton, every image
- *  decoded, the web fonts in, and two frames painted after that. */
 export async function waitForSettled(page: Page): Promise<void> {
   await page.waitForFunction(() =>
     [...document.querySelectorAll('[aria-busy="true"]')].every(

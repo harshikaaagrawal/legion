@@ -1,0 +1,17 @@
+kind: Fixed
+body: |-
+  Stop records message withdrawals on the newest delivery attempt to the session
+  that existed when Stop was pressed. Retries created after the press keep their
+  acceptance and are not marked withdrawn, even when the Stop answer arrives late.
+  The press time comes from the database, so host clock skew cannot skip a
+  pre-press attempt or mark a post-press retry withdrawn. The route adds no
+  database wait to the Stop's path: a slow or failed press-time read never holds
+  the Stop back from the session, and a keyed Stop already waits for its key's
+  claim before the route runs. Only an answer that names withdrawals waits for
+  the read, until the answer deadline, and a read that fails there fails the
+  withdrawal record. The read runs beside the Stop, so a database slow enough to
+  run it after the session got the Stop takes the press time from that later
+  moment.
+time: 2026-12-05T09:37:38Z
+custom:
+    Issue: stop-withdrawn-attempt

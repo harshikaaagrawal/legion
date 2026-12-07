@@ -80,6 +80,7 @@ func startsNoQueuedWork(t *testing.T, pool *pgxpool.Pool, why string) {
 // even under a full cap. The approved work's next start can be claimed, but no new work takes
 // a slot. An old-head approval and an owner's sign-off without a review restore nothing.
 func TestARealApprovalKeepsApprovedWorkMovingUnderTheCap(t *testing.T) {
+	t.Parallel()
 	t.Run("the approval keeps the slot, and a send-back runs on it before any pass", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := pwAdmission(t, 1)

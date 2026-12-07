@@ -48,8 +48,6 @@ const (
 	HandoutActivityName = "exp19Handout"
 )
 
-// Params is one handout: where the activity runs, where it writes what it did, and the
-// two bounds Temporal puts on it.
 type Params struct {
 	// TaskQueue is the queue the handout activity is dispatched to, which the worker
 	// processes poll and the driver's own worker does not.
@@ -76,7 +74,6 @@ type Params struct {
 // measurement here rather than an error of the run, so the workflow records the error
 // instead of returning it.
 type Result struct {
-	// Completion is what the activity's eventual completion delivered to the workflow.
 	Completion string
 	// Failed reports that the wait on the activity ended in an error.
 	Failed bool
@@ -90,8 +87,6 @@ type Result struct {
 	RetryState string
 }
 
-// HandoutWorkflow schedules the handout activity and records whatever the wait on it
-// ended with: a result somebody else delivered, or the error the server raised.
 func HandoutWorkflow(ctx workflow.Context, p Params) (*Result, error) {
 	res := &Result{}
 	actx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -156,13 +151,10 @@ func RegisterWorkflow(w worker.Worker) {
 	w.RegisterWorkflowWithOptions(HandoutWorkflow, workflow.RegisterOptions{Name: WorkflowName})
 }
 
-// RegisterActivity puts the handout activity on a worker process.
 func RegisterActivity(w worker.Worker) {
 	w.RegisterActivityWithOptions(Handout, activity.RegisterOptions{Name: HandoutActivityName})
 }
 
-// Token is one line of a token file: the task token one execution of the activity was
-// given, as that execution wrote it down.
 type Token struct {
 	Attempt int32
 	Token   []byte
@@ -195,8 +187,6 @@ func Tokens(path string) ([]Token, error) {
 	return tokens, nil
 }
 
-// TokenForAttempt is the token one numbered attempt recorded, and an error when that
-// attempt wrote none.
 func TokenForAttempt(path string, attempt int32) ([]byte, error) {
 	tokens, err := Tokens(path)
 	if err != nil {
@@ -210,15 +200,11 @@ func TokenForAttempt(path string, attempt int32) ([]byte, error) {
 	return nil, fmt.Errorf("%s holds no token for attempt %d", path, attempt)
 }
 
-// Lines is how many lines a file holds, and none for a file that is not there yet. The
-// side-effect file's count is how many times the activity's body ran.
 func Lines(path string) (int, error) {
 	lines, err := readLines(path)
 	return len(lines), err
 }
 
-// WaitForLines blocks until a file holds at least want lines, and returns the lines it
-// holds. It fails when timeout passes first, naming how many lines it did see.
 func WaitForLines(ctx context.Context, path string, want int, timeout time.Duration) ([]string, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -240,8 +226,6 @@ func WaitForLines(ctx context.Context, path string, want int, timeout time.Durat
 	}
 }
 
-// readLines is every non-empty line of a file, and no lines at all when the file does
-// not exist.
 func readLines(path string) ([]string, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {

@@ -14,8 +14,9 @@ import (
 // fixtureFile is testdata/dora-fixture.json: the prototype's web/fixtures/dataset.json with its
 // names replaced, carrying two expectation sets per PR and run. expected.prototype is the deploy
 // the prototype's fixture states (its own dora.test.ts inputs); expected.stored is the deploy the
-// prototype's containment derives from the fixture's runs, which is what Dispatch derives from the
-// stored rows (containment.go FirstShippingApply).
+// prototype's containment derives from the fixture's runs, the first created after the merge,
+// which is the deploy whose commit holds the merge on the fixture's linear history and so the one
+// Dispatch's attribution stores (delivery's pull_request_deploys).
 type fixtureFile struct {
 	Window struct {
 		From time.Time `json:"from"`
@@ -38,7 +39,8 @@ type fixtureFile struct {
 		StartedAt  time.Time                       `json:"started_at"`
 		Conclusion *delivery.DeliveryRunConclusion `json:"conclusion"`
 		Production *struct {
-			Conclusion string `json:"conclusion"`
+			Conclusion  string    `json:"conclusion"`
+			CompletedAt time.Time `json:"completed_at"`
 		} `json:"production"`
 		ExpectedPRs       []string `json:"expected_prs"`
 		ExpectedPRsStored []string `json:"expected_prs_stored"`
@@ -74,14 +76,16 @@ func readFixture(t *testing.T) fixtureFile {
 }
 
 // loadFixture builds Compute's inputs from the fixture as the prototype's own dora.test.ts reads
-// it: each PR's deploy as the fixture states it, and each run's ShippedPRs from expected_prs.
+// it: each PR's deploy as the fixture states it, every deployed PR lead-timed, since the prototype
+// times each one, and each run's ShippedPRs from expected_prs.
 func loadFixture(t *testing.T) ([]PR, []Run, Window) {
 	return buildFixture(t, false)
 }
 
 // storedFixture builds the same inputs with each PR's deploy as containment derives it from the
 // fixture's runs (expected.stored, expected_prs_stored): the numbers Task 3's API test reads back
-// from Postgres.
+// from Postgres, where a PR merged before the fixture's first deploy, the first production apply,
+// is shipped by it but counts no lead time to production (PR.LeadTimed).
 func storedFixture(t *testing.T) ([]PR, []Run, Window) {
 	return buildFixture(t, true)
 }
@@ -89,6 +93,12 @@ func storedFixture(t *testing.T) ([]PR, []Run, Window) {
 func buildFixture(t *testing.T, stored bool) ([]PR, []Run, Window) {
 	t.Helper()
 	fixture := readFixture(t)
+	var firstDeploy time.Time
+	for _, run := range fixture.Runs {
+		if applied := run.Production; applied != nil && applied.Conclusion == "success" && (firstDeploy.IsZero() || applied.CompletedAt.Before(firstDeploy)) {
+			firstDeploy = applied.CompletedAt
+		}
+	}
 	prs := make([]PR, 0, len(fixture.PRs))
 	for _, pr := range fixture.PRs {
 		deploy := pr.Expected.Prototype
@@ -102,6 +112,7 @@ func buildFixture(t *testing.T, stored bool) ([]PR, []Run, Window) {
 			FirstCommitAt: pr.FirstCommitAt,
 			DeployRunID:   deploy.DeployRun,
 			DeployedAt:    deploy.DeployedAt,
+			LeadTimed:     deploy.DeployedAt != nil && (!stored || !pr.MergedAt.Before(firstDeploy)),
 			Rework:        pr.Rework,
 		})
 	}
@@ -247,9 +258,12 @@ func TestComputeMatchesThePrototypeOnItsFixture(t *testing.T) {
 }
 
 // TestComputeOnStoredContainment runs the fixture with each PR's deploy derived from the fixture's
-// runs, as Dispatch derives it from stored rows; the numbers are the prototype's computeDora over
-// the prototype's own containment of the same fixture (`bun /tmp/plan567s23/dump-dora-stored.ts`
-// from the prototype's web/), so Task 3's API test and this package agree on one set.
+// runs, as Dispatch derives it from stored rows, and holds the set Task 3's API test holds. The
+// numbers are the prototype's computeDora over the prototype's own containment of the same fixture
+// (`bun /tmp/plan567s23/dump-dora-stored.ts` from the prototype's web/), but for the three lead
+// times to production: acme/widgets#101, merged at 12:00 on 2026-09-05, before the fixture's first
+// deploy (run 501's, at 13:00), is shipped by that deploy and counts no lead time, so each of the
+// three is over the other eleven deployed PRs.
 func TestComputeOnStoredContainment(t *testing.T) {
 	prs, runs, window := storedFixture(t)
 	result := Compute(prs, runs, nil, window)
@@ -258,9 +272,9 @@ func TestComputeOnStoredContainment(t *testing.T) {
 		t.Errorf("deploy_frequency = %+v, want {5, 5}", result.DeployFrequency)
 	}
 	assertFloat(t, "deploy_frequency.per_day", result.DeployFrequency.PerDay, 0.17341040462427745)
-	assertSpread(t, "merge_to_production", result.LeadTime.MergeToProduction, 510, 2736, 3840)
-	assertSpread(t, "first_commit_to_production", result.LeadTime.FirstCommitToProduction, 1380, 2988, 4380)
-	assertSpread(t, "opened_to_production", result.LeadTime.OpenedToProduction, 1260, 2874, 4320)
+	assertSpread(t, "merge_to_production", result.LeadTime.MergeToProduction, 960, 2760, 3840)
+	assertSpread(t, "first_commit_to_production", result.LeadTime.FirstCommitToProduction, 1440, 3000, 4380)
+	assertSpread(t, "opened_to_production", result.LeadTime.OpenedToProduction, 1380, 2880, 4320)
 	assertSpread(t, "opened_to_merge", result.LeadTime.OpenedToMerge, 330, 462, 1080)
 	assertFloat(t, "rework_share", result.ReworkShare, 4.0/14)
 	if s := result.DeployRunSuccess; s.Concluded != 7 || s.ReachedProduction != 5 || s.Cancelled != 1 {

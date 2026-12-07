@@ -20,6 +20,30 @@ func formsOwedRows(t *testing.T, database *store.Store) map[string]time.Time {
 	return owedRowsOf(t, database, "refs_forms_owed")
 }
 
+// owedRowsOf is every row of queue, a refs_*_owed table, as "kind id", with the enqueued_at each
+// holds.
+func owedRowsOf(t *testing.T, database *store.Store, queue string) map[string]time.Time {
+	t.Helper()
+	rows, err := database.Pool.Query(context.Background(), `select kind || ' ' || id::text, enqueued_at from `+queue)
+	if err != nil {
+		t.Fatalf("read %s: %v", queue, err)
+	}
+	defer rows.Close()
+	owed := map[string]time.Time{}
+	for rows.Next() {
+		var row string
+		var at time.Time
+		if err := rows.Scan(&row, &at); err != nil {
+			t.Fatalf("scan %s: %v", queue, err)
+		}
+		owed[row] = at
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate %s: %v", queue, err)
+	}
+	return owed
+}
+
 // reconcileRefsForms runs one pass of a forms drain from the start of the queue, as a loop that
 // has found no document live ahead before runs its first.
 func reconcileRefsForms(t *testing.T, service *Service) RefsFormsTick {

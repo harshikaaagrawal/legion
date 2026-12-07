@@ -16,13 +16,10 @@ type StateCount struct {
 }
 
 // BelowFirstWaiting is how many slot holders rank below the first issue that waits for a slot,
-// and which issue that is. An issue that waits for a slot is a member of the waiting line that
-// holds no slot, that no wait holds back (blockers.LineWaitsOn gives it nothing), and that stands
-// in neither admission.blocked nor admission.held; the first is the first such member in the
-// line's own order (Waiting). A holder ranks below it where it comes after it in that same order,
-// which puts priority first: by the band of the priority that places each (PriorityOf, P0 first
-// and an issue with none after P3), and within one band in RankLess order over its tree root's
-// record and then its own.
+// and which issue that is (blockers.SlotWaiters says which issues wait for a slot). Both come from
+// the current delivery rank decision: First is the decision's First, and a holder counts where the
+// decision says it is below First (RankHolder.BelowFirst). With no current decision the reading
+// has none (SlotsReading.BelowFirstWaiting is nil).
 type BelowFirstWaiting struct {
 	Count int `json:"count"`
 	// First is the key of the first issue that waits for a slot, "" where none waits.
@@ -44,8 +41,7 @@ type SlotsReading struct {
 	// P0 is how many of the holders are P0: the holders admission treats as P0, which start and
 	// hold their slot outside the cap (Issue.StartsNow). It is counted by SlotHolders.Add, which
 	// counts HoldersOf's P0 into `admission.p0Holders`, so the two numbers are one count of one
-	// record, and it is never a count of the holders that the priority placing them in the line
-	// (PriorityOf) puts in the P0 band, which reads a tree root's too.
+	// record.
 	P0      int        `json:"p0"`
 	Working StateCount `json:"working"`
 	Stopped StateCount `json:"stopped"`
@@ -60,63 +56,45 @@ type SlotsReading struct {
 	// its waits on other issues included: each member of the line's returned part that holds no
 	// slot, and each started parent that waits in awaiting_children holding none, which stands in
 	// no line.
-	StartedWithoutSlot StateCount        `json:"startedWithoutSlot"`
-	BelowFirstWaiting  BelowFirstWaiting `json:"belowFirstWaiting"`
+	StartedWithoutSlot StateCount `json:"startedWithoutSlot"`
+	// BelowFirstWaiting is nil, and absent on the wire, exactly where no current delivery rank
+	// decision orders the line: the count waits for Dispatch's decision.
+	BelowFirstWaiting *BelowFirstWaiting `json:"belowFirstWaiting,omitempty"`
 	// Line is the reading as the one sentence SlotsLine writes, and nothing else writes.
 	Line string `json:"line"`
 }
 
-// SlotsLineMember is one member of the waiting line as the slots reading needs it: its entry
-// (Waiting's LineEntry, with its part, kind, slot, place, ranks and the priority that placed it),
-// the Dispatch rank of its tree root, whether a wait holds it back (blockers.LineWaitsOn gives it
-// something), and whether it stands in admission.blocked or in admission.held. The root's rank is
-// carried beside the entry because the entry carries it for a member of the starting part alone
-// (LineEntry.RootRank), and the first issue that waits for a slot can be a member of either part.
+// SlotsLineMember is a waiting line entry and whether it waits for a slot alone (blockers.SlotWaiters).
 type SlotsLineMember struct {
-	Entry    LineEntry
-	RootRank string
-	HeldBack bool
-	Blocked  bool
-	Held     bool
+	Entry      LineEntry
+	WaitsAlone bool
 }
 
-// SlotHolder is one holder of an admission slot as the slots reading needs it: its record, the
-// priority that places it and the Dispatch rank of its tree root, which with its own rank place
-// it against the first issue that waits for a slot in the line's own order, and its state with
-// the time it entered it (HolderStateOf).
+// SlotHolder is an issue holding a slot, with its state and the time it entered it.
 type SlotHolder struct {
 	Issue Issue
-	// Priority is the priority that would place the holder in the waiting line, as
-	// LineEntry.Priority places an entry (PriorityOf, over the record of its tree root that
-	// RootRank is read from).
-	Priority Priority
-	RootRank string
-	State    HolderState
-	Since    *time.Time
+	State HolderState
+	Since *time.Time
 }
 
 // SlotsReadingOf is the slots reading of a project whose admission cap is cap, whose slot holders
-// are holders, whose waiting line is line, in the line's own order, and whose started parents that
-// wait in awaiting_children holding no slot are waitingParents. Every reader of the reading builds
+// are holders, whose waiting line is line, in the line's own order, whose started parents that
+// wait in awaiting_children holding no slot are waitingParents, and whose current delivery rank
+// decision is decision, nil where the line has none. Every reader of the reading builds
 // it here, the state projection and the admission pass's tick alike, so the text, the JSON and the
 // tick notice give the same numbers. Every holder counts in InUse and in one of the five states,
 // and P0 counts the holders that start outside the cap by the one rule that counts
-// `admission.p0Holders` (SlotHolders.Add).
+// `admission.p0Holders` (SlotHolders.Add). The first issue that waits for a slot and the holders
+// below it are the decision's (BelowFirstWaiting).
 //
 // Each count's oldest time is the oldest of its members' known times: a holder's is the time it
 // entered its state (SlotHolder.Since), a member of the line's is the moment its work came back
 // (LineEntry.Since), and a waiting parent's is the moment its wait on its children began
-// (ChildrenWait.Since). A member released for a wait whose wait has ended keeps the kind
-// waiting_on_issue until its promotion, so reading (a) reads the part, the slot and
-// admission.blocked and never the kind. A waiting parent is started work without a slot in all
-// (reading (b)) and never one that waits only for a slot (reading (a)): its next start waits on its
-// open children.
-//
-// A holder is counted below the first issue that waits for a slot where it comes after it in the
-// line's own order (rankedIssue.before): first by the band of the priority that places each, the
-// entry's LineEntry.Priority and the holder's SlotHolder.Priority; then by the Dispatch rank of
-// its tree root and its own.
-func SlotsReadingOf(cap int, holders []SlotHolder, line []SlotsLineMember, waitingParents []Issue) SlotsReading {
+// (ChildrenWait.Since). Reading (a) counts returned members without slots whose WaitsAlone is
+// true, regardless of kind: a member released for a wait whose wait has ended keeps the kind
+// waiting_on_issue until its promotion. Reading (a) does not count waiting parents: their next
+// start waits on their open children.
+func SlotsReadingOf(cap int, holders []SlotHolder, line []SlotsLineMember, waitingParents []Issue, decision *RankDecision) SlotsReading {
 	reading := SlotsReading{InUse: len(holders), Cap: cap}
 	counts := map[HolderState]*StateCount{
 		HolderWorking: &reading.Working, HolderStopped: &reading.Stopped, HolderPerson: &reading.Person,
@@ -130,20 +108,14 @@ func SlotsReadingOf(cap int, holders []SlotHolder, line []SlotsLineMember, waiti
 		}
 	}
 	reading.P0 = held.P0
-	var first *SlotsLineMember
-	for i, member := range line {
-		if member.Entry.Holds {
+	for _, member := range line {
+		if member.Entry.Holds || member.Entry.Part != PartReturned {
 			continue
 		}
-		if member.Entry.Part == PartReturned {
-			since := KnownTime(member.Entry.Since)
-			reading.StartedWithoutSlot.add(since)
-			if !member.Blocked {
-				reading.WaitOnlyForSlot.add(since)
-			}
-		}
-		if first == nil && !member.HeldBack && !member.Blocked && !member.Held {
-			first = &line[i]
+		since := KnownTime(member.Entry.Since)
+		reading.StartedWithoutSlot.add(since)
+		if member.WaitsAlone {
+			reading.WaitOnlyForSlot.add(since)
 		}
 	}
 	for _, parent := range waitingParents {
@@ -153,12 +125,17 @@ func SlotsReadingOf(cap int, holders []SlotHolder, line []SlotsLineMember, waiti
 		}
 		reading.StartedWithoutSlot.add(since)
 	}
-	if first != nil {
-		reading.BelowFirstWaiting.First = first.Entry.Issue.Key
-		waiting := rankedIssue{issue: first.Entry.Issue, priority: first.Entry.Priority, rootRank: first.RootRank}
-		for _, holder := range holders {
-			if waiting.before(rankedIssue{issue: holder.Issue, priority: holder.Priority, rootRank: holder.RootRank}) {
-				reading.BelowFirstWaiting.Count++
+	if decision != nil {
+		reading.BelowFirstWaiting = &BelowFirstWaiting{First: decision.First}
+		if decision.First != "" {
+			below := make(map[string]bool, len(decision.Holders))
+			for _, holder := range decision.Holders {
+				below[holder.Issue] = holder.BelowFirst
+			}
+			for _, holder := range holders {
+				if below[holder.Issue.Key] {
+					reading.BelowFirstWaiting.Count++
+				}
 			}
 		}
 	}
@@ -176,30 +153,6 @@ func (c *StateCount) add(at *time.Time) {
 	}
 }
 
-// rankedIssue is an issue with the priority that places it in the waiting line and the Dispatch
-// rank of its tree root: what the line orders it by (Waiting's band of the priority, and within
-// one band its starting part's byRank), and so how a holder is placed against the first issue
-// that waits for a slot.
-type rankedIssue struct {
-	issue    Issue
-	priority Priority
-	rootRank string
-}
-
-// before says whether r comes before other in the line's own order: by the band of the priority
-// that places each (Priority.band, P0 first and none after P3); and within one band in the
-// board's order, by their tree roots (RankLess over each root's rank, and its key, which is the
-// tree's) and within one tree by their own records, as the line's starting part is ordered.
-func (r rankedIssue) before(other rankedIssue) bool {
-	if band, otherBand := r.priority.band(), other.priority.band(); band != otherBand {
-		return band < otherBand
-	}
-	if r.issue.Tree != other.issue.Tree {
-		return RankLess(Issue{Key: r.issue.Tree, Rank: r.rootRank}, Issue{Key: other.issue.Tree, Rank: other.rootRank})
-	}
-	return RankLess(r.issue, other.issue)
-}
-
 // slotsLineMinute is how the slots line prints a time: UTC, to the minute.
 const slotsLineMinute = "2006-01-02T15:04Z"
 
@@ -211,8 +164,10 @@ const slotsLineMinute = "2006-01-02T15:04Z"
 // The number of P0 holders follows the slots in use and is always printed, `(0 P0)` among them,
 // as each of the five states prints its number when it is 0. Each of the five states prints its
 // number and the oldest time in it. A count with no known time prints no oldest, a time prints as
-// 2006-01-02T15:04Z, one holder reads "1 holder ranks below", and where no issue waits for a slot
-// the last sentence reads "No issue waits for a slot."
+// 2006-01-02T15:04Z, one holder reads "1 holder ranks below", where no current delivery rank
+// decision orders the line the last sentence reads "The count of holders below the first waiting
+// issue waits for Dispatch's delivery rank decision.", and where no issue waits for a slot it
+// reads "No issue waits for a slot."
 func SlotsLine(r SlotsReading) string {
 	var line strings.Builder
 	fmt.Fprintf(&line, "slots: %d of %d in use (%d P0): %s, %s, %s, %s, %s. ", r.InUse, r.Cap, r.P0,
@@ -221,6 +176,8 @@ func SlotsLine(r SlotsReading) string {
 	fmt.Fprintf(&line, "Started work without a slot: %s, %s. ", r.WaitOnlyForSlot.said("wait only for a slot"),
 		r.StartedWithoutSlot.said("in all"))
 	switch below := r.BelowFirstWaiting; {
+	case below == nil:
+		line.WriteString("The count of holders below the first waiting issue waits for Dispatch's delivery rank decision.")
 	case below.First == "":
 		line.WriteString("No issue waits for a slot.")
 	case below.Count == 1:

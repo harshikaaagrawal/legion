@@ -26,8 +26,8 @@ import { ReadingViewSlotsContext } from "./reading-view-slots";
 /** The reading view's way to the rows beside the open one, in the order the list draws them:
  *  undefined where the open row has no row that side (`PaneSelection.neighbour`). */
 interface ReadingViewSteps {
-  readonly next: (() => void) | undefined;
-  readonly previous: (() => void) | undefined;
+  readonly next: ((event: Event) => void) | undefined;
+  readonly previous: ((event: Event) => void) | undefined;
 }
 
 /** What the Inbox may do with a phone reading view's More from outside it: a key that reaches a
@@ -216,13 +216,13 @@ export function PhoneReadingView({
   // The next row opens at its top, not where the reader left the last one: the pane's scroller
   // outlives the row. Set before the step, so a flow that places its row (a decision block at
   // its section) places it after this.
-  const step = (go: (() => void) | undefined) =>
+  const step = (go: ((event: Event) => void) | undefined) =>
     go === undefined
       ? undefined
-      : () => {
+      : (event: { nativeEvent: Event }) => {
           const scroller = body.current?.querySelector<HTMLElement>(PANE_SCROLLER_SELECTOR);
           if (scroller !== null && scroller !== undefined) putTheBoxAt(scroller, 0);
-          go();
+          go(event.nativeEvent);
         };
   const previous = step(steps.previous);
   const next = step(steps.next);

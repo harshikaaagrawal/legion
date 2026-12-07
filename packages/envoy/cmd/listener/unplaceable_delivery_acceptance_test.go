@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,8 @@ import (
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/session"
 	"github.com/sjawhar/envoy/internal/store"
+	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // The delivery harness names its counters test_messages_*; they are the listener's
@@ -110,7 +111,7 @@ func agentWakeProbe(t *testing.T, harness listenerDeliveryHarness) *natsgo.Subsc
 		t.Fatalf("subscribe to %s: %v", bus.LegionWakeTopic, err)
 	}
 	t.Cleanup(func() { _ = wakes.Unsubscribe() })
-	if err := harness.client.Conn.Flush(); err != nil {
+	if err := harness.client.Conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the wake subscription: %v", err)
 	}
 	return wakes
@@ -125,26 +126,27 @@ func agentWakeProbe(t *testing.T, harness listenerDeliveryHarness) *natsgo.Subsc
 // listener registered a moment ago, through a listener whose cache was warm before that write and
 // has followed nothing since, which is the same miss a cache still refilling after a reconnect has.
 // The harness sets no agent wait, so a delivery that took the miss for an answer would report the
-// wake at once.
+// wake at once. The handler reads the bucket on a clock held to the give-up (heldToTheGiveUp), so
+// its read answers however long the bucket takes: a read its bound cut off would leave this
+// delivery, which has no next delivery to decide it, to be decided as one with no record
+// (unreadAgentDelivery), and its wake reported.
 //
 // The negative control is the Get below: if the cache held the target the delivery would prove
 // nothing about reading through to the bucket, since every warm-cache delivery acknowledges it.
 func TestAgentDeliveryReadsTheSessionStoreWhileTheCacheIsCold(t *testing.T) {
 	t.Parallel()
 	const target = "ses_cold_cache_delivery_target"
-	harness := newListenerDeliveryHarness(t)
+	harness := unplaceableHarness(t)
 
 	// trailingListeners' arrangement (api_test.go), applied to the delivery harness: the
 	// delivering listener's cache is warmed and its watcher stopped, and the target is registered
 	// through a second registry on the same account, so the record reaches the bucket and never
 	// reaches the cache.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := harness.sessions.WaitForCacheReady(ctx); err != nil {
+	if err := harness.sessions.WaitForCacheReady(testwait.Context(t)); err != nil {
 		t.Fatalf("warm the delivering listener's session cache: %v", err)
 	}
 	harness.sessions.StopWatch()
-	registrar, err := session.OpenSessionRegistry(t.Context(), harness.client.Conn, session.WithSessionReplicas(1))
+	registrar, err := session.OpenSessionRegistry(t.Context(), harness.client.Conn, session.WithSessionReplicas(1), session.WithSessionRequestWait(untilGiveUp(t)))
 	if err != nil {
 		t.Fatalf("open the registering listener's session registry: %v", err)
 	}
@@ -163,7 +165,10 @@ func TestAgentDeliveryReadsTheSessionStoreWhileTheCacheIsCold(t *testing.T) {
 
 	wakes := agentWakeProbe(t, harness)
 	item := listenerTestEnvelope(contracts.LegacyAgentSubject(target), "cold-cache-agent-delivery")
-	harness.handler(&natsgo.Msg{Data: marshalListenerEnvelope(t, item)})
+	data := marshalListenerEnvelope(t, item)
+	testwait.Returns(t, "the delivery to read "+target+"'s record from the bucket and settle", func() {
+		harness.handler(&natsgo.Msg{Data: data})
+	})
 
 	// The record only the bucket holds is the session's, so the message is its own consumer's
 	// to relay: an outcome counted skipped, with no wake. A delivery that took the cache's miss for
@@ -178,17 +183,10 @@ func TestAgentDeliveryReadsTheSessionStoreWhileTheCacheIsCold(t *testing.T) {
 	if reports := deliveryRecords(t, harness.logs.String(), "listener agent wake reported"); len(reports) != 0 {
 		t.Fatalf("%d wake lines, want none: the bucket holds the target's record:\n%s", len(reports), harness.logs.String())
 	}
-	// A report is stored before the handler returns, so one would be on the probe by now; the
-	// probe is read for a second more to be sure.
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
-		msg, err := wakes.NextMsg(time.Until(deadline))
-		if err != nil {
-			break
-		}
-		if wakeNamed(wakeReportIn(t, msg), wakeKindAgent, target) {
-			t.Fatalf("the delivery to %s, which the bucket holds a record of, reported its wake", target)
-		}
-	}
+	// A report is stored on the harness's client before the handler returns, so a marker report
+	// published over that client now is read on the probe behind any report the delivery made
+	// (requireNoWake).
+	requireNoWake(t, newWakeReporter(t.Context(), harness.client), wakes, wakeKindAgent, target)
 }
 
 // A delivery whose read of its target's session record did not answer within its bound
@@ -205,7 +203,7 @@ func TestAnAgentDeliveryLogsAtWarnASessionReadThatDidNotAnswer(t *testing.T) {
 		gone       = "ses_delivery_warn_gone"
 		unread     = "ses_delivery_warn_unread"
 	)
-	harness := newListenerDeliveryHarness(t)
+	harness := unplaceableHarness(t)
 	if err := harness.sessions.Put(cached, session.SessionEntry{SelfSubscribed: true, MachineID: "test-machine", Dir: "/test/" + cached}); err != nil {
 		t.Fatalf("register %s: %v", cached, err)
 	}
@@ -229,6 +227,9 @@ func TestAnAgentDeliveryLogsAtWarnASessionReadThatDidNotAnswer(t *testing.T) {
 		return linesIn(harness.logs.String(), unreadLine, map[string]any{"session_id": target})
 	}
 
+	// Not parallel: the subtests are steps on the one harness, in order: the first reads the
+	// bucket before swapSessionBucket makes every read of it fail, and the two after it read it
+	// failing.
 	t.Run("control: the bucket holds no record of the target", func(t *testing.T) {
 		deliver(t, gone)
 		if lines := unreadLines(gone); len(lines) != 0 {
@@ -276,42 +277,73 @@ type unplaceableDeliveryRun struct {
 	exceptions *natsgo.Subscription
 	// consumer names the run's durable, for a test that reads back what the stream still holds.
 	consumer string
+	// seq is the stream sequence the envelope is stored at, which names it in each answer the
+	// handler sends the server (ackWatch) and in the durable's ack floor (awaitDurableState).
+	seq uint64
 }
 
-// unplaceableHarness is the listener the runs below drive.
+// unplaceableHarness is the listener the runs below and the Legion hand-off rows drive. Its
+// client's own timers (bus.WithClock) and its bound on the stream's acknowledgement of a stored
+// publish run on clocks held to the give-up (heldToTheGiveUp): the start's hang guard, the bound of
+// each bucket read the bus arms itself (RequestTimeout) and the bound of a publish that names no
+// deadline (publishBound: a run's control exception, startEnvelopeDeliveryThrough) among them, so
+// none of them ends a call a row needs answered, and one the server never answers ends at the
+// shared give-up, where the row fails by name. Its handler configuration and handler read the
+// session's record and bound a wake report (storeAgentWake) on such a clock too, so a record read
+// answers however long the bucket takes and a wake report or marker (requireNoWake) is answered
+// once the stream acknowledges it, however late. Every other publish of a row here is
+// acknowledged, or refused before anything is sent. The client's start's hang guard is
+// startGuardAtGiveUp's.
 func unplaceableHarness(t *testing.T) listenerDeliveryHarness {
 	t.Helper()
-	return newListenerDeliveryHarness(t)
+	harness := newListenerDeliveryHarnessOn(t, setupPublishTestClient(t, startGuardAtGiveUp(t), bus.WithClock(heldToTheGiveUp(t)), bus.WithPublishAcknowledgementClock(heldToTheGiveUp(t))))
+	harness.config.clock = heldToTheGiveUp(t)
+	harness.config = wireTestRoleForwarder(t, harness.config)
+	harness.handler = durableTestHandler(t, harness.config)
+	return harness
 }
 
-// startUnplaceableDelivery publishes one envelope for target, lets it sit in the stream for soak,
-// and then runs a handler built from cfg over target's own durable consumer. It returns once the
-// handler is bound; the deliveries happen on the subscription's goroutine. Several runs may share
-// one harness: each has its own subject, consumer and exception probe, and they report into the
-// one registry and the one log an operator would read.
-//
-// The publish comes first because a run that ages its message needs the message in the stream
-// before anything can deliver it, and the subscription is made before the consumer is created,
-// never after: the server pushes a pending message the instant the consumer exists, and a push to
-// an inbox nobody is listening on is lost until AckWait, which would make the first delivery the
-// handler sees its second.
-func startUnplaceableDelivery(t *testing.T, harness listenerDeliveryHarness, cfg listenerDeliveryHandlerConfig, target string, soak time.Duration) unplaceableDeliveryRun {
+// watchHarnessAcks starts an ackWatch on the account of the test's delivery harness
+// (newListenerDeliveryHarness, unplaceableHarness): testnats.URL gives a test one account however
+// often it asks, the harness's, whose consumers' answers the watch reads.
+func watchHarnessAcks(t *testing.T) *ackWatch {
 	t.Helper()
-	return startDeliveryThrough(t, harness, jetStreamDeliveryHandler(cfg), target, soak)
+	return watchAcks(t, testnats.URL(t))
+}
+
+// startUnplaceableDelivery publishes one envelope for target and then runs a handler built from
+// cfg over target's own durable consumer. It returns once the handler is bound; the deliveries
+// happen on the subscription's goroutine. Several runs may share one harness: each has its own
+// subject, consumer and exception probe, and they report into the one registry and the one log an
+// operator would read. A cfg that carries no clock gets one held to the give-up (heldToTheGiveUp),
+// so the handler's bounds on its read of the session's record and on its wake report's one attempt
+// end at no moment before the give-up: a row reads the report the stream stored and the answer the
+// handler sent however late the stream acknowledges the report. A cfg with a clock of its own
+// keeps it.
+//
+// The subscription is made before the consumer is created, never after: the server pushes a
+// pending message the instant the consumer exists, and a push to an inbox nobody is listening on
+// is lost until AckWait, which would make the first delivery the handler sees its second.
+func startUnplaceableDelivery(t *testing.T, harness listenerDeliveryHarness, cfg listenerDeliveryHandlerConfig, target string) unplaceableDeliveryRun {
+	t.Helper()
+	if cfg.clock == nil {
+		cfg.clock = heldToTheGiveUp(t)
+	}
+	return startDeliveryThrough(t, harness, jetStreamDeliveryHandler(cfg), target)
 }
 
 // startDeliveryThrough is startUnplaceableDelivery with the subscription's handler given whole,
 // for a run that must put something in front of the listener's own handler.
-func startDeliveryThrough(t *testing.T, harness listenerDeliveryHarness, handler natsgo.MsgHandler, target string, soak time.Duration) unplaceableDeliveryRun {
+func startDeliveryThrough(t *testing.T, harness listenerDeliveryHarness, handler natsgo.MsgHandler, target string) unplaceableDeliveryRun {
 	t.Helper()
-	return startEnvelopeDeliveryThrough(t, harness, handler, target, listenerTestEnvelope(contracts.LegacyAgentSubject(target), "unplaceable-"+target), soak)
+	return startEnvelopeDeliveryThrough(t, harness, handler, target, listenerTestEnvelope(contracts.LegacyAgentSubject(target), "unplaceable-"+target))
 }
 
 // startEnvelopeDeliveryThrough is startDeliveryThrough with the envelope given whole, for a run
 // whose envelope must carry something the default one does not; item.Topic is target's subject.
 // Its exception probe's control: an exception published on the envelope's own lane before the
 // run reaches the probe, so a run that reads none there reads the listener's silence.
-func startEnvelopeDeliveryThrough(t *testing.T, harness listenerDeliveryHarness, handler natsgo.MsgHandler, target string, item contracts.Envelope, soak time.Duration) unplaceableDeliveryRun {
+func startEnvelopeDeliveryThrough(t *testing.T, harness listenerDeliveryHarness, handler natsgo.MsgHandler, target string, item contracts.Envelope) unplaceableDeliveryRun {
 	t.Helper()
 	subject := item.Topic
 	exceptions, err := harness.client.Conn.SubscribeSync(bus.ExceptionTopicPrefix + subject)
@@ -319,19 +351,19 @@ func startEnvelopeDeliveryThrough(t *testing.T, harness listenerDeliveryHarness,
 		t.Fatalf("subscribe the exception probe for %s: %v", subject, err)
 	}
 	t.Cleanup(func() { _ = exceptions.Unsubscribe() })
-	if err := harness.client.Conn.Flush(); err != nil {
+	if err := harness.client.Conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the exception probe: %v", err)
 	}
 	if err := publishDeliveryException(harness.client, item, "delivery_failed", ""); err != nil {
 		t.Fatalf("control: publish an exception on %s's lane: %v", subject, err)
 	}
-	if _, err := exceptions.NextMsg(listenerWaitBound(t)); err != nil {
+	if _, err := exceptions.NextMsgWithContext(testwait.Context(t)); err != nil {
 		t.Fatalf("control: the exception probe for %s did not read the exception published on its lane: %v", subject, err)
 	}
-	if err := harness.client.Publish(item); err != nil {
+	ack, err := harness.client.PublishAckWithin(testwait.Context(t), item)
+	if err != nil {
 		t.Fatalf("publish %s to %s: %v", item.EventID, subject, err)
 	}
-	time.Sleep(soak)
 
 	inbox := natsgo.NewInbox()
 	subscription, err := harness.client.Conn.Subscribe(inbox, handler)
@@ -339,46 +371,26 @@ func startEnvelopeDeliveryThrough(t *testing.T, harness listenerDeliveryHarness,
 		t.Fatalf("subscribe the delivery handler on %s: %v", inbox, err)
 	}
 	t.Cleanup(func() { _ = subscription.Unsubscribe() })
-	if err := harness.client.Conn.Flush(); err != nil {
+	if err := harness.client.Conn.FlushWithContext(testnats.Context(t)); err != nil {
 		t.Fatalf("flush the delivery subscription: %v", err)
 	}
 
 	consumer := "listener-" + strings.ReplaceAll(target, "_", "-")
-	// The listener's own consumer policy - explicit ack, consumerMaxDeliver - over this one
-	// subject, so the run bounds nothing the production consumer does not. AckWait is the one
-	// departure: the redeliveries here are the ones the handler asks for by NAK, and a 60 s
-	// consumerAckWait would hold a handler that asked for neither an ack nor a retry past any
-	// deadline this test could wait out.
+	// The run takes the listener's own consumer policy (applyListenerConsumerPolicy) over this one
+	// subject. Its ack wait is an hour, longer than any run of a test, so no row's verdict turns on
+	// how long a delivery's work takes: every redelivery a row reads is one its handler asks for by
+	// NAK, or one the row asks for itself (ackWatch.redeliverNow). An hour is past every guard that
+	// runs these rows, today envoy-go-race's 30-minute -timeout for cmd/listener
+	// (.github/workflows/ci-job-envoy-go-race.yaml), to which envoy-go's legs leave the package's
+	// untagged tests; a guard raised to reach the value moves the value.
 	config := natsgo.ConsumerConfig{Durable: consumer, DeliverSubject: inbox}
 	applyListenerConsumerPolicy(&config, []string{subject})
-	config.AckWait = 10 * time.Second
+	config.AckWait = time.Hour
 	if _, err := harness.client.JS().AddConsumer(bus.Stream, &config); err != nil {
 		t.Fatalf("create the durable %s over %s: %v", consumer, subject, err)
 	}
 	t.Cleanup(func() { _ = harness.client.JS().DeleteConsumer(bus.Stream, consumer) })
-	return unplaceableDeliveryRun{harness: harness, item: item, exceptions: exceptions, consumer: consumer}
-}
-
-// agentWakesFor counts the agent wake reports for sessionID that reach subscription, a core
-// subscription to bus.LegionWakeTopic: it waits up to first for a report, and after each one for
-// quiet more, so a second report of one message is counted too.
-func agentWakesFor(t *testing.T, subscription *natsgo.Subscription, sessionID string, first, quiet time.Duration) int {
-	t.Helper()
-	count := 0
-	wait := first
-	for {
-		message, err := subscription.NextMsg(wait)
-		if errors.Is(err, natsgo.ErrTimeout) {
-			return count
-		}
-		if err != nil {
-			t.Fatalf("read %s: %v", bus.LegionWakeTopic, err)
-		}
-		if wakeNamed(wakeReportIn(t, message), wakeKindAgent, sessionID) {
-			count++
-			wait = quiet
-		}
-	}
+	return unplaceableDeliveryRun{harness: harness, item: item, exceptions: exceptions, consumer: consumer, seq: ack.Sequence}
 }
 
 // A released Legion role's session loses its record when it stops, while its interest row still
@@ -395,14 +407,15 @@ func agentWakesFor(t *testing.T, subscription *natsgo.Subscription, sessionID st
 // row that names this listener, and the first subtest's wake is the missing record's doing.
 func TestACopyForASessionWithNoRecordWaitsOnceAndWakesEvenWhenItsInterestNamesThisListener(t *testing.T) {
 	t.Parallel()
-	const window = 2 * time.Second
 	// start registers target's interest row naming the harness's own listener and, when entry is
 	// not nil, its record, then drives one envelope on target's agent subject through the
-	// listener's durable handler at an agent wait of window. It returns the run and a
-	// subscription to the wake reports, made before anything is delivered.
-	start := func(t *testing.T, target string, entry *session.SessionEntry) (unplaceableDeliveryRun, *natsgo.Subscription) {
+	// listener's durable handler at an agent wait of capWait, which no row waits out: a row that
+	// needs the delivery after the wait asks the server for it (ackWatch.redeliverNow) once it has
+	// read what the first delivery did. It returns the run, a subscription to the wake reports and
+	// a watch of the handler's answers to the server, both made before anything is delivered.
+	start := func(t *testing.T, target string, entry *session.SessionEntry) (unplaceableDeliveryRun, *natsgo.Subscription, *ackWatch) {
 		t.Helper()
-		harness := newListenerDeliveryHarness(t)
+		harness := unplaceableHarness(t)
 		interest := store.Interest{SessionID: target, MachineID: harness.config.machineID}
 		if _, err := harness.registry.Upsert(interest, []string{contracts.LegacyAgentSubject(target)}); err != nil {
 			t.Fatalf("register %s's interest naming this listener: %v", target, err)
@@ -413,47 +426,52 @@ func TestACopyForASessionWithNoRecordWaitsOnceAndWakesEvenWhenItsInterestNamesTh
 			}
 		}
 		wakes := agentWakeProbe(t, harness)
+		acks := watchHarnessAcks(t)
 		cfg := harness.config
-		cfg.unplaceableRetryWindow = window
-		cfg.deferredUnplaceable = newUnplaceableDeferrals(window)
-		return startUnplaceableDelivery(t, harness, cfg, target, 0), wakes
+		cfg.unplaceableRetryWindow = capWait
+		cfg.deferredUnplaceable = newUnplaceableDeferrals(capWait)
+		return startUnplaceableDelivery(t, harness, cfg, target), wakes, acks
 	}
-	// settled fails the test unless the run's message was acknowledged with no line about it but
-	// the ones a message on an agent subject takes (aloneEventLines), no delivery exception and no
-	// failed delivery.
-	settled := func(t *testing.T, run unplaceableDeliveryRun) {
+	// settled fails the test unless the run's message was acknowledged with nothing pending, so
+	// the server delivers it no more, with no line about it but the ones a message on an agent
+	// subject takes (aloneEventLines), no failed delivery, no delivery exception, and no wake report
+	// for target on wakes past the ones the row has read. The last two are read up to a marker the
+	// test publishes over the handler's own client once the message is settled
+	// (requireNoException, requireNoWake): one connection's messages arrive in the order it sent
+	// them, and no later delivery can publish one.
+	settled := func(t *testing.T, run unplaceableDeliveryRun, wakes *natsgo.Subscription, target string) {
 		t.Helper()
-		logs := run.harness.logs.String()
-		requireEventLines(t, "the listener", logs, run.item.EventID, aloneEventLines...)
+		awaitDurableState(t, run.harness.client, run.consumer, 0, run.seq)
+		requireEventLines(t, "the listener", run.harness.logs.String(), run.item.EventID, aloneEventLines...)
 		if got := counterValue(t, metricsBody(t, run.harness), deliveredSeries("failed")); got != -1 {
 			t.Errorf("%s = %d, want no series at all - the message was never failed", deliveredSeries("failed"), got)
 		}
-		if message, err := run.exceptions.NextMsg(500 * time.Millisecond); err == nil {
-			t.Errorf("a message on an agent subject published a delivery exception: %s", string(message.Data))
-		}
-		stored, err := run.harness.client.JS().GetLastMsg(bus.Stream, run.item.Topic)
-		if err != nil {
-			t.Fatalf("read the stored message on %s: %v", run.item.Topic, err)
-		}
-		awaitDurableState(t, run.harness.client, run.consumer, 0, stored.Sequence)
+		requireNoException(t, run)
+		requireNoWake(t, newWakeReporter(t.Context(), run.harness.client), wakes, wakeKindAgent, target)
 	}
 
 	t.Run("a session with no record waits once, then reports one wake", func(t *testing.T) {
+		t.Parallel()
 		const target = "ses_interest_no_record"
-		run, wakes := start(t, target, nil)
+		run, wakes, acks := start(t, target, nil)
 		harness := run.harness
 
 		// The first delivery waits: it is sent back for the agent wait, with no line logged.
-		waitFor(t, "the first delivery to wait", func() bool {
-			return counterValue(t, metricsBody(t, harness), nakedCounter) == 1
-		})
+		first := acks.answer(t, run.consumer, run.seq, 1)
+		if !first.waited(capWait) {
+			t.Fatalf("the handler sent %s to the first delivery, want a NAK asking the server to wait the agent wait, %s", first, capWait)
+		}
+		if got := counterValue(t, metricsBody(t, harness), nakedCounter); got != 1 {
+			t.Fatalf("%s = %d once the first delivery was sent back, want 1", nakedCounter, got)
+		}
 		if got := len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")); got != 0 {
 			t.Fatalf("%d wake lines at the first delivery, want none - the message waits first, whatever its interest row names:\n%s", got, harness.logs.String())
 		}
-		// The redelivery finds no record still, and reports the wake.
-		waitFor(t, "the redelivered message to report the wake", func() bool {
-			return len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")) > 0
-		})
+		// The redelivery, which the row asks for now, finds no record still, and reports the wake.
+		acks.redeliverNow(t, first)
+		if second := acks.answer(t, run.consumer, run.seq, 2); !second.acknowledged() {
+			t.Fatalf("the handler sent %s to the redelivery, want the acknowledgement of a reported wake", second)
+		}
 		logs := harness.logs.String()
 		reports := deliveryRecords(t, logs, "listener agent wake reported")
 		if len(reports) != 1 || reports[0].Level != "INFO" || reports[0].SessionID != target || reports[0].EventID != run.item.EventID || reports[0].Topic != run.item.Topic {
@@ -466,23 +484,22 @@ func TestACopyForASessionWithNoRecordWaitsOnceAndWakesEvenWhenItsInterestNamesTh
 		if got := counterValue(t, body, nakedCounter); got != 1 {
 			t.Fatalf("%s = %d, want 1 - the one wait's NAK and no other:\n%s", nakedCounter, got, body)
 		}
-		if got := agentWakesFor(t, wakes, target, 5*time.Second, time.Second); got != 1 {
-			t.Fatalf("%d agent wake reports for %s, want exactly one:\n%s", got, target, logs)
-		}
-		settled(t, run)
+		// The one report, and none after it (settled).
+		awaitWake(t, wakes, wakeKindAgent, target)
+		settled(t, run, wakes, target)
 	})
 
 	t.Run("a record that names no way of receiving is acknowledged, with no wait and no wake", func(t *testing.T) {
+		t.Parallel()
 		const target = "ses_interest_no_way_to_receive"
-		run, wakes := start(t, target, &session.SessionEntry{MachineID: "test-machine"})
+		run, wakes, acks := start(t, target, &session.SessionEntry{MachineID: "test-machine"})
 		harness := run.harness
 
-		waitFor(t, "the delivery to be acknowledged as a skip", func() bool {
-			return counterValue(t, metricsBody(t, harness), deliveredSeries("skipped")) == 1
-		})
-		// A wake would come no sooner than the agent wait, so the probe is read past it.
-		if got := agentWakesFor(t, wakes, target, window+2*time.Second, time.Second); got != 0 {
-			t.Fatalf("%d agent wake reports for %s, want none - a session with a record is its consumer's:\n%s", got, target, harness.logs.String())
+		if answer := acks.answer(t, run.consumer, run.seq, 1); !answer.acknowledged() {
+			t.Fatalf("the handler sent %s to the delivery, want an acknowledgement - a session with a record is not waited for", answer)
+		}
+		if got := counterValue(t, metricsBody(t, harness), deliveredSeries("skipped")); got != 1 {
+			t.Fatalf("%s = %d, want 1 - the delivery is acknowledged as a skip", deliveredSeries("skipped"), got)
 		}
 		if got := len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")); got != 0 {
 			t.Fatalf("%d wake lines, want none:\n%s", got, harness.logs.String())
@@ -490,13 +507,42 @@ func TestACopyForASessionWithNoRecordWaitsOnceAndWakesEvenWhenItsInterestNamesTh
 		if got := counterValue(t, metricsBody(t, harness), nakedCounter); got != -1 {
 			t.Fatalf("%s = %d, want no series at all - a session with a record is not waited for", nakedCounter, got)
 		}
-		settled(t, run)
+		// No wake report - a session with a record is its consumer's - and no delivery left to
+		// make one (settled).
+		settled(t, run, wakes, target)
+	})
+
+	// The first row's path, with the stream's acknowledgement of the report the redelivery stores
+	// coming late (lateAcknowledgement). The handler waits for it, so the redelivery is acknowledged
+	// and the stream holds one report, however late the acknowledgement.
+	t.Run("a session with no record reports one wake though the stream acknowledges it late", func(t *testing.T) {
+		t.Parallel()
+		harness, client, proxy, acks := lateAcknowledgementRig(t)
+		cfg := harness.config
+		cfg.unplaceableRetryWindow = capWait
+		cfg.deferredUnplaceable = newUnplaceableDeferrals(capWait)
+		run := startUnplaceableDelivery(t, harness, cfg, "ses_interest_no_record_late")
+		first := acks.answer(t, run.consumer, run.seq, 1)
+		if !first.waited(capWait) {
+			t.Fatalf("the handler sent %s to the first delivery, want a NAK asking the server to wait the agent wait, %s", first, capWait)
+		}
+		proxy.FreezeServerReplies()
+		acks.redeliverNow(t, first)
+		lateAcknowledgement(t, client, proxy)
+		if second := acks.answer(t, run.consumer, run.seq, 2); !second.acknowledged() {
+			t.Fatalf("the handler sent %s to the redelivery, whose report the stream stored and acknowledged late, want the acknowledgement of a reported wake", second)
+		}
+		awaitDurableState(t, client, run.consumer, 0, run.seq)
+		if got := storedWakeCount(t, client); got != 1 {
+			t.Errorf("the stream holds %d wake reports, want the one the redelivery stored", got)
+		}
 	})
 
 	// The failed series' control: a followed topic of a session with no record fails its one
 	// delivery, so the series settled requires none of is the one a failed delivery writes.
 	t.Run("control: a followed topic of a session with no record counts one failed delivery", func(t *testing.T) {
-		harness := newListenerDeliveryHarness(t)
+		t.Parallel()
+		harness := unplaceableHarness(t)
 		const target = "ses_interest_no_record_followed"
 		item := listenerTestEnvelope("notifications.github.owner.repo.issue.1", "no-record-followed-topic")
 		if _, err := harness.registry.Upsert(store.Interest{SessionID: target, MachineID: harness.config.machineID}, []string{item.Topic}); err != nil {
@@ -522,9 +568,13 @@ func preloadDeferrals(t *testing.T, set *unplaceableDeferrals, n int) {
 	}
 }
 
-// capWait is an agent wait no test below waits out: a message that waits it is plainly told from
-// one that reports its wake at once.
-const capWait = time.Minute
+// capWait is an agent wait no test of this file waits out, an hour, longer than any run of a
+// test. A message that waits it is plainly told from one that reports its wake at once, by the
+// delay its NAK asks for (ackWatch), the handler's own record of the wait. A row that needs the
+// delivery after the wait asks the server for it itself (ackWatch.redeliverNow) once it has read,
+// or changed, what it reads or changes during the wait: a short wait the server timed would leave
+// that order to the machine's speed.
+const capWait = time.Hour
 
 // The cap is what keeps this listener's waiting messages from taking the durable's whole pending
 // budget: a message that waits is NAKed rather than ACKed, so it holds one of
@@ -535,7 +585,10 @@ const capWait = time.Minute
 // the rig's.
 func TestUnplaceableDeferralsStopAtTheirCap(t *testing.T) {
 	t.Parallel()
-	start := func(t *testing.T, target string, preload int) (unplaceableDeliveryRun, *unplaceableDeferrals, *natsgo.Subscription) {
+	// start runs target's message at an agent wait of capWait over a set preloaded with preload
+	// slots, and returns the run, the set, a subscription to the wake reports and a watch of the
+	// handler's answers to the server, both made before anything is delivered.
+	start := func(t *testing.T, target string, preload int) (unplaceableDeliveryRun, *unplaceableDeferrals, *natsgo.Subscription, *ackWatch) {
 		t.Helper()
 		harness := unplaceableHarness(t)
 		cfg := harness.config
@@ -544,17 +597,19 @@ func TestUnplaceableDeferralsStopAtTheirCap(t *testing.T) {
 		preloadDeferrals(t, held, preload)
 		cfg.deferredUnplaceable = held
 		wakes := agentWakeProbe(t, harness)
-		return startUnplaceableDelivery(t, harness, cfg, target, 0), held, wakes
+		acks := watchHarnessAcks(t)
+		return startUnplaceableDelivery(t, harness, cfg, target), held, wakes, acks
 	}
 
 	t.Run("a message that finds the cap reached reports its wake at once", func(t *testing.T) {
+		t.Parallel()
 		const target = "ses_cap_reached"
-		run, held, wakes := start(t, target, unplaceableDeferralCap)
+		run, held, wakes, acks := start(t, target, unplaceableDeferralCap)
 		harness := run.harness
 
-		waitFor(t, "the delivery that found the cap reached to report its wake", func() bool {
-			return len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")) > 0
-		})
+		if answer := acks.answer(t, run.consumer, run.seq, 1); !answer.acknowledged() {
+			t.Fatalf("the handler sent %s to the delivery that found the cap reached, want the acknowledgement of a wake reported at once", answer)
+		}
 		awaitWake(t, wakes, wakeKindAgent, target)
 		logs := harness.logs.String()
 		reports := deliveryRecords(t, logs, "listener agent wake reported")
@@ -571,18 +626,23 @@ func TestUnplaceableDeferralsStopAtTheirCap(t *testing.T) {
 		if got := counterValue(t, body, deliveredSeries("wake_reported")); got != 1 {
 			t.Fatalf("%s = %d, want 1:\n%s", deliveredSeries("wake_reported"), got, body)
 		}
-		if message, err := run.exceptions.NextMsg(500 * time.Millisecond); err == nil {
-			t.Fatalf("a message on an agent subject published a delivery exception: %s", string(message.Data))
-		}
+		// The durable holds the message acknowledged with nothing pending, so its ack wait sends
+		// no delivery again, and only then is the exception lane read up to the marker.
+		awaitDurableState(t, harness.client, run.consumer, 0, run.seq)
+		requireNoException(t, run)
 	})
 
 	t.Run("the last slot under the cap still waits", func(t *testing.T) {
-		run, held, _ := start(t, "ses_cap_last_slot", unplaceableDeferralCap-1)
+		t.Parallel()
+		run, held, _, acks := start(t, "ses_cap_last_slot", unplaceableDeferralCap-1)
 		harness := run.harness
 
-		waitFor(t, "the delivery in the last slot to wait", func() bool {
-			return counterValue(t, metricsBody(t, harness), nakedCounter) == 1
-		})
+		if answer := acks.answer(t, run.consumer, run.seq, 1); !answer.waited(capWait) {
+			t.Fatalf("the handler sent %s to the delivery in the last slot, want a NAK asking the server to wait the agent wait, %s", answer, capWait)
+		}
+		if got := counterValue(t, metricsBody(t, harness), nakedCounter); got != 1 {
+			t.Fatalf("%s = %d once the delivery in the last slot was sent back, want 1", nakedCounter, got)
+		}
 		if got := held.size(); got != unplaceableDeferralCap {
 			t.Fatalf("the set holds %d slots after the wait began, want the cap of %d - the wait takes the last slot", got, unplaceableDeferralCap)
 		}
@@ -608,33 +668,47 @@ func TestUnplaceableDeferralsStopAtTheirCap(t *testing.T) {
 // the set is read at both ends: at the cap while the message waits, and back at the slot below it
 // once the redelivery has settled the message. Without the release the message's slot outlives
 // it. The redelivery is settled two ways: it reports the wake, or the durable acknowledges it
-// before it decodes it, because the session registered during the wait.
+// before it decodes it, because the session registered during the wait. The wait is capWait, and
+// the row asks the server for the redelivery itself (ackWatch.redeliverNow) once it has read the
+// set during the wait and registered the session, so neither races the redelivery.
 func TestARedeliveryGivesItsDeferralSlotBack(t *testing.T) {
 	t.Parallel()
-	const window = 2 * time.Second
-	start := func(t *testing.T, target string) (listenerDeliveryHarness, *unplaceableDeferrals) {
+	// start runs target's message one slot under the cap and returns once its first delivery
+	// waits, holding the last slot: the run, the set, the watch of the handler's answers to the
+	// server and the NAK that began the wait, which the row ends with ackWatch.redeliverNow.
+	start := func(t *testing.T, target string) (unplaceableDeliveryRun, *unplaceableDeferrals, *ackWatch, ackRecord) {
 		t.Helper()
 		harness := unplaceableHarness(t)
 		cfg := harness.config
-		cfg.unplaceableRetryWindow = window
-		held := newUnplaceableDeferrals(window)
+		cfg.unplaceableRetryWindow = capWait
+		held := newUnplaceableDeferrals(capWait)
 		preloadDeferrals(t, held, unplaceableDeferralCap-1)
 		cfg.deferredUnplaceable = held
-		startUnplaceableDelivery(t, harness, cfg, target, 0)
-		waitFor(t, "the first delivery to wait", func() bool {
-			return counterValue(t, metricsBody(t, harness), nakedCounter) == 1
-		})
+		acks := watchHarnessAcks(t)
+		run := startUnplaceableDelivery(t, harness, cfg, target)
+		first := acks.answer(t, run.consumer, run.seq, 1)
+		if !first.waited(capWait) {
+			t.Fatalf("the handler sent %s to the first delivery, want a NAK asking the server to wait the agent wait, %s", first, capWait)
+		}
+		if got := counterValue(t, metricsBody(t, harness), nakedCounter); got != 1 {
+			t.Fatalf("%s = %d once the first delivery was sent back, want 1", nakedCounter, got)
+		}
 		if got := held.size(); got != unplaceableDeferralCap {
 			t.Fatalf("the set holds %d slots while the message waits, want the cap of %d - the message holds exactly one slot", got, unplaceableDeferralCap)
 		}
-		return harness, held
+		return run, held, acks, first
 	}
 
 	t.Run("a redelivery that reports the wake", func(t *testing.T) {
-		harness, held := start(t, "ses_slot_released_by_report")
-		waitFor(t, "the redelivery to report the wake", func() bool {
-			return len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")) > 0
-		})
+		t.Parallel()
+		run, held, acks, first := start(t, "ses_slot_released_by_report")
+		acks.redeliverNow(t, first)
+		if second := acks.answer(t, run.consumer, run.seq, 2); !second.acknowledged() {
+			t.Fatalf("the handler sent %s to the redelivery, want the acknowledgement of a reported wake", second)
+		}
+		if got := len(deliveryRecords(t, run.harness.logs.String(), "listener agent wake reported")); got != 1 {
+			t.Fatalf("%d wake lines once the redelivery was acknowledged, want its one:\n%s", got, run.harness.logs.String())
+		}
 		if got := held.size(); got != unplaceableDeferralCap-1 {
 			t.Fatalf("the set holds %d slots after the report, want the %d the run started with - a message no longer held must leave no slot behind",
 				got, unplaceableDeferralCap-1)
@@ -642,8 +716,10 @@ func TestARedeliveryGivesItsDeferralSlotBack(t *testing.T) {
 	})
 
 	t.Run("a redelivery the durable acknowledges before it decodes it", func(t *testing.T) {
+		t.Parallel()
 		const target = "ses_slot_released_by_registration"
-		harness, held := start(t, target)
+		run, held, acks, first := start(t, target)
+		harness := run.harness
 		// The session registers during the wait, so the redelivery finds its record in this
 		// listener's cache and is acknowledged unread (agentSubjectNeedsDelivery).
 		if err := harness.sessions.Put(target, session.SessionEntry{
@@ -651,9 +727,16 @@ func TestARedeliveryGivesItsDeferralSlotBack(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("register %s during the wait: %v", target, err)
 		}
-		waitFor(t, "the redelivery to be acknowledged as a skip", func() bool {
-			return counterValue(t, metricsBody(t, harness), deliveredSeries("skipped")) == 1
-		})
+		if _, state := harness.sessions.Lookup(target); !notGone(state) {
+			t.Fatalf("the session cache answers %s as %v once it registered: the redelivery would be decoded", target, state)
+		}
+		acks.redeliverNow(t, first)
+		if second := acks.answer(t, run.consumer, run.seq, 2); !second.acknowledged() {
+			t.Fatalf("the handler sent %s to the redelivery, want the acknowledgement of a session that registered", second)
+		}
+		if got := counterValue(t, metricsBody(t, harness), deliveredSeries("skipped")); got != 1 {
+			t.Fatalf("%s = %d once the redelivery was acknowledged, want 1 - it is acknowledged as a skip", deliveredSeries("skipped"), got)
+		}
 		if got := held.size(); got != unplaceableDeferralCap-1 {
 			t.Fatalf("the set holds %d slots after the durable acknowledged the redelivery, want the %d the run started with - an early acknowledgement must give the slot back too",
 				got, unplaceableDeferralCap-1)
@@ -678,7 +761,10 @@ func TestARedeliveryGivesItsDeferralSlotBack(t *testing.T) {
 // what it started with after the report.
 func TestARedeliveryThisListenerNeverDeferredGivesNoSlotBack(t *testing.T) {
 	t.Parallel()
-	start := func(t *testing.T, target string, preload int) (listenerDeliveryHarness, *unplaceableDeferrals) {
+	// start runs target's message over a set preloaded with preload slots, with the run's own NAK
+	// in front of the listener's handler, and returns the run, the set and a watch of the
+	// answers to the server, made before anything is delivered.
+	start := func(t *testing.T, target string, preload int) (unplaceableDeliveryRun, *unplaceableDeferrals, *ackWatch) {
 		t.Helper()
 		harness := unplaceableHarness(t)
 		cfg := harness.config
@@ -688,8 +774,9 @@ func TestARedeliveryThisListenerNeverDeferredGivesNoSlotBack(t *testing.T) {
 		preloadDeferrals(t, held, preload)
 		cfg.deferredUnplaceable = held
 		handler := jetStreamDeliveryHandler(cfg)
+		acks := watchHarnessAcks(t)
 		var firstTaken atomic.Bool
-		startDeliveryThrough(t, harness, func(msg *natsgo.Msg) {
+		run := startDeliveryThrough(t, harness, func(msg *natsgo.Msg) {
 			if firstTaken.CompareAndSwap(false, true) {
 				if err := msg.Nak(); err != nil {
 					t.Errorf("NAK the first delivery of %s: %v", target, err)
@@ -697,8 +784,8 @@ func TestARedeliveryThisListenerNeverDeferredGivesNoSlotBack(t *testing.T) {
 				return
 			}
 			handler(msg)
-		}, target, 0)
-		return harness, held
+		}, target)
+		return run, held, acks
 	}
 
 	for _, tc := range []struct {
@@ -710,10 +797,15 @@ func TestARedeliveryThisListenerNeverDeferredGivesNoSlotBack(t *testing.T) {
 		{"one slot under the cap, the redelivery reports its wake and takes no slot", "ses_untaken_release_last_slot", unplaceableDeferralCap - 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			harness, held := start(t, tc.target, tc.preload)
-			waitFor(t, "the redelivery to report its wake", func() bool {
-				return len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")) > 0
-			})
+			t.Parallel()
+			run, held, acks := start(t, tc.target, tc.preload)
+			harness := run.harness
+			if second := acks.answer(t, run.consumer, run.seq, 2); !second.acknowledged() {
+				t.Fatalf("the handler sent %s to the redelivery, want the acknowledgement of a wake reported at once - its one wait is spent", second)
+			}
+			if got := len(deliveryRecords(t, harness.logs.String(), "listener agent wake reported")); got != 1 {
+				t.Fatalf("%d wake lines once the redelivery was acknowledged, want its one:\n%s", got, harness.logs.String())
+			}
 			if got := held.size(); got != tc.preload {
 				t.Fatalf("the set holds %d slots after the redelivery, want the %d it started with - the redelivery gave back a slot it never took, or took one it does not wait for", got, tc.preload)
 			}

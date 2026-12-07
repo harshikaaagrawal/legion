@@ -97,7 +97,7 @@ const SERVER_FRAME_KEYS = {
   agent: allOf<keyof LiveAgentFrame>()(["type", "sub", "event", "data"]),
   ended: allOf<keyof LiveEnded>()(["type", "sub", "reason"]),
   error: allOf<keyof LiveError>()(["type", "sub", "code", "message"]),
-  heartbeat: allOf<keyof LiveHeartbeat>()(["type"]),
+  heartbeat: allOf<keyof LiveHeartbeat>()(["type", "round_trip_ms"]),
 } satisfies Record<LiveServerFrame["type"], readonly string[]>;
 const CLIENT_FRAME_KEYS = {
   subscribe: allOf<keyof LiveSubscribe>()(["type", "sub", "view", "resume"]),
@@ -370,10 +370,8 @@ test("an error frame names its code and its message", () => {
   });
 });
 
-test("a heartbeat frame carries its type and nothing else", () => {
-  expect(keysOf(heartbeat)).toEqual(sorted(SERVER_FRAME_KEYS.heartbeat));
+test("a heartbeat without a round-trip sample remains readable", () => {
   expect(heartbeat).toEqual({ type: "heartbeat" });
-  expect(Object.keys(SERVER_FRAME_KEYS)).toContain(heartbeat.type);
 });
 
 test("a freshness frame carries the freshness object a delivery body carries, and the stale sources", () => {
@@ -407,8 +405,7 @@ test("an agent frame names its event, and its responder verdict is the one Dispa
   expect(keysOf(agent)).toEqual(sorted(SERVER_FRAME_KEYS.agent));
   expect(agent.type).toBe("agent");
   expect(AGENT_EVENTS).toContain(agent.event as LiveAgentFrame["event"]);
-  // A replay's or a frame's data is the session's own JSON, which Dispatch relays unread; the
-  // responder verdict is the one agent frame whose data Dispatch writes itself.
+  // Replay and live output data come from the session. Dispatch writes the responder verdict.
   expect(agent.event).toBe("responder");
   expect(keysOf(agent.data)).toEqual(sorted(RESPONDER_KEYS));
   expect(agent.data).toEqual({ v: AGENT_STREAM_PROTOCOL, responding: true });

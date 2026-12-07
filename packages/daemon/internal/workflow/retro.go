@@ -764,18 +764,20 @@ func (e *Engine) finishRetroAfterClose(ctx context.Context, tx pgx.Tx, issue rec
 // (Engine.workerClaim), the claim the check's close stops (closeCheck). The pod goes with an
 // IssueSuspend, unless the check is still open: its close writes the suspension.
 func (e *Engine) stopIssueAfterRetro(ctx context.Context, tx pgx.Tx, issue, root record.Issue, ended record.RunRetro) error {
-	check, err := e.store.ProductionCheck(ctx, tx, issue.Key)
+	open, err := e.store.OpenProductionChecksOfIssue(ctx, tx, issue.Key)
 	if err != nil {
 		return err
 	}
-	checking := check != nil && check.Open()
 	checks := false
-	if checking {
+	for _, check := range open {
 		worker, err := e.workerClaim(ctx, tx, issue, check.Role)
 		if err != nil {
 			return err
 		}
 		checks = worker == ended.Agent
+		if checks {
+			break
+		}
 	}
 	reason := fmt.Sprintf("the retro after %s's close ended %s", issue.Key, ended.Outcome)
 	if slot, ok := ended.Agent.Slot(); ok && !checks {
@@ -784,7 +786,7 @@ func (e *Engine) stopIssueAfterRetro(ctx context.Context, tx pgx.Tx, issue, root
 			return err
 		}
 	}
-	if checking {
+	if len(open) > 0 {
 		return nil
 	}
 	return e.enqueue(ctx, tx, issue.Key, record.IssueSuspend{Tree: issue.Tree, Generation: issue.Generation, TreeGeneration: root.TreeRun()})
@@ -851,11 +853,11 @@ func (e *Engine) stopTreeAfterRetro(ctx context.Context, tx pgx.Tx, root record.
 // suspendRootPod queues the IssueSuspend of root's pod, unless a production check of root is
 // open: that check's close writes the suspension.
 func (e *Engine) suspendRootPod(ctx context.Context, tx pgx.Tx, root record.Issue) error {
-	check, err := e.store.ProductionCheck(ctx, tx, root.Key)
+	open, err := e.store.OpenProductionChecksOfIssue(ctx, tx, root.Key)
 	if err != nil {
 		return err
 	}
-	if check != nil && check.Open() {
+	if len(open) > 0 {
 		return nil
 	}
 	return e.enqueue(ctx, tx, root.Key, record.IssueSuspend{Tree: root.Tree, Generation: root.Generation, TreeGeneration: root.TreeRun()})

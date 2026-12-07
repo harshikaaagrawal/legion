@@ -18,6 +18,10 @@ A create counts only where it is the lost consumer's own replacement:
 nats.go makes that one from the lost one's configuration, by start sequence at the sequence after the last it was delivered, with the same filter, so another consumer made on the stream by start sequence does not count.
 To test code that meets nats.go's replacement, wait until the server lists it (it starts at the lost one's next sequence, `DeliverByStartSequencePolicy`;
 `awaitReplacedConsumer` in `packages/envoy/cmd/listener/drain_watchers_test.go`), and do not require the bucket empty afterwards, since the replacement may have been in flight.
+To have nats.go make the replacement at once, rather than at a heartbeat check 10 to 20 s after the loss, read the consumer with `testnats.OrderedConsumerGap` before the server loses it, and once the client has reconnected send its heartbeat through the client's own connection (`ConsumerGap.Send`):
+it reports one delivery past the last the consumer made, which nats.go reads as a gap and answers with the same reset its heartbeat check makes (`js.go` `checkForSequenceMismatch`, `tryResetOrderedConsumer`);
+the bucket must take no write between the read and the send.
+`TestAfterTheNATSServerRestartsTheVerifyWatchResumesWithNoNewWatch` does; without the heartbeat it passes in 20 s through the heartbeat check.
 Either way, read what the code says it did (`kvwatch.Watcher.End` logs `<name> watcher ended` once every stop it made has returned, whatever it found).
 A NATS that falls silent for a few seconds loses the client's connection, and the code then meets none of the consumers the test arranged:
 a drain finds the connection reconnecting, or a reconnect makes every watcher again first.

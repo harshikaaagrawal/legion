@@ -45,7 +45,7 @@ A head that conflicts with its base keeps the issue in its phase.
 The daemon reads GitHub twice, at least a minute apart, and acts only on a conflict both reads report.
 It acts only when the next step needs a mergeable head, which is so in four cases.
 The issue stands in `merging`.
-A check the base requires has no green result on the head, since GitHub runs no check on a conflicting head.
+A check the base requires has no green result on the head once the head's checks end: while a check of the head still runs, the daemon waits, since a merge pushed then would cancel that run, and the ask names each required check with no pass.
 The base requires a pull request to be current with it.
 The daemon could not read the base's rules.
 Where every step of the task has run, in `accepting` with no step of its task after it, or in `retro` on a run that started before this release, which keeps the retro before the merge, the conflict waits for the merger.

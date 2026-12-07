@@ -1160,7 +1160,7 @@ type stalledReadKV struct {
 
 // stalledRead is a read stalledReadKV holds, as it begins: the key it reads, and the context a
 // leader read was made under. A direct get takes no context (nats.KeyValue.Get): its caller's
-// bound is bus.Bounded's wait around the get, which hands the get nothing, so ctx is nil for it.
+// bound is bus.BoundedOn's wait around the get, which hands the get nothing, so ctx is nil for it.
 type stalledRead struct {
 	key string
 	ctx context.Context
@@ -1281,7 +1281,7 @@ type sessionRead int
 
 const (
 	// directGet is session.SessionRegistry.Refresh, a direct get. nats.go's KV Get takes no
-	// context: the caller's bound is bus.Bounded's wait around the get, and nothing that ends
+	// context: the caller's bound is bus.BoundedOn's wait around the get, and nothing that ends
 	// with that bound reaches the bucket, so no read of the stalled bucket can show which clock
 	// ended the read. The answer that comes once the fake passed the bound is all the row reads.
 	directGet sessionRead = iota

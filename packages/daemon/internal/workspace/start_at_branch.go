@@ -139,7 +139,7 @@ func StartAtBranch(run func(args ...string) (string, error), jj, workspace, book
 	}
 	at := rows.local.added[0]
 
-	ahead, err := run(jj, "log", "-r", "remote_bookmarks("+exactName(base)+", "+exactName("origin")+") ~ ::"+at,
+	ahead, err := run(jj, "log", "-r", "remote_bookmarks("+exactName(base)+", "+exactName("origin")+") ~ ::"+byCommitID(at),
 		"--limit", "1", "--no-graph", "-T", `commit_id ++ "\n"`, "--ignore-working-copy", "--color=never", "-R", workspace)
 	if err != nil {
 		return runtime.StartedAt{}, err
@@ -153,7 +153,7 @@ func StartAtBranch(run func(args ...string) (string, error), jj, workspace, book
 			"Push that work, or put a bookmark on it with %s, then start again.",
 			workspace, fewCommits(work), wayOut(workspace, "bookmark", "create", "<name>", "-r", "@"))
 	}
-	if _, err := run(jj, "new", at, "--color=never", "-R", workspace); err != nil {
+	if _, err := run(jj, "new", byCommitID(at), "--color=never", "-R", workspace); err != nil {
 		return runtime.StartedAt{}, err
 	}
 	started.Moved = true

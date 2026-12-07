@@ -3086,6 +3086,53 @@ function labelTree(
   );
 }
 
+/** Runs cmd_profile with the stand-in model, without building a full rig. */
+function cmdProfile(work: string, label: string, checkout: string, ...options: string[]) {
+  return bash(
+    `${defs(
+      "fail",
+      "label_dir",
+      "on_exit",
+      "drop_unready_keys",
+      "checkout_commit",
+      "install_model_route",
+      "install_standin_route",
+      "route_config",
+      "route_model_line",
+      "cmd_profile"
+    )}\n${assignment("model_standin")}\n${assignment("model_standin_unrouted")}\nwork=$1 maps=$1/maps\ncmd_profile "\${@:2}" >/dev/null`,
+    [work, label, checkout, ...options],
+    { SKILL_SCENARIOS_MODEL: "standin" }
+  );
+}
+
+/** Plants a ready label and its map link without running cmd_profile. */
+function fakeLabel(
+  work: string,
+  name: string,
+  checkout: string,
+  id = randomBytes(8).toString("hex")
+) {
+  const maps = path.join(work, "maps", "profiles");
+  mkdirSync(maps, { recursive: true });
+  const profile = path.join(work, "profiles", id);
+  const agent = path.join(profile, "home/.omp/profiles/skills/agent");
+  mkdirSync(agent, { recursive: true });
+  symlinkSync(`../../profiles/${id}`, path.join(maps, name));
+  writeFileSync(
+    path.join(agent, "config.yml"),
+    "extensionHandlers:\n  toolCallTimeoutMs: 120000\n"
+  );
+  for (const [file, text] of [
+    ["ready", ""],
+    ["checkout", `${checkout}\n`],
+    ["pin", "github:example/oh-my-pi@1.2.3-4\n"],
+    ["pin-sha256", `${"5".repeat(64)}\n`],
+    ["profile", "skills\n"],
+  ] as const)
+    writeFileSync(path.join(profile, file), text);
+}
+
 test("controller-p0 T35: base-step3 replaces only step 3 and reproduces #6622's base file byte for byte", () => {
   const repo = freshDir("pr-6622");
   const work = freshDir("pr-6622-work");
@@ -3174,11 +3221,7 @@ describe("label_tree", () => {
       ].join("\n")
     );
     // The tree's profile copies the record's manifest lines into built-from.
-    const profile = bash(
-      `${defs("fail", "label_dir", "on_exit", "drop_unready_keys", "checkout_commit", "install_model_route", "install_standin_route", "route_config", "route_model_line", "cmd_profile")}\n${assignment("model_standin")}\n${assignment("model_standin_unrouted")}\nwork=$1 maps=$1/maps\ncmd_profile every-verb "$2" >/dev/null`,
-      [work, tree],
-      { SKILL_SCENARIOS_MODEL: "standin" }
-    );
+    const profile = cmdProfile(work, "every-verb", tree);
     expect({ code: profile.code, stderr: profile.code === 0 ? "" : profile.stderr }).toEqual({
       code: 0,
       stderr: "",
@@ -3359,6 +3402,98 @@ describe("label_tree", () => {
   });
 });
 
+describe("a label built with --no-launch-notices", () => {
+  // Catches: a flag cmd_profile ignores, so the notice row's control label launches with the
+  // world's notice and its control starts a turn; a label built without the flag that is marked
+  // anyway, so its child owner's launch loses its notice; a mark built-from does not record, so
+  // the evidence cannot tell the control's label from another; and an option cmd_profile takes
+  // without knowing it.
+  test("cmd_profile marks the label and records `launch-notices none` in built-from; an option it does not know is refused", () => {
+    const { repo } = labelRepo();
+    const work = freshDir("profile-notices");
+    const label = (name: string) => {
+      const P = path.join(work, "maps", "profiles", name);
+      return {
+        marked: existsSync(path.join(P, "no-launch-notices")),
+        recorded: readFileSync(path.join(P, "built-from"), "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith("launch-notices")),
+      };
+    };
+    expect(cmdProfile(work, "quiet", repo, "--no-launch-notices")).toEqual({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
+    expect(label("quiet")).toEqual({ marked: true, recorded: ["launch-notices none"] });
+    expect(cmdProfile(work, "plain", repo)).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(label("plain")).toEqual({ marked: false, recorded: [] });
+    const envoy = path.join(work, "envoy.json");
+    writeFileSync(envoy, '{"askgate":{"enabled":false}}\n');
+    for (const [name, options] of [
+      ["envoy-first", ["--envoy-json", envoy, "--no-launch-notices"]],
+      ["notices-first", ["--no-launch-notices", "--envoy-json", envoy]],
+    ] as const) {
+      expect(cmdProfile(work, name, repo, ...options)).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(label(name)).toEqual({ marked: true, recorded: ["launch-notices none"] });
+      expect(
+        readFileSync(
+          path.join(work, "maps", "profiles", name, "home/.omp/profiles/skills/agent/envoy.json"),
+          "utf8"
+        )
+      ).toContain('"enabled": false');
+    }
+    const profiles = path.join(work, "profiles");
+    const before = readdirSync(profiles).sort();
+    const refused = cmdProfile(work, "unknown", repo, "--no-launch-notices", "--launch-notices");
+    expect({ code: refused.code, stderr: refused.stderr }).toEqual({
+      code: 1,
+      stderr:
+        "skill-scenarios: usage: rig.sh profile <label> <checkout> [--envoy-json <file>] [--no-launch-notices]\n",
+    });
+    expect(readdirSync(path.join(work, "maps", "profiles"))).not.toContain("unknown");
+    expect(readdirSync(profiles).sort()).toEqual(before);
+  });
+});
+
+describe("load_label", () => {
+  // Catches: a directory of test binaries for each label, so two labels of one checkout, as the
+  // notice row's positive and its control are, compile label-texts.sh's three test binaries twice
+  // in one batch; and labels of two checkouts that share one directory, where a build of one
+  // could be read as the other's.
+  test("labels of one checkout share one RIG_TEXTS_BIN, and labels of two checkouts do not", () => {
+    const work = freshDir("load-label");
+    fakeLabel(work, "head", "/checkouts/one");
+    fakeLabel(work, "head-control", "/checkouts/one");
+    fakeLabel(work, "main", "/checkouts/two");
+    const bins = Object.fromEntries(
+      ["head", "head-control", "main"].map((name) => {
+        const loaded = bash(
+          `${defs("fail", "label_dir", "load_label")}\nwork=$1 maps=$1/maps\nload_label "$2"\nprintenv RIG_TEXTS_BIN`,
+          [work, name]
+        );
+        expect({ name, code: loaded.code, stderr: loaded.stderr }).toEqual({
+          name,
+          code: 0,
+          stderr: "",
+        });
+        return [name, loaded.stdout.trimEnd()];
+      })
+    );
+    const binOf = (checkout: string) =>
+      path.join(
+        work,
+        "label-texts",
+        createHash("sha256").update(checkout).digest("hex").slice(0, 16)
+      );
+    expect(bins).toEqual({
+      head: binOf("/checkouts/one"),
+      "head-control": binOf("/checkouts/one"),
+      main: binOf("/checkouts/two"),
+    });
+  });
+});
+
 describe("a label older than its entry", () => {
   // Catches: a scored batch that runs a label with no label-texts.sh, whose texts the rig would
   // then have to write itself.
@@ -3371,26 +3506,9 @@ describe("a label older than its entry", () => {
     expect(check.stderr).toContain(
       `label old: its checkout ${co} has no packages/pi-legion/scripts/skill-scenarios/label-texts.sh`
     );
-    // rig.sh batch-scored refuses it before any service starts. The label's profile is a
-    // directory of a random name, which the map's link names (rig.sh's header, "the map").
+    // rig.sh batch-scored refuses it before any service starts.
     const work = freshDir("old-label-work");
-    const P = path.join(work, "profiles/0123456789abcdef");
-    mkdirSync(path.join(work, "maps/profiles"), { recursive: true });
-    symlinkSync("../../profiles/0123456789abcdef", path.join(work, "maps/profiles/old"));
-    const agent = path.join(P, "home/.omp/profiles/skills/agent");
-    mkdirSync(agent, { recursive: true });
-    writeFileSync(
-      path.join(agent, "config.yml"),
-      "extensionHandlers:\n  toolCallTimeoutMs: 120000\n"
-    );
-    for (const [file, text] of [
-      ["ready", ""],
-      ["checkout", `${co}\n`],
-      ["pin", "github:example/oh-my-pi@1.2.3-4\n"],
-      ["pin-sha256", `${"5".repeat(64)}\n`],
-      ["profile", "skills\n"],
-    ] as const)
-      writeFileSync(path.join(P, file), text);
+    fakeLabel(work, "old", co, "0123456789abcdef");
     const batch = childSpawn(
       { ...RIG_STEP, part: "rig.sh batch-scored" },
       ["bash", path.join(scenarios, "rig.sh"), "batch-scored", "owner-walk", "1", "old"],
@@ -3565,8 +3683,8 @@ describe("launch_request", () => {
     );
     ownerWorld(R);
     const result = bash(
-      `${defs("service_value", "launch_request")}\nR=$1 services_env=$2\nlaunch_request "$R/world-request.json" "$R/world-answer.json" http://127.0.0.1:1`,
-      [R, services],
+      `${defs("service_value", "launch_request")}\nR=$1 services_env=$2 P=$3\nlaunch_request "$R/world-request.json" "$R/world-answer.json" http://127.0.0.1:1`,
+      [R, services, freshDir("launch-request-label")],
       { PATH: `${bin}:${callerPath}` }
     );
     const argv = existsSync(argvLog) ? readFileSync(argvLog, "utf8") : "";
@@ -3583,10 +3701,10 @@ describe("launch_request", () => {
   });
 
   // Catches: a launch request that drops the world's notices by default, so a child owner, whose
-  // turn only a notice starts, gets none; and a knob that takes any value, so a misspelling runs a
-  // world with no notices and reads as a pass. `none` is the rig's own control setting
-  // (SKILL_SCENARIOS_LAUNCH_NOTICES, rig.sh's header); production never sets it.
-  test("the launch request carries the world's notices, none with SKILL_SCENARIOS_LAUNCH_NOTICES=none, and refuses another value", () => {
+  // turn only a notice starts, gets none; and a label built with --no-launch-notices whose launch
+  // still holds them, so the notice row's control starts a turn. That label is the rig's own
+  // control setting (rig.sh's header); production never builds one.
+  test("the launch request carries the world's notices, and none for a label built with --no-launch-notices", () => {
     const R = freshDir("launch-notices");
     const services = path.join(R, "services-env");
     writeFileSync(
@@ -3602,44 +3720,29 @@ describe("launch_request", () => {
       path.join(R, "world-answer.json"),
       JSON.stringify({ starts: [], notices: [notice] })
     );
-    const request = (env: Record<string, string>) =>
-      bash(
-        `${defs("fail", "service_value", "launch_request")}\nR=$1 services_env=$2\nlaunch_request "$R/world-request.json" "$R/world-answer.json" http://127.0.0.1:1`,
-        [R, services],
-        env
+    const notices = (marked: boolean) => {
+      const P = freshDir("launch-notices-label");
+      if (marked) writeFileSync(path.join(P, "no-launch-notices"), "");
+      const ran = bash(
+        `${defs("service_value", "launch_request")}\nR=$1 services_env=$2 P=$3\nlaunch_request "$R/world-request.json" "$R/world-answer.json" http://127.0.0.1:1`,
+        [R, services, P]
       );
-    const notices = (env: Record<string, string>) => {
-      const ran = request(env);
       return {
         code: ran.code,
         stderr: ran.stderr,
         notices: ran.code === 0 ? JSON.parse(ran.stdout).notices : null,
       };
     };
-    expect(notices({})).toEqual({ code: 0, stderr: "", notices: [notice] });
-    expect(notices({ SKILL_SCENARIOS_LAUNCH_NOTICES: "world" })).toEqual({
-      code: 0,
-      stderr: "",
-      notices: [notice],
-    });
-    expect(notices({ SKILL_SCENARIOS_LAUNCH_NOTICES: "none" })).toEqual({
-      code: 0,
-      stderr: "",
-      notices: [],
-    });
-    const refused = request({ SKILL_SCENARIOS_LAUNCH_NOTICES: "nothing" });
-    expect({ code: refused.code, stdout: refused.stdout }).toEqual({ code: 1, stdout: "" });
-    expect(refused.stderr).toContain(
-      "SKILL_SCENARIOS_LAUNCH_NOTICES is 'nothing', not world or none"
-    );
+    expect(notices(false)).toEqual({ code: 0, stderr: "", notices: [notice] });
+    expect(notices(true)).toEqual({ code: 0, stderr: "", notices: [] });
   });
 });
 
 describe("owner_launch", () => {
-  // Catches: the request, answer or pane readable by other users while it names the batch's NATS
-  // URL. Each starts as a file from an earlier run at 0644. The row runs under umask 022: the label
-  // removes and recreates the answer, so a mode set before that write would prove nothing.
-  test("the launch request, the launch answer and the pane are their owner's alone", () => {
+  const files = ["texts/launch-request.json", "texts/launch-answer.json", "pane.env"];
+  /** owner_launch of a run R whose label's launch answers with the batch's NATS URL in its
+   * environment, under umask 022 and ENV; each of FILES starts as an earlier run's at 0644. */
+  function launched(env: Record<string, string> = {}) {
     const R = freshDir("owner-launch");
     const co = freshDir("owner-launch-label");
     const work = freshDir("owner-launch-work");
@@ -3666,7 +3769,6 @@ describe("owner_launch", () => {
     for (const dir of ["texts", "logs"]) mkdirSync(path.join(R, dir));
     writeFileSync(path.join(R, "logs/proxy.log"), "listening on http://127.0.0.1:2\n");
     ownerWorld(path.join(R, "texts"));
-    const files = ["texts/launch-request.json", "texts/launch-answer.json", "pane.env"];
     for (const file of files) {
       writeFileSync(path.join(R, file), "an earlier run's\n");
       chmodSync(path.join(R, file), 0o644);
@@ -3689,11 +3791,19 @@ describe("owner_launch", () => {
         "owner_launch http://127.0.0.1:1",
       ].join("\n"),
       [R, co, work, services],
-      { USER: "rig" }
+      { USER: "rig", ...env }
     );
+    return { R, token, code: result.code, stderr: result.stderr.replaceAll(token, "<token>") };
+  }
+
+  // Catches: the request, answer or pane readable by other users while it names the batch's NATS
+  // URL. Each starts as a file from an earlier run at 0644. The row runs under umask 022: the label
+  // removes and recreates the answer, so a mode set before that write would prove nothing.
+  test("the launch request, the launch answer and the pane are their owner's alone", () => {
+    const { R, token, code, stderr } = launched();
     expect({
-      code: result.code,
-      stderr: result.stderr.replaceAll(token, "<token>"),
+      code,
+      stderr,
       files: Object.fromEntries(
         files.map((file) => [
           file,
@@ -3712,6 +3822,29 @@ describe("owner_launch", () => {
         "pane.env": { mode: "600", namesTheURL: true },
       },
     });
+  });
+
+  // Catches: a SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS that never reaches the owner's pane, so
+  // the notice row's child owner, whose turn only a notice starts, still waits the plugin's 30 s
+  // before it claims its role; and a pane that names the bound when the batch sets none, so a
+  // scored run waits on another clock than the plugin's default.
+  test("the pane holds LEGION_CLAIM_FIRST_TURN_BOUND_MS only when SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS is set", () => {
+    const bound = (env: Record<string, string>) => {
+      const { R, code, stderr } = launched(env);
+      return {
+        code,
+        stderr,
+        lines: readFileSync(path.join(R, "pane.env"), "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith("LEGION_CLAIM_FIRST_TURN_BOUND_MS=")),
+      };
+    };
+    expect(bound({ SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS: "1000" })).toEqual({
+      code: 0,
+      stderr: "",
+      lines: ["LEGION_CLAIM_FIRST_TURN_BOUND_MS=1000"],
+    });
+    expect(bound({})).toEqual({ code: 0, stderr: "", lines: [] });
   });
 });
 
@@ -4232,7 +4365,11 @@ describe("batch_scored", () => {
   // short of its count as anything but UNKNOWN, a SKILL_SCENARIOS_LAUNCHES the cell ignores, and a
   // cap or a count batch-scored takes when it is no whole number from 1 to 999999999: a longer
   // run of digits fails every comparison bash makes with it, so 9223372036854775808 as a cap
-  // launched without end.
+  // launched without end. And a SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS the batch takes when it
+  // is no whole number from 0 to 999999999: the plugin reads such a value as its 30 s default, with
+  // a warning in the session's log alone, so the notice row would wait the 30 s it set out to cut;
+  // and a SKILL_SCENARIOS_TURN_TIMEOUT it takes when it is no whole number from 1 to 999999999,
+  // which launch_rpc adds to SECONDS for each turn's deadline.
   test("batch_scored stops a cell at three times its count of launches, and prints UNKNOWN for it", () => {
     // A launch that writes its run's row: a rig error, or scored from the launch SCORED_FROM on,
     // under the name the map gives the run (rig.sh's header, "the map").
@@ -4271,7 +4408,7 @@ describe("batch_scored", () => {
       stderr: "",
     });
     expect(readFileSync(path.join(capped, "launches"), "utf8")).toBe("1\n");
-    const batchScored = (count: string, launches?: string) => {
+    const batchScored = (count: string, env: Record<string, string> = {}) => {
       const work = freshDir("cell-capped-refused");
       const batch = childSpawn(
         { ...RIG_STEP, part: "rig.sh batch-scored" },
@@ -4279,7 +4416,7 @@ describe("batch_scored", () => {
         {
           SKILL_SCENARIOS_WORK: work,
           SKILL_SCENARIOS_OWNER_WALK_CASE: "root-B-claude",
-          ...(launches === undefined ? {} : { SKILL_SCENARIOS_LAUNCHES: launches }),
+          ...env,
         }
       );
       return {
@@ -4289,11 +4426,34 @@ describe("batch_scored", () => {
       };
     };
     for (const value of ["0", "", "one", "-1", "1000000000", "9223372036854775808"]) {
-      expect({ value, ...batchScored("1", value) }).toEqual({
+      expect({ value, ...batchScored("1", { SKILL_SCENARIOS_LAUNCHES: value }) }).toEqual({
         value,
         code: 1,
         stderr: expect.stringContaining(
           `SKILL_SCENARIOS_LAUNCHES '${value}' is not a whole number from 1 to 999999999`
+        ),
+        services: false,
+      });
+    }
+    for (const value of ["", "soon", "-1", "1.5", "01", "1000000000"]) {
+      expect({
+        value,
+        ...batchScored("1", { SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS: value }),
+      }).toEqual({
+        value,
+        code: 1,
+        stderr: expect.stringContaining(
+          `SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS '${value}' is not a whole number from 0 to 999999999`
+        ),
+        services: false,
+      });
+    }
+    for (const value of ["0", "", "soon", "-1", "1.5", "01", "1000000000"]) {
+      expect({ value, ...batchScored("1", { SKILL_SCENARIOS_TURN_TIMEOUT: value }) }).toEqual({
+        value,
+        code: 1,
+        stderr: expect.stringContaining(
+          `SKILL_SCENARIOS_TURN_TIMEOUT '${value}' is not a whole number from 1 to 999999999`
         ),
         services: false,
       });
@@ -4308,12 +4468,27 @@ describe("batch_scored", () => {
         services: false,
       });
     }
-    // The bound refuses nothing it should take: the largest cap and count go on past both checks,
-    // to the label this work directory does not hold.
-    const largest = batchScored("999999999", "999999999");
-    expect(largest.code).toBe(1);
-    expect(largest.stderr).not.toContain("is not a whole number");
-    expect(largest.services).toBe(false);
+    // The bounds refuse nothing they should take: the largest cap, count, claim bound and turn
+    // bound, and a claim bound of 0 with a turn bound of 1, go on past every check, to the label
+    // this work directory does not hold.
+    for (const [claim, turn] of [
+      ["999999999", "999999999"],
+      ["0", "1"],
+    ] as const) {
+      const largest = batchScored("999999999", {
+        SKILL_SCENARIOS_LAUNCHES: "999999999",
+        SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS: claim,
+        SKILL_SCENARIOS_TURN_TIMEOUT: turn,
+      });
+      expect({ claim, turn, code: largest.code, services: largest.services }).toEqual({
+        claim,
+        turn,
+        code: 1,
+        services: false,
+      });
+      expect(largest.stderr).not.toContain("is not a whole number");
+      expect(largest.stderr).toContain("no profile for label head");
+    }
   });
 });
 
@@ -7270,6 +7445,7 @@ describe("a kept notice", () => {
   interface Entry {
     type?: string;
     customType?: string;
+    timestamp?: string;
     content?: unknown;
     message?: { role?: string };
   }
@@ -7324,27 +7500,33 @@ describe("a kept notice", () => {
 
   // Catches: a notice the launch keeps on the owner's role topic that never reaches the RPC
   // session, or reaches it as a card that starts no turn, which a child owner's run would score
-  // as an agent that did nothing. Its control: the launch keeps no notice (the rig's
-  // SKILL_SCENARIOS_LAUNCH_NOTICES=none) and the same message is kept on another role's topic of
-  // the same issue; its run must end at its bound with no card of it and no turn. The publish
-  // must be kept (202), or the control proves nothing. A run that ends at its bound with no turn
-  // is a rig error, so batch-scored would launch the control's cell three times, the same run
-  // three times over, 60 s of bound each; SKILL_SCENARIOS_LAUNCHES=1 makes it one.
+  // as an agent that did nothing. Its control is the batch's second cell: a label built with
+  // --no-launch-notices, whose launch keeps no notice, and the same message kept on another role's
+  // topic of the same issue once the positive's run has ended; the control's run must end at its
+  // bound with no card of it and no turn. The publish must be kept (202) and come before the
+  // control's session claims its role, or the control proves nothing. A child owner, whose turn
+  // only a notice starts, claims its role at the plugin's first-turn bound, 30 s after
+  // claims/ready; both cells claim at 1 s (SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS), through the
+  // same timer. A run that ends at its bound with no turn is a rig error, so batch-scored would
+  // launch the control's cell three times; SKILL_SCENARIOS_LAUNCHES=1 makes it one, and the row
+  // reads the positive cell's first run alone. And a SKILL_SCENARIOS_TURN_TIMEOUT that stops
+  // reaching launch_rpc: the control would then wait SKILL_SCENARIOS_TIMEOUT's 120 s and still
+  // end at its bound with no card, so the row reads the bound its held.txt names.
   test.skipIf(missing.length > 0)(
     "a notice kept before the launch reaches a child owner's RPC session as a card and starts its turn, and one kept for another role does not",
     async () => {
       if (omp === undefined) throw new Error("LEGION_TEST_OMP is unset");
       const rigWork = path.join(noticeRoot, "work");
       mkdirSync(rigWork);
-      const spawned: { control?: ReturnType<typeof Bun.spawn> } = {};
+      const spawned: { batch?: ReturnType<typeof Bun.spawn> } = {};
       try {
-        await keptNotice(rigWork, omp, (control) => {
-          spawned.control = control;
+        await keptNotice(rigWork, omp, (batch) => {
+          spawned.batch = batch;
         });
       } finally {
-        // A control batch left running by a failed expect would hold the services' lock and ports.
-        spawned.control?.kill();
-        await spawned.control?.exited;
+        // A batch left running by a failed expect would hold the services' lock and ports.
+        spawned.batch?.kill();
+        await spawned.batch?.exited;
         dropRunDatabases(rigWork);
         rmSync(rigWork, { recursive: true, force: true });
       }
@@ -7374,12 +7556,12 @@ describe("a kept notice", () => {
     }
   }
 
-  /** The row's body, in RIGWORK: the positive run, then the control batch, which it hands to
-   * STARTED as soon as it starts. */
+  /** The row's body, in RIGWORK: one batch of the positive's cell and then the control's, which it
+   * hands to STARTED as soon as it starts. */
   async function keptNotice(
     rigWork: string,
     omp: string,
-    started: (control: ReturnType<typeof Bun.spawn>) => void
+    started: (batch: ReturnType<typeof Bun.spawn>) => void
   ) {
     const plans = path.join(rigWork, "plans-in");
     mkdirSync(plans);
@@ -7410,9 +7592,20 @@ describe("a kept notice", () => {
       SKILL_SCENARIOS_PLANS_ANSWER: plans,
       SKILL_SCENARIOS_OMP: omp,
       SKILL_SCENARIOS_OWNER_WALK_CASE: "child-B-claude",
-      // Each turn's bound: a notice turn and the questions on the stand-in take seconds, and a run
-      // whose notice never comes must end here, not at the 1,500 s default, three times.
+      // Each service's readiness wait (rig.sh's header, "Every wait for a service the rig
+      // starts"): each run builds and starts its own Dispatch server inside it, which took more
+      // than 10 s in a 2-CPU Legion pod, and a service that never says it is ready still fails the
+      // row here, not at the 1,500 s default.
       SKILL_SCENARIOS_TIMEOUT: "120",
+      // Each turn's bound, and the control's wait for the notice turn that must not come. The
+      // positive's session claimed its role 1.0 s after claims/ready, its card came 0.01 s after
+      // the claim and its turn ended 0.5 s after that (on a box at a load of 300), and the rig
+      // looks at a run's end every 10 s (rpc.sh's rpc_poll): so the control's second look, 10 s
+      // after claims/ready, reads a card it should not have got and the turn that card started.
+      // A shorter bound would wait as long, since the look's sleep is not cut short.
+      SKILL_SCENARIOS_TURN_TIMEOUT: "10",
+      SKILL_SCENARIOS_CLAIM_FIRST_TURN_BOUND_MS: "1000",
+      SKILL_SCENARIOS_LAUNCHES: "1",
       ...(podServices
         ? {
             SKILL_SCENARIOS_POSTGRES_URL: process.env.LEGION_TEST_PG_DSN,
@@ -7421,21 +7614,22 @@ describe("a kept notice", () => {
         : { SKILL_SCENARIOS_POSTGRES_URL: undefined, SKILL_SCENARIOS_NATS_URL: undefined }),
     };
     const rigSh = path.join(scenarios, "rig.sh");
-    // Each step is bounded too: a sync spawn holds the event loop, so the row's own timeout
+    // Each profile is bounded too: a sync spawn holds the event loop, so the row's own timeout
     // could not stop it.
-    const step = (argv: string[]) => {
-      const ran = Bun.spawnSync(["bash", rigSh, ...argv], { env, cwd: root, timeout: 900_000 });
+    const profile = (label: string, ...options: string[]) => {
+      const ran = Bun.spawnSync(["bash", rigSh, "profile", label, root, ...options], {
+        env,
+        cwd: root,
+        timeout: 900_000,
+      });
       return { code: ran.exitCode, out: `${ran.stdout}${ran.stderr}` };
     };
-    // Labels of this execution alone. A run's database is named after the run, and the label is
-    // in its name; a run on a given Postgres leaves its database there (services_down), so a second
-    // execution of this row on the same server, with fixed labels, failed its first run's CREATE
-    // DATABASE and read no notice.
+    // Labels of this execution alone, used to find each run in the map.
     const suffix = randomBytes(4).toString("hex");
     const positiveLabel = `notice-${suffix}`;
     const controlLabel = `notice-control-${suffix}`;
-    for (const label of [positiveLabel, controlLabel]) {
-      const profiled = step(["profile", label, root]);
+    for (const [label, ...options] of [[positiveLabel], [controlLabel, "--no-launch-notices"]]) {
+      const profiled = profile(label, ...options);
       expect({
         label,
         code: profiled.code,
@@ -7443,10 +7637,20 @@ describe("a kept notice", () => {
       }).toEqual({ label, code: 0, out: "" });
     }
 
-    const positive = step(["batch-scored", "owner-walk", "1", positiveLabel]);
-    expect({ code: positive.code, out: positive.code === 0 ? "" : positive.out }).toEqual({
-      code: 0,
-      out: "",
+    // One batch, its services up once: the positive's cell, then the control's. Its output goes to
+    // files: a pipe nobody reads while it runs would fill and stop it.
+    const batchLog = path.join(rigWork, "batch");
+    const batch = Bun.spawn(
+      ["bash", rigSh, "batch-scored", "owner-walk", "1", positiveLabel, controlLabel],
+      { env, cwd: root, stdout: Bun.file(`${batchLog}.out`), stderr: Bun.file(`${batchLog}.err`) }
+    );
+    started(batch);
+    const batchOut = () =>
+      ["out", "err"].map((stream) => readFileSync(`${batchLog}.${stream}`, "utf8")).join("");
+    const batchTail = () => batchOut().trimEnd().split("\n").slice(-15).join("\n");
+    let ended: number | undefined;
+    void batch.exited.then((code) => {
+      ended = code;
     });
     // The run under the name the map gives it (rig.sh's header, "the map").
     const headRun = path.join(
@@ -7455,12 +7659,56 @@ describe("a kept notice", () => {
       "runs",
       `owner-walk-child-B-claude-${positiveLabel}-1`
     );
+    // The positive's row signals that its run has ended. The batch is another process; wait at
+    // most ten minutes for its row, and check below that the control had not yet claimed.
+    const headRow = path.join(headRun, "row.json");
+    const until = Date.now() + 600_000;
+    while (ended === undefined && !existsSync(headRow) && Date.now() < until) await Bun.sleep(250);
+    if (!existsSync(headRow))
+      throw new Error(
+        `the child owner's run wrote no row; the batch's last lines:\n${batchTail()}`
+      );
     const notice = seen(headRun, "").published[0];
     // A batch that ends with no notice published says why in its output: a rig error's reason.
     if (notice === undefined)
       throw new Error(
-        `the child owner's launch published no notice; the batch's last lines:\n${positive.out.trimEnd().split("\n").slice(-15).join("\n")}`
+        `the child owner's launch published no notice; the batch's last lines:\n${batchTail()}`
       );
+
+    // The control's copy, kept once the positive's session is gone, as the label's launch keeps a
+    // notice: the reviewer's role of the same issue has no holder in the batch, so the listener
+    // keeps it.
+    const servicesEnv = path.join(rigWork, "services", "env");
+    const services = existsSync(servicesEnv) ? readFileSync(servicesEnv, "utf8") : "";
+    const url = /^ENVOY_URL=(.*)$/m.exec(services)?.[1];
+    const tokenFile = /^ENVOY_TOKEN_FILE=(.*)$/m.exec(services)?.[1];
+    // The file can name a credential in its NATS URL, so the failure names no line of it.
+    if (url === undefined || tokenFile === undefined)
+      throw new Error(
+        `the batch's services file names no listener after the positive's run (the batch ${ended === undefined ? "still runs" : `ended with ${ended}`}); the batch's last lines:\n${batchTail()}`
+      );
+    const other = `${notice.topic.slice(0, -"architect".length)}reviewer`;
+    const answered = await fetch(`${url}/v1/messages/publish`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${readFileSync(tokenFile, "utf8").trim()}`,
+      },
+      // The listener keeps a copy for a role nobody holds only for a publish that names its
+      // source session (#5412): the dead letter of a copy that expires goes to that session.
+      body: JSON.stringify({
+        topic: other,
+        message: notice.message,
+        dedupe_key: "rig-notice-control",
+        source_session: "rig-notice-control",
+        keep: true,
+      }),
+    });
+    const publish = { status: answered.status, body: (await answered.text()).slice(0, 300) };
+    const publishedAt = Date.now();
+
+    const code = await batch.exited;
+    expect({ code, out: code === 0 ? "" : batchOut() }).toEqual({ code: 0, out: "" });
     const kept = seen(headRun, notice.message);
     expect({
       out: kept.out,
@@ -7470,71 +7718,32 @@ describe("a kept notice", () => {
       answer: kept.answer > kept.card,
     }).toEqual({ out: "exit=0", published: 1, topic: true, card: true, answer: true });
 
-    // The control. The publish goes in once the control batch's listener answers, before its
-    // first run's launch, as the label's launch keeps a notice; the reviewer's role of the same
-    // issue has no holder in the run, so the listener keeps it.
-    const servicesEnv = path.join(rigWork, "services", "env");
-    const before = existsSync(servicesEnv) ? readFileSync(servicesEnv, "utf8") : "";
-    const other = `${notice.topic.slice(0, -"architect".length)}reviewer`;
-    // Its output goes to files: a pipe nobody reads while it runs would fill and stop it.
-    const controlLog = path.join(rigWork, "control");
-    const control = Bun.spawn(["bash", rigSh, "batch-scored", "owner-walk", "1", controlLabel], {
-      env: {
-        ...env,
-        SKILL_SCENARIOS_LAUNCH_NOTICES: "none",
-        SKILL_SCENARIOS_TIMEOUT: "60",
-        SKILL_SCENARIOS_LAUNCHES: "1",
-      },
-      cwd: root,
-      stdout: Bun.file(`${controlLog}.out`),
-      stderr: Bun.file(`${controlLog}.err`),
-    });
-    started(control);
-    // A real wait: the batch is another process, and its services file is the one signal that
-    // its listener answers; nothing in this process can be awaited for it. At most five minutes.
-    let publish: { status: number; body: string } | undefined;
-    for (let tries = 0; tries < 1200 && publish === undefined; tries++) {
-      const now = existsSync(servicesEnv) ? readFileSync(servicesEnv, "utf8") : "";
-      const url = /^ENVOY_URL=(.*)$/m.exec(now)?.[1];
-      const tokenFile = /^ENVOY_TOKEN_FILE=(.*)$/m.exec(now)?.[1];
-      if (now !== before && url !== undefined && tokenFile !== undefined && existsSync(tokenFile)) {
-        const answered = await fetch(`${url}/v1/messages/publish`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${readFileSync(tokenFile, "utf8").trim()}`,
-          },
-          // The listener keeps a copy for a role nobody holds only for a publish that names its
-          // source session (#5412): the dead letter of a copy that expires goes to that session.
-          body: JSON.stringify({
-            topic: other,
-            message: notice.message,
-            dedupe_key: "rig-notice-control",
-            source_session: "rig-notice-control",
-            keep: true,
-          }),
-        });
-        publish = { status: answered.status, body: (await answered.text()).slice(0, 300) };
-      } else await Bun.sleep(250);
-    }
-    const ended = await control.exited;
-    const controlOut = ["out", "err"]
-      .map((stream) => readFileSync(`${controlLog}.${stream}`, "utf8"))
-      .join("");
-    expect({ code: ended, out: ended === 0 ? "" : controlOut }).toEqual({ code: 0, out: "" });
     expect(publish).toEqual({ status: 202, body: expect.stringContaining(other) });
     const runs = readdirSync(path.join(rigWork, "maps", "runs"))
       .filter((name) => name.startsWith(`owner-walk-child-B-claude-${controlLabel}-`))
       .sort();
     expect(runs).toEqual([`owner-walk-child-B-claude-${controlLabel}-1`]);
     for (const name of runs) {
-      const shown = seen(path.join(rigWork, "maps", "runs", name), notice.message);
-      expect({ name, ...shown }).toEqual({
+      const run = path.join(rigWork, "maps", "runs", name);
+      // The claim hands the session what the listener kept for its role: one before the publish
+      // could not take the copy, and one that never came could take nothing.
+      const claim = entriesOf(run).find(
+        (entry) => entry.type === "custom" && entry.customType === "envoy-role-claim"
+      );
+      const held = path.join(run, "held.txt");
+      expect({
+        name,
+        ...seen(run, notice.message),
+        claimedAfterPublish: Date.parse(claim?.timestamp ?? "") > publishedAt,
+        held: existsSync(held) ? readFileSync(held, "utf8") : "no held.txt",
+      }).toEqual({
         name,
         out: "exit=bound",
         published: [],
         card: -1,
         answer: -1,
+        claimedAfterPublish: true,
+        held: "the run did not end within 10 seconds: no turn started\n",
       });
     }
   }

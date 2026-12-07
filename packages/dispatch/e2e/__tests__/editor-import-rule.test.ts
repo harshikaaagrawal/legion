@@ -51,7 +51,6 @@ const REGIONS = [
   "features/refs/x.ts",
   "features/doc/logic/x.ts",
   "features/doc/ui/x.tsx",
-  "app.tsx",
   "features/refs/AgentName.tsx",
   "features/refs/SessionName.tsx",
   "features/refs/routes.ts",
@@ -141,12 +140,12 @@ test(
     const otherRestrictions = [
       'import { fireEvent } from "@testing-library/react";',
       'import { actorLabel } from "@legion/contracts";',
-      'import { AGENT_LIVE_PATH } from "../refs/page-routes";',
+      'import { AGENT_LIVE_PATH } from "../../app-route-paths";',
     ];
     const agentImports = [
       'import { fireEvent } from "@testing-library/react";',
       'import { actorLabel } from "@legion/contracts";',
-      'import { AGENT_LIVE_PATH } from "./page-routes";',
+      'import { AGENT_LIVE_PATH } from "../../app-route-paths";',
     ];
     const widget = [...EDITOR_IMPORTS, ...otherRestrictions];
     const exempt = ["features/refs/AgentName.tsx", "features/refs/SessionName.tsx"];

@@ -384,6 +384,9 @@ func TestAQuestionMapPollAnswers304UntilAnInputChanges(t *testing.T) {
 		if patched.Code != http.StatusOK {
 			t.Fatalf("PATCH ask question: status=%d body=%s", patched.Code, patched.Body.String())
 		}
+		// The PATCH can answer before settlement versions the live tree and moves the document's
+		// revision. Wait for settlement to finish before asserting a stable 304 with the new tag.
+		awaitSettledDocuments(t, db)
 		requireInvalidatedMatchesNoTag(t, srv, "alice", "artifact", specID, tag, "PATCH ask question")
 
 		// 2c. Block ask state: answered, then resolved (reopen or second block ask resolved).
@@ -395,10 +398,14 @@ func TestAQuestionMapPollAnswers304UntilAnInputChanges(t *testing.T) {
 		if ans.Code != http.StatusOK {
 			t.Fatalf("answer block ask: status=%d body=%s", ans.Code, ans.Body.String())
 		}
+		// A settlement deletes its pending row before its callback ends, so awaitSettled can return early.
+		// A later live write, even askQRes's resolve with no room change, can take over the
+		// running settlement and rearm its callback. The late callback can overwrite raw fixture
+		// versions with the live tree. Wait for all document work before the stable-tag assertion
+		// and askQRes insertion. The room must leave askQRes alone because its live tree lacks
+		// askQRes's block.
+		awaitSettledDocuments(t, db)
 		requireInvalidatedMatchesNoTag(t, srv, "alice", "artifact", specID, tag, "block ask answered")
-		// Let the answer's live block-state settlement finish before inserting askQRes by raw SQL
-		// so that background settlement does not retract askQRes (whose block is not in the live room).
-		awaitSettled(t, db, specID)
 
 		askQRes := uuid.NewString()
 		qmInsertVersion(t, db, specID, "# Spec\n\n"+questionBlockText("q1", "Reworded via PATCH?")+"\n"+questionBlockText("qres", "Resolve me?"))
@@ -488,6 +495,11 @@ func TestAQuestionMapPollAnswers304UntilAnInputChanges(t *testing.T) {
 		dstDoc := qmNewDocument(t, handler, db, issue.Key, "dst")
 		qmInsertVersion(t, db, dstDoc, "# Dst\n\n"+questionBlockText("dq1", "Source ask?"))
 		qmSeedBlockAndCopyTuple(t, db, dstDoc, "dq1", "ask", qmArtifactRefKey(t, db, dstDoc)+"#dq1", srcAsk, true)
+		// dstDoc's tag includes srcDoc's revision because dstDoc copies an ask from srcDoc.
+		// Wait for srcDoc to settle before answering its ask. The answer's live write can take
+		// over a running settlement and rearm its callback. The late callback can version srcDoc
+		// and change dstDoc's tag.
+		awaitSettledDocuments(t, db)
 		tag, _ = requireFreshTag(t, srv, "alice", "artifact", dstDoc, "before source ask answered")
 		srcAskRead := readBlockAsk(t, handler, srcAsk)
 		if r := dispatchRequest(t, handler, http.MethodPost, "/api/v1/asks/"+srcAsk+"/answer", map[string]any{
@@ -637,6 +649,10 @@ func TestAQuestionMapPollAnswers304UntilAnInputChanges(t *testing.T) {
 				        jsonb_build_object('artifact_id', $4::jsonb, 'mark_id', 'm1'))
 			`, waAsk, issue.Key, anchorDoc, tc.rawJSON)
 			seedAskOpenedEvent(t, db, issue.Key, waAsk)
+			// No settlement of anchorDoc may still run when the answer opens its live write, which
+			// changes nothing here: the write would take it over and arm another (2c), whose
+			// version moves the revision measured below.
+			awaitSettledDocuments(t, db)
 			beforeRev := qmDocRevision(t, db, anchorDoc)
 			tagBefore, _ := requireFreshTag(t, srv, "alice", "artifact", anchorDoc, "before answer "+tc.name)
 			readWA := readBlockAsk(t, handler, waAsk)
@@ -674,6 +690,34 @@ func TestAQuestionMapPollAnswers304UntilAnInputChanges(t *testing.T) {
 			t.Errorf("DELETE untouched artifact: doc rev=%d, want > %d", gotRev, beforeRemRev)
 		}
 		requireInvalidatedMatchesNoTag(t, srv, "alice", "artifact", untouchedDoc, tagRem, "DELETE untouched doc")
+
+		// 2u. Message moved between issues (raw SQL), each with a primary spec alice may see.
+		messageFrom := qmCreateIssue(t, handler, db, "QMC1", "Message from", "# Message from")
+		messageTo := qmCreateIssue(t, handler, db, "QMC1", "Message to", "# Message to")
+		movedMessage := uuid.NewString()
+		seedExec(t, db, "message before move", `insert into messages (id, issue_key, author, body) values ($1::uuid, $2, '{"kind":"user","id":"alice"}'::jsonb, 'Which issue?')`, movedMessage, messageFrom.Key)
+		movedMessageTag, _ := requireFreshTag(t, srv, "alice", "message", movedMessage, "kind message before move")
+		t.Run("2u message moved between issues", func(t *testing.T) {
+			seedExec(t, db, "move message between issues", `update messages set issue_key = $1 where id = $2::uuid`, messageTo.Key, movedMessage)
+			requireInvalidatedMatchesNoTag(t, srv, "alice", "message", movedMessage, movedMessageTag, "2u kind message moved between issues")
+			_, moved := requireFreshTag(t, srv, "alice", "message", movedMessage, "kind message after move")
+			if moved.Document != messageTo.PrimaryArtifactID {
+				t.Fatalf("kind message after move document=%q, want %q", moved.Document, messageTo.PrimaryArtifactID)
+			}
+		})
+
+		// 2v. Message deleted (raw SQL) -> 404 with no ETag.
+		movedMessageTag, _ = requireFreshTag(t, srv, "alice", "message", movedMessage, "kind message before delete")
+		t.Run("2v message deleted", func(t *testing.T) {
+			seedExec(t, db, "delete moved message", `delete from messages where id = $1::uuid`, movedMessage)
+			if tag := requireInvalidatedMatchesNoTag(t, srv, "alice", "message", movedMessage, movedMessageTag, "2v kind message deleted"); tag != "" {
+				t.Errorf("kind message deleted ETag=%q, want none", tag)
+			}
+			deleted, _ := srv.poll(t, "alice", "message", movedMessage)
+			if deleted.Code != http.StatusNotFound || deleted.Header().Get("ETag") != "" {
+				t.Fatalf("kind message deleted status=%d ETag=%q body=%s, want 404 with no ETag", deleted.Code, deleted.Header().Get("ETag"), deleted.Body.String())
+			}
+		})
 	})
 
 	// 3. Stay-304 rows.

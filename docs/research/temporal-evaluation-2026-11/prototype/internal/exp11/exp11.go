@@ -34,11 +34,7 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/restatex"
 )
 
-// The names this experiment's pieces are registered and recorded under.
 const (
-	// WaitServiceName holds the handler that waits for a person, PauseServiceName the
-	// handler that always fails until a person fixes what it fails on, and
-	// SelfPauseServiceName the handler that pauses itself from inside its own body.
 	WaitServiceName      = "Exp11Wait"
 	PauseServiceName     = "Exp11Pause"
 	SelfPauseServiceName = "Exp11SelfPause"
@@ -76,33 +72,22 @@ const (
 	WaitInactivityTimeout = 3 * time.Second
 )
 
-// AskFile is where the waiting handler publishes its awakeable id: one line per time
-// that step ran. DecisionFile is where it writes what the answer licensed, so the
-// driver can see the handler really went on from where it suspended.
 func AskFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-ask.log")
 }
 
-// DecisionFile is written by the step after the wait.
 func DecisionFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-decision.log")
 }
 
-// AttemptFile is where the always-failing handler writes one line per attempt, which
-// is how the experiment counts the attempts the server really made before pausing.
 func AttemptFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-attempts.log")
 }
 
-// FixFile is the thing a person has to put right: while it is missing the handler
-// fails, and once the driver creates it -- standing for the person having looked -- a
-// resumed invocation succeeds.
 func FixFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-fix")
 }
 
-// SelfPauseFile is where the self-pausing handler records what it did and what the
-// admin API answered it.
 func SelfPauseFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-self-pause.log")
 }
@@ -113,21 +98,17 @@ func SelfPauseReleaseFile(workDir string) string {
 	return filepath.Join(workDir, "exp11-self-pause-release")
 }
 
-// WaitParams is one wait for a person.
 type WaitParams struct {
 	IssueID      string `json:"issueID"`
 	AskFile      string `json:"askFile"`
 	DecisionFile string `json:"decisionFile"`
 }
 
-// askRecord is what the step before the wait durably recorded: the line it published
-// and the process that published it.
 type askRecord struct {
 	Line string `json:"line"`
 	PID  int    `json:"pid"`
 }
 
-// WaitResult is what the gate did, and in which process each half of it ran.
 type WaitResult struct {
 	AwakeableID  string `json:"awakeableID"`
 	Answer       string `json:"answer"`
@@ -135,7 +116,6 @@ type WaitResult struct {
 	AppliedByPID int    `json:"appliedByPID"`
 }
 
-// FixParams is one invocation of the always-failing handler.
 type FixParams struct {
 	AttemptFile string `json:"attemptFile"`
 	FixFile     string `json:"fixFile"`
@@ -150,9 +130,6 @@ type SelfPauseParams struct {
 	ReleaseFile  string `json:"releaseFile"`
 }
 
-// Services are the three service definitions cmd/restateservice binds for this
-// experiment. The failing one carries the retry policy that is the half's subject:
-// three attempts, and then `paused` rather than death or an endless retry.
 func Services() []restate.ServiceDefinition {
 	return []restate.ServiceDefinition{
 		restate.NewService(WaitServiceName,
@@ -277,8 +254,6 @@ func patchPause(adminAddress, invocation string) (string, error) {
 	return resp.Status + " " + body.String(), nil
 }
 
-// attemptsIn counts the attempts a handler has already recorded in its log, ignoring
-// the other lines it writes beside them.
 func attemptsIn(path string) int {
 	lines, err := restatex.ReadLines(path)
 	if err != nil {

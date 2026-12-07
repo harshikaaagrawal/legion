@@ -194,6 +194,21 @@ window, and set the matrix's measurements and budgets from the new reading by th
 leg that ends by itself above a lane's `slowest_seconds` is read the same way: it moves the
 slowest, and the budgets follow it, so a budget never rests on a margin its own window breaks.
 
+Of the 31 runs above, 26 were pull-request runs and 5 were started by hand, and a push to a pull
+request now starts no run: the workflow has no `pull_request` trigger
+([below](#why-a-pull-request-starts-no-run)). A new reading comes from the weekly scheduled run on
+main, and from a run started by hand on a branch with
+`gh workflow run dispatch-unit-repeat.yaml --ref <branch>`, which is also how a change to the
+workflow, the tool or either preload gets a run before its merge.
+
+## Why a pull request starts no run
+
+The workflow's `pull_request` trigger was removed for its cost: in the 7 days to 2026-12-04 it
+started 200 runs on pull-request pushes across 6 pull requests, about 49,000 runner-minutes, 1.5%
+of the repository's runner time that week (the runner-capacity report,
+dispatch://INFRA-6469/artifact/ci-review-runners-md). A change that needs a run before its merge
+gets one by hand, with the command the workflow's head gives.
+
 ## A leg's deadline, and what a stopped leg names
 
 GitHub's runner ends a step that reaches its `timeout-minutes`, or that a cancel of the run

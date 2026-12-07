@@ -25,28 +25,37 @@ import (
 // consts of the loop (consumer.go), and the one change kind this loop keeps is
 // delivery.ChangeKindPullRequest (readChangePage).
 
-// pages is what one page of a pass read of the three feeds: a page of each, whether this page
-// acts on a change cursor that may have passed over changes it never read (lost, by
-// delivery.CursorLost: the log's newest seq stands below the cursor's, or the change the cursor
-// rests on has left the log or been replaced while it was younger than the retention, or after
-// the consumer last read the log to its end more than the retention ago), whether a feed holds
-// more rows, which makes the pass read another page at once (more), and whether that page must
-// carry the work no feed names, because this one met a lost change cursor it may not answer and
-// held it (unfed, readPages).
+// pages is what one page of a pass read of the three feeds: a page of each, the moment the page
+// read the observations at, or, on a database with no cursor row, the moment right after it read
+// the feeds' heads (at, readPages), whether this page acts on a change cursor that may have passed
+// over changes it never read (lost, by delivery.CursorLost: the log's newest seq stands below the
+// cursor's, or the change the cursor rests on has left the log or been replaced while it was
+// younger than the retention, or after the consumer last read the log to its end more than the
+// retention ago), whether a feed holds more rows, which makes the pass read another page at once
+// (more), and whether that page must carry the work no feed names, because this one met a lost
+// change cursor it may not answer and held it (unfed, readPages).
 type pages struct {
 	events       feed
 	observations feed
 	changes      feed
+	at           time.Time
 	lost         bool
 	more         bool
 	unfed        bool
 }
 
 // readPages is one page of each of the three feeds, read from where each cursor stands. now is
-// the pass's moment, which the rows are computed as of and the observations' page holds a row
-// newer than (readObservationPage); checked is this page's own reading of the consumer's clock
-// (passPage), which the change cursor is judged at and a read of the change log to its end is
-// stamped with.
+// the consumer's clock (schedule.now), which the page reads once for its moment (pages.at): after
+// its page of the events and right before its page of the observations, so the moment stands
+// after the read of the horizon its page of the events stops at (pass) and before the statement
+// that reads the observations runs. The page's rows are computed as of that moment, and its page
+// of the observations holds each row observed after it (readObservationPage): a row committed
+// after the page read its moment, or one a daemon whose clock leads Dispatch's stamped ahead. The
+// moment is read for each page rather than once for the pass, because a pass that catches up a
+// backlog reads its later pages minutes after it starts, and a moment read at its start would
+// hold every observation that arrived meanwhile. checked is the page's first reading of the
+// consumer's clock, which readPages takes before it reads any feed: the change cursor is judged at
+// it, and a read of the change log to its end is stamped with it.
 //
 // A database holding no cursor row at all (committed false) has committed no pass, because every
 // pass writes the cursors together (advanceCursors), so every feed would be read from its start. It
@@ -55,6 +64,8 @@ type pages struct {
 // from the history itself rather than from the feeds, so the pages below that head hold nothing the
 // whole read has not already answered. Reading them would recompute every project once per page
 // - about 813 pages of a log the size of INFRA's - while the rows they named waited behind it.
+// Such a page reads its moment right after it read the heads, so every observation at or below
+// the head it read committed before the moment its rows are of.
 //
 // The change cursor's ReadAt moves to checked where the page read the change log to its end (a
 // page shorter than its limit, readChangePage) or moved the cursor to the log's head, and stands
@@ -83,16 +94,23 @@ type pages struct {
 // checked would take the loss away as well where its reader stalled, since the page after it
 // would find it read a moment ago. The issues that page's own changes named are kept and
 // computed, which is work the next page makes again from the held cursor.
-func readPages(ctx context.Context, q Querier, cursors feedCursors, committed bool, safe int64, now, checked time.Time, limit int, unfed bool) (pages, error) {
+func readPages(ctx context.Context, q Querier, cursors feedCursors, committed bool, safe int64, now func() time.Time, limit int, unfed bool) (pages, error) {
+	checked := now()
 	if !committed {
-		return readFeedHeads(ctx, q, safe, checked)
+		read, err := readFeedHeads(ctx, q, safe, checked)
+		if err != nil {
+			return pages{}, err
+		}
+		read.at = now()
+		return read, nil
 	}
 	read := pages{}
 	var err error
 	if read.events, err = readEventPage(ctx, q, cursors.events, safe, limit); err != nil {
 		return pages{}, err
 	}
-	if read.observations, err = readObservationPage(ctx, q, cursors.observations, now, limit); err != nil {
+	read.at = now()
+	if read.observations, err = readObservationPage(ctx, q, cursors.observations, read.at, limit); err != nil {
 		return pages{}, err
 	}
 	if read.changes, read.lost, err = readChangePage(ctx, q, cursors.changes, checked, limit); err != nil {
@@ -141,7 +159,7 @@ func readFeedHeads(ctx context.Context, q Querier, safe int64, checked time.Time
 
 // feed is what one page of one feed read: where that feed now stands, the issues it named, the
 // filings it read (the events feed alone reads any), whether the page was full, and whether it
-// holds a row newer than the pass's moment (held, which the observations' page alone answers,
+// holds a row newer than the page's moment (held, which the observations' page alone answers,
 // readObservationPage). ahead is the observations feed's alone: the last id its page read, which
 // stands above position while the page holds a row. at and readAt are the changes feed's alone,
 // which the change cursor keeps for the lost-cursor rule (delivery.CursorLost): at is when the
@@ -541,15 +559,18 @@ func sessionIssues(ctx context.Context, q Querier, sessions, retitled, titles []
 // readObservationPage is the page of the daemon's observations the cursor has not read: the rows
 // above cursor.through and at or below cursor.ahead observed after cursor.aheadAt, which an
 // earlier page held, and up to limit rows above cursor.ahead. Each row observed at or before now,
-// the pass's moment, names its project, its issue, whether it moves that issue between trees and
-// whether it moves the project's admission block in what a waiting reason reads.
+// the page's moment, read right before this read (readPages), names its project, its issue,
+// whether it moves that issue between trees and whether it moves the project's admission block in
+// what a waiting reason reads.
 //
 // A row observed after now is held (feed.held): it names no issue, as the events page stops at
-// the safe horizon, so no pass names an issue for an input newer than the moment its rows are of.
+// the safe horizon, so no page names an issue for an input newer than the moment its rows are of.
 // A row's observed_at is the read's time or the daemon's commit time of its event, which can be
-// past Dispatch's clock when the daemon's runs ahead (legion's recordObservations), and a pass
-// that catches up a backlog reads rows committed after it read its moment. The pass says it held
-// that row back, and the loop asks for another soon (runPass), whose later moment reads it.
+// past Dispatch's clock when the daemon's runs ahead (legion's recordObservations), and a row can
+// commit after the page read its moment and before this statement reads. A later page of the same
+// pass reads that row again and names it once its own moment has passed it; where the pass's last
+// page still holds it, the pass says it held an input back (pass), and the loop asks for another
+// soon (runPass), whose pages read it at later moments.
 //
 // The page reads on past a held row. The ids are global, so a page that stopped there would hold
 // every later row of every project behind one daemon's clock: a daemon that leads Dispatch's
@@ -558,10 +579,10 @@ func sessionIssues(ctx context.Context, q Querier, sessions, retitled, titles []
 // the page read at (observationCursor): position, the id below the first row it still holds, or
 // ahead where it holds none, at or below which every row has been read; and ahead, the last id it
 // read. A row between the two observed at or before now has been read, by this page or an earlier
-// one, and a row observed after it is still held, which a later page reads again and names once a
-// pass's moment has passed it. A pass whose moment stands before the moment of the page before
-// it, on a clock that ran back, can read a row between the two a second time, which computes
-// again the rows the first read wrote.
+// one, and a row observed after it is still held, which a later page reads again and names once
+// that page's moment has passed it. A page whose moment stands before the moment of the page
+// before it, on a clock that ran back, can read a row between the two a second time, which
+// computes again the rows the first read wrote.
 //
 // A held row counts against limit as any row above cursor.ahead does, and the held rows between
 // the two ids are read beside the limit: they are the rows a daemon wrote while its clock led.
@@ -830,8 +851,8 @@ const lostMergesQuery = `
 // feedCursors is where the three feeds stand, the rows of issue_facts_cursor: the id of the last
 // event a committed page read, where the observations feed stands (observationCursor), and the
 // change cursor (delivery.ChangeCursor), which the lost-cursor rule judges; and rollAt, the roll
-// row's at, the moment of the last pass that found two stamped builds serving at once, the zero
-// time where no pass has (legionProjects).
+// row's at, the moment the last page that found two stamped builds serving at once computed at,
+// the zero time where no page has (legionProjects).
 type feedCursors struct {
 	events       int64
 	observations observationCursor
@@ -845,8 +866,9 @@ type feedCursors struct {
 // (observationsAheadCursor), the last id a committed page read, which stands above through while
 // a row between the two is held; aheadAt, that row's at, the moment the page that wrote it read
 // at, so a row between the two observed after it is still held and one observed at or before it
-// has been read; and stamped, the observations cursor's updated_at, the moment of the last pass
-// that ended holding no row (readPage), which CursorAge reads.
+// has been read; and stamped, the observations cursor's updated_at, the moment the last page of
+// the last pass that ended holding no row read the observations at (readPage), which CursorAge
+// reads.
 type observationCursor struct {
 	through, ahead   int64
 	aheadAt, stamped time.Time
@@ -901,20 +923,21 @@ func readCursors(ctx context.Context, q Querier) (feedCursors, bool, error) {
 }
 
 // advanceCursors writes the cursors as cursors holds them, the rows readCursors reads back: the
-// events cursor at the id this page read through, stamped with now, the moment its pass ran at;
-// the observations cursor at the id this page read every row through, stamped as cursors holds it
-// (observationCursor.stamped), and the cursor of the observations read ahead at the last id this
-// page read, with the moment it read them at (at) and stamped with now; the change cursor at its
-// seq with when the change there was recorded (At), stamped with its ReadAt, when a page last
-// read the change log to its end; and the roll row at no position, with the moment of the last
-// pass that found two stamped builds serving at once (at, null where none has) and stamped with
-// now, since it stands in no feed and CursorAge reads every row's stamp. A cursor whose feed held
-// nothing new keeps its position, and the events cursor and the cursor of the observations read
-// ahead take the new stamp: the pass covered the feed up to there. The observations cursor's
-// stamp moves only with a pass that ends holding no row (readPage), so while a row is held
-// CursorAge grows with the hold. The change cursor's stamp moves only with a read of the change
-// log to its end (readChangePage), so a pass that catches up a backlog of changes a full page at
-// a time leaves it at the last read of the whole log, which is what the lost-cursor rule reads
+// events cursor at the id this page read through, stamped with ran, the moment its pass ran at
+// (pass); the observations cursor at the id this page read every row through, stamped as cursors
+// holds it (observationCursor.stamped), and the cursor of the observations read ahead at the last
+// id this page read, with the moment it read them at (at) and stamped with that moment; the change
+// cursor at its seq with when the change there was recorded (At), stamped with its ReadAt, when a
+// page last read the change log to its end; and the roll row at no position, with the moment the
+// last page that found two stamped builds serving at once computed at (at, null where none has)
+// and stamped with ran, since it stands in no feed and CursorAge reads every row's stamp. A
+// cursor whose feed held nothing new keeps its position, and the events cursor and the cursor of
+// the observations read ahead take the new stamp: the pass covered the feed up to there. The
+// observations cursor's stamp moves only with a pass that ends holding no row, to the moment its
+// last page read the observations at (readPage), so while a row is held CursorAge grows with the
+// hold. The change cursor's stamp moves only with a read of the change log to its end
+// (readChangePage), so a pass that catches up a backlog of changes a full page at a time leaves it
+// at the last read of the whole log, which is what the lost-cursor rule reads
 // (delivery.CursorLost). CursorAge measures from the oldest of the stamps.
 //
 // It runs in the transaction that wrote the rows the positions cover (writePass), after that
@@ -923,7 +946,7 @@ func readCursors(ctx context.Context, q Querier) (feedCursors, bool, error) {
 // ids a reset log hands out is never read below. The roll row is written in the same transaction
 // as the records of the whole reads that page made, so a record and the moment it is judged
 // against never stand apart.
-func advanceCursors(ctx context.Context, tx pgx.Tx, cursors feedCursors, now time.Time) error {
+func advanceCursors(ctx context.Context, tx pgx.Tx, cursors feedCursors, ran time.Time) error {
 	var rollAt *time.Time
 	if !cursors.rollAt.IsZero() {
 		rollAt = &cursors.rollAt
@@ -937,7 +960,7 @@ func advanceCursors(ctx context.Context, tx pgx.Tx, cursors feedCursors, now tim
 	`, cursorRows,
 		[]int64{cursors.events, cursors.observations.through, cursors.observations.ahead, cursors.changes.Seq, 0},
 		[]*time.Time{nil, nil, &cursors.observations.aheadAt, cursors.changes.At, rollAt},
-		[]time.Time{now, cursors.observations.stamped, now, cursors.changes.ReadAt, now})
+		[]time.Time{ran, cursors.observations.stamped, cursors.observations.aheadAt, cursors.changes.ReadAt, ran})
 	if err != nil {
 		return fmt.Errorf("move the Legion facts' cursors: %w", err)
 	}
@@ -1009,21 +1032,23 @@ func sameCursors(a, b feedCursors) bool {
 // database no pass has committed on. It is what the board's header reads to say how fresh the
 // stored facts are.
 //
-// Every pass stamps the events cursor, the cursor of the observations read ahead and the roll row
-// with the moment it ran at, whether or not that feed held anything new; the observations cursor
-// with that moment where the pass ended holding no observation; and the change cursor with the
-// moment one of its pages last read the change log to its end (advanceCursors). So the age is the
-// time since the last pass ran, since the last pass that held no observation, or since a pass last
-// read the change log to its end, whichever is oldest. A pass that holds an observation newer than
-// its moment, which a daemon whose clock leads Dispatch's writes (readObservationPage), leaves the
-// observations cursor's stamp at the last pass that held none, so the age grows with the hold
-// while that observation's row waits, until a pass reads it and holds none. A pass catching up a
-// backlog of changes reads as old as its last read of the whole log. It is not how long ago the
-// last change arrived. A pass runs on a wake alone (Run), so in a deployment where nothing is
-// written the age grows with the clock while the stored facts lose nothing: an open issue's facts
-// are closed at the reader's clock (Row.At), and nothing a pass reads has moved. A caller whose
-// clock stands behind the writing process's reads a negative age, as it would of any moment
-// another process stamped.
+// Every pass stamps the events cursor and the roll row with the moment it ran at, and the cursor
+// of the observations read ahead with the moment its last page read the observations at, whether
+// or not that feed held anything new; the observations cursor with that page's moment where the
+// pass ended holding no observation; and the change cursor with the moment one of its pages last
+// read the change log to its end (advanceCursors). So the age is the time since the last pass
+// ran, since the last pass that held no observation, or since a pass last read the change log to
+// its end, whichever is oldest. A pass that ends holding an observation newer than the moment of
+// the page that read it, one a daemon whose clock leads Dispatch's stamped ahead or one that
+// committed after the page read its moment and before it read the observations
+// (readObservationPage), leaves the observations cursor's stamp at the last pass that held none,
+// so the age grows with the hold while that observation's row waits, until a pass reads it and
+// holds none. A pass catching up a backlog of changes reads as old as its last read of the whole
+// log. It is not how long ago the last change arrived. A pass runs on a wake alone (Run), so in a
+// deployment where nothing is written the age grows with the clock while the stored facts lose
+// nothing: an open issue's facts are closed at the reader's clock (Row.At), and nothing a pass
+// reads has moved. A caller whose clock stands behind the writing process's reads a negative age,
+// as it would of any moment another process stamped.
 func CursorAge(ctx context.Context, q Querier, now time.Time) (time.Duration, bool, error) {
 	var oldest *time.Time
 	if err := q.QueryRow(ctx, `select min(updated_at) from issue_facts_cursor`).Scan(&oldest); err != nil {

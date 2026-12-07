@@ -155,7 +155,7 @@ func TestNoReaderBypassesTheSettingsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{"../../cmd/dispatch/settings.go os.LookupEnv"}; !slices.Equal(reads, want) {
-		t.Errorf("environment reads outside the settings table: %q, want only %q (processSettings). Add the variable as a row of the settings table (cmd/dispatch/settings.go) and hand its reader the value", reads, want)
+		t.Errorf("environment reads outside the settings table: %q, want only %q (processSettings). Add the variable as a row of the settings table in cmd/dispatch/settings_<feature>.go and hand its reader the value", reads, want)
 	}
 	if len(storetestImporters) > 0 {
 		t.Errorf("non-test files import %s, which reads DISPATCH_TEST_DATABASE_URL outside the settings table: %q", storetestImport, storetestImporters)

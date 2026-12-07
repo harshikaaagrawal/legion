@@ -97,7 +97,6 @@ type ServerOptions struct {
 	Partitions int
 }
 
-// Server is a restate-server process started by a driver.
 type Server struct {
 	opts    ServerOptions
 	cmd     *exec.Cmd
@@ -196,8 +195,6 @@ func (s *Server) PID() int { return s.cmd.Process.Pid }
 // went wrong can be read afterwards.
 func (s *Server) LogPath() string { return s.logPath }
 
-// Stop takes the server's process group down and reaps it. It is safe to call more
-// than once, which is what makes a deferred Stop on every exit path correct.
 func (s *Server) Stop() {
 	if s.stopped {
 		return
@@ -213,9 +210,6 @@ func (s *Server) Stop() {
 // experiments quote: a measured run shows what the server did, and these say what it
 // was configured to do.
 type Defaults struct {
-	// JournalRetention, IdempotencyRetention and WorkflowCompletionRetention are how
-	// long the server keeps a completed invocation's journal, its idempotency record
-	// and a workflow's result.
 	JournalRetention            string
 	IdempotencyRetention        string
 	WorkflowCompletionRetention string

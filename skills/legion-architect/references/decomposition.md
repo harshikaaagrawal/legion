@@ -11,24 +11,8 @@ Read your own issue (`read_record`), its criteria, its children and their handof
 
 Release a child a person created at once and as it is: `legion({ op: "release_children", issues: ["ACME-41", "ACME-42"] })`.
 The answer names `released`, `started` and `held`, each held child with what it waits on.
-A release refused with a code in the list below writes nothing: release the rest again without the child it names.
-
-- `CHILD_NOT_ADOPTABLE`: it runs or ran as a tree of its own.
-  Leave it where it stands.
-
-- `CHILD_IN_OTHER_TREE`: re-parent it back in Dispatch, or ask that tree's architect by a mention on its issue.
-
-- `ISSUE_NOT_OWNED`: the issue is another architect's; send the move to the architect above you.
-
-- `ISSUE_OF_ANOTHER_PROJECT`: the issue is of another Dispatch project, whose status this daemon does not write.
-  Release the rest without it.
-
-- `CHILD_UNDER_ACCEPTED_PARENT`: the daemon has already accepted an ancestor's head, the head its task's last step passed.
-  Release again once it has closed, unless it is the tree's root.
-
-A release refused with `ISSUE_CHANGED` names the child that changed in Dispatch after the daemon read it, and the children it wrote before that child.
-Those writes stand.
-Read the child again (`dispatch read --issue <KEY>`) and call `release_children` again with the same wave.
+A child in `released` alone starts with no step of yours, once its design gate opens or a rank decision covering it finds a free slot.
+A refused release is answered as `skill://legion-architect/references/release-refusals.md` says.
 
 ## Creating children
 
@@ -52,8 +36,8 @@ Read the child again (`dispatch read --issue <KEY>`) and call `release_children`
 
 - Pass no `--assignee` unless a person names one: the default keeps the tree's questions in one Inbox.
 
-- As a child's own architect, in the turn you file its children, send one `envoy_publish` to the agent that holds its plan: its planner where its task names one, else its implementer, at `notifications.role.<token>` (the token is below).
-  The message names each child you filed, with its key and repository, and says that the plan now covers only this issue's own part and the join with those children's work.
+- As a child's own architect, in the turn you file its children, send one `envoy_publish` to the agent that holds its plan: its planner where its task names one, else its implementer, at `notifications.role.<token>`.
+  The message names each child you filed, with its key and repository, and says the plan now covers only this issue's own part and the join with those children's work.
   Send it even when you also stop the task or give a later plan: that agent keeps its session and what it read of the whole issue.
 
 - Every child names the running system its criteria are proven on (the command, service or page its implementer proves them on and a tester step drives) and the repository skill that drives it;
@@ -74,17 +58,16 @@ No person reads a child's spec: review every version of it and of its Verificati
 1. Read the child's spec and its Verification document, at the versions you review, against your own spec (a root's at its approved version, a child's at the version its parent approved).
    Refuse gaps that break the rule in `skill://legion-worker/references/results.md#what-a-result-is`.
    Report first if the text omits why data cannot be recovered.
-   Ask whether the version serves each requirement of your spec that it names, whether it narrows or contradicts any of them, whether it adds scope your spec does not ask for, and whether each fact it states holds in the code, the docs or a read-only command.
+   Ask whether the version serves each requirement of your spec that it names, narrows or contradicts any, adds scope your spec does not ask for, and whether each fact it states holds in the code, the docs or a read-only command.
    Use a reader (`plan-reviewer`, `plan-gap-analyst`) where the reading needs one.
 
 2. Approve or request changes, with a reason either way.
 
-3. Post one `dispatch comment` on the child whose first line is exactly one of these, and whose second line is `Verification document v<m>`;
+3. Post one `dispatch comment` on the child, its first line exactly this (`<verdict>` is `approved` or `changes requested`), its second line `Verification document v<m>`;
    then tell the child's architect with `envoy_publish`:
 
    ```text
-   Spec review of <child key> v<n> by <parent key>: approved
-   Spec review of <child key> v<n> by <parent key>: changes requested
+   Spec review of version <n> of the spec of the child issue that <what it delivers> (dispatch://<child key>), by the architect of the parent issue that <what it delivers> (dispatch://<parent key>): <verdict>
    ```
 
 As the child's architect: tell the architect above you of each new version, naming each document and its version;

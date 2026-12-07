@@ -23,15 +23,6 @@ const (
 	sample              = 2 * time.Second
 )
 
-// Run is experiment 10. It starts a Restate server and a service process, has the
-// server invoke a handler that performs a side effect and blocks inside it, kills that
-// service process with SIGKILL, and then measures what Restate did: what the server
-// says about the invocation at each stage, whether the journal survived, whether the
-// handler was re-dispatched, and above all how many times the side effect happened.
-//
-// suppressKill is the run's control: with it the driver sends no signal, so nothing is
-// interrupted and nothing is recovered, and the experiment must report that it measured
-// nothing.
 func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	workDir, err := harness.WorkDir(cfg)
 	if err != nil {
@@ -118,7 +109,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("handlers-in-flight-in-service1-before-kill", latest(first, "handlers-in-flight"))
 	harness.Fact("in-flight-step-marker-in-the-journal", stepMarker(beforeJournal))
 
-	// 4. The kill itself, by the exact pid the driver recorded.
 	killSent := false
 	killedAt := time.Now()
 	switch {
@@ -244,7 +234,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("invocation-output-http-status", status)
 	harness.Fact("invocation-output", output)
 
-	// 9. The number the experiment exists to produce.
 	lines, err = restatex.ReadLines(sideEffects)
 	if err != nil {
 		return err
@@ -263,7 +252,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	}
 	harness.Fact("state-for-a-handler-that-ran-with-its-outcome-unknown", unknownOutcomeState(beforeJournal, effects))
 
-	// 10. What binding the work to one process means here.
 	harness.Fact("work-bound-to", "a deployment, which is an endpoint URL: sys_invocation.pinned_deployment_id, set on the first attempt and kept")
 	harness.Fact("work-bound-to-a-process", "no: Restate has no notion of the process behind the URL, so any process listening on that URL may be handed the work, and a process is replaceable without the server noticing")
 	harness.Fact("if-the-pinned-endpoint-never-comes-back",
@@ -273,7 +261,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 
 	harness.Fact("limit", "one invocation, one durable step, one kill, on a single-node server with one partition: it shows what Restate records and re-runs when the process behind a deployment dies inside a step, not how a cluster behaves, nor what happens when the server rather than the service process is the thing that fails")
 
-	// 11. The verdict. A run that killed nothing measured nothing, whatever else it saw.
 	switch {
 	case !killSent:
 		return fmt.Errorf("no process was killed, so this run measured nothing about what Restate does to a handler that was interrupted: the side effect happened %d time(s) and nothing was re-dispatched", effects)
@@ -347,7 +334,6 @@ func stepFinished(entries []restatex.JournalEntry) bool {
 	return false
 }
 
-// stepMarker says what the journal held for the step while its body was running.
 func stepMarker(entries []restatex.JournalEntry) string {
 	switch {
 	case stepStarted(entries) && !stepFinished(entries):
@@ -359,9 +345,6 @@ func stepMarker(entries []restatex.JournalEntry) string {
 	}
 }
 
-// unknownOutcomeState is the experiment's answer to whether anything in Restate means
-// "ran, outcome unknown, do not re-run", derived from what the journal held while the
-// step's body was in the middle of running and from what the next attempt then did.
 func unknownOutcomeState(beforeKill []restatex.JournalEntry, effects int) string {
 	if !stepStarted(beforeKill) || stepFinished(beforeKill) {
 		return "nothing was observed: the journal did not hold a begun-and-unfinished step at the moment of the kill, so this run cannot say"
@@ -372,7 +355,6 @@ func unknownOutcomeState(beforeKill []restatex.JournalEntry, effects int) string
 	return "the journal held a begun-and-unfinished step and the side effect happened once, so nothing was re-run in this run"
 }
 
-// waitTerminal blocks until the invocation reaches a state it cannot leave on its own.
 func waitTerminal(ctx context.Context, env *restatex.Env, invocationID string, timeout time.Duration) (restatex.Invocation, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -402,7 +384,6 @@ func latest(service *restatex.Service, key string) string {
 	return value
 }
 
-// wait sleeps, and gives up early when the experiment is interrupted.
 func wait(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

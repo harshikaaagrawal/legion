@@ -28,12 +28,10 @@ import { Timestamp } from "./Timestamp";
  * drawn, and named, by this module's session half (`SessionName.tsx`, which says why it is a
  * module of its own). The two own the SPA's use of the contracts naming functions; the
  * reference short form in `routes.ts` is the one other reader, and it does not show an agent.
- * The root `biome.json` bans importing them anywhere else in `web/src` (and `AGENT_LIVE_PATH`
- * outside `app.tsx`, which mounts the route), but not through a namespace import
- * (`import * as contracts from "@legion/contracts"`):
- * lint misses that member use, so a review looks for it. This search from the repository root
- * lists each use whatever it was imported from, and the review reads every hit that comes
- * through a namespace member:
+ * The root `biome.json` restricts those imports in `web/src`. It also restricts `AGENT_LIVE_PATH`
+ * from `app-route-paths.ts`: `app.tsx` mounts the route, `page-routes.ts` matches it, and
+ * `SessionName.tsx` builds links to it. Lint misses namespace member use, so review the hits
+ * from this search at the repository root:
  *
  *     rg -n --glob '!*.test.*' 'liveDotBg|offlineDotBorder|stalledDotBorder|unknownDotBorder|/live`|AGENT_LIVE_PATH|actorAttribution|actorLabel|actorName|sessionLabel|shortSessionId|session_title' packages/dispatch/web/src
  */

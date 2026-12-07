@@ -202,7 +202,7 @@ func TestTheSweepsThatReadFromOneScanKeepAClaimTakenUnderTheirDelete(t *testing.
 
 	// landClaimUnderTheFirstDelete returns the hook that writes otherHolder's claim on role when
 	// the sweep's first delete reaches the bucket, and the function that reads back the revision
-	// it wrote. The revision is guarded because the hook runs on the goroutine bus.Bounded put
+	// it wrote. The revision is guarded because the hook runs on the goroutine bus.BoundedOn put
 	// the delete on and the case reads it from its own.
 	landClaimUnderTheFirstDelete := func(t *testing.T, raw natsgo.KeyValue, role string) (func(key string), func() uint64) {
 		t.Helper()

@@ -38,18 +38,29 @@ const (
 // close-wait.md names the defect before the merge: there the wait holds the reported defects, and
 // whatever an earlier entry into verifying left.
 type StoredWait struct {
-	Entered      time.Time        `json:"entered"`
-	Checks       []WaitCheck      `json:"checks,omitempty"`
-	Production   *WaitProduction  `json:"production,omitempty"`
-	Beneath      []WaitIssue      `json:"beneath,omitempty"`
-	OpenChildren []WaitIssue      `json:"openChildren,omitempty"`
-	Defects      []WaitReason     `json:"defects,omitempty"`
-	NextChange   *WaitChange      `json:"nextChange,omitempty"`
-	Unread       *WaitUnread      `json:"unread,omitempty"`
-	Unapproved   *WaitUnapproved  `json:"unapproved,omitempty"`
-	Ended        *WaitChangeEnd   `json:"ended,omitempty"`
-	Withdrawn    []WaitWithdrawal `json:"withdrawn,omitempty"`
-	Closed       *time.Time       `json:"closed,omitempty"`
+	Entered          time.Time        `json:"entered"`
+	Checks           []WaitCheck      `json:"checks,omitempty"`
+	Production       *WaitProduction  `json:"production,omitempty"`
+	ProductionChecks []WaitProduction `json:"productionChecks,omitempty"`
+	Beneath          []WaitIssue      `json:"beneath,omitempty"`
+	OpenChildren     []WaitIssue      `json:"openChildren,omitempty"`
+	Defects          []WaitReason     `json:"defects,omitempty"`
+	NextChange       *WaitChange      `json:"nextChange,omitempty"`
+	Unread           *WaitUnread      `json:"unread,omitempty"`
+	Unapproved       *WaitUnapproved  `json:"unapproved,omitempty"`
+	Ended            *WaitChangeEnd   `json:"ended,omitempty"`
+	Withdrawn        []WaitWithdrawal `json:"withdrawn,omitempty"`
+	Closed           *time.Time       `json:"closed,omitempty"`
+}
+
+// ProductionHolds lists the displayed production terms. The singular term carries OpenedAt
+// exactly when waitOf copied an item from the list, so do not display that copy twice.
+// An old wait has only a singular term without OpenedAt.
+func (w StoredWait) ProductionHolds() []WaitProduction {
+	if w.Production == nil || w.Production.OpenedAt != nil {
+		return w.ProductionChecks
+	}
+	return append([]WaitProduction{*w.Production}, w.ProductionChecks...)
 }
 
 // WaitCheck is one check of the issue's Verification document whose state is not a pass: its
@@ -62,13 +73,13 @@ type WaitCheck struct {
 	Since  time.Time `json:"since"`
 }
 
-// WaitProduction is the production check where it holds the close: its state (awaiting_change,
-// opening, open, not_run, defect, earlier_merge), the generation and the merge commit it is of,
-// and its outcome, or the time of its next look while it has none.
+// WaitProduction is a production check holding the close: its state, generation, merge commit
+// and opening, and either its outcome or the time of its next look.
 type WaitProduction struct {
 	State      string       `json:"state"`
 	Generation uint64       `json:"generation"`
 	MergeSHA   string       `json:"merge,omitempty"`
+	OpenedAt   *time.Time   `json:"openedAt,omitempty"`
 	Outcome    CheckOutcome `json:"outcome,omitempty"`
 	NextLookAt *time.Time   `json:"nextLookAt,omitempty"`
 	Since      time.Time    `json:"since"`
@@ -208,20 +219,22 @@ func CloseWaitDocument(issue Issue) (string, error) {
 			fmt.Fprintf(&doc, "- %s (%s): %s, since %s\n", codeSpan(check.ID), codeSpan(check.When), state, waitTime(check.Since))
 		}
 	}
-	if production := wait.Production; production != nil {
+	if holds := wait.ProductionHolds(); len(holds) > 0 {
 		section("Production check")
-		fmt.Fprintf(&doc, "The production check of generation %d", production.Generation)
-		if production.MergeSHA != "" {
-			fmt.Fprintf(&doc, " at merge `%s`", production.MergeSHA)
+		for _, production := range holds {
+			fmt.Fprintf(&doc, "The production check of generation %d", production.Generation)
+			if production.MergeSHA != "" {
+				fmt.Fprintf(&doc, " at merge `%s`", production.MergeSHA)
+			}
+			fmt.Fprintf(&doc, " is %s, since %s.", production.State, waitTime(production.Since))
+			switch {
+			case production.Outcome != "":
+				fmt.Fprintf(&doc, " Its outcome is %s.", production.Outcome)
+			case production.NextLookAt != nil:
+				fmt.Fprintf(&doc, " Its next look is at %s.", waitTime(*production.NextLookAt))
+			}
+			doc.WriteString("\n")
 		}
-		fmt.Fprintf(&doc, " is %s, since %s.", production.State, waitTime(production.Since))
-		switch {
-		case production.Outcome != "":
-			fmt.Fprintf(&doc, " Its outcome is %s.", production.Outcome)
-		case production.NextLookAt != nil:
-			fmt.Fprintf(&doc, " Its next look is at %s.", waitTime(*production.NextLookAt))
-		}
-		doc.WriteString("\n")
 	}
 	waitIssues := func(heading string, issues []WaitIssue) {
 		if len(issues) == 0 {

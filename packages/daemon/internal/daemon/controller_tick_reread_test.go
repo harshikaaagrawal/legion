@@ -71,6 +71,7 @@ func TestThePeriodicTurnWithNothingWaitingReadsNothingFromDispatch(t *testing.T)
 
 	seedWaitingRoot(t, pool, "LEGION-FREE", "A")
 	seedTickMirror(t, pool, "LEGION-FREE", "todo", 1)
+	seedFixtureRank(t, pool, "CAPTURE", nil, []string{"LEGION-FREE"}, []string{"LEGION-FREE"})
 
 	w.applyControllerTick(context.Background(), time.Now())
 
@@ -84,8 +85,10 @@ func TestThePeriodicTurnWithNothingWaitingReadsNothingFromDispatch(t *testing.T)
 
 // The backstop the turn exists for: the event closing a blocker never arrived, so the mirror
 // still shows it open and the root it holds has stood on the waiting line. The turn re-reads that
-// blocker, the mirror handler writes what Dispatch answered ahead of the handlers that judge in
-// the same transaction, and the root is admitted on this very tick.
+// blocker, and the mirror handler writes what Dispatch answered ahead of the handlers that judge in
+// the same transaction: the judgement sees the root start to wait for a slot, which makes the
+// decision read while it was held back no longer current, so the turn asks for a new one, and the
+// root is admitted on the read that follows.
 func TestThePeriodicTurnAdmitsARootWhoseBlockerClosedWithNoEvent(t *testing.T) {
 	t.Parallel()
 	pool := isolatedOutboxPool(t)
@@ -97,18 +100,39 @@ func TestThePeriodicTurnAdmitsARootWhoseBlockerClosedWithNoEvent(t *testing.T) {
 	seedWaitingRoot(t, pool, "LEGION-BLOCKED", "A")
 	seedTickMirror(t, pool, "LEGION-BLOCKED", "todo", 1, "CAPTURE-B1")
 	seedTickMirror(t, pool, "CAPTURE-B1", "todo", 1)
+	// The open blocker is not a rank input of the root, and the root waits on it, not for a slot.
+	seedFixtureRank(t, pool, "CAPTURE", nil, []string{"LEGION-BLOCKED"}, nil)
 	if slotted := tickSlotted(t, pool); len(slotted) != 0 {
 		t.Fatalf("slots = %v before the turn, want the blocked root waiting", slotted)
 	}
 
 	w.applyControllerTick(context.Background(), time.Now())
 
-	if slotted := tickSlotted(t, pool); !slices.Equal(slotted, []string{"LEGION-BLOCKED"}) {
-		t.Fatalf("slots = %v, want the root admitted once the turn saw its blocker is done", slotted)
-	}
 	if row := tickMirrored(t, pool)["CAPTURE-B1"]; row.Status != "done" || row.Seq != 7 {
 		t.Fatalf("the mirror holds CAPTURE-B1 at %q seq %d, want the turn's own reading (done, 7)", row.Status, row.Seq)
 	}
+	if unread := tickRankUnread(t, pool); unread != record.RankReasonWaitingChanged {
+		t.Fatalf("the turn's rank state is unread %q, want %q: its judgement saw the root start to wait for a slot", unread, record.RankReasonWaitingChanged)
+	}
+	drainFixtureRank(t, pool, w.admission, client, w.handlers...)
+	if slotted := tickSlotted(t, pool); !slices.Equal(slotted, []string{"LEGION-BLOCKED"}) {
+		t.Fatalf("slots = %v, want the root admitted once the turn saw its blocker is done", slotted)
+	}
+}
+
+// tickRankUnread is why the rig's line has no current delivery rank decision, "" where it has one.
+func tickRankUnread(t *testing.T, pool *store.Pool) string {
+	t.Helper()
+	state, err := store.ReadOnly(t.Context(), pool, "read the rank state", func(ctx context.Context, tx pgx.Tx) (record.RankState, error) {
+		return record.NewStore().RankState(ctx, tx, "CAPTURE")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Unread == nil {
+		return ""
+	}
+	return state.Unread.Reason
 }
 
 // A failed read never skips the tick: the tick is also the controller's daily-report wake and the

@@ -1,0 +1,13 @@
+kind: Changed
+body: |-
+  `dispatch-seed` re-ranks an issue that stands in `backlog` or `icebox` after its newest status
+  move: the filler events that stand for its later updates are `issue.updated` events whose
+  `changed` names `rank` alone, with the payload a rank write gives them, and the newest leaves the
+  issue at the rank its row holds. Its newest move was its newest `issue.updated`, so a read of the
+  move through `events_issue_state` stopped at the move as one through `events_backlog_moves` did,
+  and the backlog move's buffers check in `TestStatementTimings` read the same buffers without that
+  index as with it. Now the read without it walks back over the re-ranks first. The report prints
+  the re-ranks.
+time: 2026-12-05T07:58:44Z
+custom:
+    Issue: INFRA-1098

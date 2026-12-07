@@ -26,8 +26,6 @@ const configs = [
 ];
 const sets: ShotSet<unknown>[] = [];
 for (const config of configs) {
-  // The sets are found on disk, so each is imported by the path found. A config exports one set
-  // or a list of them.
   const exported = (await import(config)).default as ShotSet<unknown> | ShotSet<unknown>[];
   for (const set of Array.isArray(exported) ? exported : [exported]) {
     if (values.set === undefined || values.set === set.set) sets.push(set);

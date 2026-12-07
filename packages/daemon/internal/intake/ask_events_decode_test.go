@@ -30,7 +30,7 @@ func dispatchEventJSON(t *testing.T, eventType string, actor, payload map[string
 func decodeEvent(t *testing.T, eventType string, actor, payload map[string]any) decodedMessage {
 	t.Helper()
 	event := dispatchEventJSON(t, eventType, actor, payload)
-	decoded, err := decodeMessage("notifications.dispatch.issue.LEGION-7."+eventType, "LEGION", nil, envelopeJSON(t, "dispatch-40", "dispatch", string(event)))
+	decoded, err := decodeMessage("notifications.dispatch.issue.LEGION-7."+eventType, "LEGION", nil, envelopeJSON(t, "dispatch-40", "dispatch", string(event)), nil)
 	if err != nil {
 		t.Fatalf("decode %s: %v, want no poison", eventType, err)
 	}
@@ -353,7 +353,7 @@ func TestADispatchIssueEventCarriesItsClaimHolder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			decoded, err := decodeMessage("notifications.dispatch.issue.CAPTURE-3.issue.updated", "CAPTURE", capturedRepositories,
-				[]byte(strings.Replace(original, anchor, anchor+tc.claim, 1)))
+				[]byte(strings.Replace(original, anchor, anchor+tc.claim, 1)), nil)
 			if err != nil {
 				t.Fatalf("decode: %v, want no poison", err)
 			}

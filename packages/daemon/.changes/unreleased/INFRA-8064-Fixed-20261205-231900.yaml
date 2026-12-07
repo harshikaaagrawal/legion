@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  The stranded report's read of a project's unfinished pod resumes finds the newest release of each resume's issue that suspended a role through the new partial index `pod_releases_issue_suspending` (migration `20261205224500`), rather than walking the project's newer releases once for each open resume. On a database seeded with one deployment's own release records (46,985 releases, 67,000 resumes), the read fell from 63,785 shared blocks a call to 1,524, and from 631 ms to 3.1 ms on the same machine; its statement and its answer are unchanged. The migration builds the index at the daemon's boot, holding writes to `pod_releases` for the build.
+time: 2026-12-05T23:19:00Z
+custom:
+  Issue: INFRA-8064

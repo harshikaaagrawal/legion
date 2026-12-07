@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/githubapp"
 )
 
 // The Pipeline page's numbers (LEGION-567 slice 3): how long PR checks, the deploy workflow's
@@ -54,22 +55,27 @@ const (
 	OutcomeCancelled Outcome = "cancelled"
 )
 
-// OutcomeOf is a conclusion as the Pipeline counts it (pipeline.py:38-47): success; failure for
-// failure or timed_out; cancelled; anything else (skipped, startup_failure, still running) is not
-// counted, and the second result is false.
+// OutcomeOf is a conclusion as the Pipeline counts it, by the conclusion's class
+// (githubapp.Conclusion.Class): a pass is a success, a fail a failure and cancelled is cancelled;
+// no result and a run still in progress are not counted, and the second result is false. It reads
+// stored conclusions, which hold only the values their columns take: success, failure and
+// cancelled for a run, and skipped and timed_out too for a job. The intake and the reconcile store
+// any other conclusion as none (delivery.StoredRun and delivery.RunJobs), so startup_failure,
+// action_required and stale reach no measure.
 func OutcomeOf[C ~string](conclusion *C) (Outcome, bool) {
 	if conclusion == nil {
 		return "", false
 	}
-	switch string(*conclusion) {
-	case "success":
+	switch githubapp.Conclusion(*conclusion).Class() {
+	case githubapp.ClassPass:
 		return OutcomeSuccess, true
-	case "failure", "timed_out":
+	case githubapp.ClassFail:
 		return OutcomeFailure, true
-	case "cancelled":
+	case githubapp.ClassCancelled:
 		return OutcomeCancelled, true
+	default:
+		return "", false
 	}
-	return "", false
 }
 
 // timed is an outcome the Pipeline times: success or failure.
@@ -577,10 +583,11 @@ func leadTimeByDay(parts []DayPart, days []string) LeadTimeTiming {
 }
 
 // LeadTimes is the two lead-time cards (pipeline.ts:31-58), each PR on its UTC merge day:
-// mergeToProduction, the DORA lead time, over the PRs that deployed (one still waiting has none
-// yet), and openedToMerge over every PR, deployed or not; each shown day's PRs built into that
-// day's parts (MergeToProductionDay, OpenToMergeDay) and folded by FoldLeadTime. A PR merged on no
-// shown day adds nothing.
+// mergeToProduction, the DORA lead time, over the PRs that deployed and are lead-timed
+// (PR.LeadTimed: one still waiting has none yet, and one merged before its repository's first
+// deploy has none), and openedToMerge over every PR, deployed or not; each shown day's PRs built
+// into that day's parts (MergeToProductionDay, OpenToMergeDay) and folded by FoldLeadTime. A PR
+// merged on no shown day adds nothing.
 func LeadTimes(prs []PR, days []string) (mergeToProduction, openedToMerge LeadTimeTiming) {
 	midnights, byDay := onShownDays(prs, func(pr PR) time.Time { return pr.MergedAt }, days)
 	var merged, opened []DayPart

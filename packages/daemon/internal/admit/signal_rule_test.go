@@ -134,6 +134,7 @@ func signalRuleReaders() []slotRuleReader {
 // promotes as at any event, so the waiting root takes the free slot, with no tick notice queued
 // although a controller is registered.
 func TestASignalDeadlineFactRunsOnlyThePass(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const holder, queued = "ACME-270", "ACME-271"
 	registerControllerFor(t, pool, acmeProject)
@@ -168,6 +169,7 @@ func TestASignalDeadlineFactRunsOnlyThePass(t *testing.T) {
 // signal is over its limit or every one is under it: three holders fill the ceiling of 3, and none
 // leaves, and the root waiting for a slot starts at none.
 func TestASignalOverItsLimitTakesNoSlotBack(t *testing.T) {
+	t.Parallel()
 	holders := []string{"ACME-275", "ACME-276", "ACME-277"}
 	const queued = "ACME-278"
 	for _, snapshot := range []struct {
@@ -196,11 +198,12 @@ func TestASignalOverItsLimitTakesNoSlotBack(t *testing.T) {
 	}
 }
 
-// A tick's pass under a rule that admits by signals gives back each slot the daemon's own rule gives
-// back and starts each P0 issue outside the cap that it starts, and starts no issue below P0: the
-// holder that waits on an unfinished link gives its slot back, the P0 root starts outside the cap,
-// and the root at P1 waits for a pass of an event or of a signal's deadline, which then starts it.
+// A tick under a signal rule gives back a slot held by an issue waiting on a Dispatch link.
+// That release changes the line, so no issue starts until the daemon has a current decision.
+// With that decision, a tick starts the P0 issue but not the P1 issue. The signal deadline's
+// pass then starts the P1 issue.
 func TestASignalRuleGivesBackAndStartsAtATickAsTheDaemonsRuleDoes(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const waiter, blocker, ranked, urgent = "ACME-280", "ACME-281", "ACME-282", "ACME-283"
 	acmeRoot(t, pool, waiter, phase.Implementing, "in_progress", "a", []string{blocker}, nil)
@@ -209,7 +212,12 @@ func TestASignalRuleGivesBackAndStartsAtATickAsTheDaemonsRuleDoes(t *testing.T) 
 	acmeQueuedRoot(t, pool, ranked, "b")
 	acmeQueuedRoot(t, pool, urgent, "c")
 	admission := signalAdmission(t, 3, signalsRule(), map[string]record.Priority{ranked: record.P1, urgent: record.P0}, killsSnapshot(1, 2))
-	tickThrough(t, pool, admission, "tick")
+	tickThrough(t, pool, admission, "tick-releases-slot")
+	if got, want := slotWord(t, pool, waiter)+"; "+openedWord(t, pool, ranked, urgent),
+		"ACME-280 holds no slot; the trees open of [ACME-282 ACME-283] are []"; got != want {
+		t.Errorf("after the release changed the line: %s\nwant %s", got, want)
+	}
+	tickThrough(t, pool, admission, "tick-with-current-rank")
 	if got, want := slotWord(t, pool, waiter)+"; "+openedWord(t, pool, ranked, urgent),
 		"ACME-280 holds no slot; the trees open of [ACME-282 ACME-283] are [ACME-283]"; got != want {
 		t.Errorf("after the tick: %s\nwant %s", got, want)
@@ -224,6 +232,7 @@ func TestASignalRuleGivesBackAndStartsAtATickAsTheDaemonsRuleDoes(t *testing.T) 
 // reading hold no start, and a signal at its limit holds it: the pass of an event starts the waiting
 // root in the first three cases and not in the last.
 func TestAnUnrecordedSignalOrAnUnsetLimitHoldsNoStart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		snapshot signals.Snapshot
@@ -253,6 +262,7 @@ func TestAnUnrecordedSignalOrAnUnsetLimitHoldsNoStart(t *testing.T) {
 // they are off, admits under the cap whatever rule it judges by, so a tick starts the waiting root
 // under signals as under the daemon's own rule.
 func TestAPassWithNoSignalsOrSignalsOffAdmitsUnderTheCap(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		configure func(*Admission)
@@ -282,6 +292,7 @@ func TestAPassWithNoSignalsOrSignalsOffAdmitsUnderTheCap(t *testing.T) {
 // reading, and the fact's transaction rolls back: the resume is not marked applied, so it applies
 // again on its next delivery, and the root waiting for a free slot of the cap does not start.
 func TestASignalReaderErrorEndsThePassAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const queued = "ACME-297"
 	acmeQueuedRoot(t, pool, queued, "a")
@@ -311,6 +322,7 @@ func TestASignalReaderErrorEndsThePassAndChangesNothing(t *testing.T) {
 // pass it is wrote before the pass: the row intake.ApplyFact writes to mark the fact applied, which
 // no other transaction sees until the fact commits.
 func TestTheSignalReaderReadsThroughThePassTransaction(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := ruledAdmission(t, 3, signalsRule(), silent())
 	var read []string

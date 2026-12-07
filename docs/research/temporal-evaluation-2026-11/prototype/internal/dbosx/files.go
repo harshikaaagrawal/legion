@@ -56,8 +56,6 @@ func Field(key string, value any) {
 	_ = os.Stdout.Sync()
 }
 
-// AppendLine appends one line to a file, creating it if it does not exist. It is how a
-// step performs the side effect the experiments count.
 func AppendLine(path, line string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -74,7 +72,6 @@ func AppendLine(path, line string) error {
 	return f.Close()
 }
 
-// ReadLines is every line of a file, and no lines at all when the file does not exist.
 func ReadLines(path string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -90,8 +87,6 @@ func ReadLines(path string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// WaitForLines blocks until a file holds at least want lines, and returns the lines it
-// holds. It fails when timeout passes first, naming how many lines it did see.
 func WaitForLines(ctx context.Context, path string, want int, timeout time.Duration) ([]string, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -122,7 +117,6 @@ func Touch(path string) error {
 	return f.Close()
 }
 
-// Exists reports whether a path is there.
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

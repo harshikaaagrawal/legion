@@ -2,6 +2,7 @@ package docs
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
@@ -14,9 +15,10 @@ const listAnchorFixture = "- a\n  - x\n  - y\n- b\n\n" + askFixture
 
 // List content an insert or a move anchors inside a list joins that list: beside the item the
 // anchor stands in, or as an item of the list whose own block the anchor is. Content that is no
-// list content keeps the document-level placement, after the block holding the anchor, so a
-// paragraph anchored on a nested item lands after the whole list and one anchored on a block of a
-// decision lands beside the decision rather than in it.
+// list content lands beside the block holding the anchor among the children of that block's own
+// parent - the innermost typed block, list item or blockquote holding it - or of the document
+// where none does, so a paragraph anchored on a nested item's text lands in that item, beside its
+// text, and one anchored on a block of a decision lands in the decision, beside that block.
 func TestApplyOperationListContentJoinsTheAnchorsList(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -62,7 +64,7 @@ func TestApplyOperationListContentJoinsTheAnchorsList(t *testing.T) {
 			op: func(t *testing.T, tree *pmdoc.Node) model.EditOp {
 				return model.EditOp{Op: "insert", Markdown: "Plain.", After: "block:" + blockIDOfText(t, tree, "x")}
 			},
-			want: "- a\n  - x\n  - y\n- b\n\nPlain.\n\n" + askFixture,
+			want: "- a\n  - x\n\n    Plain.\n  - y\n- b\n\n" + askFixture,
 		},
 		{
 			name: "an insert of a paragraph on a block of a decision",
@@ -73,7 +75,7 @@ func TestApplyOperationListContentJoinsTheAnchorsList(t *testing.T) {
 					After:    "block:" + blockIDOfText(t, tree, "Which transport?"),
 				}
 			},
-			want: "- a\n  - x\n  - y\n- b\n\n" + askFixture + "\nPlain.\n",
+			want: "- a\n  - x\n  - y\n- b\n\n" + strings.Replace(askFixture, "Which transport?\n", "Which transport?\n\nPlain.\n", 1),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -97,7 +99,8 @@ func TestApplyOperationListContentJoinsTheAnchorsList(t *testing.T) {
 }
 
 // A move of a list item anchored outside every list is still the move no list can take: the item
-// cannot stand at document level.
+// cannot stand in the decision whose paragraph the anchor names, where a move of any other block
+// lands.
 func TestApplyOperationMoveOfAListItemOutsideEveryListIsRefused(t *testing.T) {
 	t.Parallel()
 	tree, err := parseInput(listAnchorFixture)

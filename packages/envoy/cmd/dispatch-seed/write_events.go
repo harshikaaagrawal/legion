@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/rank"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
 )
 
@@ -17,7 +19,7 @@ import (
 // type that is not read in bulk needs, and who writes the turn's events. Two of the measured
 // statements read an event by its type, and each reads only events whose type does not come from
 // this list: the backlog move read the status moves, which are written as `issue.updated`
-// (planStatusMoves), and the agents' answers read a person's words
+// (planIssueUpdates), and the agents' answers read a person's words
 // (model.PersonWordsEventTypesSQL), which in its window are the deliveries and the messages of the
 // seed's person on a project (fillerEvent). So what matters of the turns is that the column holds
 // types a reader knows rather than one made-up value.
@@ -52,12 +54,12 @@ type eventTurn struct {
 }
 
 // The turns of eventTurns whose events fillerEvent can write as a type the keyword fill reads:
-// statusMoveTurn's are the events planStatusMoves draws the status moves from, which a session
-// writes, and personMessageTurn's, which the seed's person writes, are that person's messages
-// where the owner is a document or a project. sessionTurnsPerCycle checks both actors against
-// eventTurns.
+// issueUpdateTurn's are the events planIssueUpdates draws the updates of an issue from, which a
+// session writes, and personMessageTurn's, which the seed's person writes, are that person's
+// messages where the owner is a document or a project. sessionTurnsPerCycle checks both actors
+// against eventTurns.
 const (
-	statusMoveTurn    = 1
+	issueUpdateTurn   = 1
 	personMessageTurn = 3
 )
 
@@ -67,11 +69,11 @@ const (
 var sessionTurnsPerCycle, sessionTurnsBefore = countSessionTurns()
 
 // countSessionTurns counts the session turns of eventTurns, and refuses a table whose turns
-// disagree with the actors statusMoveTurn and personMessageTurn are written by: a status move is
-// a session's update of its issue, and a person's message is the seed's person's.
+// disagree with the actors issueUpdateTurn and personMessageTurn are written by: an update of an
+// issue is a session's, and a person's message is the seed's person's.
 func countSessionTurns() (int, []int) {
-	if !eventTurns[statusMoveTurn].bySession {
-		panic("dispatch-seed: statusMoveTurn is a turn of eventTurns the seed's person writes, not a session")
+	if !eventTurns[issueUpdateTurn].bySession {
+		panic("dispatch-seed: issueUpdateTurn is a turn of eventTurns the seed's person writes, not a session")
 	}
 	if eventTurns[personMessageTurn].bySession {
 		panic("dispatch-seed: personMessageTurn is a turn of eventTurns a session writes, not the seed's person")
@@ -240,46 +242,65 @@ func askOpenedPayload(ask model.Ask, scope string) (string, error) {
 	return string(encoded), nil
 }
 
-// statusMoveOneIn is how many filler events of the status-move turn (statusMoveTurn) there are
-// for each one that records a status move. Each event of that turn stands for an update of its
-// issue, and only a move is written as one, as `issue.updated` (fillerEvent). The status is one of
-// the fields an issue update can move (api's issueChangedFields names fourteen: the title, the
-// rank, the priority, the assignee, the labels, the parent, the blockers and the rest). Legion's
-// workflow moves an issue's status at each step of its life: out of triage, into the queue or into
-// backlog or icebox, and through each phase to retro. So the status is a common field of an
-// update, but the other fields together are moved more often. One in three is the seed's own
-// estimate of that share, not a count from production. Each issue holds about ten filler events
-// of that turn at every scale (fifty filler events, one turn in five), so one in three gives an
-// issue about three moves, which is the walk from triage of an issue in the middle of its
-// lifecycle.
+// statusMoveOneIn is how many filler events of the update turn (issueUpdateTurn) there are for
+// each one that records a status move. Each event of that turn stands for an update of its issue,
+// and only a move and a re-rank are written as one, as `issue.updated` (planIssueUpdates,
+// fillerEvent). The status is one of the fields an issue update can move (api's
+// issueChangedFields names fourteen: the title, the rank, the priority, the assignee, the labels,
+// the parent, the blockers and the rest). Legion's workflow moves an issue's status at each step
+// of its life: out of triage, into the queue or into backlog or icebox, and through each phase to
+// retro. So the status is a common field of an update, but the other fields together are moved
+// more often. One in three is the seed's own estimate of that share, not a count from production.
+// Each issue holds about ten filler events of that turn at every scale (fifty filler events, one
+// turn in five), so one in three gives an issue about three moves, which is the walk from triage
+// of an issue in the middle of its lifecycle.
 const statusMoveOneIn = 3
 
 // statusMoveEvent is the SQL predicate, on the event aliased e, that holds for a status move: an
 // `issue.updated` event whose payload names `status` in `changed`, which are the conditions the
 // backlog move read sets on the event beside its status (api's backlogMoveLateral). The report
-// counts the moves by it, and the seed's test reads them by it.
+// counts the moves by it, and tells the re-ranks (planIssueUpdates) from them by it.
 const statusMoveEvent = `e.type = 'issue.updated' and e.payload->'changed' @> '"status"'::jsonb`
 
-// planStatusMoves chooses the filler events of the status-move turn that record a status move,
-// and the status each one moves its issue into, by the position of the event in events. Each such
-// event is a move with odds of one in statusMoveOneIn, drawn from a random source of its own, so
-// the draws of the other steps do not move. The moves of an issue walk the lifecycle
-// (model.IssueStatuses) from triage, where every issue is created (model.IssueStatusTriage).
-// Each move goes to a status the issue does not stand in, as a status write must for its event
-// to name `status` in `changed` (api's issueChangedFields). The newest move, by seq, goes into
-// the status that the issue's row holds now. So the newest move of an issue in `backlog` or
-// `icebox` is into that status, which is the event the backlog move read finds (api's
-// backlogMoveLateral), and the moves before it go into and out of the other statuses, backlog
-// and icebox among them.
+// issueUpdate is a filler event of the update turn (issueUpdateTurn) that planIssueUpdates writes
+// as an `issue.updated` of its issue: the field the write changes, `status` for a status move and
+// `rank` for a re-rank; the status the issue stands in once it is written, the one a move moves it
+// into; and ranksAfter, how many re-ranks of the issue come after it, which is how far the rank its
+// payload carries stands from the rank of the issue's row (rankBefore).
+type issueUpdate struct {
+	changed    string
+	status     string
+	ranksAfter int
+}
+
+// planIssueUpdates chooses the filler events of the update turn that record an update of their
+// issue, by the position of the event in events: the status moves, with the status each one moves
+// its issue into, and the re-ranks. Each event of the turn is a move with odds of one in
+// statusMoveOneIn, drawn from a random source of its own, so the draws of the other steps do not
+// move. The moves of an issue walk the lifecycle (model.IssueStatuses) from triage, where every
+// issue is created (model.IssueStatusTriage). Each move goes to a status the issue does not stand
+// in, as a status write must for its event to name `status` in `changed` (api's
+// issueChangedFields). The newest move, by seq, goes into the status that the issue's row holds
+// now. So the newest move of an issue in `backlog` or `icebox` is into that status, which is the
+// event the backlog move read finds (api's backlogMoveLateral), and the moves before it go into
+// and out of the other statuses, backlog and icebox among them.
 //
 // An issue that stands outside triage was moved there, so it takes at least one move: where the
 // odds chose none, one of its events of that turn is drawn to be the move. An issue that
 // stands in triage takes no move or at least two, since one move takes it out of triage. No move
 // goes into `done`: a move into `done` is an `issue.closed` event (api's patch route), which the
 // filler log does not carry. So an issue that stands in `done` takes no move.
-func (r *seedRun) planStatusMoves(events []eventRow) map[int]string {
+//
+// An issue in `backlog` or `icebox` is still edited there, as production's are: each event of
+// the turn after its newest move is a re-rank, a write of its rank alone. The backlog move read
+// stops at the move through events_backlog_moves, whose predicate holds no re-rank; read through
+// events_issue_state (asof.IssueStateTypes), which holds every `issue.updated`, it walks back over
+// the issue's re-ranks before it reaches the move. So the read's measurement without and with
+// that index (api's measureBacklogMoveAndMemberWalk) reads what the index saves. The re-ranks are
+// every event of the turn after the newest move, and take no draw.
+func (r *seedRun) planIssueUpdates(events []eventRow) map[int]issueUpdate {
 	random := rand.New(rand.NewPCG(randomSeed+5, randomSeed^0xbf58476d1ce4e5b9))
-	moves := map[int]string{}
+	planned := map[int]issueUpdate{}
 	var updates, chosen []int
 	candidates := make([]string, 0, len(model.IssueStatuses))
 	// planEvents lays out the events of the issues first, each issue's events together.
@@ -287,7 +308,7 @@ func (r *seedRun) planStatusMoves(events []eventRow) map[int]string {
 		issue := events[position].index
 		updates = updates[:0]
 		for ; position < len(events) && events[position].owner == "issue" && events[position].index == issue; position++ {
-			if fillerTurn(position) == statusMoveTurn {
+			if fillerTurn(position) == issueUpdateTurn {
 				updates = append(updates, position)
 			}
 		}
@@ -307,6 +328,10 @@ func (r *seedRun) planStatusMoves(events []eventRow) map[int]string {
 		case len(chosen) == 1 && status == model.IssueStatusTriage:
 			chosen = chosen[:0]
 		}
+		var reranks []int
+		if len(chosen) > 0 && slices.Contains(model.IssueStatusesParked, status) {
+			reranks = updates[slices.Index(updates, chosen[len(chosen)-1])+1:]
+		}
 		from := model.IssueStatusTriage
 		for at, update := range chosen {
 			into := status
@@ -321,17 +346,20 @@ func (r *seedRun) planStatusMoves(events []eventRow) map[int]string {
 				}
 				into = candidates[random.IntN(len(candidates))]
 			}
-			moves[update] = into
+			planned[update] = issueUpdate{changed: "status", status: into, ranksAfter: len(reranks)}
 			from = into
 		}
+		for at, update := range reranks {
+			planned[update] = issueUpdate{changed: "rank", status: status, ranksAfter: len(reranks) - 1 - at}
+		}
 	}
-	return moves
+	return planned
 }
 
-// movedIssueQuery reads each issue as the payload of a status move carries it: the columns of
-// its row that api's issueRowStatement reads, its blockers, its primary document, and the
-// repository it resolves to by the server's own rule (refs.IssueRepoTerms).
-var movedIssueQuery = `with recursive subjects as (select key from issues), ` + refs.IssueRepoTerms + `
+// updatedIssueQuery reads each issue as the payload of its updates carries it: the columns of its
+// row that api's issueRowStatement reads, its blockers, its primary document, and the repository
+// it resolves to by the server's own rule (refs.IssueRepoTerms).
+var updatedIssueQuery = `with recursive subjects as (select key from issues), ` + refs.IssueRepoTerms + `
 	select i.key, i.project_key, i.number, i.title, i.priority, i.rank, i.labels, i.parent_key,
 	       coalesce((select array_agg(l.target_key order by l.target_key) from issue_links l
 	                 where l.issue_key = i.key and l.kind = 'blocked_by'), '{}'),
@@ -341,13 +369,11 @@ var movedIssueQuery = `with recursive subjects as (select key from issues), ` + 
 	from issues i
 	` + refs.IssueRepoJoin
 
-// statusMovePayloads is the payload of a status move of each issue, by key, built as the patch
-// route builds it (api's newIssueEventPayload, over model.NewIssueEventPayload): the issue as its
-// row holds it (movedIssueQuery); no reference changes, as on every write that indexes no text;
-// `changed` naming the status alone; the issue's parent chain, parent first up to the root, as
-// `ancestors`; and an empty `thread_logins`, as on every status move that moves no assignee and
-// closes or reopens nothing. statusMovePayload fills in the status, the time and the seq of each
-// move.
+// issuePayloads is the payload of the updates of each issue, by key, built as the patch route
+// builds it (api's newIssueEventPayload, over model.NewIssueEventPayload): the issue as its row
+// holds it (updatedIssueQuery); no reference changes, as on every write that indexes no text; and
+// the issue's parent chain, parent first up to the root, as `ancestors`. issueUpdatePayload fills
+// in what each update changed, the status, the rank, `thread_logins`, the time and the seq.
 //
 // The issue's advances and its components are left empty. The server resolves both up the
 // parent chain on each read of the issue (api's issueAdvancesTerms and issueComponentsTerms,
@@ -357,10 +383,10 @@ var movedIssueQuery = `with recursive subjects as (select key from issues), ` + 
 // `ancestors` and `thread_logins`, and the activity list and the backlog move read its status and
 // `changed`. The seed writes no claim, no external link and no document of a role, so the issue
 // holds none of them.
-func (r *seedRun) statusMovePayloads(ctx context.Context) (map[string]model.IssueEventPayload, error) {
-	rows, err := r.database.Pool.Query(ctx, movedIssueQuery)
+func (r *seedRun) issuePayloads(ctx context.Context) (map[string]model.IssueEventPayload, error) {
+	rows, err := r.database.Pool.Query(ctx, updatedIssueQuery)
 	if err != nil {
-		return nil, fmt.Errorf("read the issues the status moves carry: %w", err)
+		return nil, fmt.Errorf("read the issues the updates carry: %w", err)
 	}
 	defer rows.Close()
 	payloads := make(map[string]model.IssueEventPayload, len(r.plan.issues))
@@ -372,7 +398,7 @@ func (r *seedRun) statusMovePayloads(ctx context.Context) (map[string]model.Issu
 			&issue.Rank, &issue.Labels, &issue.Parent, &issue.BlockedBy, &issue.Assignee, &issue.Route,
 			&createdBy, &issue.CreatedAt, &issue.ClosedAt, &issue.PrimaryArtifactID,
 			&issue.Repo, &issue.ResolvedRepo, &tooDeep); err != nil {
-			return nil, fmt.Errorf("read the issues the status moves carry: %w", err)
+			return nil, fmt.Errorf("read the issues the updates carry: %w", err)
 		}
 		if tooDeep {
 			return nil, fmt.Errorf("issue %s has a parent chain deeper than the repository walk reads", issue.Key)
@@ -381,13 +407,10 @@ func (r *seedRun) statusMovePayloads(ctx context.Context) (map[string]model.Issu
 			return nil, fmt.Errorf("decode the author of issue %s: %w", issue.Key, err)
 		}
 		issue.ExternalLinks = []model.ExternalLink{}
-		payload := model.NewIssueEventPayload(issue, model.ReferenceChanges{})
-		payload.Changed = []string{"status"}
-		payload.ThreadLogins = []string{}
-		payloads[issue.Key] = payload
+		payloads[issue.Key] = model.NewIssueEventPayload(issue, model.ReferenceChanges{})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the issues the status moves carry: %w", err)
+		return nil, fmt.Errorf("read the issues the updates carry: %w", err)
 	}
 	for key, payload := range payloads {
 		ancestors := []string{}
@@ -400,30 +423,60 @@ func (r *seedRun) statusMovePayloads(ctx context.Context) (map[string]model.Issu
 	return payloads, nil
 }
 
-// statusMovePayload is the payload of event, a move of its issue into status: the issue's payload
-// (statusMovePayloads) with that status, the event's time as the time the row was last written,
-// and the event's seq as the issue's last_seq, as the append fills it in
-// (model.IssueEventPayload.WithOwnerLastSeq).
-func statusMovePayload(payload model.IssueEventPayload, status string, event eventRow) (string, error) {
-	payload.Status = status
+// changedStatus and changedRank are the `changed` of a status move and of a re-rank. Every payload
+// shares one of the two, which json.Marshal only reads.
+var changedStatus, changedRank = []string{"status"}, []string{"rank"}
+
+// issueUpdatePayload is the payload of event, an update of its issue: the issue's payload
+// (issuePayloads) with the status the update leaves it in and the rank it leaves it at
+// (rankBefore), `changed` naming the field it changes, the event's time as the time the row was
+// last written, and the event's seq as the issue's last_seq, as the append fills it in
+// (model.IssueEventPayload.WithOwnerLastSeq). A status move carries an empty `thread_logins`, as
+// every status move that moves no assignee and closes or reopens nothing does, and a re-rank
+// carries none, as a write that moves neither the status nor the assignee (api/issue_patch.go).
+func issueUpdatePayload(payload model.IssueEventPayload, update issueUpdate, event eventRow) (string, error) {
+	payload.Status = update.status
+	payload.Rank = rankBefore(payload.Rank, update.ranksAfter)
+	payload.Changed = changedRank
+	if update.changed == "status" {
+		payload.Changed, payload.ThreadLogins = changedStatus, []string{}
+	}
 	payload.UpdatedAt = event.createdAt
 	encoded, err := json.Marshal(payload.WithOwnerLastSeq(event.seq))
 	if err != nil {
-		return "", fmt.Errorf("encode the status move of issue %s at seq %d: %w", payload.Key, event.seq, err)
+		return "", fmt.Errorf("encode the %s update of issue %s at seq %d: %w", update.changed, payload.Key, event.seq, err)
 	}
 	return string(encoded), nil
 }
 
-// fillerEvent is the type and the payload of the filler event at position, event in the plan. A
-// status move (moves, planStatusMoves) is an `issue.updated` carrying the payload the patch route
-// gives one (statusMovePayload): the issue whole, whose key, title and primary document are what
-// the keyword fill reads of it. An event of the seed's person's message turn (personMessageTurn)
-// on a document or a project is a `message.created` carrying an id (fillerMessagePayload). Every
-// other event is of its turn's type (eventTurns), with a payload that only says it is seeded.
-func (r *seedRun) fillerEvent(position int, event eventRow, moves map[int]string,
-	movePayloads map[string]model.IssueEventPayload) (string, string, error) {
-	if status, move := moves[position]; move {
-		payload, err := statusMovePayload(movePayloads[r.plan.issues[event.index].Key], status, event)
+// rankBefore is the rank an issue stood at steps re-ranks before its newest one, where its row
+// holds the rank row: each re-rank moved it to a key nearer the row's, and the newest to the row's
+// own. Every key lies between the row's rank and the key after it (rank.Between(row, "")), which
+// the next issue of the project holds where there is one, since planIssues draws each issue's rank
+// after the one before it. So no two issues of a project hold one key at any point of the log, and
+// the board orders them at each point as it does now.
+func rankBefore(row string, steps int) string {
+	if steps == 0 {
+		return row
+	}
+	next, key := rank.Between(row, ""), row
+	for range steps {
+		key = rank.Between(key, next)
+	}
+	return key
+}
+
+// fillerEvent is the type and the payload of the filler event at position, event in the plan. An
+// update (updates, planIssueUpdates), a status move or a re-rank, is an `issue.updated` carrying
+// the payload the patch route gives one (issueUpdatePayload): the issue whole, whose key, title
+// and primary document are what the keyword fill reads of it. An event of the seed's person's
+// message turn (personMessageTurn) on a document or a project is a `message.created` carrying an id
+// (fillerMessagePayload). Every other event is of its turn's type (eventTurns), with a payload that
+// only says it is seeded.
+func (r *seedRun) fillerEvent(position int, event eventRow, updates map[int]issueUpdate,
+	payloads map[string]model.IssueEventPayload) (string, string, error) {
+	if update, planned := updates[position]; planned {
+		payload, err := issueUpdatePayload(payloads[r.plan.issues[event.index].Key], update, event)
 		return "issue.updated", payload, err
 	}
 	if fillerTurn(position) == personMessageTurn && event.owner != "issue" {
@@ -445,24 +498,25 @@ func fillerMessagePayload(position int) string {
 // with. Every event is published (`notify` false and `published_at` set), so a server with NATS
 // publishes no backlog of a million events on the first boot after the seed. Each event takes its
 // type and its payload from fillerEvent, so the keyword fill reads the whole log to its newest
-// event: it passes over the turns' types and reads what the status moves and the person's
+// event: it passes over the turns' types and reads what the updates of the issues and the person's
 // messages carry.
 //
 // That choice, types the fill passes over rather than payloads that name seeded items, keeps what
 // the measured statements read of the log. Every event keeps the id, the owner, the seq, the actor
 // and the time the plan gives it, and every payload but those of the person's messages on a
-// document or a project keeps its few bytes, so the statements that read events by owner and seq
-// (the appends of the five write routes, the priorities read's newest event), by actor and time
-// (agentLastActivity) or in id order read the rows they read before. The status moves are drawn
-// and written as before. The answers read reads a person's words only inside its window, the last
-// 72 hours of the seed's span, where every filler event is a project's (planEvents lays the owners
-// out over the span: the issues first, then the documents, then the projects, which take its last
-// 4%), and the person's messages there stay `message.created`; what leaves its indexes
-// (events_person_words_with_declines, events_person_words_destinations) is the person's filler
-// messages on issues, older than any window the read reads. Payloads that named seeded items could
-// not stand in the turns the log has - an issue holds about ten events of each turn, and only its
-// one create, and one create of each post, starts no version its rows never had - and would grow
-// each filler payload from a few bytes to an issue or a post whole.
+// document or a project and of the re-ranks keeps its few bytes, so the statements that read
+// events by owner and seq (the appends of the five write routes, the priorities read's newest
+// event), by actor and time (agentLastActivity) or in id order read the rows they read before. The
+// status moves are drawn as before. The answers read reads a person's words only
+// inside its window, the last 72 hours of the seed's span, where every filler event is a
+// project's (planEvents lays the owners out over the span: the issues first, then the documents,
+// then the projects, which take its last 4%), and the person's messages there stay
+// `message.created`; what leaves its indexes (events_person_words_with_declines,
+// events_person_words_destinations) is the person's filler messages on issues, older than any
+// window the read reads. Payloads that named seeded items could not stand in the turns the log
+// has - an issue holds about ten events of each turn, and only its one create, and one create of
+// each post, starts no version its rows never had - and would grow each filler payload from a few
+// bytes to an issue or a post whole.
 func (r *seedRun) writeEvents(ctx context.Context) error {
 	events := r.planEvents()
 	// The opening events are numbered past the filler events (askEventIDBase), which holds only
@@ -472,8 +526,8 @@ func (r *seedRun) writeEvents(ctx context.Context) error {
 			len(events), r.sizes.Events)
 	}
 	sessions := r.plan.sessions
-	moves := r.planStatusMoves(events)
-	movePayloads, err := r.statusMovePayloads(ctx)
+	updates := r.planIssueUpdates(events)
+	payloads, err := r.issuePayloads(ctx)
 	if err != nil {
 		return err
 	}
@@ -492,7 +546,7 @@ func (r *seedRun) writeEvents(ctx context.Context) error {
 					projectKey = r.plan.projects[event.index].Key
 				}
 				actor := fillerActor(index, sessions)
-				eventType, payload, err := r.fillerEvent(index, event, moves, movePayloads)
+				eventType, payload, err := r.fillerEvent(index, event, updates, payloads)
 				if err != nil {
 					return err
 				}

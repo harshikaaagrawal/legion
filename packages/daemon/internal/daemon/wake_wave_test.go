@@ -142,11 +142,13 @@ func (c *waveClock) advanceTo(at time.Time) {
 // advance moves the clock on by d.
 func (c *waveClock) advance(d time.Duration) { c.advanceTo(c.Now().Add(d)) }
 
-// advanceUntil moves the clock to due, and on from there to each next timer until done holds or no
-// timer is left (fireNext). due is a moment the state named for a wake, which the jitter of the
-// turns ahead of it can only make later (advanceToLaunch).
-func (c *waveClock) advanceUntil(due time.Time, done func() bool) {
-	c.advanceTo(due)
+// advanceUntil moves the clock on to each next timer until done holds or no timer is left
+// (fireNext), as a clock that moves on its own reaches each event in turn. It never moves the
+// clock to a moment the state named for a wake (api.WakeWaiting.DueAt): that moment is the pacer's
+// estimate, which counts each turn ahead at the limiter's mean pace (wakepace.Limiter.Pace), so
+// the jitter of the turns ahead can make the turn come before it as often as after it, and a
+// clock moved straight there would run the next wake's turn in the same instant (turnSpread).
+func (c *waveClock) advanceUntil(done func() bool) {
 	for !done() && c.fireNext() {
 	}
 }
@@ -170,20 +172,25 @@ func (c *waveClock) fireNext() bool {
 	return true
 }
 
-// advanceToLaunch moves the clock until the runtime has made want launches: first to due, the
-// moment the state named for the wake whose launch is the want-th (api.WakeWaiting.DueAt), and on
-// from there to each next timer until that launch is made. The state names the moment the pacer
-// estimates for a wake's place (wakepace.Place.Estimate): exact at the head of the queue, and for
-// a place behind it the head's turn and one interval for each place between, short of the jitter
-// those turns are still to draw. So the launch comes at the named moment or after it, never
-// before, at a turn of the pacer's own.
-func advanceToLaunch(t *testing.T, clock *waveClock, rt *waveRuntime, due time.Time, want int) {
+// advanceToLaunch moves the clock on from timer to timer until the runtime has made want
+// launches (advanceUntil), so each launch runs at a turn of the pacer's own.
+func advanceToLaunch(t *testing.T, clock *waveClock, rt *waveRuntime, want int) {
 	t.Helper()
-	clock.advanceUntil(due, func() bool { return len(rt.launches()) >= want })
-	testwait.Eventually(t, fmt.Sprintf("launch %d, due from %s", want, due), func() bool {
+	clock.advanceUntil(func() bool { return len(rt.launches()) >= want })
+	testwait.Eventually(t, fmt.Sprintf("launch %d", want), func() bool {
 		return len(rt.launches()) >= want
 	})
 }
+
+// turnSpread is how much earlier than the moment the state named for a wake its launch may run,
+// given head, the moment the same read named for the head of the queue, whose turn is the one the
+// pacer has reserved. The state counts each turn between the head's and the wake's at the
+// limiter's mean pace, an interval and a half (wakepace.Limiter.Pace), and each such turn really
+// costs an interval and the jitter it draws, from nothing to an interval: a wake k turns behind
+// the head runs no earlier than k half intervals before its moment, which is a third of the time
+// the state named between the head's turn and its own. A wake passed by a later one runs later,
+// so the bound holds on that side alone.
+func turnSpread(due, head time.Time) time.Duration { return due.Sub(head) / 3 }
 
 // waveRuntime is the fake runtime with the moment of every launch on the test's clock: what the
 // wave's consumer sees is when each process started, and the fake records the call alone.
@@ -818,24 +825,26 @@ func assertWakeLines(t *testing.T, logged *syncBuffer, kind string, moments []ti
 	}
 }
 
-// runWave moves the clock through each waiting wake's turn, in the order the state names them,
-// and requires that turn to run that wake's launch and no other: nothing goes before the moment
-// the state named for it, and the queue the state named is the order the wakes run in. The moment
-// is the pacer's estimate for the wake's place (advanceToLaunch), which a wake behind the head of
-// the queue meets late by the jitter of the turns ahead of it; before the place-based pacing the
-// state named the very moment the limiter had handed each wake, and this read that the launch ran
-// at it. before is how many launches the wave had already made when the queue was read.
+// runWave moves the clock on from timer to timer through each waiting wake's turn, in the order
+// the state names them, and requires that turn to run that wake's launch and no other: the queue
+// the state named is the order the wakes run in, and nothing goes earlier than the pace allows
+// from the head's turn. The moment the state named is the pacer's estimate for the wake's place,
+// which counts each turn ahead at the limiter's mean pace, so the jitter of the turns ahead puts
+// the launch on either side of it, and no earlier than turnSpread before it. before is how many
+// launches the wave had already made when the queue was read.
 func runWave(t *testing.T, clock *waveClock, rt *waveRuntime, waiting []api.WakeWaiting, before int) []waveLaunch {
 	t.Helper()
 	for i, wake := range waiting {
 		want := before + i + 1
-		advanceToLaunch(t, clock, rt, wake.DueAt, want)
+		advanceToLaunch(t, clock, rt, want)
 		launches := rt.launches()
 		if len(launches) != want {
 			t.Fatalf("%d launches by %s, want %d: one wake's turn runs one wake", len(launches), clock.Now(), want)
 		}
-		if got := launches[want-1]; got.claim != wake.Claim || got.at.Before(wake.DueAt) {
-			t.Fatalf("the launch at %s is %s, want %s at its own turn, no earlier than %s", got.at, got.claim, wake.Claim, wake.DueAt)
+		earliest := wake.DueAt.Add(-turnSpread(wake.DueAt, waiting[0].DueAt))
+		if got := launches[want-1]; got.claim != wake.Claim || got.at.Before(earliest) {
+			t.Fatalf("the launch at %s is %s, want %s at its own turn, no earlier than %s, the pace's fastest from the head's turn to its estimate %s",
+				got.at, got.claim, wake.Claim, earliest, wake.DueAt)
 		}
 	}
 	return rt.launches()
@@ -1384,7 +1393,7 @@ func TestEveryEventOnAWaitingClaimIsDecidedWhileTheWakesStillWait(t *testing.T) 
 			continue
 		}
 		launched++
-		advanceToLaunch(t, clock, rt, origin, launched)
+		advanceToLaunch(t, clock, rt, launched)
 		launches := rt.launches()
 		if got := launches[len(launches)-1]; len(launches) != launched || got.claim != wake.Claim {
 			t.Fatalf("launch %d is of %s, %d launches in all, want %s's, the next wake the queue held: the three events moved nobody out of the queue's order",
@@ -1556,10 +1565,12 @@ func TestARelaunchKeepsTheRunningProcessUntilItsTurnAndNoSweepReapsIt(t *testing
 	}
 
 	for _, wake := range waiting {
-		advanceToLaunch(t, clock, rt, wake.DueAt, len(rt.launches())+1)
+		advanceToLaunch(t, clock, rt, len(rt.launches())+1)
 		launches := rt.launches()
-		if got := launches[len(launches)-1]; got.claim != wake.Claim || got.at.Before(wake.DueAt) {
-			t.Fatalf("the relaunch at %s is of %s, want %s at its own turn, no earlier than %s", got.at, got.claim, wake.Claim, wake.DueAt)
+		earliest := wake.DueAt.Add(-turnSpread(wake.DueAt, waiting[0].DueAt))
+		if got := launches[len(launches)-1]; got.claim != wake.Claim || got.at.Before(earliest) {
+			t.Fatalf("the relaunch at %s is of %s, want %s at its own turn, no earlier than %s (turnSpread before its estimate %s)",
+				got.at, got.claim, wake.Claim, earliest, wake.DueAt)
 		}
 		was := running[wake.Claim]
 		if previous := resumedPrevious(t, rt, wake.Claim); previous.Incarnation != was.Incarnation {
@@ -1792,10 +1803,10 @@ func TestTheRefreshGateAdmitsTheRateAtEachSweepAndPostsTheControllerWhateverItHo
 	}
 
 	// Every admitted refresh runs at its turn, and the credit each took comes back there. The
-	// state names each wake's estimated turn, which the jitter of the turns ahead of it can only
-	// make later (advanceToLaunch), so the clock moves on from there to each next timer.
+	// clock moves on from timer to timer until each runs (advanceUntil), so no turn is run in the
+	// instant of another's.
 	for _, wake := range first {
-		clock.advanceUntil(wake.DueAt, func() bool { return rt.launchesOf(wake.Claim) != 0 })
+		clock.advanceUntil(func() bool { return rt.launchesOf(wake.Claim) != 0 })
 		testwait.Eventually(t, fmt.Sprintf("the relaunch of %s at its turn", wake.Claim), func() bool {
 			return rt.launchesOf(wake.Claim) == 1
 		})
@@ -2335,13 +2346,15 @@ func TestASecondStartOfAWaitingClaimTakesNoTokenAndStartsNoSecondLaunch(t *testi
 	if _, still := waitingWakeOf(t, tree, claim.RoleArchitect); still.At != wake.At {
 		t.Fatalf("the wake is due at %s after the second start, want the turn it already held, %s", still.At, wake.At)
 	}
-	// A place joined now waits one turn behind this claim's: a second place would have put it a
-	// further turn out.
+	// A place joined now waits one turn behind this claim's, which the estimate counts at the
+	// limiter's pace, the interval and the mean of its jitter (wakepace.Limiter.Pace): a second
+	// place would have put it a further turn out.
+	turn := pacedWakes().Pace()
 	probe := tree.runner.supervisor.deps.WakePace.Pacer.Join(wakepace.Second)
 	defer probe.Leave()
-	if due := probe.Estimate(); !due.Equal(wake.At.Add(testWakeInterval)) {
+	if due := probe.Estimate(); !due.Equal(wake.At.Add(turn)) {
 		t.Fatalf("a place joined after the second start is due at %s, %s past this claim's turn, want %s past it: the second start took a place",
-			due, due.Sub(wake.At), testWakeInterval)
+			due, due.Sub(wake.At), turn)
 	}
 }
 
@@ -2383,15 +2396,19 @@ func TestAReadyAndALaterNoticeLeaveThePacedCatchUpWhereTheQueueHoldsIt(t *testin
 	records := record.NewStore()
 	sup, _ := newOutboxSupervisor(t, "legion", t.TempDir())
 	clock := &waveClock{now: wakeOrigin}
-	// Jitter the first interval only. The pending turn already includes that jitter when the
-	// later notice reads its estimate, so the notice and catch-up are due in the same drain.
-	first := true
+	// A jitter whose mean is half an interval, as the limiter's contract states (wakepace.New),
+	// and which varies, as assertSpread asks: alternately a quarter and three quarters of an
+	// interval. The pending turn already includes its draw when the later notice reads the
+	// catch-up's estimate, and the eighteen turns ahead of the catch-up draw nine of each, so the
+	// catch-up runs at exactly the due time the notice read (Limiter.Pace), and the notice and the
+	// catch-up are due in the same drain.
+	draws := 0
 	limiter := wakepace.New(testWakeRate, testWakeBurst, func(interval time.Duration) time.Duration {
-		if first {
-			first = false
-			return interval / 2
+		draws++
+		if draws%2 == 0 {
+			return 3 * interval / 4
 		}
-		return 0
+		return interval / 4
 	})
 	pacing := testCatchUpPacing(t, pool, limiter, clock)
 	publisher := &holderPublisher{}

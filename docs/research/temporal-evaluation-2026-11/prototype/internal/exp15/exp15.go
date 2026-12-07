@@ -83,7 +83,6 @@ type Params struct {
 	Instance       string `json:"instance"`
 }
 
-// RecordedWorkflow is the code as it stood before the change.
 func RecordedWorkflow(ctx workflow.Context, p Params) (string, error) {
 	if _, err := runStep(ctx, p, StepPlan); err != nil {
 		return "", err
@@ -95,8 +94,6 @@ func RecordedWorkflow(ctx workflow.Context, p Params) (string, error) {
 	return runStep(ctx, p, StepDeliver)
 }
 
-// ChangedWorkflow is the ordinary change: one new activity inserted in the middle,
-// with nothing said to the library about it.
 func ChangedWorkflow(ctx workflow.Context, p Params) (string, error) {
 	if _, err := runStep(ctx, p, StepPlan); err != nil {
 		return "", err
@@ -111,8 +108,6 @@ func ChangedWorkflow(ctx workflow.Context, p Params) (string, error) {
 	return runStep(ctx, p, StepDeliver)
 }
 
-// runStep calls one phase step, each of which is its own activity: inserting a step
-// is therefore inserting an activity, which is the change a workflow really makes.
 func runStep(ctx workflow.Context, p Params, name string) (string, error) {
 	return workflow.ExecuteActivity[string](ctx, workflow.ActivityOptions{
 		RetryOptions: workflow.RetryOptions{MaxAttempts: 1},

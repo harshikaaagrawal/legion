@@ -1,0 +1,6 @@
+kind: Fixed
+body: |-
+  The after-release Codex smoke (`scripts/smoke-codex-shared.sh`) now passes on Codex 0.172.0 when the plugin works. It reads a thread's reply in each record Codex writes, where it read only the legacy `agent_message` event, which 0.172.0 did not write in the captured CLI rollouts. A thread whose rollout holds no reply the smoke can read, a missing rollout among them, reads UNKNOWN rather than FAIL. For L5 it takes the one new thread that answered, wherever the `codex agents` command center started it. It turns Codex's automatic app-server updates off in its fresh Codex home, so the shared app server stays at the version under test, and each row names the version of the app server that served it; a row that another version served reads UNKNOWN. The real-Codex checks (`scripts/check-codex-shared.sh`) also run on Codex 0.174.0, hold the shared app server the same way, and name the version of the process that served each result.
+time: 2026-12-07T00:49:04Z
+custom:
+    Issue: LINUX-2717

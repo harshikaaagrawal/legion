@@ -23,17 +23,19 @@ func beforeP0() SlotRule {
 }
 
 // An issue starts outside the cap only under a rule whose field says so (StartsNow), and only by
-// its own Dispatch priority: a P0 root's child with no priority of its own takes P0 for its place
-// in the line (PriorityOf) and still starts under the cap, and so does an issue at P1 or with no
-// priority. A rule that names none is the daemon's own, whose field is on.
+// its own resolved Dispatch priority. A child placed in the P0 band by the decision can still
+// start under the cap. A rule that names none is the daemon's own, whose field is on.
 func TestAnIssueStartsOutsideTheCapByItsOwnP0UnderARuleThatSaysSo(t *testing.T) {
 	root := withPriority(linePartIssue("ACME-1", "ACME-1", "in_progress", phase.Implementing, "a"), P0)
 	child := linePartIssue("ACME-2", "ACME-1", "todo", phase.Admitted, "b")
 	urgent := withPriority(linePartIssue("ACME-3", "ACME-3", "todo", phase.Admitted, "c"), P0)
 	high := withPriority(linePartIssue("ACME-4", "ACME-4", "todo", phase.Admitted, "d"), P1)
 	none := linePartIssue("ACME-5", "ACME-5", "todo", phase.Admitted, "e")
-	if PriorityOf(child, root) != P0 {
-		t.Fatalf("the child takes %v from its P0 root for its place in the line, want P0: the premise is a child placed at P0", PriorityOf(child, root))
+	line, ok := OrderLine([]LineEntry{{Issue: child, Part: PartStarting}}, RankDecision{
+		Setting: PriorityFirst, Bands: []RankBand{{Band: "P0", Starting: []string{child.Key}}},
+	})
+	if !ok || line[0].Priority != P0 {
+		t.Fatalf("the decision must place the child in the P0 band: %v", line)
 	}
 	for _, tc := range []struct {
 		rule SlotRule
@@ -43,7 +45,7 @@ func TestAnIssueStartsOutsideTheCapByItsOwnP0UnderARuleThatSaysSo(t *testing.T) 
 		{beforeP0(), map[string]bool{"ACME-1": false, "ACME-2": false, "ACME-3": false, "ACME-4": false, "ACME-5": false}},
 		{SlotRule{}, map[string]bool{"ACME-1": true, "ACME-2": false, "ACME-3": true, "ACME-4": false, "ACME-5": false}},
 	} {
-		for _, issue := range []Issue{root, child, urgent, high, none} {
+		for _, issue := range []Issue{root, line[0].Issue, urgent, high, none} {
 			if got := tc.rule.StartsOutsideCap(issue); got != tc.want[issue.Key] {
 				t.Errorf("under the rule %q, %s at its own priority %q starts outside the cap: %t, want %t",
 					tc.rule.Name, issue.Key, issue.Priority, got, tc.want[issue.Key])

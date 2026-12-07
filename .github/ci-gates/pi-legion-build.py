@@ -24,6 +24,8 @@ GATE = gate("pi_legion_build", "pi-legion-build", reads=reads(
     (f"{FIX}/daemon-api/**", "scripts/daemon-contract.sh reads released-contracts.json and lists contracts/*.json for the number the pack writes"),
     ("scripts/third-party-notices.ts", "`scripts/pi-plugin-prepack.sh#dist/THIRD_PARTY_NOTICES` writes that file with it"),
     ("scripts/e2e/lib/**", "`packages/pi-legion/scripts/skill-scenarios/rig.test.ts#scriptFunctions` imports scripts/e2e/lib/script-functions, and the typecheck includes scripts/skill-scenarios/*.ts"),
+    ("scripts/sessions/archive.ts", "`packages/pi-legion/scripts/skill-scenarios/rebuild.ts#archivedTranscript` imports it, and the typecheck includes scripts/skill-scenarios/*.ts"),
+    ("scripts/sessions/__tests__/archive-stand-in.ts", "`packages/pi-legion/scripts/skill-scenarios/rebuild-session-archive.test.ts#StandInArchive` imports it, and the typecheck includes scripts/skill-scenarios/*.ts"),
     # What the skills' guard reads beside the skills and the package, run by
     # "Check the skills against their guard": the daemon's prompts, whose skill:// links it
     # resolves, and the Legion guides it reads.

@@ -28,6 +28,7 @@ import (
 // what has already failed. So the arm holds for a failed claim whose only queued start is the
 // one that last ran against it and failed, and the controller is told once.
 func TestTheUnreachableClaimArchitectWakeIsRaisedForAClaimItsOwnStartKeepsFailingToLaunch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	registerController(t, pool)

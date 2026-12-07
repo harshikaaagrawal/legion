@@ -1,0 +1,4 @@
+exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //:sharded_test
+-----------------------------------------------------------------------------
+sharded_test: shard 1 of 2 passes

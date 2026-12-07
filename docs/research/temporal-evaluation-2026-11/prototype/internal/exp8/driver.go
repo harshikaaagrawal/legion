@@ -37,10 +37,6 @@ const (
 	goroutineStackBytes = 8192
 )
 
-// Run is experiment 8: a workflow that waits for an answer only a person can give. It
-// measures what the wait holds while nobody answers, kills the process that is waiting
-// and lets a replacement resume the wait, then delivers the answer and shows the
-// workflow going on from where it waited.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -90,7 +86,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("unbounded-wait-available", "no: Recv takes a required timeout and checkpoints the absolute deadline it computes as a DBOS.sleep step, so an open-ended wait is a timeout long enough to outlast the person")
 	harness.Fact("wait-bound-this-run-used", Wait.String())
 
-	// 1. The process that holds the gate.
 	first, err := startWorker(ctx, "gate1", worker, cfg, schema, workflowID, workDir, true)
 	if err != nil {
 		return err
@@ -111,7 +106,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 		return err
 	}
 
-	// 2. What the wait holds, read from the process and from the database.
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -164,7 +158,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("held-while-waiting-row-bytes", bytes)
 	harness.Fact("connection-model-read-from-the-library", "DBOS holds one pool for the process and one further connection for the LISTEN that wakes a waiting Recv; neither is per waiting workflow, and no connection is held inside the wait")
 
-	// 3. Does the wait survive the process? The process is killed outright.
 	killedAt := time.Now()
 	if err := first.Signal(syscall.SIGKILL); err != nil {
 		return fmt.Errorf("kill gate1: %w", err)
@@ -208,7 +201,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("question-asked-times", len(questionLines))
 	harness.Fact("step-before-the-wait-re-run-on-recovery", len(questionLines) > 1)
 
-	// 4. The person answers.
 	answeredAt := time.Now()
 	if err := dbos.Send(observer, workflowID, "approved", AnswerTopic); err != nil {
 		return fmt.Errorf("send the answer to %s: %w", workflowID, err)
@@ -241,7 +233,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("notifications-rows-after-the-answer", fmt.Sprintf("%d row(s), %d of them unconsumed: DBOS marks a delivered message consumed rather than deleting it", leftover, stillWaiting))
 
-	// 5. What a wait of days costs, split into what this run timed and what it reasons.
 	reportCost(bytes, before, waiting, backends, locks, pending, answeredAt.Sub(askedAt))
 
 	harness.Fact("limit", "one gate on one PostgreSQL, waiting seconds rather than days, with one answer: it shows what a DBOS wait holds in a process and in a database and that the wait survives the process dying, while the cost of a real multi-day wait is arithmetic on this run's bytes and goroutines, not a wait this pod sat through")
@@ -296,7 +287,6 @@ func reportCost(bytes int64, before, waiting string, backends dbosx.Backends, lo
 		"this run waited seconds; the lines above extend its measured bytes and goroutines over days by arithmetic, and nothing here observed a gate that really stood for days")
 }
 
-// deadlineOf reads the absolute deadline DBOS recorded for the wait.
 func deadlineOf(observer dbos.Context, step dbosx.Step) string {
 	decoded, err := dbosx.DecodeAny(observer, *step.Output, step.Serialization)
 	if err != nil {
@@ -310,7 +300,6 @@ func deadlineOf(observer dbos.Context, step dbosx.Step) string {
 	return fmt.Sprintf("%s (epoch-ms %d, recorded as step %d %q)", at.Format(time.RFC3339), int64(ms), step.ID, step.Name)
 }
 
-// goroutineDelta is how many goroutines the one open wait added to its process.
 func goroutineDelta(before, waiting string) int {
 	b, errB := strconv.Atoi(before)
 	w, errW := strconv.Atoi(waiting)
@@ -320,7 +309,6 @@ func goroutineDelta(before, waiting string) int {
 	return w - b
 }
 
-// startWorker starts one cmd/dbosworker process in experiment 8's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, workflowID, workDir string, start bool) (*dbosx.Child, error) {
 	args := []string{
 		"-mode", "exp8",
@@ -338,7 +326,6 @@ func startWorker(ctx context.Context, name, binary string, cfg harness.Config, s
 	return dbosx.StartChild(ctx, name, binary, args, workDir, workerStartWait)
 }
 
-// waitTerminal blocks until the workflow reaches a status it cannot leave on its own.
 func waitTerminal(ctx context.Context, pool dbos.Pool, schema, workflowID string, timeout time.Duration) (dbosx.Workflow, error) {
 	deadline := time.Now().Add(timeout)
 	for {

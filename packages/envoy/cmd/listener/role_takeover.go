@@ -36,6 +36,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/sjawhar/envoy/internal/bus"
+	"github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/id"
 	"github.com/sjawhar/envoy/internal/logging"
@@ -1214,14 +1215,15 @@ func relayClaimHolder(ctx context.Context, cfg listenerDeliveryHandlerConfig, ro
 }
 
 // relayCopyFrame is the session relay's copy of a frame (keepTakenRoleFrame) within
-// roleKeepPublishWindow, or the error the relayCopy seam forces.
+// roleKeepPublishWindow, armed on the delivery configuration's clock as a keep's is
+// (keepRoleMessage), or the error the relayCopy seam forces.
 func relayCopyFrame(ctx context.Context, cfg listenerDeliveryHandlerConfig, role string, item contracts.Envelope, seq uint64) error {
 	if refuse := cfg.takeoverFaults.faults().relayCopy; refuse != nil {
 		if err := refuse(role, seq); err != nil {
 			return err
 		}
 	}
-	copyCtx, cancel := context.WithTimeout(ctx, roleKeepPublishWindow)
+	copyCtx, cancel := clock.WithShownTimeout(cfg.clk(), ctx, roleKeepPublishWindow)
 	defer cancel()
 	_, err := keepTakenRoleFrame(copyCtx, cfg, role, item, seq)
 	return err

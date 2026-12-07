@@ -86,7 +86,6 @@ func (a *Admin) Query(ctx context.Context, sql string) ([]map[string]any, error)
 	return out.Rows, nil
 }
 
-// Invocation is the part of one sys_invocation row the experiments read.
 type Invocation struct {
 	// Found is false when no row with that id exists, which is what the server shows
 	// once an invocation's retention has passed.
@@ -136,7 +135,6 @@ const invocationQuery = `SELECT i.id, i.target, i.status, i.pinned_deployment_id
 	i.completion_result, i.completion_failure
 	FROM sys_invocation i LEFT JOIN sys_invocation_state s ON i.id = s.id`
 
-// Invocation reads one invocation's row.
 func (a *Admin) Invocation(ctx context.Context, id string) (Invocation, error) {
 	rows, err := a.Query(ctx, fmt.Sprintf("%s WHERE i.id = '%s'", invocationQuery, id))
 	if err != nil {
@@ -222,13 +220,10 @@ func (i Invocation) Terminal() bool {
 	return i.Status == "completed"
 }
 
-// Succeeded reports whether the invocation finished with a value rather than a failure.
 func (i Invocation) Succeeded() bool {
 	return i.Terminal() && i.CompletionResult == "success"
 }
 
-// WaitForStatus blocks until the invocation reaches one of the wanted statuses, and
-// returns the last reading it took whether or not it got there.
 func (a *Admin) WaitForStatus(ctx context.Context, id string, timeout time.Duration, want ...string) (Invocation, error) {
 	deadline := time.Now().Add(timeout)
 	var last Invocation
@@ -255,7 +250,6 @@ func (a *Admin) WaitForStatus(ctx context.Context, id string, timeout time.Durat
 	}
 }
 
-// JournalEntry is one row of an invocation's journal as the server holds it.
 type JournalEntry struct {
 	Index     int64
 	Type      string
@@ -310,7 +304,6 @@ type JournalEvent struct {
 	Message string
 }
 
-// String is the one-line form an experiment prints.
 func (e JournalEvent) String() string {
 	if e.Message == "" {
 		return fmt.Sprintf("after %d: %s", e.Index, e.Type)
@@ -318,7 +311,6 @@ func (e JournalEvent) String() string {
 	return fmt.Sprintf("after %d: %s [%d] %s", e.Index, e.Type, e.Code, Message(e.Message))
 }
 
-// JournalEvents is everything that happened to an invocation beside its journal.
 func (a *Admin) JournalEvents(ctx context.Context, id string) ([]JournalEvent, error) {
 	rows, err := a.Query(ctx, fmt.Sprintf(
 		"SELECT after_journal_entry_index, event_type, event_json FROM sys_journal_events WHERE id = '%s' ORDER BY after_journal_entry_index", id))
@@ -347,7 +339,6 @@ func (a *Admin) JournalEvents(ctx context.Context, id string) ([]JournalEvent, e
 	return out, nil
 }
 
-// JournalEventsSummary is the one-line form of an invocation's events.
 func JournalEventsSummary(events []JournalEvent) string {
 	if len(events) == 0 {
 		return "none"
@@ -359,7 +350,6 @@ func JournalEventsSummary(events []JournalEvent) string {
 	return strings.Join(parts, "; ")
 }
 
-// JournalSummary is the one-line form of a journal, for a fact line.
 func JournalSummary(entries []JournalEntry) string {
 	if len(entries) == 0 {
 		return "empty"
@@ -439,7 +429,6 @@ func (a *Admin) invocationOp(ctx context.Context, id, op, query string) (string,
 	return status, nil
 }
 
-// do is one admin API call with a JSON request and a JSON reply.
 func (a *Admin) do(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -478,7 +467,6 @@ func (a *Admin) do(ctx context.Context, method, path string, body, out any) erro
 	return nil
 }
 
-// str is a JSON value as a string, and the empty string when the column was null.
 func str(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -490,7 +478,6 @@ func str(value any) string {
 	}
 }
 
-// num is a JSON number as an integer, and zero when the column was null.
 func num(value any) int64 {
 	switch v := value.(type) {
 	case float64:
@@ -507,7 +494,6 @@ func oneLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// maxMessage is how much of a failure message a fact line carries.
 const maxMessage = 600
 
 // Message is a failure the server recorded, fit for one fact line: folded onto one

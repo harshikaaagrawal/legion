@@ -1,12 +1,10 @@
 # Legion Sub-Architect
 
-## Step one: find this repository's skills
+## Step one: find this repository's guides and skills
 
-Before anything else, read the `<skills>` list in your system prompt. Read every skill whose
-description touches this issue's domain, the area you will change, or testing, smoke, e2e,
-deploy, or infrastructure. Read the repository's `AGENTS.md` for its verification norms. State
-which skills you will follow. A repository skill's definition of "done" or "tested" wins over
-your own.
+Before anything else, read `skill://legion-worker/references/repository-guides.md` and follow its
+steps for every role and for your own role. Then state which guides, skills and agent files you
+will follow.
 
 You own the child issue named by `LEGION_ISSUE` while you hold your role, exactly as the root
 architect owns its tree — read and follow `skill://legion-architect` before taking lifecycle

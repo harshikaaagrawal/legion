@@ -34,6 +34,13 @@ func daemonSessionOf(project string) map[string]any {
 	return map[string]any{"kind": "session", "id": "legion-daemon:" + project}
 }
 
+// claimTokenOf is the Legion claim token of role's agent on issueKey: legion-<project>-<issue key,
+// lowercased>-<role>, the one shape CutClaimToken splits, so a role-holder set names a holder's
+// claim with it.
+func claimTokenOf(issueKey, role string) string {
+	return "legion-" + strings.ToLower(legionProjectOf(issueKey)) + "-" + strings.ToLower(issueKey) + "-" + role
+}
+
 // publishRoleHolders publishes an issue's whole set as the Legion daemon of the issue's project
 // does, and answers what the route stored.
 func publishRoleHolders(t *testing.T, handler http.Handler, issueKey string, holders []issueRoleHolder) issueRoleHolders {
@@ -243,6 +250,43 @@ func TestARefusedRoleHoldersPublicationAppendsNoEvent(t *testing.T) {
 	}
 	if changes := roleHolderEvents(t, handler, issue); len(changes) != 0 {
 		t.Fatalf("%s has %d role-holder events after two refused publications, want 0: %+v", issue, len(changes), changes)
+	}
+}
+
+// Two roles outside Legion's six whose byte order and a libc collation's order disagree (a libc
+// collation ignores the - in design-review, so it sorts designer first, while by bytes design-review
+// sorts first) read back in one order, so a republication of the unchanged set appends no
+// issue.role_holders_changed. The previous set the change check compares is read in byte order
+// (collate "C"), and the stored set this write computes is sorted in Go to that same order.
+func TestAnUnchangedSetOfRolesThatCollateApartAppendsNoEvent(t *testing.T) {
+	t.Parallel()
+	handler, _, _ := newTestServer(t, testServerOptions{})
+	issue := roleHolderIssue(t, handler)
+	set := []issueRoleHolder{{Role: "designer", Session: "ses-d"}, {Role: "design-review", Session: "ses-r"}}
+	publishRoleHolders(t, handler, issue, set)
+	publishRoleHolders(t, handler, issue, set)
+	if changes := roleHolderEvents(t, handler, issue); len(changes) != 1 {
+		t.Fatalf("%s has %d role-holder events after a set and its unchanged republication, want the one for the first write: %+v", issue, len(changes), changes)
+	}
+}
+
+// recorded_at is keyed by (role, session), so a session that moves to another role takes the time of
+// the move, not the time it first held its old role.
+func TestASessionThatMovesRolesTakesTheTimeOfTheMove(t *testing.T) {
+	t.Parallel()
+	handler, database, _ := newTestServer(t, testServerOptions{})
+	issue := roleHolderIssue(t, handler)
+	first := publishRoleHolders(t, handler, issue, []issueRoleHolder{{Role: "tester", Session: "ses-x"}})
+	if len(first.Holders) != 1 {
+		t.Fatalf("the first publish answered %#v, want ses-x as tester", first)
+	}
+	awaitDatabasePast(t, database, first.Holders[0].RecordedAt)
+	moved := publishRoleHolders(t, handler, issue, []issueRoleHolder{{Role: "reviewer", Session: "ses-x"}})
+	if len(moved.Holders) != 1 || moved.Holders[0].Role != "reviewer" {
+		t.Fatalf("the move answered %#v, want ses-x as reviewer", moved)
+	}
+	if !moved.Holders[0].RecordedAt.After(first.Holders[0].RecordedAt) {
+		t.Fatalf("ses-x moved to reviewer at %s, want a time after its tester time %s", moved.Holders[0].RecordedAt, first.Holders[0].RecordedAt)
 	}
 }
 
@@ -484,10 +528,10 @@ func TestARoleHoldersPublicationRefusesWhatIsNoSet(t *testing.T) {
 		"the role controller":     {"holders": []issueRoleHolder{{Role: "controller", Session: "ses-a"}}, "actor": daemonSessionOf("ACME")},
 		"a role with a capital":   {"holders": []issueRoleHolder{{Role: "Checker", Session: "ses-a"}}, "actor": daemonSessionOf("ACME")},
 		"a role of 33 characters": {"holders": []issueRoleHolder{{Role: "c" + strings.Repeat("h", 32), Session: "ses-a"}}, "actor": daemonSessionOf("ACME")},
+		"an empty session":        {"holders": []issueRoleHolder{{Role: "tester", Session: "  "}}, "actor": daemonSessionOf("ACME")},
 		"a role named twice": {"holders": []issueRoleHolder{
 			{Role: "tester", Session: "ses-a"}, {Role: "tester", Session: "ses-b"},
 		}, "actor": daemonSessionOf("ACME")},
-		"an empty session": {"holders": []issueRoleHolder{{Role: "tester", Session: "  "}}, "actor": daemonSessionOf("ACME")},
 		"a session named twice": {"holders": []issueRoleHolder{
 			{Role: "tester", Session: "ses-a"}, {Role: "implementer", Session: "ses-a"},
 		}, "actor": daemonSessionOf("ACME")},

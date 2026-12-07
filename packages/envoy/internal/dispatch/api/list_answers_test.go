@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
@@ -23,6 +27,7 @@ type listReadOptions struct {
 	gzip    bool
 	etag    string
 	counted bool
+	timed   bool
 }
 
 // listRead is one GET of a list as alice under those options, answered however the server answers
@@ -43,6 +48,9 @@ func listRead(t *testing.T, handler http.Handler, target string, options listRea
 	}
 	if options.etag != "" {
 		request.Header.Set("If-None-Match", options.etag)
+	}
+	if options.timed {
+		request.Header.Set(contracts.DispatchTimingHeader, "1")
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -152,6 +160,45 @@ func TestAnUnchangedListAnswersNotModifiedToItsOwnETag(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTimedCommentListGetsAFreshIDWhenNotModified(t *testing.T) {
+	// Not parallel: captureLog swaps the default logger.
+	handler := newTestHandler(t)
+	_, comments, _ := listTargets(t, handler, "TIMED", 1)
+	logged := captureLog(t)
+
+	first := listRead(t, handler, comments, listReadOptions{timed: true})
+	etag := listETagOf(t, first, comments)
+	again := listRead(t, handler, comments, listReadOptions{timed: true, etag: etag})
+	requireNotModified(t, again, etag, comments)
+
+	lines := accessLines(t, logged)
+	if len(lines) != 2 {
+		t.Fatalf("two requests wrote %d access-log lines: %v", len(lines), lines)
+	}
+	ids := [2]string{}
+	for i, response := range []*httptest.ResponseRecorder{first, again} {
+		result := response.Result()
+		values := result.Header.Values(contracts.DispatchTimingIDHeader)
+		defer result.Body.Close()
+		if len(values) != 1 {
+			t.Fatalf("status %d timing headers = %q, want one", response.Code, values)
+		}
+		id, err := uuid.Parse(values[0])
+		if err != nil || id.Version() != 4 || id.String() != values[0] {
+			t.Fatalf("status %d timing ID %q is not a canonical v4 UUID", response.Code, values[0])
+		}
+		ids[i] = values[0]
+		fields := strings.Fields(lines[i])
+		if !slices.Contains(fields, fmt.Sprintf("status=%d", response.Code)) ||
+			!slices.Contains(fields, "request_id="+ids[i]) {
+			t.Errorf("status %d timing ID %q does not match access-log line: %s", response.Code, ids[i], lines[i])
+		}
+	}
+	if ids[0] == ids[1] {
+		t.Errorf("304 reused the 200 timing ID %q", ids[0])
 	}
 }
 

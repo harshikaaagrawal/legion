@@ -64,8 +64,8 @@ func (s *server) getDeliveryMeasures(w http.ResponseWriter, r *http.Request) {
 }
 
 // measuresPRs is the derived pull requests that pass the search and facets, as the measures
-// package reads them. A partial row's lead-time fields are not yet knowable, so it is skipped
-// rather than read as zero.
+// package reads them, each lead-timed as its view says (DeliveryPRView.LeadTimed). A partial row's
+// lead-time fields are not yet knowable, so it is skipped rather than read as zero.
 func (d deliveryDerived) measuresPRs() []measures.PR {
 	prs := make([]measures.PR, 0, len(d.rows))
 	for _, row := range d.rows {
@@ -75,7 +75,7 @@ func (d deliveryDerived) measuresPRs() []measures.PR {
 		}
 		prs = append(prs, measures.PR{
 			ID: view.ID, CreatedAt: *view.CreatedAt, MergedAt: *view.MergedAt, FirstCommitAt: view.FirstCommitAt,
-			DeployRunID: view.DeployRun, DeployedAt: view.DeployedAt, Rework: view.Rework,
+			DeployRunID: view.DeployRun, DeployedAt: view.DeployedAt, LeadTimed: view.LeadTimed != nil && *view.LeadTimed, Rework: view.Rework,
 		})
 	}
 	return prs

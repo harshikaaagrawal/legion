@@ -22,20 +22,23 @@ import {
   newestMessage,
   ompNatsGuard,
   ompRoot,
+  ownMessages,
   type Request,
   sendRelayFrame,
   serveStandin,
   spawnRpc,
+  transcriptRecordsIn,
   writeStandinProfile,
 } from "@legion/pi-shared/test/omp-harness";
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { settled, until } from "@legion/test-fixtures/wait";
 import { connect, headers, StringCodec } from "nats";
 import { z } from "zod";
+import { STOP_WITHDRAWN_ENTRY } from "../src/stop-withdrawn";
 
 // Run these rows on their own: bun run test extensions/live-stop-omp.test.ts.
-// The model and Dispatch are stand-ins. Only the pinned host and real NATS can show that an
-// interrupt ends the host's turn without ending the process or taking its queued Send.
+// The model and Dispatch are stand-ins. Only the pinned host and real NATS can show that Stop
+// withdraws queued Sends without recording them or passing them to a later model request.
 const { skip, setup } = ompNatsGuard();
 const STOP_LIMIT_MS = 2_000;
 const cleanup: Cleanup = [];
@@ -59,6 +62,15 @@ const RpcState = z.object({
 const AssistantEntry = z.object({
   type: z.literal("message"),
   message: z.object({ role: z.literal("assistant"), stopReason: z.string().optional() }),
+});
+
+const UserEntry = z.object({
+  type: z.literal("message"),
+  message: z.object({
+    role: z.literal("user"),
+    tag: z.string().optional(),
+    content: z.unknown(),
+  }),
 });
 
 interface ModelTurn {
@@ -239,6 +251,7 @@ async function startSession() {
   return {
     events,
     frames,
+    requests,
     observe,
     root,
     sid,
@@ -286,6 +299,7 @@ async function startSession() {
         seq,
         stopped: closed,
       });
+      return id;
     },
     async nextModel(what: string) {
       const turn = await observe(what, () => modelTurns[modelIndex]);
@@ -417,23 +431,106 @@ test.skipIf(skip)(
 );
 
 test.skipIf(skip)(
-  "a queued Send starts a new turn immediately after Stop withdraws nothing",
+  "a real host Stop withdraws a queued tagged Dispatch Send, records it privately and delivers a new resend once",
   async () => {
     const session = await startSession();
     await session.send("Hold this turn until stopped.");
     await session.nextModel("the request the stop will abort");
-    const old = await session.runningAfter(1);
-    const queued = "A Send kept in the host's queue.";
-    await session.send(queued);
+    const turnId = await session.runningAfter(1);
+    const queued = `Withdraw this queued Dispatch Send: ${randomUUID()}`;
+    const withdrawnID = await session.send(queued);
     await session.observe("the Send in the host's steering queue", async () =>
       (await session.state()).queuedMessages.steering.some((message) => message.includes(queued))
     );
-    expect(await session.interrupt(old)).toEqual(stopped);
-    const next = await session.nextModel("the queued Send to start a turn without another input");
-    expect(newestMessage(next.request.body)).toContain(queued);
-    expect(await session.runningAfter(3)).not.toBe(old);
-    expect(session.frames.slice(1).map((frame) => frame.running)).toEqual([true, false, true]);
-    next.reply([{ type: "text", text: "Read the queued Send." }]);
-    await session.waitForIdle();
+    const before = await session.state();
+    // The host can keep the first turn in memory until it has an assistant message.
+    let beforeEntries: unknown[] = [];
+    try {
+      beforeEntries = (await readFile(before.sessionFile, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    } catch (error) {
+      if (
+        typeof error !== "object" ||
+        error === null ||
+        !("code" in error) ||
+        error.code !== "ENOENT"
+      ) {
+        throw error;
+      }
+    }
+    expect(
+      beforeEntries.some((entry) => {
+        const user = UserEntry.safeParse(entry);
+        return user.success && user.data.message.tag === withdrawnID;
+      })
+    ).toBe(false);
+
+    expect(await session.interrupt(turnId)).toEqual({
+      ...stopped,
+      withdrawn: [withdrawnID],
+    });
+    const stoppedState = await session.waitForIdle();
+    expect(stoppedState.queuedMessages.steering).toEqual([]);
+    const afterStop: unknown[] = (await readFile(stoppedState.sessionFile, "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const withdrawals = transcriptRecordsIn(afterStop, STOP_WITHDRAWN_ENTRY);
+    expect(withdrawals).toHaveLength(1);
+    expect(withdrawals[0]?.data).toEqual({
+      turnId,
+      messageIds: [withdrawnID],
+      at: expect.any(Number),
+    });
+    const stoppedUsers = afterStop.flatMap((entry) => {
+      const user = UserEntry.safeParse(entry);
+      return user.success ? [user.data.message] : [];
+    });
+    expect(stoppedUsers).not.toContainEqual(expect.objectContaining({ tag: withdrawnID }));
+    expect(stoppedUsers.some((message) => JSON.stringify(message.content).includes(queued))).toBe(
+      false
+    );
+
+    const resend = `A new resend after Stop: ${randomUUID()}`;
+    const resendID = await session.send(resend);
+    const next = await session.nextModel("the new resend, not the withdrawn Send, to start a turn");
+    expect(newestMessage(next.request.body)).toContain(resend);
+    expect(JSON.stringify(ownMessages(next.request.body))).not.toContain(queued);
+    expect(await session.runningAfter(3)).not.toBe(turnId);
+    next.reply([{ type: "text", text: "Read the new resend once." }]);
+    const after = await session.waitForIdle();
+    expect(after.sessionId).toBe(session.sid);
+    expect(after.sessionFile).toBe(before.sessionFile);
+    const finalEntries: unknown[] = (await readFile(after.sessionFile, "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const users = finalEntries.flatMap((entry) => {
+      const user = UserEntry.safeParse(entry);
+      return user.success ? [user.data.message] : [];
+    });
+    expect(users.filter((message) => message.tag === withdrawnID)).toEqual([]);
+    expect(users.some((message) => JSON.stringify(message.content).includes(queued))).toBe(false);
+    expect(users.filter((message) => message.tag === resendID)).toHaveLength(1);
+    expect(
+      users.filter((message) => JSON.stringify(message.content).includes(resend))
+    ).toHaveLength(1);
+    expect(transcriptRecordsIn(finalEntries, STOP_WITHDRAWN_ENTRY)).toEqual(withdrawals);
+    const modelRequests = session.requests.filter(
+      (request) => request.path === "/anthropic/v1/messages"
+    );
+    expect(modelRequests).toHaveLength(2);
+    for (const request of modelRequests) {
+      // Read the whole request too: private entries must not leak through system context.
+      const serialized = JSON.stringify(request.body);
+      expect(serialized).not.toContain(queued);
+      expect(serialized).not.toContain(STOP_WITHDRAWN_ENTRY);
+      expect(serialized).not.toContain(withdrawnID);
+    }
+    expect(
+      session.requests.filter((request) => request.path === `/api/v1/messages/${withdrawnID}/reply`)
+    ).toEqual([]);
   }
 );

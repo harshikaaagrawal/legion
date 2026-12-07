@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+  The Claude Code bridge can stop a named turn without restarting Claude Code or replacing its session. It withdraws the person's messages that were waiting for that turn when the stop arrived, and keeps queued agent deliveries, phase notices and later messages.
+time: 2026-12-03T07:12:26Z
+custom:
+    Issue: LINUX-2414

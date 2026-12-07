@@ -152,6 +152,7 @@ func newChildAdoptionLive(t *testing.T) *childAdoptionLive {
 		tree: proof.cfg.Project + "-1", filler: proof.cfg.Project + "-2", spare: proof.cfg.Project + "-24", seq: 1,
 	}
 	r.seedTrees()
+	proof.board.approve(childAdoptionGate, 1, 1)
 	o := fakeRuntime(r.rt, r.built)
 	o.workflowTokens = &workflowTokenRecorder{}
 	o.githubAPI = childAdoptionGitHub(t)

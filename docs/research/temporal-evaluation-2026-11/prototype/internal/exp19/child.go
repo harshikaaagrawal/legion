@@ -20,11 +20,7 @@ import (
 // pidLine is what a worker helper prints once its worker is polling.
 var pidLine = regexp.MustCompile(`^` + workerPIDPrefix + `: pid=(\d+)$`)
 
-// Child is one worker process the driver started: the pid the driver got from the
-// operating system, the pid the process printed about itself, and the plumbing that
-// forwards the rest of its output to stderr and reaps it exactly once.
 type Child struct {
-	// PID is the pid exec reported, and the one pid the experiment signals.
 	PID int
 
 	name        string
@@ -124,7 +120,6 @@ func StartWorkerChild(ctx context.Context, cfg harness.Config, name, workDir, ta
 	}
 }
 
-// Alive reports whether the process still exists, by sending it the null signal.
 func (c *Child) Alive() bool {
 	return syscall.Kill(c.PID, 0) == nil
 }
@@ -139,8 +134,6 @@ func (c *Child) Signal(sig syscall.Signal) error {
 	return nil
 }
 
-// Stop takes the process group down and reaps it. It is safe to call on a process that
-// is already gone, and safe to call more than once.
 func (c *Child) Stop() {
 	if c.cmd.Process != nil {
 		// Negative pid: the process group started by Setpgid, so nothing survives.

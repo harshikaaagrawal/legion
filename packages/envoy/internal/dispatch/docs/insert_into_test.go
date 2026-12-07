@@ -118,6 +118,7 @@ func TestAnInsertIntoABlockStandsLastInsideIt(t *testing.T) {
 		refused("an insert into "+anchor, model.EditOp{Op: "insert", Into: anchor, Markdown: answerReading}, "into", `"`+anchor+`"`)
 	}
 	refused("a move naming into", model.EditOp{Op: "move", Block: "d1", Into: "block:a1"}, "into")
+	refused("a delete naming into", model.EditOp{Op: "delete", Block: "d1", Into: "block:a1"}, "into")
 	refused("an insert into the paragraph "+paragraph, model.EditOp{Op: "insert", Into: "block:" + paragraph, Markdown: "A second line.\n"},
 		"into", `block "`+paragraph+`" is a paragraph`, "holds no blocks")
 	refused("a paragraph inserted into d1 after its reading", model.EditOp{Op: "insert", Into: "block:d1", Markdown: "And we say so.\n"},

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 	"github.com/sjawhar/envoy/internal/dispatch/processes"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // refsUpdate is one row recorded by the clone-local after-update trigger on refs.
@@ -771,11 +771,7 @@ func TestTheExcerptReconciliationRecordsUnderTheOwnersLock(t *testing.T) {
 		reconcileDone <- reconcileResult{documents: docs, err: err}
 	}()
 
-	select {
-	case <-readPaused:
-	case <-time.After(15 * time.Second):
-		t.Fatal("reconciliation did not reach afterExcerptRead within 15s")
-	}
+	testwait.Receive(t, "the reconciliation to reach afterExcerptRead", readPaused)
 
 	// Commit a newer version of > 2,000 blocks so its mention stays owed at version 2.
 	doc1V2 := "Version two updated text mentions dispatch://CORE-10.\n\n" + largeListSuffix(deferBlockIndexBlocks)
@@ -850,11 +846,7 @@ func TestTheExcerptReconciliationRecordsUnderTheOwnersLock(t *testing.T) {
 		reconcile2Done <- reconcileResult{documents: docs, err: err}
 	}()
 
-	select {
-	case <-lockHeld:
-	case <-time.After(15 * time.Second):
-		t.Fatal("reconciliation did not reach afterExcerptLock within 15s")
-	}
+	testwait.Receive(t, "the reconciliation to reach afterExcerptLock, holding the owner lock", lockHeld)
 
 	writeDone := make(chan error, 1)
 	go func() {

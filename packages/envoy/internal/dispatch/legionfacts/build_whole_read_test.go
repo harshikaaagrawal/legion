@@ -134,11 +134,11 @@ func TestEachBuildReadsTheProjectWholeOnceAndNeverAgain(t *testing.T) {
 //
 // Whether the pass read the project whole is read from the record the pass writes in the
 // transaction that wrote its rows (markComputedWhole): a whole read moves that record to the
-// moment the pass ran at, and a pass that read no project whole writes no record. The moment is
-// the test's own clock, which each caller moves before its pass, so a record left by an earlier
-// pass cannot be read as this pass's own. How many issues a whole read read is the project's
-// issues, which is what ComputeProject reads (metrics.ReadProject reads every issue of the
-// project), counted before the pass runs.
+// moment its page computed at, and a pass that read no project whole writes no record. The
+// moment is the test's own clock, which each caller moves before its pass, so a record left by an
+// earlier pass cannot be read as this pass's own. How many issues a whole read read is the
+// project's issues, which is what ComputeProject reads (metrics.ReadProject reads every issue of
+// the project), counted before the pass runs.
 func makePass(t *testing.T, run *consumer) passReading {
 	t.Helper()
 	build, recorded := markedBuild(t, run)

@@ -50,13 +50,15 @@ func newAllHeadsDisk(t *testing.T) *allHeadsDisk {
 	return &allHeadsDisk{t: t, run: run, root: root, clone: clone, ws: ws, launcher: newSessionRig(t, Config{Workspace: ws})}
 }
 
-// answer is the launcher's answer to one all-head read, a refusal included.
-func (d *allHeadsDisk) answer() shimwire.WorkspaceWorkResult {
+// answer is the launcher's answer to one all-head read, a refusal included, given mergedHeads, the
+// final heads of the issue's merged pull requests the read leaves out.
+func (d *allHeadsDisk) answer(mergedHeads ...string) shimwire.WorkspaceWorkResult {
 	d.t.Helper()
 	var request shimwire.WorkspaceWork
 	if err := json.Unmarshal([]byte(`{"id":"all-heads","issue":"LEGION-208","timeoutMs":120000,"allHeads":true}`), &request); err != nil {
 		d.t.Fatal(err)
 	}
+	request.MergedHeads = mergedHeads
 	got, ok := d.launcher.roleConn.answer(request).(shimwire.WorkspaceWorkResult)
 	if !ok || got.ID != request.ID {
 		d.t.Fatalf("the launcher answered %#v, want the result of the all-head read", got)
@@ -64,10 +66,11 @@ func (d *allHeadsDisk) answer() shimwire.WorkspaceWorkResult {
 	return got
 }
 
-// read is the launcher's answer to an all-head read that must succeed and affirm its scope.
-func (d *allHeadsDisk) read() shimwire.WorkspaceWorkResult {
+// read is the launcher's answer to an all-head read that must succeed and affirm its scope, given
+// mergedHeads.
+func (d *allHeadsDisk) read(mergedHeads ...string) shimwire.WorkspaceWorkResult {
 	d.t.Helper()
-	got := d.answer()
+	got := d.answer(mergedHeads...)
 	if !got.OK {
 		d.t.Fatalf("all-head read = %+v, want a successful launcher read", got)
 	}
@@ -272,6 +275,22 @@ func TestTheLauncherReadsEveryHeadBeforeAPauseHeldDiskCanGo(t *testing.T) {
 	described := run.Run(ws, "jj", "log", "-r", "@", "--no-graph", "-T", "commit_id")
 	if got := read(); !slices.Contains(got.Commits, described) {
 		t.Fatalf("unpublished described empty commit = %+v, want %s kept", got, described)
+	}
+}
+
+// After GitHub squash-merged the issue's last pull request and deleted its branch, its final head H
+// is the one commit of the disk origin does not hold, under the empty working copy a role left on
+// it (squashMergedHead). The single-role launcher's all-head read, made in its own process
+// (readWith), leaves H out given H, as the daemon sends the merged heads it recorded: no work.
+// Given no head it counts H.
+func TestTheAllHeadReadLeavesOutTheMergedHeadTheDaemonNames(t *testing.T) {
+	d := newAllHeadsDisk(t)
+	merged := squashMergedHead(t, d.run, d.root, d.ws)
+	if got := d.read(); got.Changed || !slices.Equal(got.Commits, []string{merged}) {
+		t.Fatalf("all-head read given no merged head = %+v, want the merged head %s counted", got, merged)
+	}
+	if got := d.read(merged); got.Changed || got.Count != 0 {
+		t.Fatalf("all-head read given the merged head %s = %+v, want no work", merged, got)
 	}
 }
 
@@ -511,4 +530,27 @@ func layIssueDisk(t *testing.T, run fixturegit.Runner, root string) (clone, ws s
 	run.Run(clone, fixturegit.JJInit(clone, true)...)
 	run.Run(clone, "jj", "workspace", "add", ws, "--name", "legion-208", "--revision", "main", "-R", clone)
 	return clone, ws
+}
+
+// squashMergedHead leaves the disk layIssueDisk laid out under root holding one commit origin does
+// not: H, the final head of the issue's last pull request, after GitHub squash-merged it and
+// deleted its branch. The workspace ws commits H and pushes it as the issue's branch; origin's main
+// takes a new commit of H's tree, and the branch goes; and a fetch in ws, which keeps unreachable
+// commits as Legion's clones do, deletes the tracked local bookmark with it. The working copy stays
+// an empty commit on H, which is no ancestor of origin's main. It answers H.
+func squashMergedHead(t *testing.T, run fixturegit.Runner, root, ws string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(ws, "feature.txt"), []byte("the pull request's change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run.Run(ws, "jj", "commit", "-m", "the pull request's change")
+	merged := run.Run(ws, "jj", "log", "-r", "@-", "--no-graph", "-T", "commit_id")
+	run.Run(ws, "jj", "bookmark", "create", "legion/LEGION-208", "--revision", merged)
+	run.Run(ws, "jj", "git", "push", "--bookmark", "legion/LEGION-208")
+	origin := "--git-dir=" + filepath.Join(root, "origin")
+	squash := run.Run(root, "git", origin, "commit-tree", merged+"^{tree}", "-p", "main", "-m", "the pull request's change (#1)")
+	run.Run(root, "git", origin, "update-ref", "refs/heads/main", squash)
+	run.Run(root, "git", origin, "update-ref", "-d", "refs/heads/legion/LEGION-208")
+	run.Run(ws, "jj", "--config=git.abandon-unreachable-commits=false", "git", "fetch")
+	return merged
 }

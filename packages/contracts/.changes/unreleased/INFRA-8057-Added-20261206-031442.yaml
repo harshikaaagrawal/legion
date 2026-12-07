@@ -1,0 +1,5 @@
+kind: Added
+body: Record daemon contract entry `20261206024004` (workspace-merged-heads). The `workspace-work` frame carries the issue's merged heads, which the shim and the launcher leave out of the work they count. Daemon HTTP answer shapes are unchanged.
+time: 2026-12-06T03:14:42Z
+custom:
+    Issue: INFRA-8057

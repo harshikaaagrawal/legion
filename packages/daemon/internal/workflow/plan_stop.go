@@ -442,7 +442,8 @@ func (e *Engine) startAtFirstStep(ctx context.Context, tx pgx.Tx, s TaskScope, r
 	}
 	s.issue.Hold, s.issue.Status = nil, status
 	moved := s.issue
-	begun := record.WaitedStart{StartReport: startReport(moved, record.PhaseRow{}, pr), StartReason: reason, StepWaitFrom: phase.Held, StartMovedBack: true}
+	begun := record.WaitedStart{StartReport: startReport(moved, record.PhaseRow{}, pr), StartReason: reason, StepWaitFrom: phase.Held, StartMovedBack: true,
+		Readmission: readmissionIn(ctx, issue.Key)}
 	if len(open) > 0 {
 		at, err := e.standingPart(ctx, tx, s, nil)
 		if err != nil {
@@ -452,7 +453,8 @@ func (e *Engine) startAtFirstStep(ctx context.Context, tx pgx.Tx, s TaskScope, r
 			"tree", issue.Tree, "task", s.walk.Task, "act", "task_restarted", "from", from, "holds", first, "reason", reason)
 		waiting := s
 		waiting.issue.Phase = from
-		return e.awaitChildren(ctx, tx, waiting, childrenHold{Start: first, Task: startTaskOf(begun, moved, at), Cause: reason, Open: open})
+		return e.awaitChildren(ctx, tx, waiting, childrenHold{Start: first, Task: startTaskOf(begun, moved, at), Cause: reason, Open: open,
+			Readmission: begun.Readmission})
 	}
 	if _, err := e.putScope(ctx, tx, &s); err != nil {
 		return err
@@ -502,10 +504,18 @@ func (e *Engine) waitForFirstStep(ctx context.Context, tx pgx.Tx, s TaskScope, r
 // answers the issue as written: the task waits again with its stop's reason gone (moveTask), the
 // hold is cleared, the issue is written where its tasks put it (putScope), and its leaving held is
 // marked as a movement (the rule in dispatchIssue). Its callers each log their own act:
-// waitForFirstStep, and startAtFirstStep for a task a need of which is not done.
+// waitForFirstStep, and startAtFirstStep for a task a need of which is not done. Where a held
+// root's release ends the stop (withReadmission), the task's row keeps that person's re-admission
+// for the start of its first step (record.Store.SetStartReadmission), which admission or the
+// completion of a need makes on a later fact (startReady), so that start names it.
 func (e *Engine) waitAtNoAct(ctx context.Context, tx pgx.Tx, s *TaskScope) (record.Issue, error) {
 	if err := e.moveTask(ctx, tx, s, phase.Admitted, record.TaskPlace{}, record.TaskWaiting); err != nil {
 		return record.Issue{}, err
+	}
+	if readmission := readmissionIn(ctx, s.issue.Key); readmission != nil {
+		if err := e.store.SetStartReadmission(ctx, tx, s.issue.Key, s.issue.Generation, s.walk.Task, readmission); err != nil {
+			return record.Issue{}, err
+		}
 	}
 	s.issue.Hold = nil
 	written, err := e.putScope(ctx, tx, s)

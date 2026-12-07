@@ -1,0 +1,26 @@
+
+-external/bazel_tools/tools/test/test-setup.sh
+../ext+/ext_testK
+JAVA_RUNFILES:bazel-out/k8-fastbuild/bin/external/ext+/ext_test.runfiles$
+PATH/bin:/usr/bin:/usr/local/binM
+PYTHON_RUNFILES:bazel-out/k8-fastbuild/bin/external/ext+/ext_test.runfilesJ
+RUNFILES_DIR:bazel-out/k8-fastbuild/bin/external/ext+/ext_test.runfiles
+RUN_UNDER_RUNFILES1
+TEST_BINARY../ext+/ext_testv
+ TEST_INFRASTRUCTURE_FAILURE_FILERbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.infrastructure_failurex
+TEST_LOGSPLITTER_OUTPUT_FILEXbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.raw_splitlogs/test.splitlogsj
+TEST_PREMATURE_EXIT_FILENbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.exited_prematurely
+	TEST_SIZEmediumI
+TEST_SRCDIR:bazel-out/k8-fastbuild/bin/external/ext+/ext_test.runfiles 
+TEST_TARGET@@ext+//:ext_test
+TEST_TIMEOUT3004
+TEST_TMPDIR%_tmp/60f17e48979673aec89b11e8c38fe8de
+#TEST_UNDECLARED_OUTPUTS_ANNOTATIONSXbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifest/ANNOTATIONSw
+'TEST_UNDECLARED_OUTPUTS_ANNOTATIONS_DIRLbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifestb
+TEST_UNDECLARED_OUTPUTS_DIRCbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputsy
+ TEST_UNDECLARED_OUTPUTS_MANIFESTUbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifest/MANIFESTp
+TEST_UNUSED_RUNFILES_LOG_FILEObazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.unused_runfiles_loga
+TEST_WARNINGS_OUTPUT_FILEDbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.warnings
+TEST_WORKSPACE_main	
+TZUTCR
+XML_OUTPUT_FILE?bazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.xml:Nbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.exited_prematurely:Rbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.infrastructure_failure:Cbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs:Xbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifest/ANNOTATIONS:[bazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifest/ANNOTATIONS.pb:Ubazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.outputs_manifest/MANIFEST:Xbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.raw_splitlogs/test.splitlogs:Obazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.unused_runfiles_log:Dbazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.warnings:?bazel-out/k8-fastbuild/testlogs/external/ext+/ext_test/test.xml

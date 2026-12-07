@@ -801,11 +801,11 @@ if [ -n "$needs_dispatch" ]; then
   mkdir -p "$work/web-dist"
   keep_port dispatch_keeper dispatch_port
   # Dispatch is given the windows the two listeners judge a record by, as a deployment must give
-  # them the same (ENVOY_SESSION_LIVE_WINDOW, ENVOY_SESSION_GONE_HORIZON, cmd/dispatch/settings.go):
-  # its outbox reads the role and session buckets itself to resolve a role route's holder
-  # (roleHolderWindows, roles.NewBuckets), and at its own five-minute default it would call a
-  # holder live that both listeners already read unresponsive and forward a role-routed event at a
-  # session that answers nothing.
+  # them the same (ENVOY_SESSION_LIVE_WINDOW, ENVOY_SESSION_GONE_HORIZON,
+  # cmd/dispatch/settings_envoy.go): its outbox reads the role and session buckets itself to
+  # resolve a role route's holder (roleHolderWindows, roles.NewBuckets), and at its own five-minute
+  # default it would call a holder live that both listeners already read unresponsive and forward a
+  # role-routed event at a session that answers nothing.
   start_kept dispatch dispatch_keeper DISPATCH_LISTEN_FD -- env -i PATH="$PATH" HOME=/nonexistent LEGION_E2E_RUN="$work" \
     XDG_CONFIG_HOME=/nonexistent XDG_DATA_HOME=/nonexistent DISPATCH_LISTEN_FD=3 \
     DATABASE_URL="$database_url" DISPATCH_AGENT_TOKEN="$(cat "$work/dispatch-token")" \

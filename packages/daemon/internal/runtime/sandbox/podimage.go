@@ -60,21 +60,45 @@ func (r *Runtime) IssuePodImage(issue string) runtime.PodImage {
 // pod, or a pod recorded at or above that contract, whatever image it runs. It reads the informers'
 // stores and the runtime's clock alone, and makes no API call, as PodLacks does.
 func (r *Runtime) PodLacksTaskBranch(issue string) (string, bool) {
+	return r.livePodBelow(issue, Contracts.BelowTaskBranch)
+}
+
+// PodLacksMergedHeads satisfies runtime.IssuePodMergedHeads: the uid of the issue's live pod
+// (IssuePodContract) whose record of its maker is below the first contract whose shim and launcher
+// leave a workspace read's merged heads out of the work they count, or records no maker, and true
+// (Contracts.BelowMergedHeads); "" and false where the issue has no Sandbox, no live pod, or a pod
+// recorded at or above that contract, whatever image it runs. It reads the informers' stores and
+// the runtime's clock alone, and makes no API call: the daemon asks it of each issue's pod at each
+// sweep.
+func (r *Runtime) PodLacksMergedHeads(issue string) (string, bool) {
+	return r.livePodBelow(issue, Contracts.BelowMergedHeads)
+}
+
+// livePodBelow is the uid of the issue's live pod and true where below, one of the rules that read
+// a pod's record of its maker against an entry (Contracts.BelowTaskBranch,
+// Contracts.BelowMergedHeads), holds that pod below the entry under this runtime's contracts, and
+// "" and false otherwise: the one reading of PodLacksTaskBranch and PodLacksMergedHeads.
+func (r *Runtime) livePodBelow(issue string, below func(Contracts, PodContract) bool) (string, bool) {
 	pod, live := r.IssuePodContract(issue)
-	if !live || !r.contracts.BelowTaskBranch(pod) {
+	if !live || !below(r.contracts, pod) {
 		return "", false
 	}
 	return pod.Pod, true
 }
 
-var _ runtime.IssuePodTaskBranches = (*Runtime)(nil)
+var (
+	_ runtime.IssuePodTaskBranches = (*Runtime)(nil)
+	_ runtime.IssuePodMergedHeads  = (*Runtime)(nil)
+)
 
 // IssuePodContract is the contract the live pod of issue's Sandbox records its maker at
 // (contractAnnotation, read from the stored Sandbox's pod template), with that pod's uid, and
 // whether a live pod is there to read: the daemon reads it before it hands a reviewer a task, and
 // at each sweep, against its own floor (Contracts.Below), since a reviewer works only in a pod at
-// or above the floor (internal/daemon's reviewerPods), and PodLacksTaskBranch reads it against
-// the first contract whose shim adopts a task's own branch (Contracts.BelowTaskBranch). live is
+// or above the floor (internal/daemon's reviewerPods), PodLacksTaskBranch reads it against the
+// first contract whose shim adopts a task's own branch (Contracts.BelowTaskBranch), and
+// PodLacksMergedHeads against the first whose shim and launcher leave a workspace read's merged
+// heads out (Contracts.BelowMergedHeads). live is
 // false where the Sandbox holds no pod a launch would keep, by the one reading relaunch keeps a pod
 // by (podLiveness): no Sandbox, a suspended one, no pod of its own, a pod that ended, whose init
 // container failed, or that its node has not started past its start bound, the longer one of a

@@ -106,10 +106,13 @@
 # PRIVATE_NAME_SCAN_ROOT names: private-names.yaml's job checks the base branch out beside the
 # pull request's head and runs the base's copy of this script over the head that way, so the head's
 # files are read as data and its own copy of this script never runs. With arguments it scans each
-# named directory or file instead,
-# tracked or not (find -print0); docs-site.yaml's private-names job passes it the built site
-# (docs/site/dist), whose generated reference pages and copied media captions exist only after
-# the build, and check-pr-text.sh a pull request's title, body, branch name, commits (each one's
+# named directory or file instead, tracked or not (find -print0), and runs no git, so its root
+# need be no repository: .github/actions/private-names-packed-plugin lays a packed plugin's dist/
+# and legion/ out at their repository path below a directory of its own, names that directory
+# PRIVATE_NAME_SCAN_ROOT and passes it the two, so each path is read from that root as the
+# repository's own. docs-site.yaml's build job passes it the built site (docs/site/dist), whose
+# generated reference pages and copied media captions exist only after the build, and
+# check-pr-text.sh a pull request's title, body, branch name, commits (each one's
 # message, author and committer), issue comments, reviews and review comments. The first two
 # rules and the fifth also read every listed path, directories included, as git and find print it
 # unquoted. The contents read are the listed regular files: a symbolic link is not followed,
@@ -142,10 +145,11 @@
 # PRIVATE_NAME_TERMS from its own `release` Environment.
 # CI runs it public-only (PRIVATE_NAME_PUBLIC_ONLY=yes, no list) over the repository in
 # ci-job-lint.yaml's private-names job, which ci.yaml's lint job calls; over the built site in
-# docs-site.yaml's private-names job, which ci.yaml's docs job and docs-pages.yaml's build job
-# call; over the packed plugin in ci-job-claude-envoy.yaml's private-names job; and over a pull
-# request's text through check-pr-text.sh (ci.yaml's pr-title job at each push to a pull request
-# that is not a draft, when a draft is marked ready and on the merge queue's group, and
+# docs-site.yaml's build job, which ci.yaml's docs job and docs-pages.yaml's build job call; over
+# the packed plugin in ci-job-claude-envoy.yaml's claude-envoy job, through
+# .github/actions/private-names-packed-plugin; and over a pull request's text through
+# check-pr-text.sh (ci.yaml's pr-title job at each push to a pull request that is not a draft,
+# when a draft is marked ready and on the merge queue's group, and
 # pr-title.yaml when the pull request is edited); and in its tests, in ci.yaml's test job and its
 # private-names-port job, which run with placeholder terms of their own and no secret.
 set -euo pipefail

@@ -88,6 +88,16 @@
         ]
       }
     ],
+    "rank": {
+      "setting": "priority_first",
+      "order": [
+        "LEGION-212",
+        "LEGION-211",
+        "LEGION-216"
+      ],
+      "readAt": "2126-09-22T09:17:30Z",
+      "unread": null
+    },
     "slots": {
       "inUse": 8,
       "cap": 7,
@@ -116,10 +126,10 @@
         "count": 0
       },
       "belowFirstWaiting": {
-        "count": 7,
+        "count": 6,
         "first": "LEGION-211"
       },
-      "line": "slots: 8 of 7 in use (1 P0): 2 working, 4 stopped (oldest 2126-09-19T10:20Z), 0 person, 0 issue, 2 idle (oldest 2126-09-22T07:58Z). Started work without a slot: 0 wait only for a slot, 0 in all. 7 holders rank below LEGION-211, which waits for a slot."
+      "line": "slots: 8 of 7 in use (1 P0): 2 working, 4 stopped (oldest 2126-09-19T10:20Z), 0 person, 0 issue, 2 idle (oldest 2126-09-22T07:58Z). Started work without a slot: 0 wait only for a slot, 0 in all. 6 holders rank below LEGION-211, which waits for a slot."
     }
   },
   "issues": {
@@ -208,7 +218,25 @@
         },
         "nextWakeAt": "2126-10-06T08:40:12Z",
         "last": false
-      }
+      },
+      "productionChecks": [
+        {
+          "repo": "acme/widgets",
+          "pullRequest": 1239,
+          "mergeCommit": "3e9c0a7b5d2f4e8a1c6b9d0f2a4e7c5b8d1f3a60",
+          "openedAt": "2126-09-22T08:40:12Z",
+          "role": "implementer",
+          "looks": 2,
+          "lookOpen": true,
+          "lastWake": {
+            "kind": "issue.deployed",
+            "detail": "run 38230245571 completed 2126-09-22T09:10:44Z",
+            "at": "2126-09-22T09:10:51Z"
+          },
+          "nextWakeAt": "2126-10-06T08:40:12Z",
+          "last": false
+        }
+      ]
     },
     "LEGION-208": {
       "key": "LEGION-208",
@@ -579,15 +607,14 @@
         "partPlace": 1,
         "partLength": 1,
         "holdsSlot": false,
-        "rootRank": "00011",
         "ownRank": "00011",
         "rootKey": "LEGION-211",
         "priority": 1,
-        "reason": "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, by its own Dispatch rank."
+        "reason": "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, in Dispatch's delivery rank."
       },
       "why": {
         "state": "waiting",
-        "reason": "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, by its own Dispatch rank."
+        "reason": "It has not started. It waits at P1, its own priority. It is 1st of 1 issue at P1 that has not started, in Dispatch's delivery rank."
       },
       "phaseEntry": 2,
       "givenEntry": 1,
@@ -761,15 +788,14 @@
         "partPlace": 1,
         "partLength": 1,
         "holdsSlot": false,
-        "rootRank": "00016",
         "ownRank": "00016",
         "rootKey": "LEGION-216",
         "priority": null,
-        "reason": "It has not started. It has no priority, so it waits after every issue at P0 to P3. It is 1st of 1 issue with no priority that has not started, by its own Dispatch rank."
+        "reason": "It has not started. It has no priority, so it waits after every issue at P0 to P3. It is 1st of 1 issue with no priority that has not started, in Dispatch's delivery rank."
       },
       "why": {
         "state": "waiting",
-        "reason": "It has not started. It has no priority, so it waits after every issue at P0 to P3. It is 1st of 1 issue with no priority that has not started, by its own Dispatch rank. It waits on LEGION-210, which is not done."
+        "reason": "It has not started. It has no priority, so it waits after every issue at P0 to P3. It is 1st of 1 issue with no priority that has not started, in Dispatch's delivery rank. It waits on LEGION-210, which is not done."
       },
       "treeMovedAt": "2126-09-22T08:30:00Z",
       "quietHours": 0.8

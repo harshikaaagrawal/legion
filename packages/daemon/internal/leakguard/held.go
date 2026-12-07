@@ -35,14 +35,16 @@ var fetchesNothing = []string{"GIT_NO_LAZY_FETCH=1"}
 var readsNoConfigFile = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 
 // advertised returns the destination's advertised branch and tag tips that the clone has as
-// rev-list exclusions, including the commit an annotated tag peels to.
-func (g *Guard) advertised(ctx context.Context, dir, url string) (string, error) {
+// rev-list exclusions, including the commit an annotated tag peels to, and objects, the
+// destination's tag objects, blobs and trees the clone has, which the push need not read again
+// (Guard.pushRecords).
+func (g *Guard) advertised(ctx context.Context, dir, url string) (not string, objects []string, err error) {
 	ids, err := g.destinationTips(ctx, dir, url)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	not, _, err := g.commitTips(ctx, dir, ids, fetchesNothing)
-	return not, err
+	not, objects, _, err = g.commitTips(ctx, dir, ids, fetchesNothing)
+	return not, objects, err
 }
 
 // destinationTips reads url with `git ls-remote --heads --tags`, run in / with no git
@@ -99,14 +101,15 @@ func advertisedIDs(out string) (ids []string, byBranch map[string]bool) {
 
 // commitTips runs one cat-file --batch-check in dir with env, which fetches nothing. It hands
 // git each id as "<sha> <sha>". Git prints the object it resolves to, then the asked sha; a sha
-// holds only where git resolved it to itself as a commit. A sha dir lacks prints "<sha> missing"
-// and is returned as missing. A full-length id of the other hash can resolve to another id:
-// git reads 64 digits in a SHA-1 repository as a ref name, and 40 digits in a SHA-256 repository
-// as a ref name or an abbreviated id. Neither holds. Other objects are ignored; an annotated
-// tag's peeled line already names its commit.
-func (g *Guard) commitTips(ctx context.Context, dir string, ids, env []string) (not string, missing []string, err error) {
+// holds only where git resolved it to itself as a commit. A sha git resolves to itself as a tag, a
+// blob or a tree is returned in objects: an annotated tag's own line names a tag object, and a
+// peeled ^{} line, which names what a tag peels to, can name a blob or a tree. A sha dir lacks
+// prints "<sha> missing" and is returned as missing. A full-length id of the other hash can
+// resolve to another id: git reads 64 digits in a SHA-1 repository as a ref name, and 40 digits in
+// a SHA-256 repository as a ref name or an abbreviated id. Neither holds.
+func (g *Guard) commitTips(ctx context.Context, dir string, ids, env []string) (not string, objects, missing []string, err error) {
 	if len(ids) == 0 {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	var shas strings.Builder
 	for _, sha := range ids {
@@ -117,7 +120,7 @@ func (g *Guard) commitTips(ctx context.Context, dir string, ids, env []string) (
 	}
 	types, err := g.gitFed(ctx, child{dir: dir, env: env, stdin: strings.NewReader(shas.String())}, nil, "cat-file", "--batch-check=%(objectname) %(objecttype) %(rest)")
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	var exclusions strings.Builder
 	// Git prints "<objectname> <objecttype> <rest>", or "<sha> missing".
@@ -128,11 +131,13 @@ func (g *Guard) commitTips(ctx context.Context, dir string, ids, env []string) (
 			exclusions.WriteByte('^')
 			exclusions.WriteString(sha)
 			exclusions.WriteByte('\n')
+		case (kind == "tag" || kind == "blob" || kind == "tree") && asked == sha:
+			objects = append(objects, sha)
 		case kind == "missing" && isObjectID(sha):
 			missing = append(missing, sha)
 		}
 	}
-	return exclusions.String(), missing, nil
+	return exclusions.String(), objects, missing, nil
 }
 
 // heldReadInherits drops GIT_DIR, which Git passes to a hook when run with --git-dir, and every

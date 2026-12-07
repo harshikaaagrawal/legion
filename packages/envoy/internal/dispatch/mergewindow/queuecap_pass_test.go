@@ -348,6 +348,72 @@ func TestTheEvaluatorLogsAMissingChecksWriteOnceWhicheverMintFindsIt(t *testing.
 	}
 }
 
+// The renewal of a repository's check token before its patches mints by the rule of a mint at
+// the start of a pass: no replica mints it inside the stored mint retry time, not even one that
+// judged the repository with its cached token. Here, fifty minutes after the pass that minted o/r's
+// token, another replica with no token of its own is refused a mint of it, and GitHub names an
+// hour. In the next pass the clock comes within a minute of that token's end while o/s is read, so
+// o/r's patches need a new token: the pass mints none, and the patches wait for the stored retry
+// time, when they post with a new one. Negative control: renew minting through repoToken at once,
+// as it did before, mints o/r's token inside the other replica's retry time and posts the patches,
+// and the test fails.
+func TestEvaluatorPostOrderRenewsNoTokenInsideAnotherReplicasMintRetry(t *testing.T) {
+	t.Parallel()
+	requireDatabaseInCI(t)
+	x := newTwoRepositories(t)
+	h, w, heads := x.h, x.w, x.heads
+	h.Pass()
+	created := w.require(t, "every pull request waiting", create(heads[1], "failure", capTitle(1, 1)), create(heads[2], "failure", capTitle(2, 1)),
+		create(heads[3], "failure", capTitle(3, 1)), create(heads[4], "failure", capTitle(4, 1)))
+	first := created[slices.IndexFunc(created, func(p mergewindowtest.PostedCheckRun) bool { return p.Head == heads[1] })].Token
+	// readNow stores a complete read of the window at the clock's time, so that no pass here is at
+	// the give-way bound, whose one mint is the start of a pass's alone.
+	readNow := func() {
+		t.Helper()
+		if _, err := h.Store.Pool.Exec(t.Context(), `update merge_window_repositories set read_at = $1`, h.Clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.Clock.Advance(50 * time.Minute)
+	readNow()
+	x.grow(mergewindowtest.Repo)
+	other := replica(h.Evaluator)
+	other.QueueCaps, other.GitHub = h.Evaluator.QueueCaps, h.GitHubClient()
+	h.GitHub.RefuseCheckMintsAfter(mergewindowtest.Repo, http.StatusTooManyRequests, time.Hour, 1)
+	other.Pass(t.Context())
+	w.require(t, "the other replica's pass, whose mint GitHub refused")
+	_, retry, _ := mintState(t, h)
+	if retry == nil || !retry.After(h.Clock.Now().Add(10*time.Minute)) {
+		t.Fatalf("the other replica's refused mint stored the mint retry time %v, want one past the next pass's renewal of o/r's token", retry)
+	}
+
+	x.grow(mergewindowtest.Repo)
+	x.loading = func(repo string) {
+		if repo == "o/s" {
+			h.Clock.Advance(9*time.Minute + 30*time.Second)
+			x.loading = nil
+		}
+	}
+	before := h.GitHub.CheckMints(mergewindowtest.Repo)
+	h.Pass()
+	if mints := h.GitHub.CheckMints(mergewindowtest.Repo) - before; mints != 0 {
+		t.Fatalf("the renewal of o/r's token before its patches made %d Checks write mints inside the other replica's mint retry time, want none", mints)
+	}
+	w.require(t, "o/r's queue grown again while o/s is read")
+	retryAt, mintRetryAt, _ := mintState(t, h)
+	requireTime(t, "o/r's mint retry time after the held renewal", mintRetryAt, *retry)
+	requireTime(t, "o/r's retry time after the held renewal", retryAt, *retry)
+
+	h.Clock.Set(*retry)
+	readNow()
+	h.Pass()
+	for _, p := range w.require(t, "o/r at the mint retry time", patch(heads[1]), patch(heads[2])) {
+		if p.Token == first || !h.GitHub.Minted(p.Token) {
+			t.Fatalf("o/r's patch of %s carried the token minted before the refusal (%t) or one the fake did not mint", p.Head, p.Token == first)
+		}
+	}
+}
+
 // A repository's new runs post failures first: a failure holds a merge, so a hold is posted
 // before a pass. Here the one pull request freed is the one whose head sorts first, so an order by
 // head alone would post its success before the two failures.

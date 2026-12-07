@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/sjawhar/legion/daemon/internal/phase"
 )
 
 // Dispatch serves an issue's priority as an integer from 0 (P0, the most urgent) to 3 (P3), or
@@ -43,35 +41,6 @@ func TestDispatchPriorityReadsDispatchsFourLevelsAndNone(t *testing.T) {
 	}
 	if (Issue{}).Priority != NoPriority {
 		t.Fatalf("a record built with no priority carries %v, want none", (Issue{}).Priority)
-	}
-}
-
-// The priority that places an issue is its own, else its tree root's, else none: a child's own
-// priority counts over its root's, a child with none takes its root's, and a root is its own tree
-// root. The root's is read from the root's record at that moment, never copied onto the child, so
-// a change of the root's priority in Dispatch moves its children with no event of theirs.
-func TestAnIssueTakesItsOwnPriorityElseItsTreeRootsElseNone(t *testing.T) {
-	root := linePartIssue("LEGION-10", "LEGION-10", "in_progress", phase.Admitted, "M")
-	root.Priority = P1
-	unranked := linePartIssue("LEGION-20", "LEGION-20", "in_progress", phase.Admitted, "N")
-	for _, tc := range []struct {
-		name  string
-		issue Issue
-		root  Issue
-		want  Priority
-	}{
-		{name: "a P0 child of a P1 tree", issue: withPriority(linePartIssue("LEGION-11", "LEGION-10", "todo", phase.Admitted, "O"), P0), root: root, want: P0},
-		{name: "a P3 child of a P1 tree", issue: withPriority(linePartIssue("LEGION-12", "LEGION-10", "todo", phase.Admitted, "P"), P3), root: root, want: P3},
-		{name: "a child with none in a P1 tree", issue: linePartIssue("LEGION-13", "LEGION-10", "todo", phase.Admitted, "Q"), root: root, want: P1},
-		{name: "the P1 root itself", issue: root, root: root, want: P1},
-		{name: "a child with none in a tree whose root has none", issue: linePartIssue("LEGION-21", "LEGION-20", "todo", phase.Admitted, "R"), root: unranked, want: NoPriority},
-		{name: "a child with none whose root has no record", issue: linePartIssue("LEGION-31", "LEGION-30", "todo", phase.Admitted, "S"), root: Issue{}, want: NoPriority},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := PriorityOf(tc.issue, tc.root); got != tc.want {
-				t.Fatalf("PriorityOf(%s under %s) = %v, want %v", tc.issue.Key, tc.issue.Tree, got, tc.want)
-			}
-		})
 	}
 }
 

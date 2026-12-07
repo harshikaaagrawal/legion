@@ -25,11 +25,12 @@ func rootTodo(key string, seq int64, resolved string) intake.DispatchIssue {
 // reads it, and the root is not admitted on a guess. A recorded root's retained event is applied
 // with the record's repository.
 func TestARetainedRootEventIsNeverAdmittedWithoutItsRepository(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	retained := rootTodo("LEGION-208", 1, "")
 	retained.ResolvedRepoMissing = true
-	if _, err := intake.ApplyFact(context.Background(), pool, "dispatch", "retained", retained, admission.engine, admission); err == nil ||
+	if _, err := applyRankedFact(t, context.Background(), pool, "dispatch", "retained", retained, admission.engine, admission); err == nil ||
 		!strings.Contains(err.Error(), "predates Dispatch's resolved_repo") {
 		t.Fatalf("applying a retained root event = %v, want it refused for retry", err)
 	}
@@ -54,6 +55,7 @@ func TestARetainedRootEventIsNeverAdmittedWithoutItsRepository(t *testing.T) {
 // repository's default branch, whatever the branch is named; a live event and the boot listing
 // record it the same way.
 func TestARootIsRecordedOnItsResolvedRepositoryAndItsDefaultBranch(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	apply(t, pool, admission, "root-todo", rootTodo("LEGION-208", 1, "acme/tools"), admission.engine)
@@ -73,6 +75,7 @@ func TestARootIsRecordedOnItsResolvedRepositoryAndItsDefaultBranch(t *testing.T)
 // resolution: a repeated event and the boot listing say nothing again, and once its repository
 // resolves to one GitHub answers for, it is admitted.
 func TestARootOnARepositoryLegionDoesNotServeIsNotAdmittedAndSaysWhy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, resolved, want string
 	}{
@@ -106,6 +109,7 @@ func TestARootOnARepositoryLegionDoesNotServeIsNotAdmittedAndSaysWhy(t *testing.
 // re-admission behind it find the record already on the repository Dispatch names, so they write
 // nothing and the issue is told nothing at all.
 func TestARecordedRootsRepositoryFollowsDispatchAcrossAnEditAListingAndAReadmission(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{Project: testProject, Steps: config.DesignGateRootIssues.Steps(), Linger: time.Hour, Repositories: testRepositories, Clock: func() time.Time { return fixedNow }}, nil)

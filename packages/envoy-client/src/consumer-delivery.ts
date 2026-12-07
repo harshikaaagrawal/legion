@@ -108,6 +108,8 @@ const GAP_MESSAGES: Record<ConsumerGapNotice["kind"], string> = {
  * so does `deliver` returning. Each is idempotent; nothing is answered after `done` or `nak`.
  */
 export interface ConsumerFrame extends RelayFrame {
+  /** The first arrival of this held frame on the host's monotonic clock, before the queue. */
+  readonly receivedAtMonotonicMs: number;
   /**
    * Delivered before (`delivered` > 1) or stored before the current epoch began: a late side
    * question never starts a side turn, it is shown as a card.
@@ -280,6 +282,7 @@ function every(ms: number, callback: () => void): () => void {
 
 interface Entry {
   readonly frame: RelayFrame;
+  readonly receivedAtMonotonicMs: number;
   /** The frame's event identity, parsed once as it arrived. */
   readonly identity: DedupeIdentity | undefined;
   readonly late: boolean;
@@ -496,6 +499,7 @@ export function createConsumerDelivery(options: ConsumerDeliveryOptions): Consum
   const handOff = (entry: Entry) => {
     const handle: ConsumerFrame = {
       ...entry.frame,
+      receivedAtMonotonicMs: entry.receivedAtMonotonicMs,
       late: entry.late,
       done: () => settle(entry, "done"),
       nak: () => settle(entry, "nak"),
@@ -569,6 +573,7 @@ export function createConsumerDelivery(options: ConsumerDeliveryOptions): Consum
       if (message.reply !== undefined && message.reply !== "") send(message.reply, "done");
       return;
     }
+    const receivedAtMonotonicMs = performance.now();
     const decoded = decodeRelayFrame(message);
     if ("error" in decoded) {
       // Redelivery cannot fix a frame that does not decode, so it is acked away.
@@ -620,6 +625,7 @@ export function createConsumerDelivery(options: ConsumerDeliveryOptions): Consum
     held.add(frame.streamSeq);
     const entry: Entry = {
       frame,
+      receivedAtMonotonicMs,
       identity,
       late: frame.delivered > 1 || frame.storedAtMs < currentEpoch.startedAt,
       replies: [frame.reply],

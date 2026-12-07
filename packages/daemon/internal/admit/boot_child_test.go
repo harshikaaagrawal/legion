@@ -98,6 +98,7 @@ func echoed(t *testing.T, labelled bool) (record.Issue, record.Issue, []effect) 
 // lands in, which is the thing the boot read could get wrong, and leaves the phase to the
 // comparison with the live events, which is the subject.
 func TestTheBootReadRecordsATodoChildOfALiveTreeThatHasNoRecord(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		labelled bool
@@ -121,7 +122,7 @@ func TestTheBootReadRecordsATodoChildOfALiveTreeThatHasNoRecord(t *testing.T) {
 				if got := maybeIssue(t, pool, bootChild); got != nil {
 					t.Fatalf("%s recorded while the consumer is behind = %#v, want it held for the consumer", bootChild, got)
 				}
-				if _, err := intake.ApplyFact(context.Background(), pool, "dispatch", "position-reached", intake.DispatchConsumerPosition{AckFloorStream: 10}, engineStub{}, admission); err != nil {
+				if _, err := applyRankedFact(t, context.Background(), pool, "dispatch", "position-reached", intake.DispatchConsumerPosition{AckFloorStream: 10}, engineStub{}, admission); err != nil {
 					t.Fatalf("ApplyFact position-reached: %v", err)
 				}
 			} else {
@@ -158,6 +159,7 @@ func TestTheBootReadRecordsATodoChildOfALiveTreeThatHasNoRecord(t *testing.T) {
 // A labelled todo child whose parent is in no running tree is still an orphan at boot: the
 // workflow records nothing of it, and admission records it as a root of its own, as before.
 func TestTheBootReadStillAdmitsALabelledOrphanAsItsOwnRoot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmissionWithGate(t, 2, config.DesignGateRootIssues, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	parent := "LEGION-GONE"
@@ -174,6 +176,7 @@ func TestTheBootReadStillAdmitsALabelledOrphanAsItsOwnRoot(t *testing.T) {
 // the workflow records nothing of it, so one without the label stays unrecorded and a labelled one
 // is admitted as a root of its own, as its live event leaves it.
 func TestTheBootReadRecordsNoChildOfATreeThatIsNotLive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		labelled bool
@@ -212,6 +215,7 @@ func TestTheBootReadRecordsNoChildOfATreeThatIsNotLive(t *testing.T) {
 // not started, as its own todo event records it: what it waits on is read from the mirror the boot
 // writes before admission decides anything (daemon's reconcile, blockers.Reconcile).
 func TestTheBootReadHoldsATodoChildThatWaitsOnUnfinishedWork(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmissionWithGate(t, 2, config.DesignGateRootIssues, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedLiveTree(t, pool)

@@ -228,11 +228,12 @@ jobs:
           echo "publish=$publish: $why"
 
       # The builder and the registry login are the build's, so they are skipped where it is
-      # (the comment on the build step below): 9 s of the measured sample, and 5 s more in the
-      # post step that stops the builder.
+      # (the comment on the build step below): 9 s of the measured sample.
       - if: steps.decide.outputs.publish == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
+          # why: .github/ci-notes/ci-job-lint.md#why-every-buildx-step-skips-the-builders-teardown
+          cleanup: false
           # provenance-add-gha (true by default on the docker-container driver) stages
           # $GITHUB_EVENT_PATH's full JSON into any provenance predicate a build below computes —
           # the mechanism behind the job-log leak the env block below already guards against.

@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -1786,6 +1787,87 @@ func TestStaticHandlerRevalidatesPagesByContent(t *testing.T) {
 				t.Fatalf("%s: status %d body %q, want 200 and this server's page", name, response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestStaticHandlerRUMOnlyInTheIndexAndInItsValidator(t *testing.T) {
+	t.Parallel()
+	const index = `<!doctype html><html><head></head><body><script type="module" src="/assets/index-abc.js"></script></body></html>`
+	const other = `<!doctype html><html><head></head><body>Other page</body></html>`
+	const opening = `<script id="dispatch-rum-config" type="application/json">`
+	const unsafe = `</script><script>bad</script>&` + "\u2028\u2029"
+	webDist := t.TempDir()
+	for path, body := range map[string]string{"index.html": index, "other.html": other} {
+		if err := os.WriteFile(filepath.Join(webDist, path), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeRouter := func(config *RUMConfig) http.Handler {
+		handler, _ := newTestRouterWith(t, func(options *AppContextOptions) {
+			options.WebDistDir = webDist
+			options.RUM = config
+			options.AssetStore = &fakeAssetStore{assets: map[string]string{"assets/old.html": other}}
+		})
+		return handler
+	}
+	get := func(handler http.Handler, path, etag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		if etag != "" {
+			request.Header.Set("If-None-Match", etag)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	build := DashboardBuild(webDist)
+	off := makeRouter(nil)
+	plain := get(off, "/", "")
+	if plain.Code != http.StatusOK || plain.Body.String() != index || plain.Header().Get("ETag") != `"`+build+`"` {
+		t.Fatal("without runtime configuration the index and its validator must be unchanged")
+	}
+	config := RUMConfig{
+		ApplicationID: rand.Text(),
+		ClientToken:   rand.Text(),
+		Site:          "us3.datadoghq.com",
+		Env:           unsafe,
+		IntakeOrigin:  url.URL{Scheme: "http", Host: "127.0.0.1:4200"},
+	}
+	on := makeRouter(&config)
+	full := get(on, "/", plain.Header().Get("ETag"))
+	etag := full.Header().Get("ETag")
+	before, data, opened := strings.Cut(full.Body.String(), opening)
+	data, after, closed := strings.Cut(data, "</script>\n")
+	var decoded map[string]string
+	want := map[string]string{
+		"applicationId": config.ApplicationID,
+		"clientToken":   config.ClientToken,
+		"site":          config.Site,
+		"env":           config.Env,
+		"proxy":         "/api/v2/rum/forward",
+	}
+	if full.Code != http.StatusOK || etag == plain.Header().Get("ETag") || !opened || !closed ||
+		before+after != index || strings.ContainsAny(data, `<>&`+"\u2028\u2029") ||
+		json.Unmarshal([]byte(data), &decoded) != nil || !reflect.DeepEqual(decoded, want) {
+		t.Fatal("the index must add only the HTML-escaped runtime configuration and change its validator")
+	}
+	for _, path := range []string{"/index.html", "/issues/CORE-1"} {
+		shell := get(on, path, etag)
+		if shell.Code != http.StatusNotModified || shell.Header().Get("Cache-Control") != pageCacheControl {
+			t.Errorf("%s did not revalidate against the served index", path)
+		}
+	}
+	for _, path := range []string{"/other.html", "/assets/old.html"} {
+		response := get(on, path, "")
+		if response.Code != http.StatusOK || response.Body.String() != other {
+			t.Errorf("%s must not hold any runtime RUM configuration", path)
+		}
+	}
+	config.Env = "changed"
+	changed := get(makeRouter(&config), "/", etag)
+	if changed.Code != http.StatusOK || changed.Header().Get("ETag") == etag ||
+		get(off, "/", etag).Code != http.StatusOK || DashboardBuild(webDist) != build {
+		t.Fatal("changing or removing RUM must replace the cached index without changing the build identity")
 	}
 }
 

@@ -1368,7 +1368,7 @@ func recordedCheck(t *testing.T, h *harness, key string) record.ProductionCheck 
 	var check *record.ProductionCheck
 	if err := store.Transact(context.Background(), h.store.Pool(), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		check, err = record.NewStore().ProductionCheck(context.Background(), tx, key)
+		check, err = record.NewStore().NewestProductionCheck(ctx, tx, key)
 		return err
 	}); err != nil || check == nil {
 		t.Fatalf("read the production check of %s = %v, %v", key, check, err)

@@ -108,6 +108,7 @@ func leaseStart(t *testing.T, pool *pgxpool.Pool, issue string) {
 // no queued start that waits for none, since the place in the line belongs to the row that
 // waits, and the two never name one phase, so the outbox's phase fence ends the stale one.
 func TestAcceptingRetroAndMergingRunWithNoSlot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	// The cap's two rows, held by two trees already at work.
@@ -276,6 +277,7 @@ func TestAcceptingRetroAndMergingRunWithNoSlot(t *testing.T) {
 // with the cap full that start stays unclaimable and the issue waits in the line. The row the cap
 // frees next goes to it, and the reviewer's start is claimable on that row.
 func TestAReturnFromAcceptingToReviewingWaitsForASlot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	// The cap's one row, held by a tree already at work.
@@ -317,6 +319,7 @@ func TestAReturnFromAcceptingToReviewingWaitsForASlot(t *testing.T) {
 // What the repair does not reach is an issue at work that holds no row, because it waits in the
 // line for one and starting it would put a worker to work on an issue the cap has not admitted.
 func TestTheRepairReachesAWorkerInASlotlessPhase(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	rows := []struct {
 		name string

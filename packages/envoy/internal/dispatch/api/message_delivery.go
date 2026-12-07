@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/contracts"
+	"github.com/sjawhar/envoy/internal/dispatch/accesslog"
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/itemblocks"
@@ -124,6 +126,44 @@ type acceptedDelivery struct {
 	Body string `json:"body"`
 }
 
+// acceptDeliveryInput leaves the optional timing unparsed so a bad sample does not refuse an
+// otherwise valid v1 accept, including requests from clients built before the timing fields.
+type acceptDeliveryInput struct {
+	Actor                   *model.Actor    `json:"actor"`
+	EnvoyStoredAt           json.RawMessage `json:"envoy_stored_at,omitempty"`
+	PluginReceiptToAcceptMS json.RawMessage `json:"plugin_receipt_to_accept_ms,omitempty"`
+}
+
+// The accept window bounds a useful sample, regardless of the wall clocks of the host and server.
+const maxPluginReceiptToAcceptMS = 60_000
+
+// Go's time parser also takes a comma fraction and some out-of-range offsets. Take only the
+// RFC3339 shape the relay uses, with a fraction that fits in a Go timestamp without truncation.
+var envoyStoreTimeRFC3339 = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
+func (input *acceptDeliveryInput) logTiming() (time.Time, float64) {
+	if len(input.EnvoyStoredAt) == 0 || len(input.PluginReceiptToAcceptMS) == 0 {
+		return time.Time{}, 0
+	}
+	var stamp string
+	if json.Unmarshal(input.EnvoyStoredAt, &stamp) != nil || !envoyStoreTimeRFC3339.MatchString(stamp) {
+		return time.Time{}, 0
+	}
+	storedAt, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	storedAt = storedAt.UTC()
+	if year := storedAt.Year(); year < 0 || year > 9999 {
+		return time.Time{}, 0
+	}
+	elapsedMs, err := strconv.ParseFloat(string(input.PluginReceiptToAcceptMS), 64)
+	if err != nil || !(elapsedMs >= 0 && elapsedMs <= maxPluginReceiptToAcceptMS) {
+		return time.Time{}, 0
+	}
+	return storedAt, elapsedMs
+}
+
 // acceptDelivery is POST /api/v1/messages/{id}/deliveries/{attempt}/accept: the session an
 // attempt went to records that it took the message as its user's own turn, and is answered the
 // message's stored body in that attempt's mode. It is one compare-and-set under the message's
@@ -157,7 +197,7 @@ func (s *server) acceptDelivery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, apicode.AcceptForbidden, "accept requires an agent bearer token")
 		return
 	}
-	var input actorInput
+	var input acceptDeliveryInput
 	if err := decodeJSON(r, &input); err != nil {
 		s.writeHandlerError(w, r, err)
 		return
@@ -166,7 +206,8 @@ func (s *server) acceptDelivery(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.acceptDeliveryAs(w, r, actor)
+	storedAt, elapsedMs := input.logTiming()
+	s.acceptDeliveryAs(w, r, actor, storedAt, elapsedMs)
 }
 
 // acceptDeliveryAs is the accept's compare-and-set for the attempt the path's {attempt} names of
@@ -174,7 +215,7 @@ func (s *server) acceptDelivery(w http.ResponseWriter, r *http.Request) {
 // who acts: the work of POST /api/v1/messages/{id}/deliveries/{attempt}/accept and PUT
 // /api/v2/messages/{id}/deliveries/{attempt}/state {state: accepted}. It answers the accepted
 // attempt with the message's stored body, or the refusal naming the check.
-func (s *server) acceptDeliveryAs(w http.ResponseWriter, r *http.Request, actor model.Actor) {
+func (s *server) acceptDeliveryAs(w http.ResponseWriter, r *http.Request, actor model.Actor, storedAt time.Time, elapsedMs float64) {
 	number, err := strconv.Atoi(r.PathValue("attempt"))
 	if err != nil || number < 1 || !fitsIntegerColumn(number) {
 		writeError(w, r, apicode.MessageNotFound, "message delivery not found")
@@ -299,6 +340,12 @@ func (s *server) acceptDeliveryAs(w http.ResponseWriter, r *http.Request, actor 
 	if err := tx.Commit(ctx); err != nil {
 		s.writeHandlerError(w, r, err)
 		return
+	}
+	accesslog.NoteDeliveryAccept(ctx, message.ID, storedAt, elapsedMs)
+	if s.deliveryAcceptLatency != nil && accepted.AcceptedAt != nil {
+		if elapsed := accepted.AcceptedAt.Sub(accepted.CreatedAt); elapsed >= 0 {
+			s.deliveryAcceptLatency.Observe(elapsed.Seconds())
+		}
 	}
 	s.publish(ctx, appended)
 	WriteJSON(w, http.StatusOK, acceptedDelivery{MessageDelivery: accepted, Body: message.Body})

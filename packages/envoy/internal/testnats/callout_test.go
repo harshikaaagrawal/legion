@@ -74,7 +74,7 @@ func TestTheCalloutClusterSendsUnknownClientsToTheServiceFromEveryMember(t *test
 		if err == nil {
 			unknown.Close()
 		}
-		require.ErrorIs(t, err, natsgo.ErrAuthorization, "member %s admitted a client with no credential", cluster.Name(i))
+		require.ErrorIs(t, err, natsgo.ErrAuthorization, "member %s did not return the expected refusal", cluster.Name(i))
 		testwait.Eventually(t, "the authorization request from member "+cluster.Name(i), func() bool {
 			return requests.Load() == before+1
 		})

@@ -304,6 +304,45 @@ func TestSurvivesAtAScaledUnitHoldsItsShape(t *testing.T) {
 	}
 }
 
+// TestScaleDoesNotOverflowAndPreservesUnit pins Model.Scale across units up to a full second,
+// where multiplying 30 s by unit in nanoseconds overflows int64 if divided after.
+func TestScaleDoesNotOverflowAndPreservesUnit(t *testing.T) {
+	prod := Production()
+	if got := prod.Scale(time.Second); got != prod {
+		t.Fatalf("Production().Scale(1s) = %+v, want %+v unchanged", got, prod)
+	}
+	for _, unit := range []time.Duration{
+		time.Millisecond,
+		3 * time.Millisecond,
+		25 * time.Millisecond,
+		50 * time.Millisecond,
+		500 * time.Millisecond,
+		time.Second,
+	} {
+		scaled := prod.Scale(unit)
+		want := Model{
+			BackoffInitial: 2 * unit,
+			BackoffMax:     10 * unit,
+			HelperMinRenew: 30 * unit,
+			ClientTimeout:  30 * unit,
+			Unit:           unit,
+		}
+		if scaled != want {
+			t.Errorf("Production().Scale(%v) = %+v, want %+v", unit, scaled, want)
+		}
+		sweep := 5 * unit
+		if got := scaled.Shortest(sweep); got != 91*unit {
+			t.Errorf("Scale(%v).Shortest(%v) = %v, want %v", unit, sweep, got, 91*unit)
+		}
+		if !scaled.Survives(91*unit, sweep) {
+			t.Errorf("Scale(%v).Survives(%v, %v) = false, want true", unit, 91*unit, sweep)
+		}
+		if scaled.Survives(90*unit, sweep) {
+			t.Errorf("Scale(%v).Survives(%v, %v) = true, want false", unit, 90*unit, sweep)
+		}
+	}
+}
+
 // TestWalkTakesTheDelaysItIsGiven pins the Walk a test drives a real renew loop by: the outage
 // it describes fails each renewal after the delay the caller names, which is what lets a
 // loop-drive row reproduce the worst phase this package found.

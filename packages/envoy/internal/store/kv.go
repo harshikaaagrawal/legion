@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/sjawhar/envoy/internal/bus"
+	"github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/kvchunk"
 	"github.com/sjawhar/envoy/internal/kvwatch"
 )
@@ -134,6 +136,10 @@ func EncodeKeeping(value any, unknown map[string]json.RawMessage) ([]byte, error
 }
 
 type Registry struct {
+	// requestWait is the JetStream MaxWait Open gave the handles it opened both buckets with,
+	// registryRequestWait unless a test set another (WithRequestWait); Rewatch reopens the role
+	// claim bucket with it too.
+	requestWait time.Duration
 	// kvMu guards roleKV, which Rewatch moves to a replacement connection. The interest bucket's
 	// handle is the watcher's (kvwatch.Watcher.KV).
 	kvMu                  sync.RWMutex
@@ -192,6 +198,9 @@ type Registry struct {
 	// legacySubjects counts the old-form names callers give the registry (LegacySubjectCounter);
 	// nil counts nothing.
 	legacySubjects LegacySubjectCounter
+	// timers is the clock the registry's own timers run on (WithTimerClock); nil, as in a Registry
+	// this package's tests build as a literal, is clock.Real() (timerClock).
+	timers clock.Clock
 	// chunkBarrierWait bounds how long collectInterestChunks waits for the copy to catch up with
 	// the bucket's stream; zero uses kvchunk.WriteBound, and only tests set it.
 	chunkBarrierWait time.Duration
@@ -203,12 +212,16 @@ type OpenOption func(*openOpts)
 type openOpts struct {
 	replicas       int
 	now            func() time.Time
+	timers         clock.Clock
 	log            *slog.Logger
 	roleWatch      []kvwatch.Option
 	legacySubjects LegacySubjectCounter
 	// roleScan is the role claim scan's test seams (roleScanSeams), all off unless this package's
 	// tests set them.
 	roleScan roleScanSeams
+	// requestWait is the JetStream MaxWait of the registry's handles, registryRequestWait unless a
+	// test sets it (WithRequestWait).
+	requestWait time.Duration
 }
 
 // WithLogger sets the logger the registry and its cache watcher write through. The listener passes
@@ -239,12 +252,51 @@ func WithClock(now func() time.Time) OpenOption {
 	return func(o *openOpts) { o.now = now }
 }
 
+// WithTimerClock sets the clock the registry's own timers run on: a claim's tries
+// (claimTriesContext) read the time left to their caller's deadline on it and arm their own deadline
+// on it, since it is to be the clock that armed the caller's deadline. It is a test seam: the
+// listener passes none, and the default is clock.Real(), the clock the listener's routes arm their
+// budgets on. A test whose routes run on a clocktest fake (cmd/listener's listenerDeps.clock) hands
+// the registry the same fake, so a claim those routes make ends its tries only where the test moves
+// that fake. WithClock is the
+// time the registry records and judges windows by.
+func WithTimerClock(c clock.Clock) OpenOption {
+	return func(o *openOpts) { o.timers = c }
+}
+
 // WithRoleClaimWatch adds options to the role claim watcher's own, after them, so a test sets the
 // watcher's AfterFunc (kvwatch.WithAfterFunc), its clock (kvwatch.WithNow) or the interval of its
 // scheduled read (kvwatch.WithScheduledRead) and fires the scheduled read itself rather than wait
 // a minute for it, without reaching into the registry. The listener passes none.
 func WithRoleClaimWatch(options ...kvwatch.Option) OpenOption {
 	return func(o *openOpts) { o.roleWatch = append(o.roleWatch, options...) }
+}
+
+// registryRequestWait is the wait every JetStream request the registry makes through the handles
+// it opens gets unless a test sets another (WithRequestWait), which no deployment does: the opens
+// of both buckets (Open), the role claim bucket's reopen (Rewatch), and the reads, writes and cache
+// watches made through those handles, while callers' own contexts bound them besides
+// (bus.BoundedOn for reads and writes, and bus.Bounded for the two role-bucket scans). The one
+// exception is the delete-marker read of a key a read found missing (bus.KeyValue.GetLatest): it
+// waits the request wait of the bus client that owns the handle's connection (bus.WithRequestWait),
+// or bus.RequestTimeout where none does, so a test whose rows reach it gives that client the same
+// wait.
+const registryRequestWait = 10 * time.Second
+
+// WithRequestWait sets the JetStream MaxWait Open gives the handles it opens the interest and role
+// claim buckets with, and Rewatch the role claim bucket's, which bounds every bucket open, read,
+// write, claim and cache watch the registry makes on them, registryRequestWait (10 s) unless a test
+// sets it, except the delete-marker read of GetLatest on a key that is missing, which waits the
+// owning bus client's request wait (bus.WithRequestWait) and bus.RequestTimeout where none owns the
+// connection: a test whose rows need each call answered sets the time left to its shared give-up
+// here and on that client, so a call the server answers late is not ended at 10 s. A d of zero or
+// less keeps registryRequestWait. No deployment sets it.
+func WithRequestWait(d time.Duration) OpenOption {
+	return func(o *openOpts) {
+		if d > 0 {
+			o.requestWait = d
+		}
+	}
 }
 
 // LegacySubjectCounter counts each name a caller gave in its old form, under a kind label: an
@@ -273,11 +325,11 @@ func WithLegacySubjectCounter(counter LegacySubjectCounter) OpenOption {
 // only the scan's idle bound (kvwatch.ScanIdleTimeout), however long it lasts. A scan that keeps no
 // run fails Open with an error that names the role claim scan, which fails the listener's start.
 func Open(ctx context.Context, conn *nats.Conn, options ...OpenOption) (*Registry, error) {
-	opts := openOpts{replicas: 1, now: time.Now, log: slog.Default()}
+	opts := openOpts{replicas: 1, now: time.Now, log: slog.Default(), requestWait: registryRequestWait}
 	for _, o := range options {
 		o(&opts)
 	}
-	js, err := conn.JetStream(nats.MaxWait(10 * time.Second))
+	js, err := conn.JetStream(nats.MaxWait(opts.requestWait))
 	if err != nil {
 		return nil, err
 	}
@@ -294,10 +346,12 @@ func Open(ctx context.Context, conn *nats.Conn, options ...OpenOption) (*Registr
 		return nil, err
 	}
 	r := &Registry{
+		requestWait:           opts.requestWait,
 		roleKV:                roleKV,
 		log:                   opts.log,
 		index:                 newSubjectIndex(),
 		now:                   opts.now,
+		timers:                opts.timers,
 		openedAt:              opts.now(),
 		restoredRoleRevisions: restoredRoleRevisions,
 		legacySubjects:        opts.legacySubjects,
@@ -398,6 +452,13 @@ func (r *Registry) logger() *slog.Logger {
 	return r.log
 }
 
+// timerClock is the clock the registry's own timers run on (WithTimerClock): the one a test gave,
+// or clock.Real() for the listener's Open and for a Registry the package's own tests build as a
+// literal and give none.
+func (r *Registry) timerClock() clock.Clock {
+	return cmp.Or[clock.Clock](r.timers, clock.Real())
+}
+
 // Logger is the logger the registry logs through: the listener's own, which it passes to Open, so
 // a route that reads the registry logs what it makes of a read there too.
 func (r *Registry) Logger() *slog.Logger {
@@ -424,7 +485,7 @@ func (r *Registry) roles() bus.KeyValue {
 func (r *Registry) Rewatch(ctx context.Context, conn *nats.Conn) error {
 	// The role bucket opens first, so a failure leaves both handles on the previous connection
 	// rather than the interests on conn and the roles behind.
-	js, err := conn.JetStream(nats.MaxWait(10 * time.Second))
+	js, err := conn.JetStream(nats.MaxWait(r.requestWait))
 	if err != nil {
 		return fmt.Errorf("open role registry JetStream: %w", err)
 	}

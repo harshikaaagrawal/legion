@@ -31,17 +31,48 @@ func (c *Client) RepositoryChecksToken(ctx context.Context, owner, repo string) 
 	return c.repositoryScopedToken(ctx, owner, repo, "checks", "write", func(int64) error { return ErrNoChecksWrite })
 }
 
-func (c *Client) repositoryScopedToken(ctx context.Context, owner, repo, permission, access string, missingGrant func(int64) error) (string, time.Time, error) {
+// ScopedMintError is a repository-scoped token mint that failed once GitHub had named the
+// installation covering the repository: InstallationID is that installation, and Err why the mint
+// failed, whose text the error keeps. A mint whose installation lookup fails answers that failure
+// alone, since no installation is known then.
+type ScopedMintError struct {
+	InstallationID int64
+	Err            error
+}
+
+func (e *ScopedMintError) Error() string { return e.Err.Error() }
+
+func (e *ScopedMintError) Unwrap() error { return e.Err }
+
+// RepositoryInstallation resolves the repository's installation without minting a token.
+// It shares the scoped token mint's installation cache.
+func (c *Client) RepositoryInstallation(ctx context.Context, owner, repo string) (int64, error) {
 	if c == nil {
-		return "", time.Time{}, ErrNoAppKey
+		return 0, ErrNoAppKey
 	}
-	id, err := c.repositories.get(ctx, owner+"/"+repo, installationLookupCalls, func(ctx context.Context) (int64, error) {
+	return c.repositories.get(ctx, owner+"/"+repo, installationLookupCalls, func(ctx context.Context) (int64, error) {
 		installation, err := c.installation(ctx, owner, repo)
 		return installation.ID, err
 	})
+}
+
+// repositoryScopedToken mints a token restricted to owner/repo and permission at access, on the
+// installation that covers the repository. Each failure after that installation is known is a
+// *ScopedMintError naming it.
+func (c *Client) repositoryScopedToken(ctx context.Context, owner, repo, permission, access string, missingGrant func(int64) error) (string, time.Time, error) {
+	id, err := c.RepositoryInstallation(ctx, owner, repo)
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	token, expires, err := c.installationScopedToken(ctx, id, owner, repo, permission, access, missingGrant)
+	if err != nil {
+		return "", time.Time{}, &ScopedMintError{InstallationID: id, Err: err}
+	}
+	return token, expires, nil
+}
+
+// installationScopedToken is repositoryScopedToken's mint on installation id.
+func (c *Client) installationScopedToken(ctx context.Context, id int64, owner, repo, permission, access string, missingGrant func(int64) error) (string, time.Time, error) {
 	jwt, err := c.appJWT()
 	if err != nil {
 		return "", time.Time{}, err

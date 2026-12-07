@@ -1081,15 +1081,15 @@ func configureCloneReads(ctx context.Context, run Runner, cloneDir string) error
 // Jujutsu command from starting automatic maintenance in its issue pod. The tmux shared clone is
 // intentionally unchanged.
 func configureIssueCloneMaintenance(ctx context.Context, run Runner, cloneDir string) error {
-	return replaceCloneConfig(ctx, run, cloneDir, [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}})
+	return replaceCloneConfig(ctx, run, cloneDir, [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}, nil)
 }
 
-// replaceCloneConfig sets each of pairs in the shared clone's own configuration, in order, with
+// replaceCloneConfig sets each of pairs in cloneDir's own configuration, in order, with env and
 // --replace-all, so one line of each key stays whatever the file held.
-func replaceCloneConfig(ctx context.Context, run Runner, cloneDir string, pairs [][2]string) error {
+func replaceCloneConfig(ctx context.Context, run Runner, cloneDir string, pairs [][2]string, env []string) error {
 	for _, pair := range pairs {
 		argv := []string{"git", "--git-dir=" + cloneDir + "/.git", "config", "--replace-all", pair[0], pair[1]}
-		if _, err := RunChecked(ctx, run, argv, nil, cloneDir); err != nil {
+		if _, err := RunChecked(ctx, run, argv, env, cloneDir); err != nil {
 			return err
 		}
 	}
@@ -1150,7 +1150,7 @@ func PackWindowConfig() [][2]string { return slices.Clone(packWindowConfig) }
 // provision. --replace-all leaves one line of each key whatever the file held, a key a role set
 // twice included. The repository cache does not take them, for the reason configureCloneReads gives.
 func configurePackWindows(ctx context.Context, run Runner, cloneDir string) error {
-	return replaceCloneConfig(ctx, run, cloneDir, packWindowConfig)
+	return replaceCloneConfig(ctx, run, cloneDir, packWindowConfig, nil)
 }
 
 // configureCloneDefaultRepository marks origin as gh's default repository in the shared clone's

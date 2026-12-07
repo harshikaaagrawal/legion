@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+  The request key of a direct Send from the agent live view is now stored in a table of its own,
+  `message_send_request_keys`, in place of a new column of `messages`. Adding that column took a
+  lock on `messages` that waited behind every read of the release still serving, so the roll could
+  stop on it. This release's migrations take no lock on `messages` beyond a reader's, so they roll
+  while the release before still serves. The key is given back to its author, and to no one else,
+  as before. A database that ran the column keeps the keys stored before this release's migrations
+  ran: migration `20261206082611_message_send_request_keys_carry` copies them into the table.
+time: 2026-12-06T08:26:11Z
+custom:
+  Issue: send-request-key-table

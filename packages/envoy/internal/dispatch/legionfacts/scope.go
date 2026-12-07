@@ -107,7 +107,7 @@ type projectStanding struct {
 // takes the record, and the new release then yields to it; without this end the new release
 // would yield for as long as it runs, and the rows of the previous release's rule would stay
 // after that release's last process stopped. The end is judged only for a record written
-// registryLag or more before the pass's moment: a process registers only once it serves, after
+// registryLag or more before the page's moment: a process registers only once it serves, after
 // its first pass may have recorded itself, and Register waits up to LiveWindow and one
 // HeartbeatInterval for its admission, so a younger record may name a process that runs and is
 // not yet in the registry. A build no release stamped registers no commit, so the registry
@@ -126,17 +126,17 @@ type projectStanding struct {
 // finds a roll writes its moment into the roll row of issue_facts_cursor (rollCursor), in the
 // transaction that writes its records (advanceCursors). Once a page finds no roll, the process
 // reads whole each project whose record names its own build and was written at or before the
-// roll row's moment, and the whole read moves the record's moment to the pass's
+// roll row's moment, and the whole read moves the record's moment to its page's
 // (markComputedWhole). Every process of the build reads the one row, so a process that started
 // after the other build's last process stopped owes the read as much as one that served beside
 // it, and a process that finds the record written after the roll row's moment reads nothing
-// whole. Both moments are the clocks of the processes that wrote them, and passes run one at a
-// time under the lease: only a clock that stands behind the roll row's writer's by more than the
-// time between their passes makes a later whole read compare at or before the moment, and that
-// costs one whole read on each pass of that process until its clock passes it, which writes no
-// wrong row. A build no release stamped registers no commit, so no process counts it: two such
-// processes, or one beside a single stamped build, are no roll, and the stamped build never reads
-// whole for a moment a process it cannot see wrote.
+// whole. Both moments are the moments of the pages that wrote them, each read on its process's
+// clock, and passes run one at a time under the lease: only a clock that stands behind the roll
+// row's writer's by more than the time between their pages makes a later whole read compare at or
+// before the moment, and that costs one whole read on each pass of that process until its clock
+// passes it, which writes no wrong row. A build no release stamped registers no commit, so no
+// process counts it: two such processes, or one beside a single stamped build, are no roll, and
+// the stamped build never reads whole for a moment a process it cannot see wrote.
 //
 // The registry is read on every page, one read of server_processes, which holds one row per
 // serving process. No record can stand in for it: a record names only the build that last read

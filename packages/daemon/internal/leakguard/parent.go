@@ -55,7 +55,7 @@ func (g *Guard) readParent(ctx context.Context, req PushRequest, slug string) (p
 	}
 	ids, byBranch := advertisedIDs(out)
 	var missing []string
-	p.not, missing, err = g.commitTips(ctx, req.Dir, ids, fetchesNothing)
+	p.not, _, missing, err = g.commitTips(ctx, req.Dir, ids, fetchesNothing)
 	if err != nil {
 		p.readErr = fmt.Errorf("git cat-file of the parent's advertised tips: %w", err)
 		return p
@@ -79,7 +79,7 @@ func (g *Guard) readParent(ctx context.Context, req PushRequest, slug string) (p
 		return p
 	}
 	env := g.parentObjects(p.scratch)
-	not, _, err := g.commitTips(ctx, req.Dir, missing, env)
+	not, _, _, err := g.commitTips(ctx, req.Dir, missing, env)
 	if err != nil {
 		p.readErr = fmt.Errorf("git cat-file of the parent's fetched tips: %w", err)
 		return p

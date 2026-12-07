@@ -35,7 +35,8 @@ import {
 import { AskCard } from "./AskCard";
 import { AskThread, askUploadOwner } from "./AskThread";
 import { isDecisionAsk } from "./ask-decision";
-import type { InboxListRow } from "./list-row";
+import { InboxOpenContext, type InboxOpenTiming, useInboxOpenResult } from "./inbox-open-timing";
+import { type InboxListRow, rowId } from "./list-row";
 import {
   artifactQueryOptions,
   DocumentPane,
@@ -70,6 +71,7 @@ function subjectOf(ask: InboxRow): PaneSubject {
 export interface ReadingPaneProps {
   /** The reader's own answer landed; the list selects the next row. */
   onAnswered: (askId: string) => void;
+  openTiming?: InboxOpenTiming | undefined;
   /** The selected row: an open ask, or a thread of the reader's own. */
   row: InboxListRow;
   viewer: string | undefined;
@@ -441,7 +443,11 @@ function ApprovalBody({
      *  document below it. `AskCard`'s renderer draws it, so a message with a list or a link
      *  reads as it was written, and a rule tells it from the document's first paragraph. */
     const question = (
-      <div className={`mb-3 border-b pb-3 ${borderDefault}`} data-testid="pane-approval-question">
+      <div
+        className={`mb-3 border-b pb-3 ${borderDefault}`}
+        data-inbox-approval-question={ask.id}
+        data-testid="pane-approval-question"
+      >
         <MarkdownBody
           markdown={ask.question}
           source={textSourceOf("ask", ask.id, ask.issue_key)}
@@ -582,9 +588,14 @@ function DecisionBody({
  * own. The head holds no write: the Inbox holds each snooze and each Assign to me, by ask, and
  * the head shows its own ask's (`useAskSnoozeWrites`, `AskAssignWritesProvider`).
  */
-export function ReadingPane({ onAnswered, row, viewer }: ReadingPaneProps): ReactNode {
+export function ReadingPane({ onAnswered, openTiming, row, viewer }: ReadingPaneProps): ReactNode {
+  useInboxOpenResult(openTiming, row.kind === "ask" ? row.ask : undefined, rowId(row), "ask");
   if (row.kind === "thread") {
-    return <ThreadPane thread={row.thread} />;
+    return (
+      <InboxOpenContext value={openTiming}>
+        <ThreadPane thread={row.thread} />
+      </InboxOpenContext>
+    );
   }
   const ask = row.ask;
   const subject = subjectOf(ask);

@@ -52,7 +52,7 @@ func TestARefreshWhoseAnswerIsLostAfterItCommitsLeavesTheClaimUnknownUntilRead(t
 				envoyTimeout: 30 * time.Second, outboxPublishes: true,
 			})
 			served.mentions.wait()
-			sender := newMentionSender(served.lifetime, time.Hour, served.sendCommentMention,
+			sender := newMentionSender(served.lifetime, nil, time.Hour, served.sendCommentMention,
 				served.refreshMentionClaims, served.rereadMentionClaims, served.releaseMentionClaims)
 			timers := make(chan func(), 4)
 			sender.mu.Lock()
@@ -147,7 +147,7 @@ func TestALostRefreshNeverRevivesALapsedClaim(t *testing.T) {
 			})
 			served.mentions.wait()
 			var down atomic.Bool
-			sender := newMentionSender(served.lifetime, time.Hour, served.sendCommentMention,
+			sender := newMentionSender(served.lifetime, nil, time.Hour, served.sendCommentMention,
 				func(ctx context.Context, queued []mentionClaim) ([]mentionClaim, error) {
 					if down.Load() {
 						return nil, errDatabaseUnreachable

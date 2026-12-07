@@ -1,0 +1,5 @@
+exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //:browser_retry_test
+-----------------------------------------------------------------------------
+browser_retry_test: one row failed and passed on its retry
+external/bazel_tools/tools/test/test-setup.sh: line 411: file: command not found

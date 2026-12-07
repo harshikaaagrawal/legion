@@ -34,6 +34,7 @@ func seedVerifyingRoot(t *testing.T, pool *pgxpool.Pool, key, rank string) recor
 // checks are what close it. The control is the root beside them that has stopped, which the
 // release takes as it always did.
 func TestARootThatWaitsForItsChecksIsNotReleasedAsUnslotted(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 	const waiting, changing, stopped = "LEGION-600", "LEGION-610", "LEGION-620"
@@ -78,6 +79,7 @@ func closeLifecycle(t *testing.T, pool *pgxpool.Pool, key string) {
 // free for the next root: the waiting root keeps no row, and a second labelled root is admitted
 // while the first still waits for its checks. The test reads the slot rows.
 func TestAnIssueInVerifyingHoldsNoAdmissionSlot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const waiting, next = "LEGION-650", "LEGION-660"

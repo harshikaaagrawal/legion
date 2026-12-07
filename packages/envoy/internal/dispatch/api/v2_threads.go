@@ -84,7 +84,8 @@ var (
 // commentWriteRefusals are the refusals of the comment a document's or an issue's comment list
 // takes (writeComment), with more, the route's own, after them: its body and thread members, its
 // mentions, its anchor and what the document service answers it (anchorRefusals), the post it
-// replies to deleted, and a delivery route that moved under it.
+// replies to deleted, a delivery route that moved under it, and a visibility the comment does
+// not take or a credential that proves no author for it (comment_create.go, VisibilityFor).
 func commentWriteRefusals(more ...apicode.Refusal) []apicode.Refusal {
 	return append(anchorRefusals([]apicode.Refusal{
 		undeclaredKeyRefusal, commentInvalidRefusal, valuePastBoundRefusal, bodyDecisionBlockRefusal,
@@ -93,6 +94,8 @@ func commentWriteRefusals(more ...apicode.Refusal) []apicode.Refusal {
 		{Condition: apicode.AskIDShort, Code: apicode.AskIDInput},
 		{Condition: apicode.RouteMoved, Code: apicode.RouteChanged},
 		{Condition: apicode.TurnWithoutAsk, Code: apicode.TurnRequiresAsk},
+		{Condition: apicode.VisibilityNotAdmittedForKind, Code: apicode.VisibilityNotAdmitted},
+		{Condition: apicode.AuthorProvedByNobody, Code: apicode.AuthorNamesNobody},
 	}...), more...)
 }
 
@@ -849,7 +852,7 @@ func (s *server) putDeliveryStateV2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.acceptDeliveryAs(w, r, actor)
+	s.acceptDeliveryAs(w, r, actor, time.Time{}, 0)
 }
 
 // deliveryAttemptV2 is the attempt number names of message messageID, and where the message has no

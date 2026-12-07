@@ -17,9 +17,6 @@ import (
 // line per thing the driver has to know, the first of them always `pid`.
 var fieldLine = regexp.MustCompile(`^([a-z0-9-]+): ([a-z0-9-]+)=(.*)$`)
 
-// Child is one worker process the driver started: the pid the operating system gave
-// it, the fields it has printed so far, and the plumbing that forwards the rest of its
-// output to stderr and reaps it exactly once.
 type Child struct {
 	name    string
 	prefix  string
@@ -105,8 +102,6 @@ func (c *Child) setField(key, value string) {
 	c.updated = make(chan struct{})
 }
 
-// Field waits until the child has printed key, and returns its value. It fails when
-// the child exits without printing it, or when timeout passes first.
 func (c *Child) Field(ctx context.Context, key string, timeout time.Duration) (string, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -136,7 +131,6 @@ func (c *Child) Field(ctx context.Context, key string, timeout time.Duration) (s
 	}
 }
 
-// Alive reports whether the process still exists, by sending it the null signal.
 func (c *Child) Alive() bool {
 	return syscall.Kill(c.pid, 0) == nil
 }
@@ -151,8 +145,6 @@ func (c *Child) Signal(sig syscall.Signal) error {
 	return nil
 }
 
-// Stop takes the process group down and reaps it. It is safe to call on a process that
-// is already gone, and safe to call more than once.
 func (c *Child) Stop() {
 	if c.cmd.Process != nil {
 		// Negative pid: the process group started by Setpgid, so nothing survives.

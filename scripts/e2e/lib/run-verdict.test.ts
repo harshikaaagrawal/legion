@@ -92,11 +92,12 @@ describe("run_verdict over a fixture proof", () => {
   });
 });
 
-// The shape of dispatch-claimant-delivery.sh, verification-results.sh, plan-pointer-drive.sh,
-// clean-session-stop-tmux.sh, envoy-session-states.sh and lib/two-builds.sh: INT and TERM trapped
-// to cleanup with the signal's status, HUP not trapped, so the EXIT trap reads 0 for a hangup.
-// dispatch-session-settings.sh, the seventh script that traps INT and TERM, traps them to an exit
-// with that status, which reaches its EXIT trap as the status.
+// The shape of dispatch-claimant-delivery.sh, dispatch-served-addresses.sh,
+// verification-results.sh, plan-pointer-drive.sh, clean-session-stop-tmux.sh,
+// envoy-session-states.sh and lib/two-builds.sh: INT and TERM trapped to cleanup with the signal's
+// status, HUP not trapped, so the EXIT trap reads 0 for a hangup. dispatch-session-settings.sh, the
+// eighth script that traps INT and TERM, traps them to an exit with that status, which reaches its
+// EXIT trap as the status.
 describe("run_verdict under a script that traps INT and TERM itself", () => {
   const traps = `trap 'cleanup "$?"' EXIT
 trap 'cleanup 130' INT

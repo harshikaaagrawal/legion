@@ -79,12 +79,15 @@ export const legionStepRole = z.string().refine(isStepRole, {
  * The daemon refuses each with the code and the sentence the controller reads. Each sentence says
  * what the claim is doing when the refusal is given, which operation reaches each state a caller
  * can read of it in `legion claims list`, and nothing of what the next turn, hold, report or
- * relaunch will make of it. Both give `CLAIM_IN_A_TURN` for a claim whose agent runs, since cutting
- * a running turn off would lose the turn that may be the one ending the run of provider errors. Two
- * claims take it: one stored working whose process the read at the request finds running, and one
- * whose session is being compacted, which is not read at all. An agent whose claim is stored
- * working and that a suspension is held over takes that code too, in the words of the hold, except
- * where the door refuses that suspension first, held or landed, because it outranks the caller: the
+ * relaunch will make of it. Both give `CLAIM_IN_A_TURN` for a claim stored working whose process
+ * the read at the request finds running, since cutting a running turn off would lose the turn that
+ * may be the one ending the run of provider errors, and for one whose session is being compacted,
+ * which is not read at all. Where that read found the process running and the claim is no longer
+ * working when read after it (for example because the read gave the claim back from a compaction a
+ * false death dropped), both doors still give `CLAIM_IN_A_TURN`, with a sentence saying the claim
+ * is no longer stored working and naming its state. An agent whose claim is stored working and
+ * that a suspension is held over takes that code too, in the words of the hold, except where the
+ * door refuses that suspension first, held or landed, because it outranks the caller: the
  * operator's for the controller's `fresh_session` (`SUSPENDED_BY_OPERATOR`). No agent with no
  * process behind it takes it at either door, and nor does an agent whose process nobody read. Both
  * give `CLAIM_UNSETTLED` for an agent whose claim has no settled state: one queued, one with a
@@ -94,9 +97,10 @@ export const legionStepRole = z.string().refine(isStepRole, {
  * process the runtime would not answer for, and one whose claim records no process to read. The
  * last two are left exactly as the request found them and told which read did not happen;
  * `fresh_session` gives the same code, with nothing changed, for an agent whose claim moved under
- * the request and that a second read finds no longer working or gone once more; an agent whose
- * claim moved is otherwise answered as that second read finds it, and the compaction gives it for
- * an agent whose claim moved out of working while the request was made.
+ * the request and that a later view finds no longer working before a second read or that a second
+ * read finds gone once more; an agent whose claim moved is otherwise answered as that second read
+ * finds it, and the compaction gives `CLAIM_UNSETTLED` for an agent whose claim moved out of
+ * working before the shared read (without being read as running).
  * The compaction adds three refusals of its own: `CLAIM_NOT_RUNNING` for an agent whose claim is
  * suspended, failed or retired, and for one whose claim is stored working and that no process
  * stands behind, which has no live agent to ask either; all four run no session at all and

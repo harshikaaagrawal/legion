@@ -972,6 +972,7 @@ func (c basisCases) refused(name string, call map[string]any, status int, code s
 func (c basisCases) opens(name string, call map[string]any, check func(record.DesignGate) bool) record.DesignGate {
 	t := c.r.t
 	t.Helper()
+	startsFirstPhase := c.r.record(c.root.Key).Phase == phase.Admitted
 	if got, failure := c.r.gateCall(call); got != http.StatusOK {
 		t.Fatalf("%s: the registration of %s = %d %+v, want 200", name, c.root.Key, got, failure)
 	}
@@ -980,6 +981,13 @@ func (c basisCases) opens(name string, call map[string]any, check func(record.De
 		t.Fatalf("%s: the spec step of %s = %+v (basis %+v), want it open as the case says", name, c.root.Key, gate, gate.Basis)
 	}
 	t.Logf("%s: opened at version %d (basis %+v)", name, gate.LatestVersion, gate.Basis)
+	if startsFirstPhase {
+		// Registration commits the gate before the rank reader can start the first phase.
+		// A later refusal must be compared with the settled result of this successful call.
+		testwait.Eventually(t, c.root.Key+" to start planning on its basis", func() bool {
+			return c.r.record(c.root.Key).Phase == phase.Planning
+		})
+	}
 	return gate
 }
 

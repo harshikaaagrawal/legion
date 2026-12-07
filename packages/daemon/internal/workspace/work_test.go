@@ -42,7 +42,7 @@ func TestAnUnpushedEditInATasksWorkingCopyHoldsTheIdleRelease(t *testing.T) {
 		t.Helper()
 		_, changed, work, err := ReadWork(func(args ...string) (string, error) {
 			return RunCommand(ctx, procgroup.NoReaper, testTimeout, time.Now(), setupEnvironment(), issue.Dir, nil, args)
-		}, "jj", issue.Dir)
+		}, "jj", issue.Dir, nil)
 		if err != nil {
 			t.Fatalf("ReadWork in the issue's working copy: %v", err)
 		}

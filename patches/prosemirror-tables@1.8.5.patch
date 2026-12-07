@@ -1,7 +1,16 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 6c65eb7d57e207a8cd1f2a2ae3bb99507c405cef..39538334beb7b07fbe56cd25ffb4033e66c16723 100644
+index 6c65eb7d57e207a8cd1f2a2ae3bb99507c405cef..4e650dfa6125c696df8e9f613c39e4fe16076ba0 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
+@@ -91,7 +91,7 @@ var TableMap = class {
+ 		for (let row = rect.top; row < rect.bottom; row++) for (let col = rect.left; col < rect.right; col++) {
+ 			const index = row * this.width + col;
+ 			const pos = this.map[index];
+-			if (seen[pos]) continue;
++			if (pos == 0 || seen[pos]) continue;
+ 			seen[pos] = true;
+ 			if (col == rect.left && col && this.map[index - 1] == pos || row == rect.top && row && this.map[index - this.width] == pos) continue;
+ 			result.push(pos);
 @@ -834,11 +834,10 @@ function fixTable(state, table, tablePos, tr) {
  		const end = pos + row.nodeSize;
  		const add = mustAdd[i];
@@ -17,9 +26,18 @@ index 6c65eb7d57e207a8cd1f2a2ae3bb99507c405cef..39538334beb7b07fbe56cd25ffb4033e
  			}
  			const side = (i == 0 || first == i - 1) && last == i ? pos + 1 : end - 1;
 diff --git a/dist/index.js b/dist/index.js
-index 5b4ac25594ba5722409332b1e5c812f108c9bf11..4a61a13e487e3f70f0889c882f686bf387d69375 100644
+index 5b4ac25594ba5722409332b1e5c812f108c9bf11..79b3ba20bceb527838c6cd380b9588033e55186c 100644
 --- a/dist/index.js
 +++ b/dist/index.js
+@@ -91,7 +91,7 @@ var TableMap = class {
+ 		for (let row = rect.top; row < rect.bottom; row++) for (let col = rect.left; col < rect.right; col++) {
+ 			const index = row * this.width + col;
+ 			const pos = this.map[index];
+-			if (seen[pos]) continue;
++			if (pos == 0 || seen[pos]) continue;
+ 			seen[pos] = true;
+ 			if (col == rect.left && col && this.map[index - 1] == pos || row == rect.top && row && this.map[index - this.width] == pos) continue;
+ 			result.push(pos);
 @@ -834,11 +834,10 @@ function fixTable(state, table, tablePos, tr) {
  		const end = pos + row.nodeSize;
  		const add = mustAdd[i];

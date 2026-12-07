@@ -1,0 +1,29 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose workflow.Engine has no PromotedScope, the task scope
+// the head's seed reads before it starts a member's phase worker, and whose StartPromotedWorker
+// takes the issue and the role alone, where the head's takes that scope, a carried slot and a
+// readmission, and answers whether the start was held beside its error. The control points the
+// copied seed's calls of the two at these. The base starts a promoted worker on its issue, so the
+// scope is the issue itself, and the start is the base's own StartPromotedWorker, which holds no
+// start and takes neither of the two the head adds.
+package daemon
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/sjawhar/legion/daemon/internal/claim"
+	"github.com/sjawhar/legion/daemon/internal/record"
+	"github.com/sjawhar/legion/daemon/internal/workflow"
+)
+
+func versionNewsPromotedScope(_ *workflow.Engine, _ context.Context, _ pgx.Tx, issue record.Issue, _ claim.Role) (record.Issue, error) {
+	return issue, nil
+}
+
+func versionNewsStartPromotedWorker(engine *workflow.Engine, ctx context.Context, tx pgx.Tx, issue record.Issue, role claim.Role, _ bool, _ any) (bool, error) {
+	return false, engine.StartPromotedWorker(ctx, tx, issue, role)
+}

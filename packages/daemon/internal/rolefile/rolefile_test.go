@@ -165,7 +165,8 @@ func TestRemoveTreeAnswersAParentThatIsAFifo(t *testing.T) {
 }
 
 // RemoveTree removes a tree as os.RemoveAll does, and follows no link anywhere it walks: a link is
-// removed, and what it names is left as it was. Two rows tell the two apart. The parent-link row
+// removed, and what it names is left as it was; RemoveTreeAt does the same under a directory its
+// caller holds open. Two rows tell RemoveTree and os.RemoveAll apart. The parent-link row
 // does on any kernel: os.RemoveAll opens path's parent with a plain open (os/removeall_at.go),
 // which follows a link there, and deletes under what it names, where RemoveTree refuses the link.
 // The 0555 row does only on some kernels: there the walk opens a link to a directory under a
@@ -253,6 +254,30 @@ func TestRemoveTreeFollowsNoLink(t *testing.T) {
 		}
 		if _, err := os.Lstat(tree); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is still there (%v)", tree, err)
+		}
+		survives(t, file)
+	})
+	t.Run("a tree and a link under a descriptor", func(t *testing.T) {
+		target, file := victim(t)
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "tree", "a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, "tree", "a", "file"), []byte("x"))
+		link(t, target, filepath.Join(dir, "tree", "a", "link"))
+		link(t, target, filepath.Join(dir, "link"))
+		dirfd, err := OpenDirectory(unix.AT_FDCWD, dir, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Close(dirfd)
+		for _, name := range []string{"tree", "link"} {
+			if err := RemoveTreeAt(dirfd, dir, name); err != nil {
+				t.Fatalf("RemoveTreeAt(%s, %q) = %v, want it removed", dir, name, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s is still there (%v)", filepath.Join(dir, name), err)
+			}
 		}
 		survives(t, file)
 	})
@@ -448,9 +473,12 @@ func TestRemoveTreeOfADeepTreeHoldsItsMemoryBound(t *testing.T) {
 
 // RemoveTree reads path's last element before any cleaning: a path ending in "." or ".." answers
 // EINVAL and removes nothing, where cleaning it first would name a directory above path and remove
-// that. An empty path answers nil, as os.RemoveAll answers it. Every refused row is refused before
-// RemoveTree opens anything: the directory opens go through a seam that records and refuses each,
-// so that if the guard went, the "/" row could not walk the machine's root.
+// that. An empty path answers nil, as os.RemoveAll answers it. RemoveTreeAt answers EINVAL and
+// removes nothing for a name that is not one entry of its directory, "", ".", ".." or a name
+// holding a separator, each under a descriptor of a directory that holds the kept tree. Every
+// refused row is refused before RemoveTree or RemoveTreeAt opens anything: the directory opens go
+// through a seam that records and refuses each, so that if the guard went, the "/" row could not
+// walk the machine's root. The rows' descriptors are taken with unix.Open, outside that seam.
 func TestRemoveTreeRemovesNothingAbovePath(t *testing.T) {
 	var opened []string
 	directoryOpen = func(dirfd int, name string, flag int, perm uint32) (int, error) {
@@ -476,11 +504,29 @@ func TestRemoveTreeRemovesNothingAbovePath(t *testing.T) {
 			t.Fatalf("RemoveTree(%q) removed %s (%v)", path, kept, err)
 		}
 	}
+	for _, row := range []struct{ dir, name string }{
+		{filepath.Join(root, "a"), ""},
+		{filepath.Join(root, "a"), "."},
+		{filepath.Join(root, "a"), ".."},
+		{root, filepath.Join("a", "b")},
+	} {
+		dirfd, err := unix.Open(row.dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(dirfd) })
+		if err := RemoveTreeAt(dirfd, row.dir, row.name); !errors.Is(err, unix.EINVAL) {
+			t.Errorf("RemoveTreeAt(%s, %q) = %v, want EINVAL", row.dir, row.name, err)
+		}
+		if _, err := os.Lstat(kept); err != nil {
+			t.Fatalf("RemoveTreeAt(%s, %q) removed %s (%v)", row.dir, row.name, kept, err)
+		}
+	}
 	if err := RemoveTree(""); err != nil {
 		t.Errorf(`RemoveTree("") = %v, want nil`, err)
 	}
 	if len(opened) != 0 {
-		t.Fatalf("RemoveTree opened %q for a path it refuses, want no open", opened)
+		t.Fatalf("RemoveTree or RemoveTreeAt opened %q for a path it refuses, want no open", opened)
 	}
 	directoryOpen = Openat
 	if err := RemoveTree(kept + string(filepath.Separator)); err != nil {

@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from "node:fs"
 import { open } from "node:fs/promises"
 import { join } from "node:path"
+import { threadIdShape } from "./codex-thread-id"
 
 /**
  * What a Codex session's transcript says, one line at a time.
@@ -154,7 +155,9 @@ export function transcriptEvents(raw: string, now: number = Date.now()): CodexTr
 
 export interface TranscriptFollower {
   stop(): void
-  readonly caughtUp: Promise<void>
+  readonly caughtUp: boolean
+  /** Calls once after the initial read or stop. The returned function cancels the call. */
+  onCaughtUp(callback: () => void): () => void
 }
 
 const TRANSCRIPT_POLL_MS = 500
@@ -177,8 +180,17 @@ export function followTranscript(
   let reading = false
   let again = false
   let watcher: FSWatcher | undefined
-  const caughtUp = Promise.withResolvers<void>()
+  let caughtUp = false
+  const catchUpCallbacks = new Set<() => void>()
   const decoder = new TextDecoder()
+  const finishCatchUp = (): void => {
+    if (caughtUp) return
+    caughtUp = true
+    for (const callback of catchUpCallbacks) {
+      catchUpCallbacks.delete(callback)
+      callback()
+    }
+  }
 
   const read = async (): Promise<void> => {
     if (stopped) return
@@ -216,7 +228,7 @@ export function followTranscript(
               newline = partial.indexOf("\n")
             }
           }
-          caughtUp.resolve()
+          finishCatchUp()
         } finally {
           await handle.close()
         }
@@ -240,12 +252,24 @@ export function followTranscript(
   timer.unref?.()
   void read()
   return {
-    caughtUp: caughtUp.promise,
+    get caughtUp() {
+      return caughtUp
+    },
+    onCaughtUp: (callback) => {
+      if (caughtUp) {
+        callback()
+        return () => undefined
+      }
+      catchUpCallbacks.add(callback)
+      return () => {
+        catchUpCallbacks.delete(callback)
+      }
+    },
     stop: () => {
       stopped = true
       clearInterval(timer)
       watcher?.close()
-      caughtUp.resolve()
+      finishCatchUp()
     },
   }
 }
@@ -326,12 +350,6 @@ const foundTranscripts = new Map<string, string>()
 const missedTranscripts = new Map<string, number>()
 /** How long a thread `findTranscript` found no transcript for is not looked for again. */
 const TRANSCRIPT_MISS_MS = 30_000
-
-/** Whether `id` has the shape of a Codex thread id: letters, digits and hyphens, nothing a path
- *  or a glob could read otherwise. */
-export function threadIdShape(id: string): boolean {
-  return /^[0-9A-Za-z-]+$/.test(id)
-}
 
 export async function findTranscript(home: string, threadId: string): Promise<string | null> {
   if (!threadIdShape(threadId)) return null

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
@@ -67,7 +68,7 @@ const longestWholeReferenceRunes = 1024
 // Extract reads them, a bare issue key and a `#id` as Mentions reads its candidates, each taken
 // with the inline link around it whole, as goldmark reads links - a title, an address in angle
 // brackets, brackets in the words and words over a line break included. A URL of anywhere else
-// names nothing Dispatch holds, so it is cut as text is.
+// names nothing Dispatch holds, so it is cut as text is. What a cut reads is counted (headWork).
 //
 // Where a reference starts before the cut and ends after it, the cut moves back to its start - the
 // link's `[` where a link wraps it. A code span the cut opens and does not close counts as
@@ -107,9 +108,10 @@ const longestWholeReferenceRunes = 1024
 // same way, and `testdata/head-refs.json` is the table both copies are held to.
 func HeadRefs(value string, limit int, ellipsis string, origins Origins) string {
 	keep := max(limit-utf8.RuneCountInString(ellipsis), 0)
-	cut, window, count := 0, len(value), 0
+	cut, window, count, walked := 0, len(value), 0, 0
 	over := false
 	for index := range value {
+		walked = index
 		if count == keep {
 			cut = index
 		}
@@ -122,17 +124,29 @@ func HeadRefs(value string, limit int, ellipsis string, origins Origins) string 
 		}
 		count++
 	}
+	headBytes.Add(uint64(walked))
 	if !over {
 		return value
 	}
 	return headOf(value[:window], window < len(value), cut, 0, ellipsis, origins) + ellipsis
 }
 
+// headBytes counts what headWork answers.
+var headBytes atomic.Uint64
+
+// headWork is how many bytes HeadRefs has read, in all, since the process started: every byte its
+// walk over a value steps over to the last rune it reads, and each window a head is read from,
+// once for each head (headOf). It is what holds a cut to the window it reads
+// (TestHeadRefsCostsTheSameOnABodyOfAnyLength), where a cut that read the whole of a line of 1 MiB
+// took seconds.
+func headWork() uint64 { return headBytes.Load() }
+
 // headOf is the head of window, value's first runes, cut at cut (HeadRefs), without its ellipsis:
 // window up to where the walk back ends (headEnd), or, where that leaves nothing past floor, the
 // cut by length with what it leaves open closed (closeCut). Floor is 0 for a whole head, and the
 // first byte of a link's words where those words are cut to leave room for the rest of the link.
 func headOf(window string, truncated bool, cut, floor int, ellipsis string, origins Origins) string {
+	headBytes.Add(uint64(len(window)))
 	written := cutReferences(window, origins)
 	if truncated {
 		written = slices.DeleteFunc(written, func(reference cutReference) bool {

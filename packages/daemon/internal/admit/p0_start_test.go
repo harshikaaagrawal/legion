@@ -82,6 +82,7 @@ func priorityEvent(key, status, rank string, seq int64, priority record.Priority
 // A root of each priority waits in the line at a cap two holders below P0 fill. The pass gives the
 // P0 root a slot and no other, and takes no slot from either holder.
 func TestAP0RootStartsAtAFullCapAndNoRootBelowP0Does(t *testing.T) {
+	t.Parallel()
 	for _, priority := range p0Priorities {
 		t.Run(priorityName(priority), func(t *testing.T) {
 			pool := migratedPool(t)
@@ -103,9 +104,10 @@ func TestAP0RootStartsAtAFullCapAndNoRootBelowP0Does(t *testing.T) {
 
 // Under a running tree's root of each priority, a released child of each priority waits for its
 // first phase at a cap two holders below P0 fill. Only the children whose own priority is P0 take a
-// slot: a P0 root makes none of its children P0 (it reads the child's own priority, never
-// record.PriorityOf's), and no child carries the legion label, which a child needs none of.
+// slot: a P0 root makes none of its children P0 (Issue.StartsNow reads the child's own priority,
+// never its tree root's), and no child carries the legion label, which a child needs none of.
 func TestOnlyAChildsOwnP0StartsItUnderARootOfEachPriority(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	p0Holder(t, pool, "LEGION-1", "A", record.P2)
@@ -139,6 +141,7 @@ func TestOnlyAChildsOwnP0StartsItUnderARootOfEachPriority(t *testing.T) {
 // P0 root beside the held one, which does start, so a case in which nothing started would read as
 // a pass that never ran; the paused project starts nothing, and starts both once its pause ends.
 func TestEveryHoldButTheCapStaysForAP0Issue(t *testing.T) {
+	t.Parallel()
 	const held, free = "LEGION-50", "LEGION-60"
 	for _, tc := range []struct {
 		name string
@@ -213,6 +216,7 @@ func TestEveryHoldButTheCapStaysForAP0Issue(t *testing.T) {
 // A root that waits below P0 at a full cap takes a slot at the pass of the Dispatch event that
 // raises it to P0, with no other change of its record.
 func TestAnIssueRaisedToP0WhileItWaitsStartsAtTheNextPass(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	engine := priorityEngine()
@@ -232,6 +236,7 @@ func TestAnIssueRaisedToP0WhileItWaitsStartsAtTheNextPass(t *testing.T) {
 // A released child's first phase (first_phase) is TestOnlyAChildsOwnP0StartsItUnderARootOfEachPriority's.
 // An answered root (answered) keeps its row through its wait and takes none.
 func TestAP0IssueThatComesBackTakesItsSlotAtAFullCap(t *testing.T) {
+	t.Parallel()
 	t.Run("returning", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 2)
@@ -290,6 +295,7 @@ func TestAP0IssueThatComesBackTakesItsSlotAtAFullCap(t *testing.T) {
 // the slot it leaves to the line below P0; a holder lowered below P0 keeps its slot and counts
 // against the cap from then on. Neither event takes a slot from anyone.
 func TestAHoldersP0LeavesTheCapsCountAndALoweredOneKeepsItsSlot(t *testing.T) {
+	t.Parallel()
 	t.Run("raised", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 1)
@@ -325,6 +331,7 @@ func TestAHoldersP0LeavesTheCapsCountAndALoweredOneKeepsItsSlot(t *testing.T) {
 // a cap of one with a P0 holder alone has a slot free, and one with a holder below P0 beside it
 // has none.
 func TestSlotFreeCountsTheHoldersThePromotionCounts(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	p0Holder(t, pool, "LEGION-1", "A", record.P0)
@@ -340,6 +347,7 @@ func TestSlotFreeCountsTheHoldersThePromotionCounts(t *testing.T) {
 // Each P0 start writes one line once its pass commits, naming the issue, the P0 holders, the other
 // holders and the cap.
 func TestAP0StartIsLoggedWithTheHoldersAndTheCap(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 2, slog.New(slog.NewJSONHandler(&logged, nil)))

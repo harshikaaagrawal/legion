@@ -541,10 +541,11 @@ describe("newAsks", () => {
   });
 
   // The server cuts a leading `[x] ` or `[ ] ` over a task item's text as well, so the box opens
-  // the same ask the markdown under it opens. Measured on 2026-11-11, a `with` of "[x] :::ask{#q
-  // urgency=\"med\"}\nQ?\n:::" over an unticked task item is refused (a task item whose first
-  // paragraph is empty cannot hold another block after it), so this reading opens nothing there
-  // and the gate over-reports it, which is the side it fails to.
+  // the same ask the markdown under it opens. A `with` of
+  // "[x] :::ask{#q urgency=\"med\"}\nQ?\n:::" over an unticked task item is refused (the markdown
+  // the document would be stored as reads back otherwise: a task item reads back as a plain list
+  // item), so this reading opens nothing there and the gate over-reports it, which is the side it
+  // fails to.
   test("a replace's with opening with a task checkbox opens the ask block under it, with its question", () => {
     expect(
       newAsks("dispatch_doc_edit", {

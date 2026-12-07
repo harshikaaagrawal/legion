@@ -1,0 +1,14 @@
+kind: Changed
+body: |-
+  The merge window's evaluator now stands down on each pass while any project's stored
+  delivery-rank setting holds a value this build cannot read, such as the `one_board_order` a
+  later release stores at its cutover. Such a pass judges no repository, posts no check run, writes
+  none of the window's tables (`merge_window_passes`, `merge_window_verdicts`,
+  `merge_window_post_attempts` among them), and logs a warning that names the project and the
+  value. It frees the `merge-window` lease as any pass does, so a process of the release that
+  stores the value takes the lease for its own pass, and a process of this build left running
+  during the roll posts no merge-window verdict beside it. A pass that cannot read the settings
+  stands down too, and logs the error.
+time: 2026-12-07T01:12:08Z
+custom:
+    Issue: merge-window-stands-down-on-unread-rank-setting

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,22 +26,93 @@ func isPGCode(err error, code string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
-func pgDeadlockTimeout(t *testing.T, ctx context.Context, db *store.Store) time.Duration {
+// requireNoWaitCycle reads, in one query, every backend of db's database and the backends each
+// one waits on (pg_blocking_pids), and fails t naming each cycle it finds in that wait-for graph,
+// of any length, with the statement each backend of the cycle runs. A deadlock is such a cycle,
+// and pg_blocking_pids names both the backends holding a lock a backend waits for and those queued
+// ahead of it for one, so the read sees at least what Postgres's deadlock check sees, and sees it
+// without waiting for deadlock_timeout. when names the step of the test the read is made at.
+func requireNoWaitCycle(t *testing.T, ctx context.Context, db *store.Store, when string) {
 	t.Helper()
-	var ms float64
-	if err := db.Pool.QueryRow(ctx, `
-		select case unit
-			when 'ms' then setting::double precision
-			when 's'  then setting::double precision * 1000
-			when 'min' then setting::double precision * 60000
-			else setting::double precision
-		end
-		from pg_settings
-		where name = 'deadlock_timeout'
-	`).Scan(&ms); err != nil {
-		t.Fatalf("read deadlock_timeout: %v", err)
+	rows, err := db.Pool.Query(ctx, `
+		select pid, pg_blocking_pids(pid), coalesce(query, '')
+		  from pg_stat_activity
+		 where datname = current_database()
+	`)
+	if err != nil {
+		t.Fatalf("read the wait-for graph of the test's database %s: %v", when, err)
 	}
-	return time.Duration(ms) * time.Millisecond
+	defer rows.Close()
+	waitsOn := map[int32][]int32{}
+	statements := map[int32]string{}
+	for rows.Next() {
+		var pid int32
+		var blockers []int32
+		var statement string
+		if err := rows.Scan(&pid, &blockers, &statement); err != nil {
+			t.Fatalf("scan a backend of the wait-for graph %s: %v", when, err)
+		}
+		waitsOn[pid] = blockers
+		statements[pid] = statement
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate the wait-for graph of the test's database %s: %v", when, err)
+	}
+	cycles := waitCycles(waitsOn)
+	if len(cycles) == 0 {
+		return
+	}
+	named := make([]string, 0, len(cycles))
+	for _, cycle := range cycles {
+		steps := make([]string, 0, len(cycle)+1)
+		for _, pid := range cycle {
+			steps = append(steps, fmt.Sprintf("backend %d (%q)", pid, statements[pid]))
+		}
+		steps = append(steps, fmt.Sprintf("backend %d", cycle[0]))
+		named = append(named, strings.Join(steps, " waits on "))
+	}
+	t.Fatalf("%s, the wait-for graph of the test's database holds %d wait cycle(s), each a deadlock:\n%s", when, len(cycles), strings.Join(named, "\n"))
+}
+
+// waitCycles answers each cycle a depth-first walk of the wait-for graph waitsOn closes (a backend
+// to the backends it waits on), once each, as the backends along it starting from its least pid.
+func waitCycles(waitsOn map[int32][]int32) [][]int32 {
+	const (
+		unseen = iota
+		onPath
+		walked
+	)
+	state := map[int32]int{}
+	var path []int32
+	seen := map[string]bool{}
+	var cycles [][]int32
+	var walk func(pid int32)
+	walk = func(pid int32) {
+		state[pid] = onPath
+		path = append(path, pid)
+		for _, next := range waitsOn[pid] {
+			switch state[next] {
+			case onPath:
+				cycle := path[slices.Index(path, next):]
+				least := slices.Index(cycle, slices.Min(cycle))
+				cycle = append(slices.Clone(cycle[least:]), cycle[:least]...)
+				if key := fmt.Sprint(cycle); !seen[key] {
+					seen[key] = true
+					cycles = append(cycles, cycle)
+				}
+			case unseen:
+				walk(next)
+			}
+		}
+		path = path[:len(path)-1]
+		state[pid] = walked
+	}
+	for _, pid := range slices.Sorted(maps.Keys(waitsOn)) {
+		if state[pid] == unseen {
+			walk(pid)
+		}
+	}
+	return cycles
 }
 
 func backendPID(t *testing.T, ctx context.Context, tx pgx.Tx) uint32 {
@@ -951,8 +1025,8 @@ func TestAnEventUpdateAndAnAppendOfItsPairKeepMainsFirstTime(t *testing.T) {
 //   - Pre-trigger events span three batches at IssueSessionsFillRows = 2.
 //   - A helper holds issue_sessions_fill for update so batch 1 stalls after its work, before commit.
 //   - A writer appends an event of session S1 on issue A and an event of session S2 on issue B in
-//     one transaction through events.Broker.Append under lock_timeout = '1s'. Both inserts return
-//     while batch 1 is open (deferred trigger).
+//     one transaction through events.Broker.Append. Both inserts return while batch 1 is open
+//     (deferred trigger).
 //   - `set constraints events_issue_sessions_inserted immediate` waits for batch 1; while it waits,
 //     a second batch's `lock table issue_sessions in exclusive mode nowait` fails with 55P03.
 //   - Once batch 1 commits, the writer acquires ROW EXCLUSIVE on issue_sessions and reads the
@@ -1020,9 +1094,6 @@ func TestAWriterOfSeveralIssuesAndSessionsWaitsForAtMostOneFillBatch(t *testing.
 		defer writer.Rollback(context.Background())
 		writerPID := backendPID(t, ctx, writer)
 
-		if _, err := writer.Exec(ctx, `set local lock_timeout = '1s'`); err != nil {
-			t.Fatalf("set lock_timeout: %v", err)
-		}
 		broker := events.NewBroker()
 		ikA, ikB := "A", "B"
 		evA := model.Event{IssueKey: &ikA, Type: "comment.created", Actor: model.Actor{Kind: "session", ID: "S1"}, Payload: map[string]any{}}
@@ -1204,8 +1275,7 @@ func TestAWriterOfSeveralIssuesAndSessionsWaitsForAtMostOneFillBatch(t *testing.
 }
 
 // TestTheFillNeverDeadlocksWithAWriter verifies that beside a running fill at
-// IssueSessionsFillRows = 2, with each wait held at least 1.5 s and past the server's
-// deadlock_timeout:
+// IssueSessionsFillRows = 2:
 //
 //   - (i) a writer appending (B, S) then (A, S);
 //   - (ii) a writer inserting events of two sessions, S2 then S1;
@@ -1213,22 +1283,22 @@ func TestAWriterOfSeveralIssuesAndSessionsWaitsForAtMostOneFillBatch(t *testing.
 //
 // all end with no error, and issue_sessions equals main's group by (empty after the truncate).
 //
+// No wait is held past the server's deadlock_timeout. Once every wait of a case is queued behind
+// the helper that stalls batch 1, nothing in the case moves, and the test reads the waits as a
+// wait-for graph in one query (requireNoWaitCycle): a cycle in it, a deadlock, fails the test
+// naming each backend on it. In (iii) the store's own timers run on a fake clock. After batch 1
+// commits, the truncate holds ACCESS EXCLUSIVE on events and ROW EXCLUSIVE on issue_sessions, so a
+// later batch's nowait fails with 55P03, and the fill's armed retry pause
+// (store.FillRetryPauseForTest) is that fact. The test reads the graph at each poll while the
+// truncate runs and while it waits for that pause, once more before the truncate commits, and then
+// moves the clock past each armed pause until the fill returns.
+//
 // Negative control: a batch taking issue_sessions EXCLUSIVE and then waiting for ACCESS SHARE on
 // events with no nowait, beside the truncate in (iii), fails with SQLSTATE 40P01 (deadlock
 // detected).
 func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-
-	holdPastDeadlockTimeout := func(t *testing.T, ctx context.Context, db *store.Store) time.Duration {
-		t.Helper()
-		dt := pgDeadlockTimeout(t, ctx, db)
-		hold := 1500 * time.Millisecond
-		if need := dt + 500*time.Millisecond; need > hold {
-			hold = need
-		}
-		return hold
-	}
 
 	seedPreTrigger := func(t *testing.T) *store.Store {
 		t.Helper()
@@ -1254,7 +1324,6 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 		t.Parallel()
 		ctx := testwait.Context(t)
 		db := seedPreTrigger(t)
-		hold := holdPastDeadlockTimeout(t, ctx, db)
 
 		holder, err := db.Pool.Begin(ctx)
 		if err != nil {
@@ -1304,8 +1373,9 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 		storetest.WaitForLockWaiters(t, holder, 2)
 		waitForPIDQueuedBehind(t, holder, writerPID)
 
-		// Hold the wait past deadlock_timeout (at least 1.5 s) so Postgres runs deadlock detection.
-		time.Sleep(hold)
+		// Every wait of the case is queued, and nothing moves while the holder holds: batch 1 waits
+		// on the holder, the writer's commit on batch 1's EXCLUSIVE on issue_sessions.
+		requireNoWaitCycle(t, ctx, db, "while the writer's commit waits on batch 1")
 
 		if err := holder.Rollback(ctx); err != nil {
 			t.Fatalf("release holder: %v", err)
@@ -1323,7 +1393,6 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 		t.Parallel()
 		ctx := testwait.Context(t)
 		db := seedPreTrigger(t)
-		hold := holdPastDeadlockTimeout(t, ctx, db)
 
 		holder, err := db.Pool.Begin(ctx)
 		if err != nil {
@@ -1362,7 +1431,9 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 		storetest.WaitForLockWaiters(t, holder, 2)
 		waitForPIDQueuedBehind(t, holder, writerPID)
 
-		time.Sleep(hold)
+		// Every wait of the case is queued, and nothing moves while the holder holds: batch 1 waits
+		// on the holder, the writer's commit on batch 1's EXCLUSIVE on issue_sessions.
+		requireNoWaitCycle(t, ctx, db, "while the writer's commit waits on batch 1")
 
 		if err := holder.Rollback(ctx); err != nil {
 			t.Fatalf("release holder: %v", err)
@@ -1380,7 +1451,7 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 		t.Parallel()
 		ctx := testwait.Context(t)
 		db := seedPreTrigger(t)
-		hold := holdPastDeadlockTimeout(t, ctx, db)
+		fake := store.FakeClockForTest(db)
 
 		holder, err := db.Pool.Begin(ctx)
 		if err != nil {
@@ -1393,13 +1464,17 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 			t.Fatalf("lock progress row: %v", err)
 		}
 
+		fillCtx, cancelFill := context.WithCancel(ctx)
 		fillDone := make(chan error, 1)
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			_, err := db.FillIssueSessions(ctx)
+			_, err := db.FillIssueSessions(fillCtx)
 			fillDone <- err
 		})
 		defer wg.Wait()
+		// Deferred after wg.Wait, so it runs first: after a failure nothing moves the clock again,
+		// and the cancel ends the fill's pause, or the statement it waits in.
+		defer cancelFill()
 
 		storetest.WaitForLockWaiters(t, holder, 1)
 
@@ -1415,28 +1490,80 @@ func TestTheFillNeverDeadlocksWithAWriter(t *testing.T) {
 			_, err := truncTx.Exec(ctx, `truncate events restart identity cascade`)
 			truncDone <- err
 		})
+		// Deferred after the truncate's rollback, so it runs first: after a failure, the fill's
+		// cancel ends whatever the truncate waits on of the fill's, and the truncate's statement
+		// returns before its transaction rolls back on the same connection.
+		defer func() {
+			cancelFill()
+			wg.Wait()
+		}()
 
 		storetest.WaitForLockWaiters(t, holder, 2)
 		waitForPIDQueuedBehind(t, holder, truncPID)
 
-		// Hold past deadlock_timeout while truncate waits on batch 1's ACCESS SHARE on events.
-		time.Sleep(hold)
+		// Every wait of the case is queued, and nothing moves while the holder holds: batch 1 waits
+		// on the holder, the truncate on batch 1's ACCESS SHARE on events.
+		requireNoWaitCycle(t, ctx, db, "while the truncate waits on batch 1's ACCESS SHARE on events")
 
 		if err := holder.Rollback(ctx); err != nil {
 			t.Fatalf("release holder: %v", err)
 		}
-		if err := testwait.Receive(t, "truncate events", truncDone); err != nil {
-			t.Fatalf("truncate events: %v", err)
+		// Batch 1 commits, and the truncate takes ACCESS EXCLUSIVE on events, then its trigger ROW
+		// EXCLUSIVE on issue_sessions. A batch that waited for one table's lock while it held the
+		// other's would close a cycle with the truncate here, which the read at each poll names
+		// before Postgres's deadlock check could end it.
+		var truncErr error
+		testwait.Until(t, "the truncate to return once batch 1 has committed, the wait-for graph read at each poll", func() (string, bool) {
+			requireNoWaitCycle(t, ctx, db, "while the truncate runs after batch 1 committed")
+			select {
+			case truncErr = <-truncDone:
+				return "the truncate returned", true
+			default:
+				return "the truncate has not returned", false
+			}
+		})
+		if truncErr != nil {
+			t.Fatalf("truncate events: %v", truncErr)
 		}
-		// Hold truncate's ACCESS EXCLUSIVE lock on events past deadlock_timeout too, proving
-		// FillIssueSessions retries on 55P03 without deadlocking.
-		time.Sleep(hold)
+
+		// The truncate holds both locks until it commits, so the fill's next batch fails its nowait
+		// with 55P03, rolls back and arms its retry pause.
+		var fillErr error
+		fillReturned := false
+		testwait.Until(t, "FillIssueSessions to arm its retry pause behind the truncate (a batch's nowait failed with 55P03), or to return", func() (string, bool) {
+			requireNoWaitCycle(t, ctx, db, "while the fill retries behind the truncate")
+			select {
+			case fillErr = <-fillDone:
+				fillReturned = true
+				return "FillIssueSessions returned", true
+			default:
+			}
+			if store.FillRetryPauseForTest(fake, false) {
+				return "the fill armed its retry pause", true
+			}
+			return "the fill has neither returned nor armed its retry pause", false
+		})
+		if fillReturned {
+			t.Fatalf("FillIssueSessions returned (err=%v) while the truncate held ACCESS EXCLUSIVE on events, want it to retry on 55P03 until the truncate commits", fillErr)
+		}
+		requireNoWaitCycle(t, ctx, db, "while the fill pauses behind the truncate's locks")
 
 		if err := truncTx.Commit(ctx); err != nil {
 			t.Fatalf("commit truncate: %v", err)
 		}
-		if err := testwait.Receive(t, "FillIssueSessions after truncate", fillDone); err != nil {
-			t.Fatalf("FillIssueSessions: %v", err)
+		testwait.Until(t, "FillIssueSessions after the truncate committed, the test moving the store's clock past the fill's armed retry pause at each poll", func() (string, bool) {
+			select {
+			case fillErr = <-fillDone:
+				return "FillIssueSessions returned", true
+			default:
+			}
+			if store.FillRetryPauseForTest(fake, true) {
+				return "moved the store's clock past the fill's retry pause; FillIssueSessions has not returned", false
+			}
+			return "FillIssueSessions has not returned, and the fill has armed no retry pause", false
+		})
+		if fillErr != nil {
+			t.Fatalf("FillIssueSessions: %v", fillErr)
 		}
 
 		got := store.ReadIssueSessionsForTest(t, ctx, db)

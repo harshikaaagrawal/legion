@@ -70,6 +70,17 @@ func TestWhyStateAnswersEveryIssueThatIsNotWorkingNow(t *testing.T) {
 	lingerUntil := projectedAt.Add(time.Hour)
 	parked.LingerUntil = &lingerUntil
 	store := projectionStore{
+		// LEGION-201 waits on a link, so LEGION-200 alone waits for a slot.
+		rank: record.RankState{Decision: &record.RankDecision{
+			Project: "LEGION", Setting: record.PriorityFirst, ReadAt: projectedAt,
+			Bands: []record.RankBand{{Band: "none", Starting: []string{"LEGION-200", "LEGION-201"}}},
+			First: "LEGION-200", Waiting: []string{"LEGION-200"},
+			Holders: []record.RankHolder{
+				{Issue: "LEGION-100"},
+				{Issue: "LEGION-500"},
+				{Issue: "LEGION-501"},
+			},
+		}},
 		issues: []record.Issue{
 			// The tree whose work has stopped: its architect's claim is stranded, and its child
 			// LEGION-101's implementer is. LEGION-110 is held at admitted by two Dispatch links.
@@ -239,12 +250,12 @@ func TestWhyStateAnswersEveryIssueThatIsNotWorkingNow(t *testing.T) {
 		// Neither root has a priority, so each waits after P3 and its sentence says so.
 		"LEGION-200": {State: api.WhyWaiting,
 			Reason: "It has not started. It has no priority, so it waits after every issue at P0 to P3. " +
-				"It is 1st of 2 issues with no priority that have not started, by its own Dispatch rank."},
+				"It is 1st of 2 issues with no priority that have not started, in Dispatch's delivery rank."},
 		// The member's own sentence and one clause more, because the line holds it and a link
 		// holds it at once; the line's own `reason` carries no such clause.
 		"LEGION-201": {State: api.WhyWaiting,
 			Reason: "It has not started. It has no priority, so it waits after every issue at P0 to P3. " +
-				"It is 2nd of 2 issues with no priority that have not started, by its own Dispatch rank. " +
+				"It is 2nd of 2 issues with no priority that have not started, in Dispatch's delivery rank. " +
 				"It waits on LEGION-900, which is not done."},
 		"LEGION-110": {State: api.WhyBlocked,
 			Reason: "It waits on LEGION-900 and LEGION-901, which are not done."},
@@ -295,7 +306,7 @@ func TestWhyStateAnswersEveryIssueThatIsNotWorkingNow(t *testing.T) {
 	// The clause the blocked member takes is the issue's own and never the line's: the two are
 	// separate fields, and a reader of `waitingLine.reason` reads the place alone.
 	if line.Reason != "It has not started. It has no priority, so it waits after every issue at P0 to P3. "+
-		"It is 2nd of 2 issues with no priority that have not started, by its own Dispatch rank." {
+		"It is 2nd of 2 issues with no priority that have not started, in Dispatch's delivery rank." {
 		t.Errorf("LEGION-201's waitingLine.reason = %q, want the place alone", line.Reason)
 	}
 }

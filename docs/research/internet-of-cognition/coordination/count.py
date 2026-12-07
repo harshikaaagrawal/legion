@@ -173,15 +173,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_PATH = os.path.join(HERE, "window.json")
 THREADS = 24
 
-# ---------------------------------------------------------------- the patterns
-
-# A reference to a record Dispatch holds.
 PAT_REF = re.compile(
     r"dispatch://(?:[A-Z][A-Z0-9]*-[0-9]+|[A-Z][A-Z0-9]+)(?:/[A-Za-z0-9._~@/-]*[A-Za-z0-9_~/-])?"
 )
-# A forty-character lower-case hexadecimal commit.
 PAT_SHA = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{40}(?![0-9A-Za-z])")
-# A quoted span attributed to a named author, within one paragraph.
 PAT_QUOTE = re.compile(
     r"[\"\u201c\u201d][^\"\u201c\u201d]*[\"\u201d]"
     r"[\s\S]*?"
@@ -305,9 +300,6 @@ def ask_text(payload):
     return "\n\n".join(x for x in out if x)
 
 
-# ------------------------------------------------------------------- the fetch
-
-
 def fetch(path, token, base):
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -323,8 +315,6 @@ def main():
     def in_window(row):
         return t_from <= row["created_at"] < t_to
 
-    # ---- one pass over the whole feed, ascending by id
-    # each author map holds (kind, id), over rows written before `to`
     rec_author = {}
     art_author = {}
     issue_author = {}
@@ -441,7 +431,6 @@ def main():
         if len(page) < 1000:
             break
 
-    # a uuid prefix of eight characters or more resolves when it is unique
     by_prefix = {}
     for rid in rec_author:
         by_prefix.setdefault(rid[:8], []).append(rid)
@@ -467,7 +456,6 @@ def main():
             cited_key, cited_author = author_of(ref)
             if cited_key:
                 break
-        # an author is (kind, id), or None when the feed names none
         author_kind, author_id = cited_author or (None, None)
         return {
             "issue_key": rec["issue_key"],
@@ -478,7 +466,6 @@ def main():
             "cited_author_id": author_id,
         }
 
-    # ---- the trees, by walking child_of to the root as it stood at the window's end
     roots = {}
     visited = set()
 
@@ -530,7 +517,6 @@ def main():
             if inst["cited_author"] is None:
                 classes["cited_author_unknown"] += 1
                 continue
-            # by_cited_author reads every instance that reaches the classes, before their order
             cited_by[cited_author_of(inst)] += 1
             if actor_is_person != cited_is_person:
                 classes["between_an_agent_and_a_person"] += 1
@@ -573,7 +559,6 @@ def main():
             },
         }
 
-    # ---- comments and messages
     instances = []
     by_pattern = Counter()
     for row in rows:
@@ -583,7 +568,6 @@ def main():
     comments_and_messages = section(len(rows), instances, by_pattern)
     issues_resolved = len(visited)
 
-    # ---- the handoffs: every handoff.recorded row of the window, read whole
     def handoff_body(handoff):
         # Its text is handoff_text's, below.  A read that fails ends the run, naming the
         # handoff and its row, so no handoff of the window leaves the denominator.
@@ -594,7 +578,6 @@ def main():
             raise RuntimeError("the read of handoff %s, of event %s, failed: %s" % (hid, event_id, err)) from err
         return handoff_text(body)
 
-    # each handoff in feed order, its text read beside its row's issue and actor
     hand = Counter()
     hand_insts = []
     with ThreadPoolExecutor(THREADS) as pool:
@@ -604,7 +587,6 @@ def main():
                 hand_insts.append(instance({"issue_key": issue_key, "actor_kind": actor_kind, "actor_id": actor_id}, refs))
     handoffs_out = section(len(handoffs), hand_insts, hand)
 
-    # ---- the other written acts, each type with its own denominator
     extra_out = {}
     all_insts = list(instances)
     all_pat = Counter(by_pattern)
@@ -628,7 +610,6 @@ def main():
     all_out = section(len(rows) + sum(len(v) for v in extra.values()), all_insts, all_pat)
     all_out["types"] = ["comment.created", "message.created"] + list(extra)
 
-    # ---- the documents: each version against the one before it
     def version_matches(key):
         aid, number = key
         path = "/api/v1/artifacts/%s/versions/%d" % (aid, number)
@@ -656,7 +637,6 @@ def main():
     # in order by document and number, so each version comes right after the one before it
     tasks = sorted(need, key=lambda k: (k[0] or "", k[1] or 0))
 
-    # each line: pattern counts, instances, distinct new items, read outcomes
     doc_line = {name: (Counter(), [], Counter(), Counter()) for name in ("version", "first")}
     prev_key = prev = None
     CHUNK = 2000

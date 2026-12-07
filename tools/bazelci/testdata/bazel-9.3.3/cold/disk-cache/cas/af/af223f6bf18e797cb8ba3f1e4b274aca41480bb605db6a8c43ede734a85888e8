@@ -1,0 +1,5 @@
+
+	/bin/bash
+-c
+osource external/bazel_tools/tools/genrule/genrule-setup.sh; echo generated > bazel-out/k8-fastbuild/bin/gen.txt$
+PATH/bin:/usr/bin:/usr/local/bin:"bazel-out/k8-fastbuild/bin/gen.txt

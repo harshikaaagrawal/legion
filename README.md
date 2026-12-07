@@ -172,9 +172,11 @@ every role. `skills/legion-worker/references/tools.md` keeps in the pod the test
 added or changed, run by name, such as
 `go -C packages/daemon test ./internal/api -run '^TestName$'`,
 `(cd packages/<package> && bun test <file> -t '<test name>')` and `bun test scripts/<file>`. It
-also lets a role compile what it touched there, as one package's `bun run typecheck` and
-`go -C packages/daemon vet -tags e2e ./...` do. It sends a whole module's test run, such as
-`go -C packages/daemon test ./...` and `go -C packages/envoy test ./...`, and a whole
+also lets a role compile what it touched there, as one package's `bun run typecheck` does, and
+vet the packages it touched, such as
+`go -C packages/daemon vet -tags e2e ./internal/<package>/`. It sends a whole module's test run,
+vet and build, such as `go -C packages/daemon test ./...`, `go -C packages/envoy test ./...`,
+`go -C packages/daemon vet -tags e2e ./...` and `go -C packages/daemon build ./...`, and a whole
 Postgres-backed package, such as `bun run test` in `packages/dispatch` with `LEGION_TEST_PG_DSN`
 set, to CI. It names no other whole-package
 `(cd packages/<package> && bun run typecheck && bun run test)`, whose test run is a whole-package

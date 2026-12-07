@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+  `TestAPullEndsAtOnceWhenItsConnectionReconnects` (`internal/bus`) no longer waits to the test
+  binary's deadline when the server reads the close of the connection the reconnect dropped only
+  after the row has published its next message. Until the server reads that close, the old
+  connection still subscribes the old pull's inbox, so the server hands that message to the old
+  pull request, which no subscription of the client reads, and the helpers' ack wait, past the
+  test binary's deadline, keeps it from the next pull. The row now waits until the server holds
+  no subscription on the old inbox (`testnats.AwaitNoSubscription`) before it publishes.
+time: 2026-12-06T21:23:24Z
+custom:
+    Issue: INFRA-4847

@@ -15,10 +15,11 @@ body: |-
   document the reader may not see answers `404 NOT_FOUND` with no `ETag`.
   `GET /api/v2/asks?source=` and `GET /api/v1/agents/{session_id}/answers` take no validator.
   Migration `20261203165018_question_map_revisions` adds the kept revisions the `304` reads: four
-  tables with no foreign key, moved by 23 row triggers on the ten tables a map reads, whose bumps
-  wait on no lock and read and write at most 17 rows each. It reads and rewrites no stored row, and
-  its census answers `0`; the release before neither reads nor writes the tables, and its writes
-  move the revisions all the same, since the triggers are the database's.
+  tables with no foreign key, moved by 21 row triggers on nine tables a map depends on and, on
+  `messages`, by the body of `messages_search_items_queue()`, which it replaces; the bumps wait on
+  no lock and read and write at most 17 rows each. It reads and rewrites no stored row, and its
+  census answers `0`; the release before neither reads nor writes the tables, and its writes move
+  the revisions all the same, since the triggers and that function are the database's.
 time: 2026-12-03T22:04:05Z
 custom:
     Issue: question-map-not-modified

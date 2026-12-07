@@ -160,13 +160,20 @@ const sessionsFile = scriptValue("sessions_file");
 const promptsDir = scriptValue("prompts_dir");
 // Part one's driver files, which the control copies from the checkout into the base tree.
 const partOneDriverFiles = ["driver_file", "steps_file", "seed_file"].map(scriptValue);
-// The Go of each seam the control copies into the base tree where the base defines none
-// (control_compat), at the path the script copies it from.
+// The Go of each seam the control copies into the base tree where the base defines none, or of
+// each function it points the copied files' calls at where the base lacks a seam of another
+// package (control_compat), at the path the script copies it from.
 const controlSeamFiles = [
-  "approved-version-news-control-transact.go.txt",
-  "approved-version-news-control-task.go.txt",
-  "approved-version-news-control-contract.go.txt",
-].map((name) => join("scripts", "e2e", "lib", name));
+  "transact",
+  "task",
+  "contract",
+  "verifying",
+  "promoted",
+  "fact",
+  "architect",
+  "serve",
+  "repository",
+].map((seam) => join("scripts", "e2e", "lib", `approved-version-news-control-${seam}.go.txt`));
 // This checkout's sessions_file, line by line.
 const sessionsLines = readFileSync(join(repoRoot, sessionsFile), "utf8").split("\n");
 // The news marks: the text of every sessions…Mark constant of this checkout's part two driver,
@@ -306,9 +313,10 @@ const mergedForward: History = ({ git, commit }, c0) => {
 /**
  * Lays out a scratch checkout in DIR/checkout and builds its history. Its first commit holds the
  * script and the libraries it sources, this checkout's part two driver (sessions_file), part one's
- * three driver files and the Go of the control's two seams, each at the path it has here, a
- * placeholder of packages/envoy, which the control's base must hold, and the two prompt files part
- * two's base arm takes, with no news mark. HISTORY builds the rest on that commit.
+ * three driver files and the Go of each of the control's seams (controlSeamFiles), each at the
+ * path it has here, a placeholder of packages/envoy, which the control's base must hold, and the
+ * two prompt files part two's base arm takes, with no news mark. HISTORY builds the rest on that
+ * commit.
  */
 function scratchCheckout(dir: string, history: History) {
   const checkout = join(dir, "checkout");

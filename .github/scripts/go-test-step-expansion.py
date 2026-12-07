@@ -115,9 +115,12 @@ How it reads a step:
   * the CI gotestsum form, `gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/<name>.jsonl"
     --format standard-quiet|standard-verbose --raw-command -- go test -json …`, is read as
     `go test …` by `ci_filter_coverage.as_go_test`, also after assignments or in an xargs tail;
-  * envoy-go-race-impossible's step queues its tests with `harness-pool.sh start`. Read the
-    command after the name and optional `--minutes <n>`, and pass over the pool's `wait`, with
-    or without `exec`, since it runs no test;
+  * a line that queues its command through the harness pool, `<path>harness-pool.sh start
+    [--minutes <n>] <name> <command>` (text-checks', envoy-go-build's and
+    envoy-go-race-impossible's steps write it), is the command it queues, read as any other line
+    is: the pool runs it in the step's own directory and environment, and neither the entry's
+    name nor its bound changes which test functions run. The pool's `wait`, with or without
+    `exec` and with its `--` options alone, is passed over, since it runs no test;
   * a step of a matrix job that writes `${{ matrix.<key> }}` in its run: is one step per row of
     the job's matrix, each with the row's value written in, since each row is a job of its own:
     a legs job's go test step (`go_legs.py … ${{ matrix.leg }} ${{ strategy.job-total }} |
@@ -172,12 +175,13 @@ from pathlib import Path
 
 import yaml
 from audited_scripts import Unreadable, names_audited, reading_of
-from ci_filter_coverage import as_go_test, called_workflows, script_lines, step_workdir
-from go_test_step_exceptions import EXCEPTIONS, Exception_
+from ci_filter_coverage import as_go_test, called_workflows, model_test_specs, script_lines, step_workdir
+from go_test_step_exceptions import EXCEPTIONS, MODELS_STEP, MODELS_WORKFLOW, Exception_
 
 ROOT = Path(__file__).resolve().parents[2]
 # Repository-relative, as the documents below are keyed and as every message names them.
 WORKFLOW = ".github/workflows/ci.yaml"
+MODELS_MANIFEST = "tests/models/manifest.json"
 # The three Go modules this check covers. packages/daemon joined them with the first pair of
 # steps in this repository that share a package through a `-run` and a `-skip` naming the same
 # three tests (ci-job-plugin-pack.yaml and ci-job-daemon-go.yaml's race step): the pairing is
@@ -334,6 +338,25 @@ def documents() -> dict:
     return found
 
 
+def model_steps(path: str, job: str, name: str, script: str) -> list[Step]:
+    """List the manifest's Go tests across all legs of each model."""
+    if not re.search(r'(?m)^\s*"\$RUNNER_TEMP/models" run "\$MODEL" \$\{MODEL_LEG:\+--leg "\$MODEL_LEG"\}'
+                     r' --depth "\$MODELS_DEPTH" --enforce-limit(?:\s|$)', script):
+        raise Refused(f"{path}'s {job} / {name}: expected the command to run the selected model "
+                      "with optional --leg and required --enforce-limit")
+    try:
+        steps = []
+        for model, module, package, pattern, tags in model_test_specs(ROOT):
+            if module not in MODULE_DIRS:
+                continue
+            argv = ["go", "test", *(["-tags", ",".join(tags)] if tags else []),
+                    "-trimpath", "-count=1", "-json", "-run", pattern, package]
+            steps.append(Step(path, job, name, module, shlex.join(argv), row=model))
+        return steps
+    except (KeyError, OSError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+        raise Refused(f"{path}'s {job} / {name}: cannot read {MODELS_MANIFEST}: {exc}") from exc
+
+
 def steps_of(found: dict) -> list[Step]:
     """Every step of those documents whose run: holds a `go test`, or names an AUDITED_SCRIPTS
     script, and whose directory is one of the three modules. A step of a matrix job that writes a
@@ -350,6 +373,9 @@ def steps_of(found: dict) -> list[Step]:
                     continue
                 workdir = step_workdir(document, body, step)
                 name = step.get("name") or f"step {index + 1}"
+                if (path, name) == (MODELS_WORKFLOW, MODELS_STEP):
+                    steps.extend(model_steps(path, job, name, script))
+                    continue
                 # The one test of whether a run: names an audited script, which reading_of starts
                 # from too, so a step that reaches it here is one that test names.
                 audited = bool(names_audited(as_go_test(script)))
@@ -489,16 +515,17 @@ def read_block(step: Step, lines: list[str], variables: dict[str, str],
 
 
 def go_command(line: str) -> tuple[list[str], str]:
-    """The command a line runs, with the variables it sets before it and the wrapper it runs it
-    under dropped: its words, and its text with those words removed.
+    """The command a line runs, with the variables it sets before it, the pool it queues it through
+    and the wrapper it runs it under dropped: its words, and its text with those words removed.
 
-    A step writes `GODEBUG=checkfinalizers=1 go test …` and
-    `RACE_MEM_LIMIT_KB=8388608 ../../.github/scripts/race_memory.py go test …`. Neither the
-    variables nor the wrapper changes which test functions the command runs, which is all this
-    script reads, so both are dropped. The CI gotestsum form likewise reads as its go test.
-    A pool `start` reads as the command it queues, after its optional timeout and harness name.
-    A value holding `$` and an unknown wrapper are left for the caller to refuse. The text is
-    cut word by word off the line itself, so the quoting of the arguments is the line's own.
+    A step writes `GODEBUG=checkfinalizers=1 go test …`,
+    `RACE_MEM_LIMIT_KB=8388608 ../../.github/scripts/race_memory.py go test …` and
+    `../../.github/scripts/harness-pool.sh start [--minutes <n>] <name> go test …`. None of the
+    variables, the pool and the wrapper changes which test functions the command runs, which is
+    all this script reads, so all three are dropped. The CI gotestsum form likewise reads as its go
+    test. A value holding `$`, an unknown wrapper and a pool line that queues nothing (a `wait`)
+    are left for the caller, which passes over the wait and refuses the rest. The text is cut word
+    by word off the line itself, so the quoting of the arguments is the line's own.
     """
     rest = line.strip()
     # `xargs env NAME=value … <command>`: xargs runs a program, not a shell, so a step that must
@@ -512,6 +539,8 @@ def go_command(line: str) -> tuple[list[str], str]:
             rest = head[1]
             continue
         break
+    # `<path>harness-pool.sh start [--minutes <n>] <name> <command>`: the pool runs the command
+    # in the step's own directory and environment, so the command it queues is read in its place.
     head = rest.split(None, 2)
     if len(head) == 3 and head[0].endswith(".github/scripts/harness-pool.sh") and head[1] == "start":
         args = head[2]

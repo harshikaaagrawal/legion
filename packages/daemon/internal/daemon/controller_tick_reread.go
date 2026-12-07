@@ -180,12 +180,13 @@ func (w *workflowRuntime) closedInMirror(ctx context.Context, listed []dispatch.
 // alone, not the whole listing, so a turn writes the mirror rows of what it waits on and of those
 // children and no others.
 //
-// This turn is the only reader of a foreign key: an event whose subject key is another project's
-// is dropped undecoded (intake.decodeDispatchFact), so a foreign blocker's close reaches the
-// daemon only at its next turn: the first turn comes about a minute after the runtime starts
-// (firstControllerTick), then one every controller_wake_interval_seconds, so the close arrives at
-// most one interval after it, and a link to a foreign issue already done counts as unfinished
-// until that turn too (blockers.Unfinished). The cost is one request per
+// This turn is the only reader of a foreign key for the mirror: the consumer decodes an event whose
+// subject key is another project's to no fact, or, where admission's rank read watches the key, to
+// a rank input that writes no mirror row (intake.ForeignIssue), so a foreign blocker's close
+// reaches the mirror only at the daemon's next turn: the first turn comes about a minute after the
+// runtime starts (firstControllerTick), then one every controller_wake_interval_seconds, so the
+// close arrives at most one interval after it, and a link to a foreign issue already done counts
+// as unfinished until that turn too (blockers.Unfinished). The cost is one request per
 // foreign key, sequential, on the wake path and outside the tick's transaction: it is zero for a
 // project waiting on its own issues alone, and begins with the first foreign link.
 //

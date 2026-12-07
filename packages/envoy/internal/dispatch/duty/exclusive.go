@@ -228,10 +228,12 @@ func periodBoundary(due time.Time, period time.Duration) time.Time {
 const leaseCallTimeout = 5 * time.Second
 
 // LeaseCall is the context of one statement on a session lock's own connection: a lease's, any
-// lock FreeSessionLock gives back, and the rollback a room's batch of browser updates sends on
-// that connection before its unlock (internal/dispatch/docs, appendRoomTx), which must be bounded
-// for the same reason the unlock is (leaseCallTimeout). Three statements outside that set also
-// use it to run detached and bounded by leaseCallTimeout: a CI reconcile pass's start write
+// lock FreeSessionLock gives back, the unlock of the migration key the store's runner sends on a
+// concurrent build's connection before it closes it (internal/dispatch/store, freeKeyThenClose),
+// and the rollback a room's batch of browser updates sends on its lock's connection before its
+// unlock (internal/dispatch/docs, appendRoomTx), which must be bounded for the same reason the
+// unlock is (leaseCallTimeout). Three statements outside that set also use it to run detached and
+// bounded by leaseCallTimeout: a CI reconcile pass's start write
 // (internal/dispatch/cireconcile, beginPass), and its end write and the prune of old rows that
 // follows it on the same context (endPass). None may run on the pass's context, which a shutdown
 // cancels. Its timeout runs on clock.Real().

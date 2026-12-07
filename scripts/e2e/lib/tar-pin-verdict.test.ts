@@ -184,7 +184,7 @@ const debianHolds =
 const ubuntuHolds =
   "tar pin: Ubuntu's control holds: --imports refuses Ubuntu's tar, ubuntu-kernel passes every case, and ubuntu-enosys passes create and create-gzip and fails every other case, so Ubuntu 26.04's stock tar still needs the custom tar";
 const newerPin = (pin: Pin, from: Pin) =>
-  `resolute-security main holds tar ${pin.version}, newer than the pin ${from.version}. Move the pin to it: paste these three lines over the ARG TAR_ lines of packages/daemon/docker/worker.Dockerfile, in one commit:\n${argLines(pin).trimEnd()}`;
+  `resolute-security main holds tar ${pin.version}, newer than the pin ${from.version}. Move the pin to it: paste these three lines over the ARG TAR_ lines of packages/daemon/docker/worker.Dockerfile, and set its ARG UBUNTU_SNAPSHOT to the UTC time of that commit in the form YYYYMMDDTHHMMSSZ, in one commit:\n${argLines(pin).trimEnd()}`;
 const debianCanGo =
   "Debian 13's stock tar passes every case with openat2 answering (debian-kernel) and under openat2-enosys (debian-enosys), both jail cases refused: the custom tar can go for the Debian images";
 

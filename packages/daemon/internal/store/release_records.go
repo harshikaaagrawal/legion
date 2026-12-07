@@ -610,18 +610,7 @@ func (s *Store) UnfinishedPodResumesTx(ctx context.Context, tx pgx.Tx, project s
 // its resume starts the clock again.
 // A queued launch has not been let out, so its clock is not running either.
 func podResumesWithoutAFirstTurn(ctx context.Context, tx pgx.Tx, project string, before time.Time, unmarked bool) ([]PodResume, error) {
-	query := `select id, release_id, project, issue, role, kind, at, clock_at, coalesce(pause_id, 0), stuck
-		from pod_resumes r where project = $1 and first_turn_at is null and closed_at is null and clock_at <= $2
-		and not queued and not exists (select 1 from project_pauses p where lower(p.project) = r.project and p.ended_at is null)`
-	if unmarked {
-		query += ` and not stuck`
-	} else {
-		query += ` and (release_id = (select max(id) from pod_releases
-			where project = r.project and issue = r.issue and roles <> '')
-			or (pause_id is not null and not exists (select 1 from pod_releases
-				where project = r.project and issue = r.issue and roles <> '' and id > r.seen_release)))`
-	}
-	rows, err := tx.Query(ctx, query+` order by id`, project, before)
+	rows, err := tx.Query(ctx, podResumesWithoutAFirstTurnQuery(unmarked), project, before)
 	if err != nil {
 		return nil, fmt.Errorf("read the unfinished resumes of %s: %w", project, err)
 	}
@@ -635,6 +624,21 @@ func podResumesWithoutAFirstTurn(ctx context.Context, tx pgx.Tx, project string,
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func podResumesWithoutAFirstTurnQuery(unmarked bool) string {
+	query := `select id, release_id, project, issue, role, kind, at, clock_at, coalesce(pause_id, 0), stuck
+		from pod_resumes r where project = $1 and first_turn_at is null and closed_at is null and clock_at <= $2
+		and not queued and not exists (select 1 from project_pauses p where lower(p.project) = r.project and p.ended_at is null)`
+	if unmarked {
+		query += ` and not stuck`
+	} else {
+		query += ` and (release_id = (select max(id) from pod_releases
+			where project = r.project and issue = r.issue and roles <> '')
+			or (pause_id is not null and not exists (select 1 from pod_releases
+				where project = r.project and issue = r.issue and roles <> '' and id > r.seen_release)))`
+	}
+	return query + ` order by id`
 }
 
 // RecordPodHold records one pass of the idle rule that kept a pod past the idle period, as the

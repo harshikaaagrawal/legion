@@ -384,12 +384,13 @@ func (s *SessionConsumers) NewInbox() string { return s.client.Connection().NewI
 // on the connection, and keeps the subscription across a reconnect and on a connection dialled to
 // replace a closed one (Client.SubscribeCore). It is the connection's one core subscription: a
 // second call on another subject is refused with ErrSubscriptionHeld. It returns once the server
-// holds the subscription.
+// holds the subscription: its flush waits up to the client's request wait, nats.go's 10 s for a
+// client that set none (flushWithinRequestWait).
 func (s *SessionConsumers) SubscribeReplies(subject string, handler nats.MsgHandler) error {
 	if _, err := s.client.SubscribeCore(subject, handler); err != nil {
 		return err
 	}
-	return s.client.Connection().Flush()
+	return s.client.flushWithinRequestWait(s.client.Connection(), "the reply subscription to "+subject)
 }
 
 // SessionConsumerStart is what Ensure or RestartAtFloor did to a session's consumer.

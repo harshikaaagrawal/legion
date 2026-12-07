@@ -178,6 +178,25 @@ func projectsTourSteps() []tourStep {
 			Missing: projectMissing,
 		},
 		{
+			Method: http.MethodPost, Pattern: "/projects/{key}/delivery-rank", Status: http.StatusOK,
+			Setup: func(t *testing.T, tour *routeTour) tourRequest {
+				project := tour.project(t)
+				returned := seedLegionIssue(t, tour.database, project, 1, "Returned issue holding a slot", "b", nil, "")
+				starting := seedLegionIssue(t, tour.database, project, 2, "Starting issue waiting for a slot", "a", nil, "")
+				return tourRequest{
+					Path: map[string]string{"key": project},
+					Body: deliveryRankRequest{
+						Returned: []string{returned},
+						Starting: []string{starting},
+						Holding:  []string{returned},
+						Waiting:  []string{starting},
+					},
+					As: alice,
+				}
+			},
+			Missing: projectMissing,
+		},
+		{
 			Method: http.MethodPost, Pattern: "/projects/{key}/related-searches", Status: http.StatusOK,
 			Setup:   onProject(nil, map[string]any{"title": "Astrolabe calibration", "text": "The tour searches for its words."}),
 			Missing: projectMissing,

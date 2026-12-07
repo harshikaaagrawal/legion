@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/sjawhar/envoy/internal/clock"
 )
 
 // logInterval is the least time between two log lines of one kind while the replica runs: the
@@ -24,6 +26,9 @@ type tally struct {
 	counts map[string]int64
 	first  map[string]string
 	logged time.Time
+	// clock is the replica's clock (Deps.Clock), which the log interval is read on; nil, as a
+	// tally a test makes on its own leaves it, reads time.Now.
+	clock clock.Clock
 }
 
 // add counts one event under key, and keeps detail's string when it is key's first since the last
@@ -56,17 +61,25 @@ func (t *tally) init() {
 	}
 }
 
+func (t *tally) now() time.Time {
+	if t.clock == nil {
+		return time.Now()
+	}
+	return t.clock.Now()
+}
+
 // take returns the counts since the last line and each key's first detail, and starts the next,
 // when any are counted and logInterval has passed since the last line, or final is set; otherwise
 // nothing.
 func (t *tally) take(final bool) (map[string]int64, map[string]string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.counts) == 0 || (!final && time.Since(t.logged) < logInterval) {
+	now := t.now()
+	if len(t.counts) == 0 || (!final && !t.logged.IsZero() && now.Sub(t.logged) < logInterval) {
 		return nil, nil, false
 	}
 	counts, first := t.counts, t.first
-	t.counts, t.first, t.logged = make(map[string]int64), make(map[string]string), time.Now()
+	t.counts, t.first, t.logged = make(map[string]int64), make(map[string]string), now
 	return counts, first, true
 }
 

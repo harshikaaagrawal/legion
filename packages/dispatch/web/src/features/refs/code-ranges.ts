@@ -36,7 +36,11 @@
  *     a literal character, which opens no span, while a run that closes one is read as written
  *     (`` `a\` `` closes), which is where CommonMark puts the escape too. Spans are read in the
  *     text the blocks leave, so a backtick inside a fenced block opens nothing and no span
- *     reaches across a block.
+ *     reaches across a block. Inline raw HTML and autolinks are read in the same pass, whichever
+ *     starts first hiding what it holds (`HTMLReader`): a `<` outside a code span that opens a
+ *     tag, a comment, a processing instruction, a declaration, a CDATA section or an autolink
+ *     is read to that construct's end, and no backtick inside it opens a span, while a run that
+ *     opens a span before a `<` runs past it.
  *
  * The containers it reads are a block quote, nested in another or not; a list item of a `-`,
  * `+`, `*` or numbered marker, whose content column is where the item's own text starts - a
@@ -52,15 +56,22 @@
  * (`MAX_BLOCK_NESTING`, which says how blocks are counted), so a line of thousands of markers
  * opens at most a hundred containers.
  *
- * What it deliberately does not read. Each of these was measured on 2026-11-11 against three
- * parsers - goldmark 1.8.6 with the footnote, table and linkify extensions; this editor's own
- * parse (`proof.parseMarkdown`, remark and Milkdown's commonmark preset); and `pmdoc.Parse`,
- * the server's Milkdown-matched goldmark - on a body holding one reference, and what each
- * answered is written beside it. What keeps each of them out is written in its own bullet: for
- * the first, that the parsers disagree with one another and pmdoc refuses the body; for the
- * rest, that reading them would cost both readers a parse they do not make. A
- * shape every parser reads alike and this reader does not is a defect, and is fixed rather
- * than listed here.
+ * What it deliberately does not read. Each entry names what it was measured against, writes what
+ * each reader answered beside it, and says in its own bullet what keeps the shape out. The table's
+ * rows, the block of HTML or link reference definition with a line under it, and the tab stops
+ * were measured against three parsers - goldmark 1.8.6 with the footnote, table and linkify
+ * extensions; this editor's own parse (`proof.parseMarkdown`, remark and Milkdown's commonmark
+ * preset); and `pmdoc.Parse`, the server's Milkdown-matched goldmark - on a body holding one
+ * reference. The fence line inside a block of HTML was measured against the server's display read
+ * (`pmdoc.ReadForDisplay` with `DisplayLatest`), which draws what a reader is shown, on texts
+ * holding no reference. What keeps the table's rows out is that the parsers disagree with one
+ * another and pmdoc refuses the body; what keeps the rest out is that reading them would cost both
+ * readers a parse they do not make. A shape every parser reads alike and this reader does not is a
+ * defect, and is fixed rather than listed here, unless reading it needs that parse: the blocks of
+ * HTML. A block of HTML opens at one of seven kinds of line and runs to that kind's own end, a
+ * comment's over blank lines to the line holding `-->`, and every line inside it is its text; no
+ * reader here keeps that state of the block a line stands in, so a shape that turns on it is
+ * listed, with the reader that answers for it where a wrong answer is drawn.
  *
  *   - A table's rows, with an indented line under them: this reader and goldmark read that line
  *     as the paragraph's own text, this editor's parse reads it as a code block, and pmdoc
@@ -78,6 +89,21 @@
  *     the range - muting a party both parsers draw as a link. Closing it needs that state
  *     rather than a condition, and the shapes are exotic, so they are recorded here rather than
  *     fixed.
+ *   - A fence line inside a block of HTML. To CommonMark a line that opens a block of HTML - a
+ *     tag such as `<details>`, or a comment - starts a block that runs to its own end, a blank
+ *     line or the line holding `-->`, and no line inside it opens a code block; this reader
+ *     reads no block of HTML, so a fence line there opens one. Measured against the server's
+ *     display read (`pmdoc.ReadForDisplay` with `DisplayLatest`):
+ *     "<details>\n```\nx\n```\n</details>" draws one HTML node of the whole text and no code,
+ *     where this reader answers a fenced code block from the first fence line through the
+ *     second, [10, 20); and "<!-- note\n```\n-->\n\nprose" draws an HTML node of its first
+ *     three lines and a paragraph `prose`, where this reader answers a fenced code block that
+ *     nothing closes, from the fence line to the end of the text, [10, 24), `-->` and `prose`
+ *     in it. So a reference written in those lines is read as code (`isInCode`) where the
+ *     display read draws no code at all. Every parser reads those lines alike, and it stays
+ *     unread because the block of HTML around it is; the server's `pmdoc.SearchSnippet`, which
+ *     cuts a body at the server's ranges, holds its answer to the places the display read itself
+ *     draws code at instead.
  *   - Tab stops a container's marker splits. A tab is measured to the next four-column stop, but
  *     one straddling a container's own content column is taken whole by that container, so a tab
  *     after a list marker is the item's indentation rather than indented code inside it. All
@@ -146,6 +172,15 @@ const OPEN_BRACKET = 0x5b;
 const CLOSE_BRACKET = 0x5d;
 const CARET = 0x5e;
 const COLON = 0x3a;
+const LESS_THAN = 0x3c;
+const SLASH = 0x2f;
+const QUESTION_MARK = 0x3f;
+const EXCLAMATION_MARK = 0x21;
+const LINE_FEED = 0x0a;
+const QUOTATION_MARK = 0x22;
+const APOSTROPHE = 0x27;
+const AT_SIGN = 0x40;
+const DELETE = 0x7f;
 
 /** The stop a tab advances the column to, as CommonMark measures indentation. */
 const TAB_WIDTH = 4;
@@ -526,8 +561,8 @@ function closesFence(
   return past - at >= width && isBlank(text, past, end);
 }
 
-/** What one walk of a text's lines reads: the code blocks it holds, and where each of its
- *  paragraphs ends. */
+/** What one walk of a text's lines reads: the code blocks it holds, where each of its
+ *  paragraphs ends, and the lines that carry a paragraph on behind a block quote's marker. */
 interface Blocks {
   /** The fenced and indented code blocks, in order, each from the first character of its
    *  opening line to the end of its last line. */
@@ -535,16 +570,20 @@ interface Blocks {
   /** The start of every line that ends the paragraph above it, in order, which is where a code
    *  span's search for its closing run ends too (`appendCodeSpans`). */
   breaks: number[];
+  /** Every line that carries a paragraph on behind a block quote's marker, in order. */
+  quoted: QuotedLine[];
 }
 
-/** The code blocks and paragraph breaks of `text`, read in one walk of its lines. The walk holds
- *  the containers open at the line, whether the line before it was a paragraph's - which is what
- *  an indented line needs not to be to open a block of its own - and the code block the line
- *  stands in, if any. A block's range runs from the start of its opening line, containers'
- *  markers included, since nothing of a line before the code is a reference. */
+/** The code blocks, paragraph breaks and quoted lines of `text`, read in one walk of its lines.
+ *  The walk holds the containers open at the line, whether the line before it was a
+ *  paragraph's - which is what an indented line needs not to be to open a block of its own -
+ *  and the code block the line stands in, if any. A block's range runs from the start of its
+ *  opening line, containers' markers included, since nothing of a line before the code is a
+ *  reference. */
 function codeBlocks(text: string): Blocks {
   const blocks: CodeRange[] = [];
   const breaks: number[] = [];
+  const quoted: QuotedLine[] = [];
   const scan: Scan = { at: 0, column: 0, content: 0, listType: 0 };
   const stack: Container[] = [];
   let paragraph = false;
@@ -742,6 +781,11 @@ function codeBlocks(text: string): Blocks {
     if (heading) {
       breaks.push(next);
     }
+    if (prose && paragraph && depth === matched && holdsQuoteMarker(text, at, content)) {
+      // A line carrying on the paragraph above it behind a quote's marker: the paragraph's text
+      // resumes past the markers, which inline raw HTML crossing into this line skips.
+      quoted.push({ start: at, text: content });
+    }
     // A line that carries none of the containers it stands in, opens nothing and continues the
     // paragraph above it is that paragraph's own text: the containers stay open for the lines
     // after it. Every other line closes the ones it does not carry.
@@ -757,7 +801,7 @@ function codeBlocks(text: string): Blocks {
   } else if (indentedOpen) {
     blocks.push({ block: true, end: last, start });
   }
-  return { blocks, breaks };
+  return { blocks, breaks, quoted };
 }
 
 /** Where the first run of exactly `width` backticks at or after `from` starts, or -1 when
@@ -777,17 +821,411 @@ function nextBacktickRun(text: string, from: number, to: number, width: number):
   return -1;
 }
 
-/** The code spans of `[from, to)`, a stretch of `text` no paragraph break cuts, appended to
+/** A line that carries a paragraph on behind a block quote's marker: where it starts, and where
+ *  the paragraph's text resumes on it, past the markers of the containers it carries
+ *  (`codeBlocks`). A `>` between the two is a marker, no character of the paragraph, which is
+ *  how inline raw HTML that crosses into the line reads it (`tagSpaceEnd`, `isQuoteMarker`), as
+ *  the server's `quotedLine` is read. */
+interface QuotedLine {
+  readonly start: number;
+  readonly text: number;
+}
+
+/** Whether `[at, end)`, the containers' markers a line carries, holds a block quote's `>`. */
+function holdsQuoteMarker(text: string, at: number, end: number): boolean {
+  for (let index = at; index < end; index += 1) {
+    if (text.charCodeAt(index) === GREATER_THAN) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The closers inline raw HTML of a kind ends at, each construct at the first of its own past
+ *  its opener: a comment at `-->`, a processing instruction at `?>`, a CDATA section at `]]>`
+ *  and a declaration at `>`. */
+const COMMENT_CLOSER = 0;
+const INSTRUCTION_CLOSER = 1;
+const CDATA_CLOSER = 2;
+const DECLARATION_CLOSER = 3;
+const HTML_CLOSERS = ["-->", "?>", "]]>", ">"] as const;
+
+/** The characters past letters and digits an email address's part before its `@` holds. */
+const EMAIL_SYMBOLS = new Set(Array.from(".!#$%&'*+/=?^_`{|}~-", (symbol) => symbol.charCodeAt(0)));
+
+/** The characters past letters and digits an attribute's name holds after its first. */
+const ATTRIBUTE_NAME_SYMBOLS = new Set(Array.from("_.:-", (symbol) => symbol.charCodeAt(0)));
+
+/** The characters an unquoted attribute value does not hold. */
+const UNQUOTED_VALUE_ENDS = new Set(Array.from(" \t\n\r\"'=<>`", (symbol) => symbol.charCodeAt(0)));
+
+/**
+ * What reads the inline raw HTML and the autolinks of a text's paragraphs, as CommonMark 0.31
+ * defines them (sections 6.5 and 6.6), for the code span reader (`appendParagraphSpans`): where
+ * the construct a `<` opens ends, so that no backtick inside it opens a span. It reads exactly
+ * what the server's `htmlReader` reads (`packages/envoy/internal/dispatch/text/code.go`), whose
+ * doc comment says how each parser measured reads each kind. The kinds:
+ *
+ *   - An autolink: `<`, a scheme of 2 to 32 characters (an ASCII letter, then letters, digits,
+ *     `+`, `.` or `-`), a `:` and anything but an ASCII control character, a space, `<` or `>`;
+ *     or an email address - one or more of CommonMark's address characters, a `@` and labels of
+ *     1 to 63 letters, digits or `-` neither starting nor ending in `-`, joined by `.` - then
+ *     `>`. It is asked first: a `<` that opens one opens no raw HTML.
+ *   - An open tag: `<`, a name (an ASCII letter, then letters, digits or `-`), attributes each
+ *     set off by space - a name (a letter, `_` or `:`, then letters, digits, `_`, `.`, `:` or
+ *     `-`) and, optionally, `=` and a value: one quoted by `"` or `'` holding anything but its
+ *     quote, or an unquoted one holding no space, tab, line ending, `"`, `'`, `=`, `<`, `>` or
+ *     backtick - then optional space, an optional `/` and `>`.
+ *   - A closing tag: `</`, a name, optional space and `>`.
+ *   - A comment: `<!--` to the first `-->` past `<!`, so `<!-->` and `<!--->` are whole ones; a
+ *     processing instruction, `<?` to the first `?>` past it; a declaration, `<!` and an ASCII
+ *     letter to the first `>`; a CDATA section, `<![CDATA[` to the first `]]>` past it.
+ *
+ * Space in a tag is spaces, tabs and line endings. A construct may cross lines of its
+ * paragraph, and one that does not end inside that paragraph is none, its `<` being text. A
+ * paragraph's later line inside a block quote carries the quote's `>` before its text
+ * (`QuotedLine`), which is no character of the construct: a tag's space goes on past it, and a
+ * declaration does not end at it.
+ *
+ * Each closer is searched for at most once over any character: a search answers every later one
+ * from an offset no further than what it found, and one that found none answers every later
+ * one, so a text of many `<!--` that no `-->` closes is read in linear time. The offsets it is
+ * asked about only grow, since the code span reader reads the text once from its start.
+ */
+interface HTMLReader {
+  readonly text: string;
+  readonly quoted: readonly QuotedLine[];
+  /** Where each closer's last search started, -1 before the first (`closer`). */
+  readonly searchedFrom: number[];
+  /** The first closer each closer's last search found at or after where it started, -1 where
+   *  the text holds none from there on. */
+  readonly found: number[];
+}
+
+function isASCIILetter(character: number): boolean {
+  return (character >= 0x61 && character <= 0x7a) || (character >= 0x41 && character <= 0x5a);
+}
+
+function isASCIIAlphanumeric(character: number): boolean {
+  return isASCIILetter(character) || (character >= DIGIT_ZERO && character <= DIGIT_NINE);
+}
+
+/** Where the autolink or the inline raw HTML the `<` at `at` opens ends, inside the paragraph
+ *  that ends at `to`: past its last character, or -1 where the `<` opens neither. */
+function constructEnd(html: HTMLReader, at: number, to: number): number {
+  const { text } = html;
+  const autolink = autolinkEnd(text, at, to);
+  if (autolink >= 0) {
+    return autolink;
+  }
+  if (at + 2 >= to) {
+    return -1;
+  }
+  const next = text.charCodeAt(at + 1);
+  if (isASCIILetter(next)) {
+    return openTagEnd(html, at + 2, to);
+  }
+  if (next === SLASH) {
+    return isASCIILetter(text.charCodeAt(at + 2)) ? closingTagEnd(html, at + 3, to) : -1;
+  }
+  if (next === QUESTION_MARK) {
+    return closerEnd(html, INSTRUCTION_CLOSER, at + 2, to);
+  }
+  if (next !== EXCLAMATION_MARK) {
+    return -1;
+  }
+  if (at + 4 <= to && text.startsWith("--", at + 2)) {
+    // Searched from the opener's own dashes, which close `<!-->` and `<!--->`.
+    return closerEnd(html, COMMENT_CLOSER, at + 2, to);
+  }
+  if (at + 9 <= to && text.startsWith("[CDATA[", at + 2)) {
+    return closerEnd(html, CDATA_CLOSER, at + 9, to);
+  }
+  if (isASCIILetter(text.charCodeAt(at + 2))) {
+    return closerEnd(html, DECLARATION_CLOSER, at + 3, to);
+  }
+  return -1;
+}
+
+/** Where the open tag whose name's second character stands at `at` ends, within `[at, to)`, or
+ *  -1 where no open tag ends there. */
+function openTagEnd(html: HTMLReader, from: number, to: number): number {
+  const { text } = html;
+  let at = tagNameEnd(text, from, to);
+  for (;;) {
+    const space = tagSpaceEnd(html, at, to);
+    if (space >= to) {
+      return -1;
+    }
+    const character = text.charCodeAt(space);
+    if (character === GREATER_THAN) {
+      return space + 1;
+    }
+    if (character === SLASH) {
+      return space + 1 < to && text.charCodeAt(space + 1) === GREATER_THAN ? space + 2 : -1;
+    }
+    if (
+      space === at ||
+      !(isASCIILetter(character) || character === UNDERSCORE || character === COLON)
+    ) {
+      // An attribute is set off by space from the name or the attribute before it.
+      return -1;
+    }
+    at = space + 1;
+    while (
+      at < to &&
+      (isASCIIAlphanumeric(text.charCodeAt(at)) || ATTRIBUTE_NAME_SYMBOLS.has(text.charCodeAt(at)))
+    ) {
+      at += 1;
+    }
+    const equals = tagSpaceEnd(html, at, to);
+    if (equals >= to || text.charCodeAt(equals) !== EQUALS) {
+      // No value: what follows the name is read as the next attribute or the tag's end.
+      continue;
+    }
+    const value = tagSpaceEnd(html, equals + 1, to);
+    if (value >= to) {
+      return -1;
+    }
+    const quote = text.charCodeAt(value);
+    if (quote === QUOTATION_MARK || quote === APOSTROPHE) {
+      let closing = value + 1;
+      while (closing < to && text.charCodeAt(closing) !== quote) {
+        closing += 1;
+      }
+      if (closing >= to) {
+        return -1;
+      }
+      at = closing + 1;
+    } else {
+      at = value;
+      while (at < to && !UNQUOTED_VALUE_ENDS.has(text.charCodeAt(at))) {
+        at += 1;
+      }
+      if (at === value) {
+        return -1;
+      }
+    }
+  }
+}
+
+/** Where the closing tag whose name's second character stands at `at` ends, within
+ *  `[at, to)`, or -1 where no closing tag ends there. */
+function closingTagEnd(html: HTMLReader, from: number, to: number): number {
+  const at = tagSpaceEnd(html, tagNameEnd(html.text, from, to), to);
+  return at < to && html.text.charCodeAt(at) === GREATER_THAN ? at + 1 : -1;
+}
+
+/** Past the letters, digits and hyphens of a tag's name starting at `from`, within `[from, to)`:
+ *  the rest of the name after its first letter, for an open tag and a closing tag alike. */
+function tagNameEnd(text: string, from: number, to: number): number {
+  let at = from;
+  while (at < to && (isASCIIAlphanumeric(text.charCodeAt(at)) || text.charCodeAt(at) === HYPHEN)) {
+    at += 1;
+  }
+  return at;
+}
+
+/** Past the spaces, tabs and line endings starting at `at`, within `[at, to)`: the space a tag
+ *  sets its name, its attributes and its `>` apart with. Past a line feed it goes on from where
+ *  the paragraph's text resumes on the next line, so a quote's marker there is no character of
+ *  the tag. */
+function tagSpaceEnd(html: HTMLReader, from: number, to: number): number {
+  const { text } = html;
+  let at = from;
+  while (at < to) {
+    const character = text.charCodeAt(at);
+    if (character === SPACE || character === TAB || character === CARRIAGE_RETURN) {
+      at += 1;
+    } else if (character === LINE_FEED) {
+      at = lineText(html, at + 1);
+    } else {
+      return at;
+    }
+  }
+  return at;
+}
+
+/** Where a construct ending at the first closer of `kind` at or after `from` ends, past that
+ *  closer, or -1 where no such closer ends before `to`, the paragraph's end. */
+function closerEnd(html: HTMLReader, kind: number, from: number, to: number): number {
+  const found = closer(html, kind, from);
+  const end = found + HTML_CLOSERS[kind].length;
+  return found < 0 || end > to ? -1 : end;
+}
+
+/** Where the first closer of `kind` at or after `from` starts in the text, -1 where there is
+ *  none, a declaration's `>` being no quote's marker (`isQuoteMarker`). The last search for
+ *  `kind` answers it where it started no later than `from` and found nothing before `from`:
+ *  its answer is this one's too. */
+function closer(html: HTMLReader, kind: number, from: number): number {
+  const searched = html.searchedFrom[kind];
+  const previous = html.found[kind];
+  if (searched >= 0 && searched <= from && (previous < 0 || from <= previous)) {
+    return previous;
+  }
+  let found = -1;
+  for (let at = from; ; ) {
+    const index = html.text.indexOf(HTML_CLOSERS[kind], at);
+    if (index < 0) {
+      break;
+    }
+    if (kind !== DECLARATION_CLOSER || !isQuoteMarker(html, index)) {
+      found = index;
+      break;
+    }
+    at = index + 1;
+  }
+  html.searchedFrom[kind] = from;
+  html.found[kind] = found;
+  return found;
+}
+
+/** The index in `quoted` of the first line starting at `offset` or past it. */
+function quotedLineFrom(quoted: readonly QuotedLine[], offset: number): number {
+  let low = 0;
+  let high = quoted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (quoted[middle].start < offset) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/** Where the paragraph's text resumes on the line starting at `start`: past the containers'
+ *  markers on a quoted line, at `start` on any other. */
+function lineText(html: HTMLReader, start: number): number {
+  const index = quotedLineFrom(html.quoted, start);
+  const line = html.quoted[index];
+  return line !== undefined && line.start === start ? line.text : start;
+}
+
+/** Whether the character at `offset` stands before the text of a quoted line, among the
+ *  containers' markers it carries. */
+function isQuoteMarker(html: HTMLReader, offset: number): boolean {
+  let index = quotedLineFrom(html.quoted, offset);
+  if (html.quoted[index]?.start !== offset) {
+    index -= 1;
+  }
+  return index >= 0 && offset < html.quoted[index].text;
+}
+
+/** Where the autolink the `<` at `at` opens ends, within `[at, to)`: past the `>` after a URI or
+ *  an email address (`HTMLReader`), or -1 where none ends there. Neither holds a space, a
+ *  control character, `<` or `>`, so the read stops at the first of those. */
+function autolinkEnd(text: string, at: number, to: number): number {
+  let end = at + 1;
+  while (end < to) {
+    const character = text.charCodeAt(end);
+    if (
+      character <= SPACE ||
+      character === LESS_THAN ||
+      character === GREATER_THAN ||
+      character === DELETE
+    ) {
+      break;
+    }
+    end += 1;
+  }
+  if (end >= to || text.charCodeAt(end) !== GREATER_THAN) {
+    return -1;
+  }
+  return isURIAutolink(text, at + 1, end) || isEmailAutolink(text, at + 1, end) ? end + 1 : -1;
+}
+
+/** Whether `[from, to)`, which holds no space, control character, `<` or `>`, is an autolink's
+ *  URI: a scheme of 2 to 32 characters, an ASCII letter and then letters, digits, `+`, `.` or
+ *  `-`, and a `:`. */
+function isURIAutolink(text: string, from: number, to: number): boolean {
+  if (from >= to || !isASCIILetter(text.charCodeAt(from))) {
+    return false;
+  }
+  let at = from + 1;
+  while (at < to) {
+    const character = text.charCodeAt(at);
+    if (
+      !isASCIIAlphanumeric(character) &&
+      character !== PLUS &&
+      character !== PERIOD &&
+      character !== HYPHEN
+    ) {
+      break;
+    }
+    at += 1;
+  }
+  return at < to && text.charCodeAt(at) === COLON && at - from >= 2 && at - from <= 32;
+}
+
+/** Whether `[from, to)` is an autolink's email address: one or more ASCII letters, digits or
+ *  ".!#$%&'*+/=?^_`{|}~-", a `@`, and labels joined by `.`, each 1 to 63 letters, digits or `-`
+ *  and neither starting nor ending in `-`. */
+function isEmailAutolink(text: string, from: number, to: number): boolean {
+  let at = from;
+  while (at < to) {
+    const character = text.charCodeAt(at);
+    if (!isASCIIAlphanumeric(character) && !EMAIL_SYMBOLS.has(character)) {
+      break;
+    }
+    at += 1;
+  }
+  if (at === from || at >= to || text.charCodeAt(at) !== AT_SIGN) {
+    return false;
+  }
+  for (let label = at + 1; ; ) {
+    let end = label;
+    while (
+      end < to &&
+      (isASCIIAlphanumeric(text.charCodeAt(end)) || text.charCodeAt(end) === HYPHEN)
+    ) {
+      end += 1;
+    }
+    if (
+      end === label ||
+      end - label > 63 ||
+      text.charCodeAt(label) === HYPHEN ||
+      text.charCodeAt(end - 1) === HYPHEN
+    ) {
+      return false;
+    }
+    if (end === to) {
+      return true;
+    }
+    if (text.charCodeAt(end) !== PERIOD) {
+      return false;
+    }
+    label = end + 1;
+  }
+}
+
+/** The code spans of `[from, to)`, a stretch of the text no paragraph break cuts, appended to
  *  `found`, in order: the run of backticks at a span's start is closed by the next run of
  *  exactly that length, a longer run being no closer, and a run with no closer is literal text
  *  that the next character is read on from. A backslash takes the character after it, so an
  *  escaped backtick opens no span; a run that closes one is read as written, as CommonMark
- *  reads a closer. */
-function appendParagraphSpans(text: string, from: number, to: number, found: CodeRange[]): void {
+ *  reads a closer. A `<` that opens inline raw HTML or an autolink inside the stretch is read to
+ *  that construct's end (`constructEnd`), so a backtick inside it opens nothing; one that opens
+ *  neither is a character of the text. Whichever of a span and such a construct starts first
+ *  hides the other. */
+function appendParagraphSpans(
+  html: HTMLReader,
+  from: number,
+  to: number,
+  found: CodeRange[]
+): void {
+  const { text } = html;
   for (let at = from; at < to; ) {
     const character = text.charCodeAt(at);
     if (character === BACKSLASH) {
       at += 2;
+      continue;
+    }
+    if (character === LESS_THAN) {
+      const end = constructEnd(html, at, to);
+      at = end > at ? end : at + 1;
       continue;
     }
     if (character !== BACKTICK) {
@@ -828,7 +1266,7 @@ function breakAfter(breaks: readonly number[], from: number): number {
  *  line that ends a paragraph, so an unmatched backtick mutes nothing written past its own
  *  paragraph. */
 function appendCodeSpans(
-  text: string,
+  html: HTMLReader,
   from: number,
   to: number,
   breaks: readonly number[],
@@ -836,10 +1274,10 @@ function appendCodeSpans(
 ): void {
   let start = from;
   for (let index = breakAfter(breaks, from); index < breaks.length && breaks[index] < to; index++) {
-    appendParagraphSpans(text, start, breaks[index], found);
+    appendParagraphSpans(html, start, breaks[index], found);
     start = breaks[index];
   }
-  appendParagraphSpans(text, start, to, found);
+  appendParagraphSpans(html, start, to, found);
 }
 
 /** Every code context of `text`, in order and never overlapping: the fenced and indented blocks,
@@ -847,15 +1285,21 @@ function appendCodeSpans(
  *  pass that reading already makes (`readTextReferences`), and every reference is marked from it
  *  with `isInCode`. */
 export function codeRanges(text: string): CodeRange[] {
-  const { blocks, breaks } = codeBlocks(text);
+  const { blocks, breaks, quoted } = codeBlocks(text);
+  const html: HTMLReader = {
+    found: HTML_CLOSERS.map(() => -1),
+    quoted,
+    searchedFrom: HTML_CLOSERS.map(() => -1),
+    text,
+  };
   const ranges: CodeRange[] = [];
   let at = 0;
   for (const block of blocks) {
-    appendCodeSpans(text, at, block.start, breaks, ranges);
+    appendCodeSpans(html, at, block.start, breaks, ranges);
     ranges.push(block);
     at = block.end;
   }
-  appendCodeSpans(text, at, text.length, breaks, ranges);
+  appendCodeSpans(html, at, text.length, breaks, ranges);
   return ranges;
 }
 

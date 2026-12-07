@@ -87,6 +87,7 @@
     "mdast-util-from-markdown@2.0.3": "patches/mdast-util-from-markdown@2.0.3.patch",
     "playwright@1.64.1": "patches/playwright@1.64.1.patch",
     "@assistant-ui/react@0.15.22": "patches/@assistant-ui%2Freact@0.15.22.patch",
-    "prosemirror-view@1.42.3": "patches/prosemirror-view@1.42.3.patch"
+    "prosemirror-view@1.42.3": "patches/prosemirror-view@1.42.3.patch",
+    "@biomejs/biome@2.5.15": "patches/@biomejs%2Fbiome@2.5.15.patch"
   }
 }

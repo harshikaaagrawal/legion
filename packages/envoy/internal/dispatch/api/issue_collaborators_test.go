@@ -391,8 +391,10 @@ func TestIssueCollaboratorsTakesEachEventTypesReason(t *testing.T) {
 // One login is one person whatever case and spacing its rows were stored in, its reasons and its
 // newest time gathered from all of them; a session acting for a person's token is an agent, not
 // that person; the daemon's lifecycle writer is left out under any project. A session that takes a
-// role back is that role's current holder while keeping its first start time, and a session that
-// moves from one role to another is one row carrying its current role.
+// role back is that role's current holder while keeping its first start time, a session that
+// moves from one role to another is one row carrying its current role, and two sessions the stored
+// set names for one role are both current holders of it, the one whose claim does not work the
+// role's step among them.
 func TestIssueCollaboratorsFoldsLoginsAndSortsSessions(t *testing.T) {
 	t.Parallel()
 	handler, database, deps := newTestServer(t, testServerOptions{})
@@ -511,6 +513,38 @@ func TestIssueCollaboratorsFoldsLoginsAndSortsSessions(t *testing.T) {
 			worker.StartedAt != timestampValue(testerAt) || worker.ReplacedBy != nil || worker.ReplacedAt != nil {
 			t.Fatalf("ses-worker legion after release = %+v, want tester %s started at %s, replaced by none",
 				worker, testerToken, timestampValue(testerAt))
+		}
+	})
+
+	// The stored set by session names two implementers: ses-implementer, whose claim is the role's
+	// own and works the step, and ses-implementer-2, whose claim does not work it, so the fold
+	// (issue_role_holders and the issue.role_holders_changed event) names ses-implementer alone.
+	// Both are agents of the view, each the implementer under the role's token, and neither
+	// replaced the other.
+	t.Run("two sessions of one role, one working its step and one not, are both current", func(t *testing.T) {
+		t.Parallel()
+		key := createInteractionIssue(t, handler, "ACME", "Two sessions of one role", "spec").Key
+		stored := publishRoleHolderSessionSet(t, handler, key, []issueRoleHolderSetEntry{
+			{Role: "implementer", Session: "ses-implementer", Claim: claimTokenOf(key, "implementer"), WorksStep: true},
+			{Role: "implementer", Session: "ses-implementer-2", Claim: claimTokenOf(key, "implementer-2")},
+		})
+		startedAt := map[string]string{}
+		for _, holder := range stored.Holders {
+			startedAt[holder.Session] = timestampValue(holder.RecordedAt)
+		}
+
+		answer := readCollaborators(t, handler, key)
+		if got, want := slices.Sorted(slices.Values(answer.sessionIDs())), []string{"ses-implementer", "ses-implementer-2"}; !slices.Equal(got, want) {
+			t.Fatalf("agents = %v, want %v: every session the stored set names for implementer, the one whose claim does not work the step among them",
+				answer.sessionIDs(), want)
+		}
+		token := "legion-acme-" + strings.ToLower(key) + "-implementer"
+		for _, agent := range answer.Agents {
+			if legion := agent.Legion; legion == nil || legion.Role != "implementer" || legion.RoleToken != token ||
+				legion.StartedAt != startedAt[agent.SessionID] || legion.ReplacedBy != nil || legion.ReplacedAt != nil {
+				t.Fatalf("%s legion = %+v, want implementer %s since %s, replaced by none: both sessions hold the role",
+					agent.SessionID, legion, token, startedAt[agent.SessionID])
+			}
 		}
 	})
 

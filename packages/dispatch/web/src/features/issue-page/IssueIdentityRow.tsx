@@ -90,6 +90,7 @@ export function IssueIdentityRow({
         <button
           aria-expanded={details.open}
           className={pageHeaderControl}
+          data-dd-action-name="Issue details"
           data-testid="issue-details-control"
           {...{ [DETAILS_ATTRIBUTE]: "" }}
           onClick={() => {

@@ -266,7 +266,7 @@ func TestReadRolePromptReadsAndRefusesAsAHooksIsRead(t *testing.T) {
 			}
 			words, err := ReadRolePrompt(cfg.Roles[0])
 			if tc.want == nil {
-				if err != nil || words != "You check the change." {
+				if err != nil || string(words) != "You check the change." {
 					t.Fatalf("ReadRolePrompt = %q, %v; want the words without the whitespace around them", words, err)
 				}
 				return

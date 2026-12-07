@@ -1,8 +1,11 @@
 {
   "name": "legion-worker-omp-plugins",
   "private": true,
-  "description": "The Oh My Pi plugins the worker image links into its `legion` profile, installed from this directory's bun.lock with `bun install --frozen-lockfile` (worker.Dockerfile's plugin-deps stage). @bopstack/pi-codegraph is pinned to the version the devbox runs (omp/plugins/package.json); its peer dependencies, which Bun installs beside it, are pinned by the lockfile alone.",
+  "description": "The Oh My Pi plugins the worker image links into its `legion` profile, installed from this directory's bun.lock with `bun install --frozen-lockfile` (worker.Dockerfile's plugin-deps stage). @bopstack/pi-codegraph is pinned to the version the devbox runs (omp/plugins/package.json); its peer dependencies, which Bun installs beside it, are pinned by the lockfile alone. patches/ holds a patch of @bopstack/pi-codegraph after which nothing the tool gives a session tells it to build, sync or repair the index, since only the launcher's warm-up builds and updates it. It changes the tool's text (its system-prompt block, which it separates from an array prompt with a blank line, its description, parameters, help and guards), filters the CLI's advice out of each answer line by line, puts a CLI warning that a build runs before the output and a failed answer's error in it once, and changes the runner: it spills stdout and stderr to two raw files with a bounded head of each in memory, writes the saved output from them, filtered, after the CLI exits, and saves no output for a call that timed out or was aborted. Every action and each answer's facts stay. The frozen install applies the patch through patchedDependencies, and worker.Dockerfile's codegraph-text-check stage runs codegraph-text.test.ts to check the installed text. When the plugin moves to another version or commit, make the patch again for it with `bun patch`; row A5 fails if the installed plugin lacks the patch.",
   "dependencies": {
     "@bopstack/pi-codegraph": "github:sjawhar/pi-codegraph#f1b809366d890c4411e0424b174e958a9915ce9b"
+  },
+  "patchedDependencies": {
+    "@bopstack/pi-codegraph@github:sjawhar/pi-codegraph#f1b8093": "patches/@bopstack%2Fpi-codegraph@github%3Asjawhar%2Fpi-codegraph#f1b8093.patch"
   }
 }

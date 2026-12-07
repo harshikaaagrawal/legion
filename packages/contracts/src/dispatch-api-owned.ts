@@ -16,11 +16,12 @@ import {
 import { AskApprovalDocumentSchema } from "./dispatch-api-documents";
 import { IssueRoleHolderRecordSchema } from "./dispatch-api-issues";
 import { ReplyBlockSchema } from "./dispatch-api-refs";
+import { AgentInterruptNoAnswerResponseSchema } from "./dispatch-api-sessions";
 
 /**
- * What holds the twelve shapes the split owns to the shapes the server's document declares.
+ * What holds the shapes the split owns to the shapes the server's document declares.
  *
- * Those twelve are exported as `z.output` of a zod schema rather than as the generated alias,
+ * Those shapes are exported as `z.output` of a zod schema rather than as the generated alias,
  * because the two spellings are the same type. Before that, each name *was* the document's type
  * and could not drift from it; after it, the equality is a fact about today's two definitions.
  * A probe run once says nothing about the next regeneration: a field whose Go type changes is
@@ -44,6 +45,7 @@ import { ReplyBlockSchema } from "./dispatch-api-refs";
  */
 const OWNED_SCHEMAS = {
   ActorOrigin: ActorOriginSchema,
+  AgentInterruptNoAnswerResponse: AgentInterruptNoAnswerResponseSchema,
   Anchor: AnchorSchema,
   AskAnchorArtifact: AskAnchorArtifactSchema,
   AskApprovalDocument: AskApprovalDocumentSchema,

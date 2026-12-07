@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+    Each Dispatch Go package belongs to one module note under `.dispatch/architecture/`, and `go run ./cmd/dispatch-modules write` makes the lint's module-order rules and its package list from the notes.
+    CI's lint step "Dispatch reaches Envoy through public packages" now runs `dispatch-modules check` (`check --exact` on a pull request that changes the generated outputs and is no move), proves each module-order refusal with planted imports (`dispatch-modules prove`), and refuses each import that the module order and the baseline do not allow.
+time: 2026-12-03T12:00:00Z
+custom:
+    Issue: INFRA-7485

@@ -285,10 +285,12 @@ ARTIFACT_MISSING 409 # Dispatch reads a CI-results run with its own App, and rec
 ARTIFACT_NOT_ITS_DIGEST 409 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
 ARTIFACT_NOT_THE_RUNS 409 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
 ARTIFACT_SHAPE_REFUSED 409 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
+ASK_HOLDS_STATE 409 # #4193, an ask block's state follows its ask node and takes no state write of its own
 ASK_THREAD 409 # #6102, dispatch follow and dispatch unfollow, and a session can leave a comment thread
 AS_OF_NOT_SERVED 400 # #4639, read routes answer as they stood at a past time
 AS_OF_SEARCH_NOT_FILLED 409 # #4639, read routes answer as they stood at a past time
 AS_OF_TOKEN_NOT_SERVED 403 # #4557, a read at a cut is not served by this build
+AUTHOR_NAMES_NOBODY 403 # #4193, an author-only node needs a credential that proves an author
 BROWSER_SIGN_IN_REQUIRED 403 # #4631, closing descendants needs a browser sign-in
 CALLER_SHAPE_REFUSED 403 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
 CALL_NOT_MAINS 403 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
@@ -299,6 +301,7 @@ CHECK_RUN_NOT_SHOWN 403 # #4184, a CI run's token writes its project's results a
 CHECK_RUN_NOT_THE_RUNS 403 # #4184, a CI run's token writes its project's results and nothing else
 CHECK_RUN_UNREADABLE 503 # #4184, a CI run's token writes its project's results and nothing else
 COMMIT_NOT_THE_RUNS 403 # #4184, a CI run's token writes its project's results and nothing else
+CONSTRAINT_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/constraints
 DECISIONS_ARE_NODES 409 # #4173, decisions and the readings under them are nodes of the spec, and no decisions document is written
 DELETE_CONTENDED 409 # #3512, the author of a comment or an issue message can correct or delete it
 DEPLOY_COMMIT_UNKNOWN 400 # #5416, a deploy names a commit its repository holds
@@ -307,23 +310,35 @@ DEPLOY_NOT_NEWEST 409 # #5416, a deploy older than the program's current one is 
 DOCUMENT_RETIRED 409 # #4173, a retired document takes no new text
 DOCUMENT_WRITER_NOT_ARCHITECT 403 # #4725, only a person or an architect of its tree writes the spec or Verification document of an issue Legion runs
 FILES_UNREADABLE 503 # #4184, a CI run's token writes its project's results and nothing else
+FINDING_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/nodes/{id}/findings
+FIND_CROSSES_SPAN 400 # #6307, a doc-edit find that would lose a span's text or a link, or cut a bold or italic span on a space, is refused
 FOREIGN_CHILD_OPEN 409 # #4884, an acceptance write waits for an open child of another project
 FORWARDED_FOR_INVALID 400 # #5550, a request from a trusted proxy whose X-Forwarded-For that proxy could not have written is refused before any route runs
+INSERT_DOES_NOT_FIT 400 # #6307, a doc-edit insert lands inside its anchor's parent, and Markdown that parent cannot hold is refused
 INVALID_AS_OF 400 # #4639, read routes answer as they stood at a past time
+INVALID_ATTRIBUTE_VALUE 400 # #4193, a node state or visibility value not admitted by its attribute
 INVALID_COMMENT 409 # #6102, dispatch follow and dispatch unfollow, and a session can leave a comment thread
+INVALID_POINTER 400 # #4193, a pointer tuple at a node its type rule does not admit
 INVALID_REPOSITORY 400 # #4457, each project has an optional default repository, and Dispatch writes no repository mapping
 INVALID_ROLE_HOLDER 400 # #4228, the Legion daemon publishes the session of each role of an issue
 LEGION_NOT_CONFIGURED 404 # #2731, a project's Legion board from its daemon's recorded state
 LEGION_SETTING_INPUT 400 # #2731, the Legion daemon a project's state is read from
 LEGION_STATUS_SCOPE_REQUIRED 403 # #4601, only the Legion daemon and a person write a Legion issue's status (R26)
+LENS_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/lenses
+LENS_KIND_REQUIRED 400 # #4193, a lens invocation names a kind from the lens catalogue
 NEAR_COPY_CHECK_ID_INPUT 400 # #4103, record every answer of the near-copy gate
 NEAR_COPY_CHECK_NOT_FOUND 404 # #4103, record every answer of the near-copy gate
 NEGATIVE_CONTROL_REQUIRED 400 # INFRA-1253, a passing before_merge result states its negative control
+NODE_GONE 409 # #4193, a gone node takes no further write
+NODE_NOT_PROPOSED 409 # #4193, only a proposed node may be settled
+NODE_STATE_NOT_WRITABLE 409 # #4193, a node state transition the route does not admit
 NOT_AN_ISSUE_MESSAGE 409 # #3512, the author of a comment or an issue message can correct or delete it
 OPENED_HIT_NOT_AT_RANK 409 # INFRA-5536, the command bar records the hit a person opens from a search
 PARENT_STATUS_CONFLICT 409 # #4631, a parent and child would break the status rule
 PLAN_INPUT 400 # #4488, each retro rates the plan its issue ran
 PLAN_OTHER_ISSUE 409 # #4488, each retro rates the plan its issue ran
+POINTER_ALREADY_ASSERTED 409 # #4193, a second has_kind or retargeting a pre-mortem lens away from pre-mortem
+POINTER_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/nodes/{id}/pointers
 POST_DELETED 409 # #3512, the author of a comment or an issue message can correct or delete it
 PRIORITY_CHANGED 409 # #4316, a priority write refuses one whose expected title or description is no longer stored
 QUEUED_ON_BUS 404 # #4088, a message to a session the listener knows nothing about is queued
@@ -333,6 +348,7 @@ REPLACE_FIELDS 400 # #4610, a doc-edit replace with no with, or a member it does
 REPOSITORY_NOT_THE_PROJECTS 403 # #4184, a CI run's token writes its project's results and nothing else
 RESULTS_ONLY_TOKEN 403 # #4184, a CI run's token writes its project's results and nothing else
 RESULTS_SCOPE_REQUIRED 403 # #4184, a CI run's token writes its project's results and nothing else
+RISK_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/risks
 ROLE_HOLDER_FORBIDDEN 403 # #4228, the Legion daemon publishes the session of each role of an issue
 ROLE_HOLDER_NOT_PROVEN 403 # #4725, a project's proven-sessions setting takes a role-holder publication only on a credential that proves the daemon's session
 RUN_NOT_THE_PAIRS 403 # Dispatch reads a CI-results run with its own App, and records why it refused one; no route answers it
@@ -344,13 +360,18 @@ SEARCH_RECORDS_WINDOW_OVER_24_HOURS 400 # INFRA-5536, a read of the search recor
 SEARCH_RECORD_NOT_FOUND 404 # INFRA-5536, the command bar records the hit a person opens from a search
 SEARCH_RECORD_NOT_YOURS 403 # INFRA-5536, the command bar records the hit a person opens from a search
 SEARCH_TIMEOUT 503 # #5293, search bounds each statement at 15 s
+SETTLE_NOT_PERMITTED 403 # #4193, only a person or the proposal's own author may settle a proposed node
 SPEC_FILES_REFUSED 409 # #4184, a CI run's token writes its project's results and nothing else
 SPEC_FORM 409 # #4179, refuse an approval request that breaks the form of The Spec
+STATE_NOT_PERMITTED 403 # #4193, a state transition restricted to a person or the node's own author
 STATUS_CHANGE_INPUT 400 # #4631, an invalid status-change request
 STEP_INPUT 400 # #4400, record each phase of an issue as a step
 STEP_OTHER_ISSUE 409 # #4400, record each phase of an issue as a step
 STEP_WRITER 403 # #4400, record each phase of an issue as a step
+SUPERTAG_NOT_HELD 409 # #4193, a node of a type the store holds no supertag row of
 VERSION_NOT_FOUND 404 # #4179, refuse an approval request that breaks the form of The Spec
+VISIBILITY_NOT_ADMITTED 400 # #4193, author-only visibility on a kind that does not admit it
+VISIBILITY_WIDER_THAN_PARENT 400 # #4193, a wider-visibility node under or on an author-only parent
 WORKFLOW_NOT_SHOWN 409 # #4184, a CI run's token writes its project's results and nothing else
 WORKFLOW_UNREADABLE 503 # #4184, a CI run's token writes its project's results and nothing else
 

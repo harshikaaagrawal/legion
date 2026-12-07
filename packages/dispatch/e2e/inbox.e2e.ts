@@ -1044,9 +1044,10 @@ test.describe("credential record path", () => {
     }
   });
 
-  // The record's own Dispatch page is gone, and `/credentials/*` renders the Inbox instead
-  // (web/src/app.tsx), so an address a person kept from before that deletion - a bookmark, or the
-  // link an older Dispatch put on the row above - opens the Inbox rather than the not-found page.
+  // The record's own Dispatch page is gone, and `/credentials/*` renders the Inbox instead (the
+  // `inbox` entry of ROUTES, web/src/route-data.ts), so an address a person kept from before that
+  // deletion - a bookmark, or the link an older Dispatch put on the row above - opens the Inbox
+  // rather than the not-found page.
   test("opens the Inbox", async ({ browser }) => {
     const alice = await asUser(browser, "alice");
     try {

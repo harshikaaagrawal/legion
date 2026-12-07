@@ -822,6 +822,13 @@ func TestEveryAskEventNamesItsQuestionMapDocument(t *testing.T) {
 			t.Fatalf("open an ask anchored to the document: status=%d body=%s", created.Code, created.Body.String())
 		}
 		ask := decodeBody[model.Ask](t, created).ID
+		// The anchor's mark is a write of the document, which owes it a settlement a moment after
+		// the answer. A raw delete of the document while that settlement's transaction runs
+		// deadlocks with it: the cascade from artifacts takes the pending-settlement row, then
+		// waits on the document's document_block_versions row, which the settlement holds while it
+		// waits to delete that pending row. So the seed removes the document once it owes no
+		// settlement.
+		awaitSettled(t, f.database, removed)
 		for _, table := range []string{"doc_snapshots", "doc_updates", "doc_checkpoints", "artifact_versions", "events"} {
 			seedExec(t, f.database, "delete the document's "+table, "delete from "+table+" where artifact_id = $1", removed)
 		}

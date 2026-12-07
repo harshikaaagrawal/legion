@@ -1,0 +1,11 @@
+kind: Changed
+body: |-
+    The `legion-architect` skill's `references/plan-changes.md` sends an architect that adds or
+    changes a task in a later version of a plan to the line of `references/plan.md` on naming the
+    matched guides. In the `legion-worker` skill's `references/repository-guides.md`, the reviewer
+    reads the repository's form of the pull request body (its template, and each section or line its
+    `CONTRIBUTING.md` or an agent file asks for) from the base branch, and requests changes for each
+    section or line that the body leaves out, naming it and the form's path.
+time: 2026-12-06T04:38:23Z
+custom:
+    Issue: INFRA-7637

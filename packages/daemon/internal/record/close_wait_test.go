@@ -160,7 +160,7 @@ func TestCloseWaitOfEachCase(t *testing.T) {
 	// for that merge.
 	passing := func(answer CheckReadAnswer) CloseFacts {
 		return CloseFacts{Repo: cwRepo, Merge: cwMerge(), Entered: cwEntered, Read: read(answer), Generation: cwGeneration,
-			Production: cwProduction(cwGeneration, cwMergeSHA, CheckRecorded), ProductionOn: true}
+			Production: []ProductionCheck{*cwProduction(cwGeneration, cwMergeSHA, CheckRecorded)}, ProductionOn: true}
 	}
 	allPass := CheckReadAnswer{Results: cwResults(
 		cwAfterMerge("c-after", cwPass),
@@ -175,7 +175,12 @@ func TestCloseWaitOfEachCase(t *testing.T) {
 		return facts
 	}
 	withProduction := func(check *ProductionCheck) func(*CloseFacts) {
-		return func(f *CloseFacts) { f.Production = check }
+		return func(f *CloseFacts) {
+			f.Production = nil
+			if check != nil {
+				f.Production = []ProductionCheck{*check}
+			}
+		}
 	}
 	at := func(answer CheckReadAnswer, readAt time.Time) func(*CloseFacts) {
 		return func(f *CloseFacts) {
@@ -253,9 +258,14 @@ func TestCloseWaitOfEachCase(t *testing.T) {
 		{name: "row 8: the production check closed defect",
 			facts: with(passing(allPass), withProduction(cwProduction(cwGeneration, cwMergeSHA, CheckDefect))),
 			want:  CloseWait{Production: ProductionDefect}},
-		{name: "row 8: the production check recorded for an earlier merge commit",
+		{name: "row 8: the production check recorded for an earlier merge commit is not a pass for the newest merge",
 			facts: with(passing(allPass), withProduction(cwProduction(cwGeneration, cwEarlierSHA, CheckRecorded))),
-			want:  CloseWait{Production: ProductionEarlierMerge}},
+			want:  CloseWait{Production: ProductionOpening}},
+		{name: "row 8: the earlier merge's check still holds after the newest merge passes",
+			facts: with(passing(allPass), func(f *CloseFacts) {
+				f.Production = append([]ProductionCheck{*cwProduction(cwGeneration, cwEarlierSHA, "")}, f.Production...)
+			}),
+			want: CloseWait{Production: ProductionOpen}},
 		{name: "row 9: no production check run and no Verification document",
 			facts: with(passing(CheckReadAnswer{Results: dispatch.IssueResults{Issue: "ACME-1"}}), func(f *CloseFacts) {
 				f.Production, f.ProductionOn = nil, false
@@ -375,7 +385,7 @@ func TestCloseWaitOfEachCase(t *testing.T) {
 			want:  CloseWait{Production: ProductionOpening}},
 		{name: "row 32: an open next change and a check of an earlier generation closed defect",
 			facts: with(passing(allPass), func(f *CloseFacts) {
-				f.Generation, f.OpenChange, f.Production = 3, true, cwProduction(cwGeneration, cwMergeSHA, CheckDefect)
+				f.Generation, f.OpenChange, f.Production = 3, true, []ProductionCheck{*cwProduction(cwGeneration, cwMergeSHA, CheckDefect)}
 			}),
 			want: CloseWait{Production: ProductionAwaitingChange, OpenChange: true}},
 		{name: "row 33: a check of generation 0 recorded at the newest merge, on an issue of generation 2",

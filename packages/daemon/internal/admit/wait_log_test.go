@@ -20,6 +20,7 @@ import (
 // the end of its wait once, naming the issue it last waited on, and a pass after that writes
 // neither line (logWaits, waitsLogged).
 func TestAWaitIsLoggedOncePerSetOfBlockersAndOnceAtItsEnd(t *testing.T) {
+	t.Parallel()
 	const (
 		root   = "LEGION-ROOT"
 		first  = "LEGION-FIRST"
@@ -119,6 +120,7 @@ func listBlockers(t *testing.T, pool *pgxpool.Pool, admission *Admission, eventI
 // line, and a reading that names an issue the logged wait did not writes a new line, even where
 // the two lists are as long as each other (sameIssues).
 func TestAWaitIsTheSetOfIssuesItsRootWaitsOn(t *testing.T) {
+	t.Parallel()
 	const (
 		root   = "LEGION-ROOT"
 		first  = "LEGION-FIRST"
@@ -160,6 +162,7 @@ func TestAWaitIsTheSetOfIssuesItsRootWaitsOn(t *testing.T) {
 // that pass neither ends the logged wait nor logs it again, and the pass after the hold's release,
 // which finds the wait as it was logged, writes nothing either.
 func TestAPassAHoldStopsAtAWaitingRootLeavesItsWaitAsLogged(t *testing.T) {
+	t.Parallel()
 	const (
 		root  = "LEGION-ROOT"
 		first = "LEGION-FIRST"
@@ -192,6 +195,7 @@ func TestAPassAHoldStopsAtAWaitingRootLeavesItsWaitAsLogged(t *testing.T) {
 // once, naming the issue it waited on, though that pass read nothing of it, and a pass after that
 // writes neither line (logWaits reads the ends from waitsLogged, not from the line).
 func TestARootThatLeavesTheLineEndsItsWaitOnce(t *testing.T) {
+	t.Parallel()
 	const (
 		root  = "LEGION-ROOT"
 		first = "LEGION-FIRST"

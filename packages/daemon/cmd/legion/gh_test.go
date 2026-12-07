@@ -2392,21 +2392,24 @@ func TestGhConfigShapeRefusesADirectoryThatSendsElsewhere(t *testing.T) {
 }
 
 // The git gh runs for a push makes the pre-push hook, whose guard resolves the check from
-// PUBLIC_LEAK_CHECK and holds it to the deployment's checker (leakguard.CheckerVar), so gh's
-// environment keeps both of its caller's: without the checker, that guard would run a check whose
-// program hashes otherwise, which the role's own guard refuses.
+// PUBLIC_LEAK_CHECK and holds it to the deployment's checker (leakguard.CheckerVar) and to the
+// bytecode pair the pod's launcher built (leakguard.BytecodeCheckerVar), so gh's environment keeps
+// all three of its caller's: without the checker, that guard would run a check whose program
+// hashes otherwise, which the role's own guard refuses, and without the pair it would run the
+// module from source where the role's own guard runs the pair it verified.
 func TestGhsChildEnvironmentKeepsTheLeakCheckAndItsChecker(t *testing.T) {
 	t.Parallel()
 	checker := strings.Repeat("5e", 32)
+	bytecode := "cpython-313:" + strings.Repeat("6f", 32)
 	caller := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(),
-		leakguard.CheckVar + "=/opt/check/public-leak-check.sh", leakguard.CheckerVar + "=" + checker}
+		leakguard.CheckVar + "=/opt/check/public-leak-check.sh", leakguard.CheckerVar + "=" + checker, leakguard.BytecodeCheckerVar + "=" + bytecode}
 	kept := map[string]string{}
 	for _, entry := range ghChildEnviron(caller, nil) {
-		if name, value, ok := strings.Cut(entry, "="); ok && (name == leakguard.CheckVar || name == leakguard.CheckerVar) {
+		if name, value, ok := strings.Cut(entry, "="); ok && (name == leakguard.CheckVar || name == leakguard.CheckerVar || name == leakguard.BytecodeCheckerVar) {
 			kept[name] = value
 		}
 	}
-	if kept[leakguard.CheckVar] != "/opt/check/public-leak-check.sh" || kept[leakguard.CheckerVar] != checker {
-		t.Fatalf("gh's environment kept %v of the leak check, want both of its caller's", kept)
+	if kept[leakguard.CheckVar] != "/opt/check/public-leak-check.sh" || kept[leakguard.CheckerVar] != checker || kept[leakguard.BytecodeCheckerVar] != bytecode {
+		t.Fatalf("gh's environment kept %v of the leak check, want all three of its caller's", kept)
 	}
 }

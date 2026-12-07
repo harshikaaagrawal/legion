@@ -1,11 +1,14 @@
 package workflow
 
 import (
+	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sjawhar/legion/daemon/internal/dispatch"
 	"github.com/sjawhar/legion/daemon/internal/intake"
 	"github.com/sjawhar/legion/daemon/internal/record"
 )
@@ -13,6 +16,11 @@ import (
 // checkTaskLookID is the look id the tests give checkTask: 26 base32 characters, the form
 // crypto/rand's Text makes in startLook.
 const checkTaskLookID = "Q3VZ7KXNM2HD5WRTB4PLJ6CYAF"
+
+// checkTaskNamesNoCheck is the line a look's task gives over a decoded read of its checks that
+// names no check a look runs. It is written out here rather than taken from checkTask, so a change
+// of its words fails a test.
+const checkTaskNamesNoCheck = "\nThe newest read of the Verification document names no check for this look to run."
 
 // The task gives the check's identity and the look's id in the form the report sends each back:
 // check_opened_at as RFC 3339 with its microseconds, and then, on a line of its own after the line
@@ -24,7 +32,7 @@ func TestTheCheckTaskNamesItsCheckInTheFormAReportSendsBack(t *testing.T) {
 	opened := time.Date(2026, 10, 19, 6, 0, 0, 123456000, time.UTC)
 	issue := record.Issue{Key: "LEGION-208", Title: "a production check"}
 	for _, last := range []bool{false, true} {
-		task := checkTask(issue, record.ProductionCheck{Issue: issue.Key, OpenedAt: opened, Looks: 2}, checkTaskLookID, "merge", "merge-43", last, nil)
+		task := checkTask(issue, record.ProductionCheck{Issue: issue.Key, OpenedAt: opened, Looks: 2}, checkTaskLookID, "merge", "merge-43", last, nil, "")
 		_, value, ok := strings.Cut(task, "check_opened_at `")
 		if !ok {
 			t.Fatal("the task gives no check identity to report")
@@ -107,7 +115,7 @@ func checkTaskFor(cause, detail string, last bool) string {
 	issue := record.Issue{Key: "LEGION-208", Title: "A production check"}
 	check := record.ProductionCheck{Issue: issue.Key, Repo: "sjawhar/legion", Number: 43, MergeSHA: "merge-43",
 		OpenedAt: checkOpened, Looks: 2}
-	return checkTask(issue, check, checkTaskLookID, cause, detail, last, nil)
+	return checkTask(issue, check, checkTaskLookID, cause, detail, last, nil, "")
 }
 
 // The task tells the checking agent what woke this look, and nothing else does: the session may be
@@ -219,6 +227,113 @@ func TestTheCheckTaskRoutesADefectAsTheTesterPromptDoes(t *testing.T) {
 			"the controller's role token from your Legion addressing line", "only a defect that needs a decision"} {
 			if strings.Contains(task, retired) {
 				t.Errorf("the check task (last %t) still says %q", last, retired)
+			}
+		}
+	}
+}
+
+// A look's checks come from the issue's newest read of its Verification document (lookChecksOf),
+// and a read that holds no answer to read is told apart from an answer that names no check a look
+// runs. No read stored, a read that failed and an answer that does not decode each name why, as
+// the close's wait does (unreadCause, which adds " since the merge" to no read), and an empty
+// answer, which the store refuses to hold (record.Postgres.PutCheckRead), reads as one that does
+// not decode. A decoded answer names no cause, whether it lists a check a look runs (an
+// after_merge or default_branch check that names no ci_check) or none.
+func TestALookTellsAnUnusableReadOfItsChecksFromOneThatNamesNoCheck(t *testing.T) {
+	t.Parallel()
+	answer := func(checks ...dispatch.CheckBlock) json.RawMessage {
+		encoded, err := json.Marshal(answerOf("LEGION-209", nil, checks...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	read := func(failure string, answer json.RawMessage) *record.CheckRead {
+		return &record.CheckRead{Issue: "LEGION-209", Generation: 3, ReadAt: checkOpened, Failure: failure, Answer: answer, RecordedAt: checkOpened}
+	}
+	after := dispatch.CheckBlock{BlockID: "c-after", ArtifactID: "verification", When: dispatch.CheckAfterMerge}
+	branch := dispatch.CheckBlock{BlockID: "c-branch", ArtifactID: "verification", When: dispatch.CheckDefaultBranch}
+	before := dispatch.CheckBlock{BlockID: "c-before", ArtifactID: "verification", When: dispatch.CheckBeforeMerge}
+	ci := dispatch.CheckBlock{BlockID: "c-after-ci", ArtifactID: "verification", When: dispatch.CheckAfterMerge, CICheck: "deploy"}
+	for _, tc := range []struct {
+		name   string
+		read   *record.CheckRead
+		checks []dispatch.CheckBlock
+		unread string
+	}{
+		{name: "no read", unread: "no read of the checks"},
+		{name: "a read that failed", read: read("502 BAD_GATEWAY", nil), unread: "the read failed: 502 BAD_GATEWAY"},
+		{name: "an answer that does not decode", read: read("", json.RawMessage(`{"results": {"checks": 7}}`)), unread: "the read's answer does not decode"},
+		{name: "an empty answer", read: read("", nil), unread: "the read's answer does not decode"},
+		{name: "an answer whose checks are each before_merge or CI's", read: read("", answer(before, ci))},
+		{name: "an answer with an after_merge and a default_branch check", read: read("", answer(before, after, ci, branch)),
+			checks: []dispatch.CheckBlock{after, branch}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks, unread := lookChecksOf(tc.read)
+			if unread != tc.unread || !reflect.DeepEqual(checks, tc.checks) {
+				t.Fatalf("the look's checks of %s = %+v, unread %q; want %+v, unread %q", tc.name, checks, unread, tc.checks, tc.unread)
+			}
+		})
+	}
+}
+
+// A look whose newest read of the Verification document holds no answer to read is told so: its
+// task says that read is not usable and why, that the daemon asked for a fresh read, how to read
+// the checks with dispatch results, which of them to run and the commit each result is recorded
+// at, and never that the document names no check. The task of a decoded read that names no check
+// a look runs keeps the sentence saying so, and a task with checks lists each one, with the commit
+// its result is recorded at, in place of that sentence. Neither the task of a read that is not
+// usable nor that of a decoded read that names no check lists a check, so neither speaks of each
+// check above, at a look and at the last look: the pass verdict asks for a passing result of each
+// check the role runs.
+func TestTheCheckTaskNamesAnUnusableReadAndHowToReadTheChecks(t *testing.T) {
+	t.Parallel()
+	issue := record.Issue{Key: "LEGION-208", Title: "A production check"}
+	check := record.ProductionCheck{Issue: issue.Key, Repo: "sjawhar/legion", Number: 43, MergeSHA: "merge-43", OpenedAt: checkOpened, Looks: 2}
+	after := dispatch.CheckBlock{BlockID: "c-after", ArtifactID: "verification", When: dispatch.CheckAfterMerge}
+	for _, last := range []bool{false, true} {
+		empty := checkTask(issue, check, checkTaskLookID, wakeMerge, "merge-43", last, nil, "")
+		if !strings.Contains(empty, checkTaskNamesNoCheck) {
+			t.Fatalf("the task (last %t) of a decoded read that names no check a look runs = %q, want it to say %q", last, empty, checkTaskNamesNoCheck)
+		}
+		if strings.Contains(empty, "each check above") {
+			t.Errorf("the task (last %t) of a decoded read that names no check a look runs = %q, want no reference to checks above when none are listed", last, empty)
+		}
+		listed := checkTask(issue, check, checkTaskLookID, wakeMerge, "merge-43", last, []dispatch.CheckBlock{after}, "")
+		if strings.Contains(listed, checkTaskNamesNoCheck) {
+			t.Fatalf("the task (last %t) with a check = %q, want no word that the document names no check", last, listed)
+		}
+		for _, want := range []string{"\nRun each check below in production, and record each result with dispatch result.",
+			"\nCheck c-after, when after_merge: record its result at a commit of the merge's branch that holds merge commit merge-43."} {
+			if !strings.Contains(listed, want) {
+				t.Fatalf("the task (last %t) with a check = %q, want it to say %q", last, listed, want)
+			}
+		}
+		for _, unread := range []string{"no read of the checks", "the read failed: 502 BAD_GATEWAY", "the read's answer does not decode"} {
+			task := checkTask(issue, check, checkTaskLookID, wakeMerge, "merge-43", last, nil, unread)
+			if strings.Contains(task, "names no check for this look to run") {
+				t.Fatalf("the task (last %t) of a read that is not usable (%s) = %q, want no word that the document names no check", last, unread, task)
+			}
+			if !strings.Contains(task, "Report pass once each check you run has a result that passes at its commit.") {
+				t.Fatalf("the task (last %t) of a read that is not usable (%s) = %q, want the pass verdict to require a passing result for each check run", last, unread, task)
+			}
+			if strings.Contains(task, "each check above") {
+				t.Fatalf("the task (last %t) of a read that is not usable (%s) = %q, want no reference to checks above when none are listed", last, unread, task)
+			}
+			lines := strings.Split(task, "\n")
+			at := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "is not usable") })
+			if at < 0 {
+				t.Fatalf("the task (last %t) of a read that is not usable (%s) = %q, want a line saying so", last, unread, task)
+			}
+			line := lines[at]
+			for _, want := range []string{"The newest read of the Verification document is not usable", unread, "The daemon asked for a fresh read of the checks.",
+				"`dispatch results --issue LEGION-208`", "after_merge or default_branch check", "names no ci_check",
+				"Record a production or graph check's result at the commit of the build the live system runs, which holds merge commit merge-43.",
+				"Record any other check's result at a commit of the merge's branch that holds merge commit merge-43."} {
+				if !strings.Contains(line, want) {
+					t.Fatalf("the task's line of a read that is not usable (last %t) = %q, want it to say %q", last, line, want)
+				}
 			}
 		}
 	}

@@ -134,7 +134,7 @@ func TestHealthzNamesAFailedGitHubReadAndItsCause(t *testing.T) {
 	}
 }
 
-// main.go gives each of the four loops that read GitHub under a lease its recorder, and each its
+// startup_github_loops.go and startup_delivery.go give each of the four loops that read GitHub under a lease its recorder, and each its
 // own read's name: the real binary, with NATS, the App's settings and a loopback GitHub that
 // answers every request 503, and a database holding what makes each loop send a request (an open
 // pull request's head no CI pass has taken up and the CI state bucket, the delivery settings, and

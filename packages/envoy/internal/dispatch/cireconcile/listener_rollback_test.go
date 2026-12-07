@@ -1,13 +1,10 @@
 package cireconcile
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/sjawhar/envoy/internal/cistore"
-	"github.com/sjawhar/envoy/internal/clock"
-	"github.com/sjawhar/envoy/internal/logging"
 )
 
 // A head whose record a listener that marks records marked, held on a check run GitHub has not
@@ -26,7 +23,7 @@ import (
 func TestAfterTheListenerIsRolledBackBelow6376AHeadStampedBesideAMarkingListenerIsReadAgain(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.listHead()
 	settlements := h.subscribe()
 
@@ -82,7 +79,7 @@ func TestAfterTheListenerIsRolledBackBelow6376AHeadStampedBesideAMarkingListener
 func TestAStaleMarkLeftByARolledBackListenerDoesNotKeepThePassBesideAMarkingListener(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	stale := head(990)
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
 	suite := atHead(gitHubRepository, stale.sha, checkSuite(990, "completed", "success", githubActionsApp, "2026-11-05T03:01:00Z"))
@@ -104,7 +101,7 @@ func TestAStaleMarkLeftByARolledBackListenerDoesNotKeepThePassBesideAMarkingList
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 
@@ -139,39 +136,6 @@ func TestAStaleMarkLeftByARolledBackListenerDoesNotKeepThePassBesideAMarkingList
 	}
 }
 
-// writerOnTheReconcilersClock binds this harness's passes to a CI record writer that stamps the
-// records it changes (State.LastEventAt) on the clock the Reconciler's waits are timed by
-// (clockAt), as production's writer and pass both read the wall clock. The harness's own writer
-// stamps on the wall clock while its passes run hours ahead on the fake one, so a record Dispatch's
-// read changes would look hours old to the pass. A test calls it after clockAt and before its first
-// pass, which binds the writer.
-func (h *harness) writerOnTheReconcilersClock() {
-	h.t.Helper()
-	requests := cistore.NewVerifyWatch(logging.New("writer"))
-	h.t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		requests.End(ctx)
-	})
-	at := reconcilerClock{Clock: clock.Real(), now: h.reconciler.now}
-	h.reconciler.Open = func() (Writer, error) {
-		writer, err := cistore.OpenWriter(h.bus.Connection(), h.bus.JS(), logging.New("writer"), requests, cistore.WithWriterClock(at))
-		if err != nil {
-			return nil, err
-		}
-		return writer, nil
-	}
-}
-
-// reconcilerClock is the wall clock, but for the time it tells, which is the Reconciler's own
-// (writerOnTheReconcilersClock).
-type reconcilerClock struct {
-	clock.Clock
-	now func() time.Time
-}
-
-func (c reconcilerClock) Now() time.Time { return c.now() }
-
 // A listener that marks records marked the record of a head held on a check run GitHub had not
 // finished, and the pass stamped that head with no GitHub read. The listener is then rolled back to
 // one that writes no mark. The run ends and its completion webhook is lost, so the older listener
@@ -186,7 +150,7 @@ func (c reconcilerClock) Now() time.Time { return c.now() }
 // ended, one of the next two passes reads that head's check runs again, that the pass runs beside
 // the older listener (listener_marks false), and that the head's record holds the run's end. It
 // reads the record rather than a settlement: the writer stamps on the pass's clock, hours ahead of
-// the wall clock the harness's listener counts its quiet period on. The control is a pass that
+// ciClock, on which the harness's listener counts its quiet period. The control is a pass that
 // takes the time of a marked record from its last event whoever wrote it: Dispatch's own read of
 // the stale record looks like a listener that marks records, the pass keeps the marking listener's
 // waits for another hour, and it reads the other head next at its doubling wait, more than an hour
@@ -194,8 +158,11 @@ func (c reconcilerClock) Now() time.Time { return c.now() }
 func TestAfterARollbackDispatchsOwnReadOfAStaleMarkedRecordDoesNotKeepThePassBesideAMarkingListener(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
-	h.writerOnTheReconcilersClock()
+	advance := h.clockAt(h.ciClock.Now())
+	// Stamp records Dispatch changes (State.LastEventAt) on the reconciler's own clock, as
+	// production's writer and pass both read the wall clock, rather than ciClock, which stays hours
+	// behind while advance moves the pass's clock on.
+	h.reconciler.Open = h.openWriter(h.reconciler.now)
 	stale := head(990)
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
 	running := func() object {
@@ -211,7 +178,7 @@ func TestAfterARollbackDispatchsOwnReadOfAStaleMarkedRecordDoesNotKeepThePassBes
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 
@@ -223,8 +190,8 @@ func TestAfterARollbackDispatchsOwnReadOfAStaleMarkedRecordDoesNotKeepThePassBes
 	// From here on no listener writes a mark: the listener is rolled back to one that writes no mark. GitHub
 	// finishes the stale head's run, and its completion webhook is lost.
 	h.github.setCheckRuns(gitHubRepository, stale.sha, atHead(gitHubRepository, stale.sha, checkRun(990, "build", "completed", "success", otherApp, "2026-11-05T03:30:00Z")))
-	// The mark's own time is the listener's wall clock, a little after the pass's start, so the pass
-	// one Interval past the hour is the first that is surely past it.
+	// The mark's own time is the listener's clock at the webhook, the pass's start or later, so
+	// the pass one Interval past the hour is the first that is surely past it.
 	for elapsed := Interval; elapsed <= time.Hour+Interval; elapsed += Interval {
 		advance(Interval)
 		h.pass()
@@ -266,7 +233,7 @@ func TestAfterARollbackDispatchsOwnReadOfAStaleMarkedRecordDoesNotKeepThePassBes
 func TestAProcessThatServedBesideTheOlderListenerReadsAgainTheHeadsItsPassesStampedBesideAMarkingListener(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.pass()
 	if line := h.passLine(); line["listener_marks"] != false || line["marks_read"] != true {
 		t.Fatalf("P's first pass line is %v, want it beside a listener that writes no mark, with its read of the marks", line)
@@ -321,7 +288,7 @@ func TestAProcessThatServedBesideTheOlderListenerReadsAgainTheHeadsItsPassesStam
 func TestAStampedHeadTheOlderRoundReadsIsReadAgainOnceTheListenerMovesForward(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.listHead()
 	settlements := h.subscribe()
 	h.post("check_run", webhookBody("check_run", atHead(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))), "forward-1")
@@ -352,7 +319,7 @@ func TestAStampedHeadTheOlderRoundReadsIsReadAgainOnceTheListenerMovesForward(t 
 	h.seedHead(gitHubRepository, other.number, other.sha, "open", longAgo)
 	h.post("check_run", webhookFor("check_run", atHead(gitHubRepository, other.sha, unfinished(checkRun(990, "build", "in_progress", "", otherApp, "2026-11-05T03:01:00Z"))), other.number), "forward-2")
 	h.github.setCheckRuns(gitHubRepository, headSHA, checkRun(1, "deploy", "completed", "success", otherApp, "2026-11-05T03:06:00Z"))
-	q, _ := h.successorAt(time.Now())
+	q, _ := h.successorAt(h.ciClock.Now())
 	q.Pass(h.ctx)
 	if line := h.passLine(); line["listener_marks"] != true {
 		t.Fatalf("Q's first pass says %v, want it beside a listener that marks records", line)

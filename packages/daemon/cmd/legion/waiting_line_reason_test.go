@@ -37,13 +37,13 @@ func waitingMember(key string, place, length int, part, reason string) api.Issue
 func TestWaitingLineReasonIsPrintedUnderTheAdmissionCounts(t *testing.T) {
 	// Not parallel: it sets environment variables of the whole process; it changes the whole process's working directory.
 	returned := "Its work came back at 2026-11-10T15:11:32Z. It is 1st of 1 issue whose work came back, " +
-		"and it takes the free slots first."
-	queued := "It has not started. It is %d of 2 issues that have not started, by its own Dispatch rank, " +
+		"and it takes the free slots before the issues that have not started."
+	queued := "It has not started. It is %s of 2 issues that have not started, in Dispatch's delivery rank, " +
 		"and 1 issue whose work came back stands ahead of all of them."
 	three := map[string]api.Issue{
 		"LEGION-12": waitingMember("LEGION-12", 1, 3, "returned", returned),
-		"LEGION-20": waitingMember("LEGION-20", 2, 3, "starting", fmt.Sprintf(queued, 1)),
-		"LEGION-11": waitingMember("LEGION-11", 3, 3, "starting", fmt.Sprintf(queued, 2)),
+		"LEGION-20": waitingMember("LEGION-20", 2, 3, "starting", fmt.Sprintf(queued, "1st")),
+		"LEGION-11": waitingMember("LEGION-11", 3, 3, "starting", fmt.Sprintf(queued, "2nd")),
 	}
 	// Twelve waiting, which is two more than the block names.
 	long, longLine := map[string]api.Issue{}, make([]string, 12)
@@ -51,7 +51,7 @@ func TestWaitingLineReasonIsPrintedUnderTheAdmissionCounts(t *testing.T) {
 		key := fmt.Sprintf("LEGION-%d", 100+i)
 		longLine[i] = key
 		long[key] = waitingMember(key, i+1, 12, "starting",
-			fmt.Sprintf("It has not started. It is %s of 12 issues that have not started, by its own Dispatch rank.", englishPlace(i+1)))
+			fmt.Sprintf("It has not started. It is %s of 12 issues that have not started, in Dispatch's delivery rank.", englishPlace(i+1)))
 	}
 	named := make([]string, 0, 11)
 	for _, key := range longLine[:10] {
@@ -88,8 +88,8 @@ func TestWaitingLineReasonIsPrintedUnderTheAdmissionCounts(t *testing.T) {
 			want: []string{
 				"waiting line: 3",
 				"  LEGION-12 1 of 3, returned: " + returned,
-				"  LEGION-20 2 of 3, starting: " + fmt.Sprintf(queued, 1),
-				"  LEGION-11 3 of 3, starting: " + fmt.Sprintf(queued, 2),
+				"  LEGION-20 2 of 3, starting: " + fmt.Sprintf(queued, "1st"),
+				"  LEGION-11 3 of 3, starting: " + fmt.Sprintf(queued, "2nd"),
 			},
 		},
 		{
@@ -109,7 +109,7 @@ func TestWaitingLineReasonIsPrintedUnderTheAdmissionCounts(t *testing.T) {
 	// The block is printed where an operator reads it: under the `admission:` counts of plain
 	// `legion state`, from the body the daemon serves.
 	served := `{"daemon":{"project":"LEGION","schemaVersion":6,"boots":1,"firstBootAt":"2026-09-23T00:00:00Z","startedAt":"2026-09-23T00:00:00Z"},` +
-		`"admission":{"cap":2,"active":["LEGION-10"],"waiting":["LEGION-12"]},"pendingStatusWrites":[],` +
+		`"admission":{"cap":2,"active":["LEGION-10"],"waiting":["LEGION-12"],"rank":{"setting":"board_rank_alone","order":["LEGION-12"],"readAt":"2026-12-01T14:00:00Z","unread":null}},"pendingStatusWrites":[],` +
 		`"issues":{"LEGION-12":{"key":"LEGION-12","generation":1,"phase":"merging","status":"retro",` +
 		`"waitingLine":{"place":1,"length":1,"part":"returned","kind":"returning","partPlace":1,"partLength":1,` +
 		`"holdsSlot":false,"since":"2026-11-10T15:11:32Z","reason":` + fmt.Sprintf("%q", returned) + `}}}}`
@@ -126,7 +126,7 @@ func TestWaitingLineReasonIsPrintedUnderTheAdmissionCounts(t *testing.T) {
 	if code := run(context.Background(), []string{"legion", "state"}, &out, &errb); code != 0 {
 		t.Fatalf("legion state = %d, stderr %q", code, errb.String())
 	}
-	want := "1 waiting; 0 live trees; 1 issues\nwaiting line: 1\n  LEGION-12 1 of 1, returned: " + returned + "\n"
+	want := "1 waiting; 0 live trees; 1 issues\nrank: board rank alone, read 2026-12-01T14:00:00Z\nwaiting line: 1\n  LEGION-12 1 of 1, returned: " + returned + "\n"
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("legion state printed %q, want the block %q under the admission counts", out.String(), want)
 	}

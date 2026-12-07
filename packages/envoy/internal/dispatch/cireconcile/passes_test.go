@@ -136,7 +136,7 @@ func holdLease(t *testing.T, pool *store.Pool, body func(ctx context.Context)) (
 		}
 		once = true
 		close(let)
-		<-done
+		testwait.Receive(t, "the held lease's release", done)
 	}
 	t.Cleanup(release)
 	return release, held, ran
@@ -187,11 +187,11 @@ func TestAPassHeldOpenReadsAsRunning(t *testing.T) {
 	h.listHead()
 	instance := registerProcess(t, h.pool, 0)
 	h.reconciler.Instance = func() string { return instance }
-	// The pass stays open until the test ends its fake deadline, or GitHub's real 20 s request
-	// timeout ends the held read. The row reads below occur inside that window.
+	// The pass stays open until the test ends its fake deadline (endBound), or the test gives up:
+	// the client ends a held read at that give-up and not at a timer of its own (fakeGitHub.client).
 	h.reconciler.PassTimeout = 10 * time.Second
 	h.boundByTheTest()
-	h.github.stall(checkRunsPath, time.Minute)
+	h.github.stall(checkRunsPath)
 	stalled := make(chan struct{})
 	var once sync.Once
 	h.github.atStall(func() { once.Do(func() { close(stalled) }) })
@@ -213,7 +213,7 @@ func TestAPassHeldOpenReadsAsRunning(t *testing.T) {
 
 	// The pass ends on its own bound, and the same row then says so.
 	h.endBound()
-	<-finished
+	testwait.Receive(t, "the end of the pass its bound cut short", finished)
 	ended := passOf(t, recent(t, h.pool), id)
 	if ended.State != outcomeDeadline {
 		t.Fatalf("the pass ended %q, want %q: %+v", ended.State, outcomeDeadline, ended)
@@ -225,16 +225,18 @@ func TestAPassHeldOpenReadsAsRunning(t *testing.T) {
 // just expired, and a write made on it would land nowhere, leaving a row that reads as a pass
 // that vanished -- the one state that must mean a process died.
 func TestAPassCutShortByItsDeadlineRecordsThatItsBoundEndedIt(t *testing.T) {
-	// Not parallel: this is the real-timer deadline control. Its 2 s bound uses
-	// context.WithTimeout, and the pass must read the first head inside it.
+	t.Parallel()
 	h := newHarness(t, verdictAppID)
 	first, second := head(1), head(2)
 	h.github.setCheckRuns(gitHubRepository, first.sha, atHead(gitHubRepository, first.sha, checkRun(1, "ci-ok", "completed", "success", otherApp, "2026-11-05T03:01:00Z")))
 	h.listHeads(first, second)
 	instance := registerProcess(t, h.pool, 0)
 	h.reconciler.Instance = func() string { return instance }
-	h.reconciler.PassTimeout = 2 * time.Second
-	h.github.stall(runsOf(second), time.Minute)
+	h.reconciler.PassTimeout = Interval
+	// The pass reads the first head and stalls on the second; the stand-in ends the fake bound
+	// once that held request lands, after checkedPassClock confirms it was armed at PassTimeout.
+	h.boundEndsAtTheStall()
+	h.github.stall(runsOf(second))
 
 	h.pass()
 
@@ -285,7 +287,7 @@ func TestAPassCancelledByItsCallerRecordsThatItWasCancelled(t *testing.T) {
 	instance := registerProcess(t, h.pool, 0)
 	h.reconciler.Instance = func() string { return instance }
 	h.reconciler.PassTimeout = 0
-	h.github.stall(checkRunsPath, time.Minute)
+	h.github.stall(checkRunsPath)
 
 	shutting, shutdown := context.WithCancel(h.ctx)
 	ended := make(chan struct{})
@@ -296,7 +298,7 @@ func TestAPassCancelledByItsCallerRecordsThatItWasCancelled(t *testing.T) {
 	// The row the pass opened, which says the pass has started; the stalled page holds it there.
 	id := waitForRow(t, h.pool, instance)
 	shutdown()
-	<-ended
+	testwait.Receive(t, "the end of the pass its caller cancelled", ended)
 
 	pass := passOf(t, recent(t, h.pool), id)
 	if pass.State != outcomeCancelled {
@@ -439,7 +441,7 @@ func TestAKilledPassReadsAsEndedWithoutCompletingWhileAnotherProcessHoldsTheLeas
 	replica := h.replica()
 	replica.Instance = func() string { return other }
 	release, _, finished := holdLease(t, h.pool, replica.Pass)
-	<-finished
+	testwait.Receive(t, "the end of the other process's pass", finished)
 	defer release()
 
 	passes := recent(t, h.pool)
@@ -483,7 +485,7 @@ func TestTheLivenessRuleEndsTheNewestPassOfAProcessThatStoppedHeartbeating(t *te
 	killed := registerProcess(t, h.pool, stopped)
 	open := seedPass(t, h.pool, killed, time.Minute)
 	release, taken, _ := holdLease(t, h.pool, nil)
-	<-taken
+	testwait.Receive(t, "the lease held by the stand-in process", taken)
 	defer release()
 
 	held, err := duty.LeaseHeld(t.Context(), h.pool, Lease)

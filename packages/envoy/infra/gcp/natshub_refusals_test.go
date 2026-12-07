@@ -19,6 +19,7 @@ import (
 )
 
 func TestNatsHubRefusesAMissingProviderBeforeRegistering(t *testing.T) {
+	t.Parallel()
 	m, err := run(t, exampleArgs(), nil, false)
 	require.ErrorContains(t, err, `envoy-infra:gcp:NatsHub needs a "gcp" provider in its providers option`)
 	require.Empty(t, m.Types())
@@ -27,6 +28,7 @@ func TestNatsHubRefusesAMissingProviderBeforeRegistering(t *testing.T) {
 // The resolver refuses every invalid input, naming it, with no engine; the constructor's own test
 // below shows a refusal stops it before anything registers.
 func TestNatsHubResolverRefusesInvalidInputs(t *testing.T) {
+	t.Parallel()
 	user, err := nkeys.CreateUser()
 	require.NoError(t, err)
 	seed, err := user.Seed()
@@ -322,6 +324,7 @@ func TestNatsHubResolverRefusesInvalidInputs(t *testing.T) {
 // core.InputError naming that field, and an interior space, which both names turn into a hyphen,
 // and a fully qualified host name, whose dots both names escape, are accepted.
 func TestNatsHubRefusesAMachineIdItsDurableCannotCarry(t *testing.T) {
+	t.Parallel()
 	const escape = " holds '%', which starts an escape in the listener's NATS names, so another machine id can give the same names"
 	t.Run("machineId", func(t *testing.T) {
 		args := exampleArgs()
@@ -357,6 +360,7 @@ func TestNatsHubRefusesAMachineIdItsDurableCannotCarry(t *testing.T) {
 // hyphen hyphenate alike, and against the hub's own listener (machine example-hub). Without the
 // hub's listener the hostname is nobody's durable, so a user may hold it.
 func TestNatsHubRefusesMachineIdsWhoseDurablesCollide(t *testing.T) {
+	t.Parallel()
 	_, key := testnats.User(t)
 	for _, row := range []struct {
 		name, input, want string
@@ -413,6 +417,7 @@ func TestNatsHubRefusesMachineIdsWhoseDurablesCollide(t *testing.T) {
 // core.InputError naming it. Beside listenerMachineId the rendered user publishes GitHub's lane,
 // and still not Dispatch's.
 func TestNatsHubTakesGitHubWebhookBesideAListenerMachineIdAlone(t *testing.T) {
+	t.Parallel()
 	_, daemonKey := testnats.User(t)
 	for _, row := range []struct {
 		kind string
@@ -474,6 +479,7 @@ func requireMachineIDRefusal(t *testing.T, args *gcp.NatsHubArgs, input, want st
 // A refused input stops the constructor, named as the hub and its name, before it registers
 // anything beyond the test's provider, and the wrapper keeps the core.InputError naming it.
 func TestNatsHubRefusesAnInvalidInputBeforeRegistering(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Hostname = "ab-"
 	m, err := run(t, args, nil, true)
@@ -496,6 +502,7 @@ func TestNatsHubRefusesAnInvalidInputBeforeRegistering(t *testing.T) {
 // secret Input, is checked once it resolves
 // (TestConstructRefusesASeedAsTheTailnetAuthKey).
 func TestNatsHubRefusesASeedInAnyPlainInput(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	inside := "example-" + seed
 	lower := strings.ToLower(seed)
@@ -583,6 +590,7 @@ func TestNatsHubRefusesASeedInAnyPlainInput(t *testing.T) {
 // user name it by its index alone, so a seed in the name never reaches one: they come before core
 // reads the names.
 func TestNatsHubPassesOnCoresSeedRefusalOfUsers(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	lower := strings.ToLower(seed)
 	for _, row := range []struct {
@@ -642,6 +650,7 @@ func TestNatsHubPassesOnCoresSeedRefusalOfUsers(t *testing.T) {
 // it. TestConstructRefusesASeedAsTheTailnetAuthKey sends the key through Construct, as a
 // consumer's arrives.
 func TestNatsHubRefusesASeedInAnInputWhenItResolves(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	for _, row := range []struct {
 		name, input string
@@ -686,6 +695,7 @@ func TestNatsHubRefusesASeedInAnInputWhenItResolves(t *testing.T) {
 // component under it, so a seed there is refused before anything registers, as host:Listener and
 // the AWS components refuse one in their own names.
 func TestNatsHubRefusesASeedInTheComponentName(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	for _, row := range []struct {
 		name string

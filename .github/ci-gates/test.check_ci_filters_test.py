@@ -24,6 +24,9 @@ GATE = harness("check_ci_filters_test", "Test the CI filter check", f"{SCRIPTS}/
     (f"{SCRIPTS}/ci_table_merge.py", "the converter's table step strips the old tables and merges the table through it"),
     (f"{SCRIPTS}/ci_ts_programs.py", "the converter's filters step imports it for each filter's listed trees"),
     (".github/ci-gates/*.py", "the derived function's import of ci_job_reads.py loads every gate file"),
+    ("tests/models/reads.txt", "the formal-models gate reads the generated input list"),
+    ("tests/models/manifest.json", "the formal-models gate reads the manifest"),
+    (".github/workflows/ci-job-formal-models.yaml", "the fuzz-cache case runs the model selection step"),
     (".github/workflows/ci-job-typecheck.yaml", "check-ci-filters.test.sh runs its darwin vet step's own run text "
                                                 "over a module with a negated tag"),
     (FORCED_ORDER, "check-ci-filters.test.sh reads its go flags, which must pass -tags odatrace, the one name "

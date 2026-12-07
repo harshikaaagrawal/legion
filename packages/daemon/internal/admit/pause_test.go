@@ -58,6 +58,7 @@ func slottedKeys(t *testing.T, pool *pgxpool.Pool) []string {
 // sends the entry's work: that is what tells the pause's gate from a fixture that would have
 // promoted nothing anyway.
 func TestAPausedProjectPromotesNothingUntilItsPauseEnds(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	behind, taken := seedConvergeRows(t, pool, convergeRows()[:1])
 	seedWaiting(t, pool, "LEGION-NEXT", "B")
@@ -97,6 +98,7 @@ func TestAPausedProjectPromotesNothingUntilItsPauseEnds(t *testing.T) {
 // so the root the pause kept waiting takes the free slot at once. It is no controller tick: the
 // controller is registered, and no tick notice is queued.
 func TestTheResumesPassPromotesAndQueuesNoTickNotice(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	seedWaiting(t, pool, "LEGION-NEXT", "B")
 	registerController(t, pool)
@@ -109,7 +111,7 @@ func TestTheResumesPassPromotesAndQueuesNoTickNotice(t *testing.T) {
 	}
 
 	endTestPause(t, pool, pause, fixedNow)
-	if _, err := intake.ApplyFact(context.Background(), pool, "pause", "project-resumed", intake.ProjectResumed{},
+	if _, err := applyRankedFact(t, context.Background(), pool, "pause", "project-resumed", intake.ProjectResumed{},
 		engineStub{}, admission); err != nil {
 		t.Fatalf("apply the resume's pass: %v", err)
 	}
@@ -149,6 +151,7 @@ func TestTheResumesPassPromotesAndQueuesNoTickNotice(t *testing.T) {
 // reason that names a moment says that the time was counted from the pause's end. So the quiet
 // comes from the pause's end, and not from a fixture that no arm would read.
 func TestTheArchitectStalledArmsCountNoTimeAPauseHeldTheProject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	registerController(t, pool)
@@ -213,7 +216,7 @@ func TestTheArchitectStalledArmsCountNoTimeAPauseHeldTheProject(t *testing.T) {
 
 	endTestPause(t, pool, pause, ended)
 	now = ended
-	if _, err := intake.ApplyFact(ctx, pool, "pause", "project-resumed", intake.ProjectResumed{}, engineStub{}, admission); err != nil {
+	if _, err := applyRankedFact(t, ctx, pool, "pause", "project-resumed", intake.ProjectResumed{}, engineStub{}, admission); err != nil {
 		t.Fatalf("apply the resume's pass: %v", err)
 	}
 	for _, root := range roots {
@@ -282,6 +285,7 @@ func TestTheArchitectStalledArmsCountNoTimeAPauseHeldTheProject(t *testing.T) {
 //   - a ready claim whose agent was ready eleven minutes ago: the arm, and its reason names that
 //     ready.
 func TestTheTookNothingArmCountsNoTimeBeforeTheArchitectsLetOut(t *testing.T) {
+	t.Parallel()
 	began, ended := fixedNow.Add(-2*time.Hour), fixedNow
 	before := began.Add(-time.Minute)
 	now := ended.Add(10*time.Minute + 30*time.Second)
@@ -364,6 +368,7 @@ func TestTheTookNothingArmCountsNoTimeBeforeTheArchitectsLetOut(t *testing.T) {
 //     launch, whose resume of that pause was let out 11 minutes after its end: no arm 91 minutes
 //     after the pause's end, and the arm 91 minutes after the let-out, naming it.
 func TestTheGateArmCountsNoTimeBeforeTheArchitectsLetOut(t *testing.T) {
+	t.Parallel()
 	began, ended := fixedNow.Add(-2*time.Hour), fixedNow
 	ready := ended.Add(11*time.Minute + 30*time.Second)
 	for _, tc := range []struct {
@@ -461,6 +466,7 @@ func TestTheGateArmCountsNoTimeBeforeTheArchitectsLetOut(t *testing.T) {
 // that entry, because the start that would queue the entry's task to it never ran: the arm
 // names it.
 func TestTheGateArmTellsOfAnEntryNoTurnOfTheArchitectConfirmed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	registerController(t, pool)
@@ -496,6 +502,7 @@ func TestTheGateArmTellsOfAnEntryNoTurnOfTheArchitectConfirmed(t *testing.T) {
 // The gate opens for the same owed root once the pause has ended, which the resume's own pass
 // and the sweep after it serve.
 func TestTheEntrySweepsGateOwesNothingWhileTheProjectIsPaused(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const root = "LEGION-870"
@@ -523,6 +530,7 @@ func TestTheEntrySweepsGateOwesNothingWhileTheProjectIsPaused(t *testing.T) {
 // the resume; it is told once the bound has passed again since the pause ended, and the notice
 // still says how long the tree has been quiet, the pause's time included.
 func TestTheStalledTreeNoticeCountsNoTimeAPauseHeldTheProject(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	admission.UseStalledTreeNotice(6 * time.Hour)

@@ -1,0 +1,13 @@
+kind: Added
+body: |-
+  The new `legion.yaml` key `controller_p0` lets the project's controller make work of its own
+  project P0 in Dispatch with its own broker credential, with no person's token. It is off by
+  default. With the key off, the daemon sends `null` in place of the controller's session when it
+  publishes the controller to Dispatch, so Dispatch refuses the controller's P0 write as it refuses
+  the P0 write of every other role. An earlier daemon under `dispatch_token_broker` always sent the
+  session: set `controller_p0: true` to keep that. Without `dispatch_token_broker: true` the key
+  changes nothing, and the daemon logs a warning that says so. An earlier release refuses the key,
+  so take it out of `legion.yaml` before a rollback to such a release.
+time: 2026-12-03T04:30:00Z
+custom:
+    Issue: INFRA-7563

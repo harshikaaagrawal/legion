@@ -3,10 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sjawhar/envoy/internal/testwait"
 )
@@ -20,47 +18,6 @@ const (
 	lastRefsDecisionsFormsTrigger = 20261126040500
 )
 
-// readOwedIn is every row of queue, a refs_*_owed table, with the enqueued_at it holds.
-func readOwedIn(t *testing.T, store *Store, queue string) map[owedSource]time.Time {
-	t.Helper()
-	rows, err := store.Pool.Query(context.Background(), `select kind, id::text, enqueued_at from `+queue)
-	if err != nil {
-		t.Fatalf("read %s: %v", queue, err)
-	}
-	defer rows.Close()
-	owed := map[owedSource]time.Time{}
-	for rows.Next() {
-		var source owedSource
-		var at time.Time
-		if err := rows.Scan(&source.kind, &source.id, &at); err != nil {
-			t.Fatalf("scan %s: %v", queue, err)
-		}
-		owed[source] = at
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate %s: %v", queue, err)
-	}
-	return owed
-}
-
-// assertOwedIn fails unless queue holds exactly the sources in want, and returns what it holds.
-func assertOwedIn(t *testing.T, store *Store, queue string, want ...owedSource) map[owedSource]time.Time {
-	t.Helper()
-	owed := readOwedIn(t, store, queue)
-	got := map[owedSource]bool{}
-	for source := range owed {
-		got[source] = true
-	}
-	wanted := map[owedSource]bool{}
-	for _, source := range want {
-		wanted[source] = true
-	}
-	if !reflect.DeepEqual(got, wanted) {
-		t.Fatalf("%s holds %v, want %v", queue, got, wanted)
-	}
-	return owed
-}
-
 // Text stored before this release was indexed by no build that reads an issue's Decisions page as
 // the issue, so the seed owes the bootstrap queue every comment, every ask, every issue message and
 // every document with a markdown version, with no edit and no command run. An image's version and
@@ -68,6 +25,7 @@ func assertOwedIn(t *testing.T, store *Store, queue string, want ...owedSource) 
 // (the reading changes no `#id`), and the live queue, which only the relay and the insert triggers
 // write, holds nothing the seed wrote.
 func TestTheRefsDecisionsFormsSeedOwesTextStoredBeforeItInItsOwnQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	migrateThrough(t, store, beforeRefsDecisionsForms)
@@ -91,6 +49,7 @@ func TestTheRefsDecisionsFormsSeedOwesTextStoredBeforeItInItsOwnQueue(t *testing
 // the seed read, is in both queues. A complete index of the source clears each
 // (refs.queueSettleSourceOwed).
 func TestTheRefsDecisionsFormsSeedLeavesWhatTheRelayAlreadyOwed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	migrateThrough(t, store, lastRefsDecisionsFormsTrigger)
@@ -126,6 +85,7 @@ func TestTheRefsDecisionsFormsSeedLeavesWhatTheRelayAlreadyOwed(t *testing.T) {
 // live queue made these two writes wait for its commit and left a cycle of 40P01 where a writer
 // relayed two sources in the reverse of the seed's order.
 func TestAWriteOfTheReleaseBeforeNeverWaitsForTheSeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	migrateThrough(t, store, lastRefsDecisionsFormsTrigger)
@@ -186,6 +146,7 @@ func TestAWriteOfTheReleaseBeforeNeverWaitsForTheSeed(t *testing.T) {
 // leave a write between the seed's read and the trigger's commit unowed. Four insert triggers and
 // the relay are the triggers there are.
 func TestTheRefsDecisionsFormsSeedRunsAfterEveryTriggerOfTheQueue(t *testing.T) {
+	t.Parallel()
 	var seed int
 	triggers := map[string]int{}
 	for _, migration := range shippedMigrations(t) {
@@ -213,6 +174,7 @@ func TestTheRefsDecisionsFormsSeedRunsAfterEveryTriggerOfTheQueue(t *testing.T) 
 // source that still exists is relayed, an issue message needs its issue, a delete that removes
 // nothing relays nothing, and a row already owed keeps its enqueued_at.
 func TestTheRefsFormsDeleteRelaysToTheDecisionsQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	if err := store.Migrate(ctx); err != nil {
@@ -281,6 +243,7 @@ func TestTheRefsFormsDeleteRelaysToTheDecisionsQueue(t *testing.T) {
 // sibling data-modifying common table expression of the same statement, the clear runs before
 // the relay and the relay then writes the row again, for good.
 func TestAClearOfTheRelayedRowBesideItsDeleteLeavesTheRowOwed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	if err := store.Migrate(ctx); err != nil {
@@ -319,6 +282,7 @@ func TestAClearOfTheRelayedRowBesideItsDeleteLeavesTheRowOwed(t *testing.T) {
 // statement owes each owner once, an issue message is owed and a direct message is not, and a
 // row already owed keeps its enqueued_at.
 func TestABlockTablesInsertOfTheRetiredDocumentsEdgeOwesItsOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	if err := store.Migrate(ctx); err != nil {
@@ -414,25 +378,13 @@ func TestABlockTablesInsertOfTheRetiredDocumentsEdgeOwesItsOwner(t *testing.T) {
 // as the forms queue's do (TestTheRefsFormsDrainReadsItsIndexInOrder): no sort, and the read past
 // a cursor bounds that index scan with the cursor.
 func TestTheRefsDecisionsFormsDrainReadsItsIndexesInOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openEmptyTestStore(t)
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	for _, queue := range []string{"refs_decisions_forms_owed", "refs_decisions_forms_seed_owed"} {
-		index := queue + "_enqueued"
-		read := `select o.kind, o.id::text, o.enqueued_at from ` + queue + ` o order by o.enqueued_at, o.kind, o.id limit 200`
-		plan := explainWithoutSeqScan(t, store, read)
-		if !strings.Contains(plan, index) || strings.Contains(plan, "Sort") {
-			t.Errorf("the owed read's plan does not read %s in order:\n%s", index, plan)
-		}
-		past := `select o.kind, o.id::text, o.enqueued_at from ` + queue + ` o
-			where (o.enqueued_at, o.kind, o.id) > ('2026-01-01T00:00:00Z'::timestamptz, 'comment', '00000000-0000-4000-8000-000000000000'::uuid)
-			order by o.enqueued_at, o.kind, o.id limit 200`
-		plan = explainWithoutSeqScan(t, store, past)
-		if !strings.Contains(plan, index) || strings.Contains(plan, "Sort") ||
-			!strings.Contains(plan, "Index Cond") || strings.Contains(plan, "Filter") {
-			t.Errorf("the read past a cursor does not start at the cursor in %s:\n%s", index, plan)
-		}
+		requireOwedReadFollowsItsIndex(t, store, queue)
 	}
 }

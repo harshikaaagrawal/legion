@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+  Every DPoP proof the TypeScript clients sign names the request's URL with no user name and no
+  password, since an http(s) target URI carries no user info (RFC 9110 Section 4.2.4): a broker
+  trade at `AGENT_SECRETS_URL`, and each request to `DISPATCH_URL` or `ENVOY_URL` under a token
+  the broker traded or under the `dispatch` command's token files. Before, a URL that held user
+  info, such as a `DISPATCH_URL` of `http://reader:<password>@host`, put that password in the
+  `htu` claim of each proof.
+time: 2026-12-05T18:19:34Z
+custom:
+  Issue: INFRA-3786

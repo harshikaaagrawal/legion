@@ -1,0 +1,10 @@
+kind: Added
+body: |-
+    Automatic-context hosts can request structured answer snapshots for selective local filtering,
+    including cached reads and explicit omissions at a cut. Snapshots record the kind/id identities
+    the capped list actually showed; an omitted list records no items or shown identities and keeps
+    its cut. The renderer returns both text and shown identities. Shared helpers own the window
+    rules and comparison-word decoding. Ordinary history reads and stored answer caches remain unchanged.
+time: 2026-12-05T11:03:24Z
+custom:
+    Issue: answers-context-snapshot

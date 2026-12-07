@@ -219,8 +219,12 @@ const asOfRemovedDocumentNotListed = "A document removed after the cut is not li
 const asOfDocumentAtACut = "At a cut the route reads the document as it stood at the cut: its name, its versions made by then and its approval at the cut. " +
 	asOfRemovedDocumentAtACut
 
+// asOfTypelessVersionAtACut is the published text of versionAtTheCut's refusal.
+const asOfTypelessVersionAtACut = "A newest version at the cut that stores no markdown, no bytes and no hash is refused as GET /api/v1/artifacts/{id}/versions/{number} refuses it: " +
+	"500 FILE_MISSING, or 503 FILE_STORE_UNAVAILABLE where no file store is configured."
+
 // asOfBlocksAtACut is what both block routes answer at a cut.
-const asOfBlocksAtACut = "At a cut the route answers the blocks of the document's newest version at the cut."
+const asOfBlocksAtACut = "At a cut the route answers the blocks of the document's newest version at the cut. " + asOfTypelessVersionAtACut
 
 // asOfPostHistoryAtACut is what the history route of a post of kind post ("comment" or
 // "message") answers at a cut.

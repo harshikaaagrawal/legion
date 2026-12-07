@@ -1,0 +1,16 @@
+kind: Fixed
+body: |-
+  The block-index cursor now stores its event's timestamp beside its id, so any process of the
+  same build, including one started after a reset, can detect a log refilled past its old cursor.
+  Recovery conditionally clears both fields and resets the process's safe horizon before reading
+  the new log from its first event. A tick holds the event log's ordinary read lock through its
+  horizon check, timestamp capture and queued writes, so a reset cannot mix evidence from two
+  logs. Each process also validates its own horizon after a peer recovers the shared row.
+  Existing cursor rows have a null timestamp: they detect a lower log top and bootstrap the
+  timestamp on their next tick without treating null alone as a reset. A reset already refilled
+  past such an unstamped cursor cannot be distinguished during bootstrap. The additive nullable
+  column permits older binaries and an image rollback without removing it. In production no event
+  is deleted, so the reset check finds no reset there.
+time: 2026-12-06T09:04:37Z
+custom:
+    Issue: block-index-reset-log

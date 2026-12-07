@@ -2,9 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,150 +41,105 @@ func OpenLatestMigratedTestStore(t *testing.T) *Store {
 	return openMigratedTestStore(t, latest)
 }
 
-// The question-map revisions migration creates four new tables, their indexes, plpgsql functions
-// and triggers on ten existing tables, and reads or rewrites no stored row. With TableLimit at
-// one byte, every touched existing table is above the limit, yet the census admits the migration
-// by its statement kinds and counts 0; adding one DML statement (`insert … select` from asks)
-// voids the exemption and is refused on size.
+// The question-map revisions migration creates four new tables, their indexes and plpgsql
+// functions, replaces the body of one plpgsql function, creates no trigger, and reads or rewrites
+// no stored row, so it touches no existing table: with TableLimit at one byte the census admits it
+// by its statement kinds and counts 0. Each of the nine migrations above it that create its
+// triggers, one table each, touches that one existing table, above the limit, and the census
+// admits it by its statement kinds too. Adding one DML statement on an existing table (`update
+// asks`) to the question-map revisions migration voids the exemption, and it is refused on size.
 func TestCensusExemptsTheQuestionMapRevisionsFromTheTableLimit(t *testing.T) {
 	t.Parallel()
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
-	if err != nil {
-		t.Fatalf("read embedded migrations: %v", err)
-	}
-	var targetVersion int
-	var targetUp string
-	var versions []int
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".up.sql") {
-			continue
-		}
-		digits, _, _ := strings.Cut(name, "_")
-		number, err := strconv.Atoi(digits)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		versions = append(versions, number)
-		if strings.HasSuffix(name, "_question_map_revisions.up.sql") {
-			targetVersion = number
-			targetUp = name
-		}
-	}
-	if targetVersion == 0 {
-		t.Fatal("no embedded *_question_map_revisions.up.sql migration found")
-	}
-	beforeVersion := 0
-	for _, v := range versions {
-		if v < targetVersion && v > beforeVersion {
-			beforeVersion = v
-		}
-	}
-	if beforeVersion == 0 {
-		t.Fatalf("no embedded migration precedes %d", targetVersion)
-	}
-
-	database := openMigratedTestStore(t, beforeVersion)
-	set := migrationsThrough(t, targetVersion)
-	report, err := census(context.Background(), database.Pool.Config().ConnString(), set, pgmigrate.CensusOptions{TableLimit: 1})
+	ctx := context.Background()
+	targetUp := questionMapUpFile(t, questionMapRevisionsVersion)
+	database := openMigratedTestStore(t, migrationBefore(t, questionMapRevisionsVersion))
+	report, err := census(ctx, database.Pool.Config().ConnString(), migrationsThrough(t, questionMapRevisionsVersion), pgmigrate.CensusOptions{TableLimit: 1})
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
 	if report.Refused() {
 		t.Errorf("the question-map revisions migration was refused: %v", refusals(report))
 	}
-	if len(report.Pending) != 1 || report.Pending[0].Migration.Version != targetVersion {
+	if len(report.Pending) != 1 || report.Pending[0].Migration.Version != questionMapRevisionsVersion {
 		t.Fatalf("pending = %+v, want %s alone", report.Pending, targetUp)
 	}
 	pending := report.Pending[0]
 	if pending.Count == nil || *pending.Count != 0 {
 		t.Errorf("census count = %v, want 0", pending.Count)
 	}
-	const wantExemption = "set and create table and create index and create function and create trigger"
+	const wantExemption = "set and create table and create index and create function"
 	if pending.TableSizeExemption != wantExemption {
 		t.Errorf("TableSizeExemption = %q, want %q", pending.TableSizeExemption, wantExemption)
 	}
-	if out := reportText(report); !strings.Contains(out, "touches artifact_versions: ") ||
-		!strings.Contains(out, "from which the migration is exempt because its statements are only "+wantExemption) {
-		t.Errorf("report:\n%s", out)
+	for _, table := range pending.Tables {
+		if table.Exists {
+			t.Errorf("%s touches the existing table %s, want only the tables it creates", targetUp, table.Name)
+		}
 	}
 
-	// Negative control: adding one `insert … select` from asks voids the catalog-only exemption,
-	// so the census refuses the migration on size.
-	withDML := migrationsThrough(t, targetVersion)
+	// The nine trigger migrations, over a database that carries the question-map revisions
+	// migration: each touches its own table alone, above the one-byte limit, and is admitted by
+	// its statement kinds.
+	triggers := openMigratedTestStore(t, questionMapRevisionsVersion)
+	last := questionMapTriggerVersion(len(questionMapTriggerTables) - 1)
+	triggerReport, err := census(ctx, triggers.Pool.Config().ConnString(), migrationsThrough(t, last), pgmigrate.CensusOptions{TableLimit: 1})
+	if err != nil {
+		t.Fatalf("census of the trigger migrations: %v", err)
+	}
+	if triggerReport.Refused() {
+		t.Errorf("the question-map revision trigger migrations were refused: %v", refusals(triggerReport))
+	}
+	if len(triggerReport.Pending) != len(questionMapTriggerTables) {
+		t.Fatalf("pending = %+v, want the %d trigger migrations", triggerReport.Pending, len(questionMapTriggerTables))
+	}
+	const wantTriggerExemption = "set and create trigger"
+	for i, table := range questionMapTriggerTables {
+		entry := triggerReport.Pending[i]
+		if entry.Migration.Version != questionMapTriggerVersion(i) {
+			t.Errorf("pending migration %d is %s, want version %d", i, entry.Migration.Name, questionMapTriggerVersion(i))
+			continue
+		}
+		if entry.Count == nil || *entry.Count != 0 {
+			t.Errorf("%s census count = %v, want 0", entry.Migration.Name, entry.Count)
+		}
+		if entry.TableSizeExemption != wantTriggerExemption {
+			t.Errorf("%s TableSizeExemption = %q, want %q", entry.Migration.Name, entry.TableSizeExemption, wantTriggerExemption)
+		}
+		var existing []string
+		for _, touched := range entry.Tables {
+			if touched.Exists {
+				existing = append(existing, touched.Name)
+			}
+		}
+		if len(existing) != 1 || existing[0] != table {
+			t.Errorf("%s touches the existing tables %v, want %s alone", entry.Migration.Name, existing, table)
+		}
+		if out := reportText(triggerReport); !strings.Contains(out, fmt.Sprintf("%s touches %s: ", entry.Migration.Name, table)) ||
+			!strings.Contains(out, "from which the migration is exempt because its statements are only "+wantTriggerExemption) {
+			t.Errorf("%s is not reported as exempt above the limit on %s; report:\n%s", entry.Migration.Name, table, out)
+		}
+	}
+
+	// Negative control: adding one `update asks` voids the catalog-only exemption, so the census
+	// refuses the migration on the size of asks.
+	withDML := migrationsThrough(t, questionMapRevisionsVersion)
 	orig := withDML["migrations/"+targetUp]
 	mutated := append([]byte(nil), orig.Data...)
-	mutated = append(mutated, []byte("\ninsert into question_document_revisions (artifact_id, weight) select block_artifact_id, 1 from asks where block_artifact_id is not null;\n")...)
+	mutated = append(mutated, []byte("\nupdate asks set question = question;\n")...)
 	withDML["migrations/"+targetUp] = &fstest.MapFile{Data: mutated}
-	control, err := census(context.Background(), database.Pool.Config().ConnString(), withDML, pgmigrate.CensusOptions{TableLimit: 1})
+	control, err := census(ctx, database.Pool.Config().ConnString(), withDML, pgmigrate.CensusOptions{TableLimit: 1})
 	if err != nil {
 		t.Fatalf("negative control census: %v", err)
 	}
 	if !control.Refused() {
-		t.Fatalf("negative control with insert…select was not refused; report:\n%s", reportText(control))
+		t.Fatalf("negative control with update asks was not refused; report:\n%s", reportText(control))
 	}
 	if len(control.Pending) != 1 {
 		t.Errorf("negative control pending = %d migrations (%+v), want %s alone", len(control.Pending), control.Pending, targetUp)
 	} else if control.Pending[0].TableSizeExemption != "" {
 		t.Errorf("negative control TableSizeExemption = %q, want empty", control.Pending[0].TableSizeExemption)
 	}
-	if got := strings.Join(refusals(control), "\n"); !strings.Contains(got, "above the ") {
-		t.Errorf("negative control refusals = %q, want a table-size refusal", got)
-	}
-}
-
-// questionMapTriggeredTables are the ten tables the question-map revisions migration puts a trigger
-// on, in the alphabetical order it creates the triggers in.
-var questionMapTriggeredTables = []string{
-	"artifact_versions", "artifacts", "asks", "comments", "document_blocks",
-	"graph_nodes", "graph_tuples", "messages", "project_access", "projects",
-}
-
-// questionMapRevisionsUp is the text of the question-map revisions migration, found by its name.
-func questionMapRevisionsUp(t *testing.T) string {
-	t.Helper()
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
-	if err != nil {
-		t.Fatalf("read embedded migrations: %v", err)
-	}
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), "_question_map_revisions.up.sql") {
-			sql, err := migrationFiles.ReadFile("migrations/" + entry.Name())
-			if err != nil {
-				t.Fatalf("read %s: %v", entry.Name(), err)
-			}
-			return string(sql)
-		}
-	}
-	t.Fatal("no embedded *_question_map_revisions.up.sql migration found")
-	return ""
-}
-
-// The migration locks the ten tables that carry its triggers, and names its own four tables for
-// their indexes, and no other table.
-func TestTheQuestionMapRevisionsMigrationTouchesOnlyWhatItMustLock(t *testing.T) {
-	t.Parallel()
-	want := append(slices.Clone(questionMapTriggeredTables),
-		"question_document_revisions", "question_owner_revisions", "question_project_revisions", "question_version_revisions")
-	if touched := pgmigrate.TouchedTables(questionMapRevisionsUp(t)); !slices.Equal(touched, want) {
-		t.Fatalf("the migration touches %v, want %v", touched, want)
-	}
-}
-
-// The migration creates its triggers in the alphabetical order of their tables, so that it takes
-// its ten locks in one order, and two migrations written to the rule cannot each hold a lock the
-// other waits for. The order is the migration's own claim about itself, and this holds the file
-// to it.
-func TestTheQuestionMapRevisionTriggersLockTheirTablesInOneOrder(t *testing.T) {
-	t.Parallel()
-	var tables []string
-	for _, match := range regexp.MustCompile(`(?m)^create trigger \w+ after [^;]*? on (\w+)\s`).FindAllStringSubmatch(questionMapRevisionsUp(t), -1) {
-		tables = append(tables, match[1])
-	}
-	if !slices.IsSorted(tables) {
-		t.Fatalf("the migration creates its triggers on %v, which is not the alphabetical order of their tables", tables)
-	}
-	if distinct := slices.Compact(slices.Clone(tables)); !slices.Equal(distinct, questionMapTriggeredTables) {
-		t.Fatalf("the migration creates triggers on %v, want %v", distinct, questionMapTriggeredTables)
+	if got := strings.Join(refusals(control), "\n"); !strings.Contains(got, "asks") || !strings.Contains(got, "above the ") {
+		t.Errorf("negative control refusals = %q, want a table-size refusal of asks", got)
 	}
 }

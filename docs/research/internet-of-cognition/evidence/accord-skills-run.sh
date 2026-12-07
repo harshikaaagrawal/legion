@@ -93,14 +93,8 @@ cannot_run() {
     exit 2
 }
 
-# The flags the session passes. A flag counts only where a line of omp --help starts with
-# it, alone or after its one-letter form, so a flag the help names only in its prose, as an
-# example or another flag's text does, is no flag.
 OMP_FLAGS='--max-cost --max-time --mode --no-session --no-title --no-lsp --no-context-files --approval-mode --thinking --model -p'
 
-# omp_flag_missing <help text>; prints "omp --help prints no <flag> flag" for the first flag
-# of OMP_FLAGS that no line of the help starts with and returns 0, or returns 1 when the help
-# prints every one.
 omp_flag_missing() {
     for flag in $OMP_FLAGS; do
         printf '%s\n' "$1" | grep -q -E -- "^[[:space:]]*(-[a-zA-Z], )?$flag([=,[:space:]]|\$)" || {

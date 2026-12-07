@@ -1,2 +1,3 @@
--- Adding a nullable column without a default refuses and rewrites no existing rows.
+-- One new table, message_send_request_keys, which holds no row at this schema, and no lock on
+-- messages: nothing is refused or rewritten.
 select 0;

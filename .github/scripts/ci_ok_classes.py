@@ -1,4 +1,4 @@
-"""ci-ok's three classes of a router's jobs, as ci-ok-classes.jq reads them off each job's `if:`
+"""ci-ok's four classes of a router's jobs, as ci-ok-classes.jq reads them off each job's `if:`
 (its header says how), for the Python readers: lane-verdicts.py, which names each gated output's
 job, ci_router_outputs.py, whose held-back outputs leave out a job selected on a pull request only,
 and check-ci-filters.sh, which refuses each job the program leaves unclassified.
@@ -19,9 +19,9 @@ class Unreadable(Exception):
 
 
 def classes(document: dict, program: Path = PROGRAM) -> dict:
-    """{selected_by, pull_request_only, always_run, unclassified} of a workflow loaded with
-    yaml.safe_load. A key YAML 1.1 reads as a boolean (`on:`) is written as JSON's "true", which
-    the program never reads."""
+    """{selected_by, pull_request_only, merge_group_only, always_run, unclassified} of a workflow
+    loaded with yaml.safe_load. A key YAML 1.1 reads as a boolean (`on:`) is written as JSON's
+    "true", which the program never reads."""
     try:
         done = subprocess.run(["jq", "-c", "-f", str(program)], input=json.dumps(document, default=str),
                               capture_output=True, text=True, check=False)

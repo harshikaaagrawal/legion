@@ -565,8 +565,10 @@ const contractAnnotation = "legion.dev/daemon-api-version"
 // (api.DaemonAPIFloor). FirstFloor is the contract a pod that records none counts as made at
 // (api.DaemonAPIFirstFloor): it stands for every daemon before the record existed. TaskBranch is
 // the first contract whose pods' shim adopts a task's own branch (api.DaemonAPITaskBranchAdoption,
-// BelowTaskBranch); zero holds no pod below it.
-type Contracts struct{ Daemon, Floor, FirstFloor, TaskBranch int }
+// BelowTaskBranch), and MergedHeads the first whose pods' shim and launcher leave a workspace
+// read's merged heads out of the work they count (api.DaemonAPIWorkspaceMergedHeads,
+// BelowMergedHeads); zero holds no pod below either.
+type Contracts struct{ Daemon, Floor, FirstFloor, TaskBranch, MergedHeads int }
 
 // floorDrift is the floor's reason for a pod whose template's annotations are annotations, and
 // whether the pod was made below the floor, by the floor rule (Contracts.Below) under this
@@ -615,20 +617,34 @@ func (c Contracts) Below(pod PodContract) (runtime.DriftReason, bool) {
 
 // BelowTaskBranch is whether pod, whose template records its maker's contract, was made below c's
 // TaskBranch, so its shim cannot adopt the working copy of a task's own branch: the rule a start of
-// a step on such a branch waits by (Runtime.PodLacksTaskBranch). It reads the record as Below
-// does: a pod that records no contract counts as made at the first floor, which stands below every
-// entry since the record began, and a record this daemon cannot read as a number is below, since
-// nothing shows the pod's shim adopts a task's branch. A pod recorded at or above TaskBranch is not
-// below, whatever image it runs. A zero TaskBranch holds no pod below it.
+// a step on such a branch waits by (Runtime.PodLacksTaskBranch), read by belowEntry.
 func (c Contracts) BelowTaskBranch(pod PodContract) bool {
-	if c.TaskBranch <= 0 {
+	return c.belowEntry(c.TaskBranch, pod)
+}
+
+// BelowMergedHeads is whether pod, whose template records its maker's contract, was made below c's
+// MergedHeads, so its shim and launcher ignore a workspace read's merged heads and count a
+// squash-merged pull request's final head as work: the rule the daemon's drift read of such a pod
+// takes (Runtime.PodLacksMergedHeads), read by belowEntry.
+func (c Contracts) BelowMergedHeads(pod PodContract) bool {
+	return c.belowEntry(c.MergedHeads, pod)
+}
+
+// belowEntry is whether pod was made below entry, the number of a contract entry from which a
+// pod's own binaries do something an older pod's cannot. It reads the record as Below does: a pod
+// that records no contract counts as made at the first floor, which stands below every entry since
+// the record began, and a record this daemon cannot read as a number is below, since nothing shows
+// the pod's maker is at the entry. A pod recorded at or above entry is not below, whatever image
+// it runs. A zero entry holds no pod below it.
+func (c Contracts) belowEntry(entry int, pod PodContract) bool {
+	if entry <= 0 {
 		return false
 	}
 	if !pod.Present {
-		return c.FirstFloor < c.TaskBranch
+		return c.FirstFloor < entry
 	}
 	made, err := strconv.Atoi(pod.Recorded)
-	return err != nil || made < c.TaskBranch
+	return err != nil || made < entry
 }
 
 // PodRepository satisfies runtime.Runtime: the repository the pod k's process runs in was built

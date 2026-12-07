@@ -28,7 +28,8 @@ package legionfacts
 // Two statements of the file are not 6fe28d84's, each put in the place of 6fe28d84's text when the
 // change that rewrote it met this file: legionProjects' read (scope.go's legionProjectsQuery), which
 // main rewrote after 6fe28d84 in #7062 (dispatch://INFRA-7788), and the server registry's read
-// (processes.Live), to which dispatch://INFRA-7808 adds the column excerpts_owed_by_document.
+// (processes.Live), which reads the columns keyword_spec_vectors and excerpts_owed_by_document
+// beside 6fe28d84's.
 
 import (
 	"bytes"

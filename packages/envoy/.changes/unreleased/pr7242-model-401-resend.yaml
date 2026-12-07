@@ -1,0 +1,11 @@
+kind: Changed
+body: |-
+  Dispatch's two model clients, the model group's transport (`agentloop`) and the chat answerer
+  (`going`), send a request once more at once when the model endpoint answers it 401, with the
+  token read again from the token source, so a key file rewritten since the first send is read.
+  A second 401 is returned to the caller as before. No other status gains a retry, and the
+  existing retry of an outage status or a transport error is unchanged; on azure-anthropic, the
+  resend after a 401 carries the bearer the provider's credential middleware would set.
+time: 2026-12-05T12:16:11Z
+custom:
+    Issue: pr7242

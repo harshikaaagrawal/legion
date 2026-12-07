@@ -6,11 +6,10 @@
 import { inline } from "./markdown.ts";
 
 /** The vocabulary a table row's `required` is written in, the Dispatch settings table's
- *  (packages/envoy/cmd/dispatch/settings.go), which Legion's keytable.go holds itself to as well. */
+ *  (`setting` in packages/envoy/cmd/dispatch/settings.go, whose rows each feature declares in its
+ *  settings_<feature>.go), which Legion's keytable.go holds itself to as well. */
 export const REQUIRED = /^(yes|no|when .+)$/;
 
-/** A `required` or a `default` as a sentence of the page: its first character capitalised, and
- *  escaped for where it goes — a table cell when `cell`, running prose otherwise. */
 export function capitalized(text: string, cell = false): string {
   return inline(
     text.replace(/^./, (first) => first.toUpperCase()),
@@ -18,11 +17,6 @@ export function capitalized(text: string, cell = false): string {
   );
 }
 
-/** Runs `<binary> <args…>` from PATH and returns the rows of the JSON it prints: the document
- *  itself when that is an array, else the array it holds under `rows`, which also names the rows
- *  in a message. It refuses a missing binary, a non-zero exit, no rows, and a row without a
- *  non-empty string in each of `fields`; each generator checks the rest of its rows' shape
- *  itself, and one that checks every field of every row passes no `fields` at all. */
 export function readTable(
   binary: string,
   args: readonly string[],

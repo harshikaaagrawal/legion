@@ -21,6 +21,7 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/runtime/fake"
 	"github.com/sjawhar/legion/daemon/internal/store"
 	"github.com/sjawhar/legion/daemon/internal/supervise"
+	"github.com/sjawhar/legion/daemon/internal/testrank"
 	"github.com/sjawhar/legion/daemon/internal/testwait"
 	"github.com/sjawhar/legion/daemon/internal/workflow"
 )
@@ -535,12 +536,14 @@ func TestAFreedSlotGoesPastTheStoppedIssueToTheNextInLine(t *testing.T) {
 // writes wake no outbox lane of the daemon's (projectRecords is what wakes them), so the passes
 // the daemon's own ticks make while those rows wait are passes over the state the fact left. The
 // event id is the test's, so it is never one of the daemon's.
+// After it commits, applyFact answers any admission rank asks from the stored records.
 func applyFact(t *testing.T, pool store.TxPool, source, eventID string, fact intake.Fact, handlers ...intake.Handler) {
 	t.Helper()
 	result, err := intake.ApplyFact(context.Background(), pool, source, eventID, fact, handlers...)
 	if err != nil || result.Refusal != nil {
 		t.Fatalf("apply %s = %+v, %v; want it accepted", eventID, result.Refusal, err)
 	}
+	testrank.Drain(t, pool, handlers...)
 }
 
 // heldAndRetried is the held phase's retry, one of the workflow's ways back from a stop: the stop

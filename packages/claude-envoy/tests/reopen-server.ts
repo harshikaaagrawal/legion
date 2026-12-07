@@ -10,11 +10,8 @@ import { consumerDelivery } from "@legion/envoy-client/test/subscribe-answer"
 import type { DeliveryRequest } from "@legion/envoy-client/transport"
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret"
 import { modSocketPath } from "../hooks/mod-protocol"
-import {
-  codexSessionRecordFile,
-  processStarted,
-  writeCodexSessionRecord,
-} from "../src/codex/codex-session-record"
+import { codexSessionRecordFile, writeCodexSessionRecord } from "../src/codex/codex-session-record"
+import { processStarted } from "../src/session-identity"
 import { waitFor } from "./channel-session-harness"
 import { type FakeMod, startFakeMod } from "./fake-mod"
 import { FakeNatsServer } from "./fake-nats-server"

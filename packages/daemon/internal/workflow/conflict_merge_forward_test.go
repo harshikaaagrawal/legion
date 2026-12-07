@@ -428,8 +428,11 @@ func assertNothingActed(t *testing.T, pool *pgxpool.Pool, at phase.Phase) {
 // main in at for why: the record's ask, the ask to the role asked - the merger in merging, the
 // implementer in every phase before it (cybermonklabs/legion#4979) - and, where hold names a role,
 // that role's hold, and the architect's one checks-red notice outside implementing, which names the
-// role asked. Nothing moved: the issue is in at with the status it had, and no worker was started.
-func askedOnce(t *testing.T, pool *pgxpool.Pool, at phase.Phase, status string, why record.ConflictWhy, hold claim.Role) {
+// role asked. The record's ask, the ask and the hold name checks, the required checks with no pass
+// on the head that a read's ask of required-check-not-green names (record.MergeForward.Checks),
+// none for any other ask. Nothing moved: the issue is in at with the status it had, and no worker
+// was started.
+func askedOnce(t *testing.T, pool *pgxpool.Pool, at phase.Phase, status string, why record.ConflictWhy, hold claim.Role, checks ...string) {
 	t.Helper()
 	// Written out rather than read from record.MergeForwardAsker, so an asker that routes wrong
 	// fails here instead of setting the expectation it is checked against.
@@ -437,13 +440,17 @@ func askedOnce(t *testing.T, pool *pgxpool.Pool, at phase.Phase, status string, 
 	if at == phase.Merging {
 		asker = claim.RoleMerger
 	}
-	asked := recordedPR(t, pool, "LEGION-208").MergeForward
-	if asked == nil || asked.Head != conflictHead || asked.Base != "main" || asked.Role != asker || asked.Phase != at || asked.Why != why || asked.Landed != "" || asked.AskedAt.IsZero() {
-		t.Fatalf("the record's merge forward = %+v, want %s onto main asked of the %s in %s for %s, not landed", asked, conflictHead, asker, at, why)
+	if len(checks) == 0 {
+		checks = nil
 	}
-	want := []record.MergeForwardMessage{{Role: asker, Step: record.MergeForwardAsk, Head: conflictHead, Base: "main", Phase: at, PullRequest: 42, Why: why}}
+	asked := recordedPR(t, pool, "LEGION-208").MergeForward
+	if asked == nil || asked.Head != conflictHead || asked.Base != "main" || asked.Role != asker || asked.Phase != at || asked.Why != why ||
+		!slices.Equal(asked.Checks, checks) || asked.Landed != "" || asked.AskedAt.IsZero() {
+		t.Fatalf("the record's merge forward = %+v, want %s onto main asked of the %s in %s for %s naming %q, not landed", asked, conflictHead, asker, at, why, checks)
+	}
+	want := []record.MergeForwardMessage{{Role: asker, Step: record.MergeForwardAsk, Head: conflictHead, Base: "main", Phase: at, PullRequest: 42, Why: why, Checks: checks}}
 	if hold != "" {
-		want = append(want, record.MergeForwardMessage{Role: hold, Step: record.MergeForwardHold, Head: conflictHead, Base: "main", Phase: at, PullRequest: 42, Why: why})
+		want = append(want, record.MergeForwardMessage{Role: hold, Step: record.MergeForwardHold, Head: conflictHead, Base: "main", Phase: at, PullRequest: 42, Why: why, Checks: checks})
 	}
 	if got := mergeForwardMessages(t, pool); !reflect.DeepEqual(got, want) {
 		t.Fatalf("merge-forward messages %+v, want %+v", got, want)
@@ -936,23 +943,26 @@ func TestAConflictIsActedOnOnlyWhenNeeded(t *testing.T) {
 		pr    record.PullRequest
 		rules *record.BaseRules
 		why   record.ConflictWhy
+		// checks is what an ask of required-check-not-green names: each required check with no
+		// pass on the head.
+		checks []string
 	}{
 		{"every required check green", settledGreen("ci", "pr-title"),
-			&record.BaseRules{Required: []string{"ci", "pr-title"}}, ""},
+			&record.BaseRules{Required: []string{"ci", "pr-title"}}, "", nil},
 		{"no required check green", settledGreen("lint"),
-			&record.BaseRules{Required: []string{"ci", "pr-title"}}, record.ConflictCheckNotGreen},
+			&record.BaseRules{Required: []string{"ci", "pr-title"}}, record.ConflictCheckNotGreen, []string{"ci", "pr-title"}},
 		{"one of two required checks green", settledGreen("ci"),
-			&record.BaseRules{Required: []string{"ci", "pr-title"}}, record.ConflictCheckNotGreen},
+			&record.BaseRules{Required: []string{"ci", "pr-title"}}, record.ConflictCheckNotGreen, []string{"pr-title"}},
 		{"a strict ruleset with every check green", settledGreen("ci"),
-			&record.BaseRules{Required: []string{"ci"}, Strict: true}, record.ConflictRequiresCurrent},
+			&record.BaseRules{Required: []string{"ci"}, Strict: true}, record.ConflictRequiresCurrent, nil},
 		{"rules unread", settledGreen("ci"),
-			&record.BaseRules{Unread: "HTTP 502"}, record.ConflictRulesUnread},
+			&record.BaseRules{Unread: "HTTP 502"}, record.ConflictRulesUnread, nil},
 		{"GitHub's plan refusal of rulesets", settledGreen(),
-			&record.BaseRules{}, ""},
+			&record.BaseRules{}, "", nil},
 		{"a classic rule's contexts all green", settledGreen("ci", "lint"),
-			&record.BaseRules{Required: []string{"ci", "lint"}}, ""},
+			&record.BaseRules{Required: []string{"ci", "lint"}}, "", nil},
 		{"a required context green by a success status of the head", greenStatus,
-			&record.BaseRules{Required: []string{"ci"}}, ""},
+			&record.BaseRules{Required: []string{"ci"}}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := plannedConflictIssue(t, phase.Planning, tc.pr, "implementer", "planner", "tester")
@@ -967,7 +977,7 @@ func TestAConflictIsActedOnOnlyWhenNeeded(t *testing.T) {
 				assertNothingActed(t, pool, phase.Planning)
 				return
 			}
-			askedOnce(t, pool, phase.Planning, PhaseStatus(phase.Planning), tc.why, claim.RolePlanner)
+			askedOnce(t, pool, phase.Planning, PhaseStatus(phase.Planning), tc.why, claim.RolePlanner, tc.checks...)
 		})
 	}
 
@@ -1043,18 +1053,20 @@ func TestAConflictIsActedOnOnlyWhenNeeded(t *testing.T) {
 // notice to the architect, no worker started, and the implementer's own phase entry as it was, so
 // its assignment and its completion stand (dispatch://INFRA-4374 R0). A second confirmed read of
 // the same head asks nothing more. A strict ruleset needs the merge though every check is green;
-// with every required check green and no strict rule nothing is sent.
+// with every required check green and no strict rule nothing is sent. The ask of a required check
+// not green names that check.
 func TestAConflictInImplementingIsToldOnlyWhenNeeded(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		pr    record.PullRequest
-		rules *record.BaseRules
-		why   record.ConflictWhy
+		name   string
+		pr     record.PullRequest
+		rules  *record.BaseRules
+		why    record.ConflictWhy
+		checks []string
 	}{
-		{"a required check not green", settledGreen("lint"), &record.BaseRules{Required: []string{"ci"}}, record.ConflictCheckNotGreen},
-		{"a strict ruleset with every check green", settledGreen("ci"), &record.BaseRules{Required: []string{"ci"}, Strict: true}, record.ConflictRequiresCurrent},
-		{"every required check green and no strict rule", settledGreen("ci"), &record.BaseRules{Required: []string{"ci"}}, ""},
+		{"a required check not green", settledGreen("lint"), &record.BaseRules{Required: []string{"ci"}}, record.ConflictCheckNotGreen, []string{"ci"}},
+		{"a strict ruleset with every check green", settledGreen("ci"), &record.BaseRules{Required: []string{"ci"}, Strict: true}, record.ConflictRequiresCurrent, nil},
+		{"every required check green and no strict rule", settledGreen("ci"), &record.BaseRules{Required: []string{"ci"}}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := seedConflictIssue(t, phase.Implementing, "in_progress", tc.pr)
@@ -1063,7 +1075,7 @@ func TestAConflictInImplementingIsToldOnlyWhenNeeded(t *testing.T) {
 			if tc.why == "" {
 				assertNothingActed(t, pool, phase.Implementing)
 			} else {
-				askedOnce(t, pool, phase.Implementing, "in_progress", tc.why, "")
+				askedOnce(t, pool, phase.Implementing, "in_progress", tc.why, "", tc.checks...)
 			}
 			if after := entryRow(t, pool, claim.RoleImplementer); !reflect.DeepEqual(after, entry) {
 				t.Fatalf("the implementer's phases row went from %+v to %+v, want it as it was: its assignment stands", entry, after)
@@ -1074,7 +1086,7 @@ func TestAConflictInImplementingIsToldOnlyWhenNeeded(t *testing.T) {
 				assertNothingActed(t, pool, phase.Implementing)
 				return
 			}
-			askedOnce(t, pool, phase.Implementing, "in_progress", tc.why, "")
+			askedOnce(t, pool, phase.Implementing, "in_progress", tc.why, "", tc.checks...)
 		})
 	}
 }
@@ -1118,7 +1130,7 @@ func legacyRoundAsk(t *testing.T, pool *pgxpool.Pool, after time.Duration, why r
 		if err != nil {
 			return err
 		}
-		return engine.mergeForward(ctx, tx, issue, s.walk, pr, why)
+		return engine.mergeForward(ctx, tx, issue, s.walk, pr, why, nil)
 	})
 	pr := recordedPR(t, pool, "LEGION-208")
 	if mf := pr.MergeForward; mf == nil || mf.Head != pr.HeadSHA || mf.Asked() != claim.RoleImplementer || mf.Landed != "" || mf.Why != why ||

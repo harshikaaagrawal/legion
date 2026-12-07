@@ -121,9 +121,11 @@ export interface PaneSelectionOptions {
    *  the column's width - where a hand-off's target is looked up, so the drawer's list never
    *  reaches into the page under it. */
   region: RefObject<HTMLElement | null>;
-  /** Whether the list holds every row it will draw from this read: the asks' read has landed and
-   *  the thread side has answered too, or has none to read (`useInboxThreadRows`'s `ready`). The
-   *  thread rows come from a read of their own, which can land after the asks', so until then
+  /** Whether the list holds every row it will draw from this read: the asks' read has landed, and
+   *  either the list can hold no thread row at all (`canListThreadRows`) or the thread side is
+   *  ready too (`useInboxThreadRows`'s `ready`: its read has settled and the pointer hold has
+   *  handed its rows on, or this list reads none).
+   *  The thread rows come from a read of their own, which can land after the asks', so until then
    *  the selection is not settled at all: a `?item=` naming a thread row would read as a row
    *  this list does not hold, which closes the reading view below the column's width and has the
    *  column pick its top row beside the list. */
@@ -160,8 +162,9 @@ export interface PaneSelection {
   /** The selected row's own element, or null while the list holds none. */
   selectedRow: () => HTMLElement | null;
   /** Selects the row `delta` from the selected one, in the order the reader sees: what `j`, `k`
-   *  and the arrows do while the reading column or view is on, in place of roving the focus. */
-  step: (delta: 1 | -1) => void;
+   *  and the arrows do while the reading column or view is on, in place of roving the focus.
+   *  Calls `beforeOpen` before changing the selection. */
+  step: (delta: 1 | -1, beforeOpen?: (id: string) => void) => void;
   /**
    * Every row the list holds this commit, a folded band's included, and, from the rows the
    * reader can see, the row the column shows. Called once per commit, after `presented`
@@ -360,9 +363,11 @@ export function usePaneSelection({
     return next === undefined ? undefined : rowId(next.row);
   };
 
-  const step = (delta: 1 | -1): void => {
+  const step = (delta: 1 | -1, beforeOpen?: (id: string) => void): void => {
     const next = neighbour(delta);
-    if (next !== undefined) select(next);
+    if (next === undefined) return;
+    beforeOpen?.(next);
+    select(next);
   };
 
   /** A listed row's own element, or null where the list does not draw it. */

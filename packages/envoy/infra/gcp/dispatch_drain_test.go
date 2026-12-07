@@ -29,6 +29,7 @@ func appDrain(t *testing.T, m *pulumitest.Mocks) (grace, wait float64) {
 // before anything registers. The listener's and the front door's pods keep their own drain
 // whatever the two inputs hold.
 func TestDispatchDrainInputsRenderAndRefuse(t *testing.T) {
+	t.Parallel()
 	drain := func(preStop, grace *int) func() *gcp.DispatchArgs {
 		return dispatchArgsWith(func(a *gcp.DispatchArgs) {
 			a.PreStopSeconds, a.TerminationGracePeriodSeconds = preStop, grace

@@ -97,6 +97,7 @@ func requireNatsURL(t *testing.T, resp p.ConstructResponse) {
 }
 
 func TestConstructTakesTheAuthKeyAndNetworkFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := plainInputs()
 	inputs["tailnetAuthKey"] = property.New(authKey).WithSecret(true).WithDependencies([]resource.URN{upstream})
 	inputs["network"] = property.New("example-network").WithDependencies([]resource.URN{upstream})
@@ -117,6 +118,7 @@ func TestConstructTakesTheAuthKeyAndNetworkFromAnotherResource(t *testing.T) {
 }
 
 func TestConstructTakesAnUnknownAuthKeyAndNetworkUnderPreview(t *testing.T) {
+	t.Parallel()
 	inputs := plainInputs()
 	inputs["tailnetAuthKey"] = property.New(property.Computed).WithSecret(true).WithDependencies([]resource.URN{upstream})
 	inputs["network"] = property.New(property.Computed).WithDependencies([]resource.URN{upstream})
@@ -138,6 +140,7 @@ func TestConstructTakesAnUnknownAuthKeyAndNetworkUnderPreview(t *testing.T) {
 // is written with it and no registration carries it, plainly or as a secret. The key arrives as a
 // secret from another resource, as a consumer's does, and in each spelling the detector reads.
 func TestConstructRefusesASeedAsTheTailnetAuthKey(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	for name, value := range map[string]string{
 		"a seed":                  seed,
@@ -165,6 +168,7 @@ func TestConstructRefusesASeedAsTheTailnetAuthKey(t *testing.T) {
 // the hub registers anything. This is the path the two tests above prove tailnetAuthKey, network
 // and subnetwork stay clear of.
 func TestConstructRefusesAPlainFieldFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := plainInputs()
 	inputs["hostname"] = property.New("example-hub").WithDependencies([]resource.URN{upstream})
 	inputs["tailnetAuthKey"] = property.New(authKey).WithSecret(true)

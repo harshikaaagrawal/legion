@@ -60,7 +60,14 @@ import (
 // Walk.placeIn: the implementer's place or a place after it, read by the place, since every step
 // of a role the deployment defines runs as step), and a tree that lingers (record.TreeLingers,
 // where every role is suspended) are asked nothing.
-func (e *Engine) mergeForward(ctx context.Context, tx pgx.Tx, issue record.Issue, w Walk, pr *record.PullRequest, why record.ConflictWhy) error {
+//
+// checks is the required checks with no pass on the head (classify.RequiredWithNoPass) where why
+// is record.ConflictCheckNotGreen, which mergeability gives, and nil for every other why: the
+// record's ask keeps them (record.MergeForward.Checks), and the ask and the hold queued here name
+// them, as each row of the ask that states its reason does later (mergeForwardMessageOf), so the
+// role reads which checks the merge is asked for. The move into a phase
+// decides with no rules, which never answers that why, and passes none (mergeForwardOnEntry).
+func (e *Engine) mergeForward(ctx context.Context, tx pgx.Tx, issue record.Issue, w Walk, pr *record.PullRequest, why record.ConflictWhy, checks []string) error {
 	at := record.StandsAt(issue)
 	place, _ := w.placeIn(record.PlacedAt(issue))
 	if pr.State != record.PullRequestOpen || !classify.MergeForwardStands(w.Line, place) {
@@ -87,9 +94,17 @@ func (e *Engine) mergeForward(ctx context.Context, tx pgx.Tx, issue record.Issue
 	if err != nil {
 		return err
 	}
+	next := &record.MergeForward{Head: pr.HeadSHA, Base: pr.Base, Role: asker, Phase: at, Why: why, Checks: checks, AskedAt: e.now()}
+	if before := pr.MergeForward; before != nil {
+		next.Earlier = before.Earlier
+		if before.Landed != "" {
+			// Clipped, so the append writes a new array: a copy of the pull request shares the old one.
+			next.Earlier = append(slices.Clip(before.Earlier), record.LandedMergeForward{Head: before.Head, Landed: before.Landed})
+		}
+	}
+	pr.MergeForward = next
 	for _, to := range addressed {
-		if err := e.enqueue(ctx, tx, to.issue, record.MergeForwardMessage{Role: to.role, Step: steps[to.role], Head: pr.HeadSHA, Base: pr.Base,
-			Phase: at, PullRequest: pr.Number, Why: why}); err != nil {
+		if err := e.enqueue(ctx, tx, to.issue, mergeForwardMessageOf(issue, *pr, to.role, steps[to.role])); err != nil {
 			return err
 		}
 	}
@@ -106,20 +121,13 @@ func (e *Engine) mergeForward(ctx context.Context, tx pgx.Tx, issue record.Issue
 			return err
 		}
 	}
-	next := &record.MergeForward{Head: pr.HeadSHA, Base: pr.Base, Role: asker, Phase: at, Why: why, AskedAt: e.now()}
-	if before := pr.MergeForward; before != nil {
-		next.Earlier = before.Earlier
-		if before.Landed != "" {
-			// Clipped, so the append writes a new array: a copy of the pull request shares the old one.
-			next.Earlier = append(slices.Clip(before.Earlier), record.LandedMergeForward{Head: before.Head, Landed: before.Landed})
-		}
-	}
-	pr.MergeForward = next
 	if err := e.putPullRequest(ctx, tx, *pr); err != nil {
 		return err
 	}
+	// The production check reads the daemon's asks from this line and the outbox rows, so the
+	// line names the checks the ask names too.
 	e.logOnCommit(ctx, "workflow: merge forward asked", "issue", issue.Key, "tree", issue.Tree, "phase", at,
-		"pullRequest", pr.Number, "head", pr.HeadSHA, "base", pr.Base, "why", why)
+		"pullRequest", pr.Number, "head", pr.HeadSHA, "base", pr.Base, "why", why, "checks", checks)
 	return nil
 }
 
@@ -161,8 +169,10 @@ func (e *Engine) mergeForwardOnEntry(ctx context.Context, tx pgx.Tx, s TaskScope
 		return e.holdStartedWorker(ctx, tx, issue, pr, nil)
 	}
 	if classify.ConflictRound(*pr) && (open || record.StandsIn(issue, phase.Merging)) {
+		// With no rules the decision never answers required-check-not-green, so the ask names no
+		// check.
 		if why := classify.ConflictNeedsMerge(issue, w.Line, pr, nil, nil, nil); why != "" {
-			if err := e.mergeForward(ctx, tx, issue, w, pr, why); err != nil {
+			if err := e.mergeForward(ctx, tx, issue, w, pr, why, nil); err != nil {
 				return err
 			}
 		}
@@ -216,7 +226,7 @@ func (e *Engine) withdrawUnowed(ctx context.Context, tx pgx.Tx, issue record.Iss
 	if lingers, err := record.TreeLingers(ctx, e.store, tx, issue.Tree); err != nil || lingers {
 		return err
 	}
-	if err := e.tellRole(ctx, tx, issue, pr, claim.RoleImplementer, record.MergeForwardWithdrawn, asked.Why, nil); err != nil {
+	if err := e.tellRole(ctx, tx, issue, pr, claim.RoleImplementer, record.MergeForwardWithdrawn, nil); err != nil {
 		return err
 	}
 	withdrawn := asked
@@ -468,7 +478,7 @@ func queueAsk(ctx context.Context, store record.Store, tx pgx.Tx, issue record.I
 	if lingers, err := record.TreeLingers(ctx, store, tx, issue.Tree); err != nil || lingers {
 		return false, err
 	}
-	ask := mergeForwardMessageOf(issue, pr, role, record.MergeForwardAsk, asked.Why)
+	ask := mergeForwardMessageOf(issue, pr, role, record.MergeForwardAsk)
 	ask.SentLaunch = launch
 	row, err := queuedRow(ctx, tx, store, issue.Key, ask, now)
 	if err != nil {
@@ -680,14 +690,14 @@ func (e *Engine) holdOf(ctx context.Context, tx pgx.Tx, issue record.Issue, pr r
 // (mergeForwardMessageOf).
 // workers is the issue's phases rows where the caller read them in this fact, nil for none
 // (addressRoles).
-func (e *Engine) tellRole(ctx context.Context, tx pgx.Tx, issue record.Issue, pr *record.PullRequest, role claim.Role, step record.MergeForwardStep, why record.ConflictWhy,
+func (e *Engine) tellRole(ctx context.Context, tx pgx.Tx, issue record.Issue, pr *record.PullRequest, role claim.Role, step record.MergeForwardStep,
 	workers *stepWorkers) error {
 	addressed, err := e.addressRoles(ctx, tx, issue.Project, []roleRecipient{{issue: issue.Key, role: role, row: issue.Key}}, nil, workers)
 	if err != nil {
 		return err
 	}
 	for _, to := range addressed {
-		if err := e.enqueue(ctx, tx, to.issue, mergeForwardMessageOf(issue, *pr, role, step, why)); err != nil {
+		if err := e.enqueue(ctx, tx, to.issue, mergeForwardMessageOf(issue, *pr, role, step)); err != nil {
 			return err
 		}
 	}
@@ -695,10 +705,21 @@ func (e *Engine) tellRole(ctx context.Context, tx pgx.Tx, issue record.Issue, pr
 }
 
 // mergeForwardMessageOf is the merge-forward message of step to role about the record's ask of pr's
-// head, naming the phase issue stands at and why: what tellRole and queueAsk queue.
-func mergeForwardMessageOf(issue record.Issue, pr record.PullRequest, role claim.Role, step record.MergeForwardStep, why record.ConflictWhy) record.MergeForwardMessage {
-	return record.MergeForwardMessage{Role: role, Step: step, Head: pr.MergeForward.Head, Base: pr.MergeForward.Base,
-		Phase: record.StandsAt(issue), PullRequest: pr.Number, Why: why}
+// head (record.PullRequest.MergeForward), naming the phase issue stands at and the ask's why: what
+// mergeForward, tellRole and queueAsk queue. The ask and the hold, which state the reason
+// (record.MergeForwardMessage.Message), name the checks the record's ask names
+// (record.MergeForward.Checks: the required checks with no pass on the head, for
+// required-check-not-green), so an ask sent again and a hold at a later start name what the first
+// ask named, and an ask a release before the checks made names none. A withdrawal states no
+// reason and names none.
+func mergeForwardMessageOf(issue record.Issue, pr record.PullRequest, role claim.Role, step record.MergeForwardStep) record.MergeForwardMessage {
+	asked := pr.MergeForward
+	message := record.MergeForwardMessage{Role: role, Step: step, Head: asked.Head, Base: asked.Base,
+		Phase: record.StandsAt(issue), PullRequest: pr.Number, Why: asked.Why}
+	if step == record.MergeForwardAsk || step == record.MergeForwardHold {
+		message.Checks = asked.Checks
+	}
+	return message
 }
 
 // holdStartedWorker holds the worker that has just started in the phase issue stands at, where
@@ -735,7 +756,7 @@ func (e *Engine) holdStartedWorker(ctx context.Context, tx pgx.Tx, issue record.
 		return err
 	}
 	worker := hold.worker
-	if err := e.tellRole(ctx, tx, issue, pr, worker, record.MergeForwardHold, asked.Why, workers); err != nil {
+	if err := e.tellRole(ctx, tx, issue, pr, worker, record.MergeForwardHold, workers); err != nil {
 		return err
 	}
 	e.logOnCommit(ctx, "workflow: a worker waits for a merge forward another role was asked", "issue", issue.Key, "tree", issue.Tree,

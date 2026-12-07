@@ -200,10 +200,10 @@ func TestTheV1StreamFlushesThroughItsSuccessorLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record the run: %v", err)
 	}
-	if _, err := rig.server.appendGoingEvent(ctx, run.ID, going.Text("Everybody.")); err != nil {
+	if _, err := appendGoingEvent(ctx, rig.database.Pool, run.ID, going.Text("Everybody.")); err != nil {
 		t.Fatalf("append a frame: %v", err)
 	}
-	if _, err := rig.server.endGoingRun(ctx, run.ID, going.End(1, 0)); err != nil {
+	if _, err := endGoingRun(ctx, rig.database.Pool, run.ID, going.End(1, 0)); err != nil {
 		t.Fatalf("end the run: %v", err)
 	}
 

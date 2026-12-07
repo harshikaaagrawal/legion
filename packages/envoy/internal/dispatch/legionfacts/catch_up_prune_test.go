@@ -111,8 +111,8 @@ func TestAPruneBetweenTwoPagesOfACatchUpReadsTheCursorAsLost(t *testing.T) {
 			if !sameTime(after.MergedAt, &merged) {
 				t.Errorf("after the catch-up %s's row holds the merge %v, want %s, the merge the prune took before a page read it", issue, utc(after.MergedAt), merged.UTC())
 			}
-			if whole := computedWholeAt(t, run)[run.fixture.Project]; !whole.Equal(passAt) {
-				t.Errorf("%s was last computed whole as of %s, want the catch-up's moment %s: the pass read past the prune", run.fixture.Project, whole.UTC(), passAt.UTC())
+			if whole := computedWholeAt(t, run)[run.fixture.Project]; !whole.Equal(run.at) {
+				t.Errorf("%s was last computed whole as of %s, want the moment of the page after the prune that read it whole, %s: the pass read past the prune", run.fixture.Project, whole.UTC(), run.at.UTC())
 			}
 			if at := run.cursors(t)[changesCursor]; !at.updatedAt.Equal(run.at) {
 				t.Errorf("after the move to the log's head the change cursor is stamped %s, want that page's reading of the clock, %s", at.updatedAt.UTC(), run.at.UTC())

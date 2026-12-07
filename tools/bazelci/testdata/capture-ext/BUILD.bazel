@@ -1,0 +1,7 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# Passes; its runfiles hold only this module's files.
+sh_test(
+    name = "ext_test",
+    srcs = ["ext_test.sh"],
+)

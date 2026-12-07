@@ -58,7 +58,6 @@ func ReleaseFile(workDir string) string {
 // workflow starts, so the process that recovers the workflow receives exactly what the
 // process that started it was given.
 type Params struct {
-	// SideEffectFile is the file the step appends its line to.
 	SideEffectFile string `json:"sideEffectFile"`
 	// ReleaseFile is the file whose appearance ends the step's block.
 	ReleaseFile string `json:"releaseFile"`
@@ -66,9 +65,7 @@ type Params struct {
 	Hold time.Duration `json:"hold"`
 }
 
-// Result is what the attempt that finished the step reported.
 type Result struct {
-	// Attempt is which performance of the side effect this was: 1 for the first.
 	Attempt int `json:"attempt"`
 	// PID is the process that performed it.
 	PID int `json:"pid"`

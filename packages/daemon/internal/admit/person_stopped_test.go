@@ -38,6 +38,7 @@ func rowsOf(t *testing.T, pool *pgxpool.Pool, key string) []effect {
 // slot, its record and every claim it holds, because taking the label off is a pause the label
 // ends (admit's unslotted, which this change leaves exactly as it was).
 func TestNothingAPersonStoppedIsStarted(t *testing.T) {
+	t.Parallel()
 	const parkedTree, parkedMember = "LEGION-700", "LEGION-701"
 	const labelOffRoot, labelOffMember = "LEGION-710", "LEGION-711"
 	const closedTreeOfItsOwn, closedMember = "LEGION-720", "LEGION-721"

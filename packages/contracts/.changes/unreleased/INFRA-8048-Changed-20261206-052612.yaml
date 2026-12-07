@@ -1,0 +1,13 @@
+kind: Changed
+body: |-
+  The daemon API schemas say what the daemon API entry 20261206051627 (`launch-due-and-failure-hour`)
+  changes. A paced wake's `dueAt`, in the state's `wakesWaiting` and in a claim view's `wake`, counts
+  each turn ahead at the pace the daemon's wake pacing keeps, its interval plus the mean of its
+  jitter. A claim view's `wake` can name `launch-held`, a launch the daemon holds out of the pacing
+  because the claim's launches failed `launch_failure_limit` times within the hour, whose `dueAt` is
+  the moment that hold ends; `wakesWaiting` never lists it. A fresh session or a retry of a claim held
+  that way launches it where the daemon refused it, and a retry of a failed phase worker empties the
+  hour first. No field is added, removed or retyped.
+time: 2026-12-06T05:26:12Z
+custom:
+    Issue: INFRA-8048

@@ -1,0 +1,5 @@
+kind: Added
+body: The HTTP Stop no-answer refusal schema defines the optional cause field, with no_responder, timeout and unreadable values, and accepts older responses that omit it. Its cause and response types are exported. Stop publishers and Dispatch share the late-answer collection window.
+time: 2026-12-05T09:54:12Z
+custom:
+    Issue: stop-no-answer-cause

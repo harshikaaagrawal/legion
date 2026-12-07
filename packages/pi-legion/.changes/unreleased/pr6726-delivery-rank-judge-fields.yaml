@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+  The controller-p0 skill scenario's credential judge leaves out the issue keys of Dispatch's read-only delivery-rank request (`returned`, `starting`, `holding` and `waiting` of `POST /api/v1/projects/{key}/delivery-rank` and its `/api/v2` route), since they are references to other records and no person writes them.
+time: 2026-12-05T03:56:40Z
+custom:
+    Issue: pr6726

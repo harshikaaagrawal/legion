@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sjawhar/envoy/internal/dispatch/events"
+	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
 	"github.com/sjawhar/envoy/internal/dispatch/textversions/textversionstest"
@@ -35,15 +36,17 @@ func rulesBefore(version int) map[string]rule {
 // TestTheReReadLeavesTheRowsAFillOfThisBuildAloneWrites writes, on one issue, the posts a fill of
 // rules version 1 decides otherwise than this build's: a comment and a message, each with a body an
 // event cuts, then edited, then deleted; and a message with such a body, then edited to another
-// such body.
+// such body. The issue's title changes once, so its first version is replaced.
 //
 // A fill of rules version 1 (rulesVersion1) writes them: it passes over the deletes and the
 // message's edits, and reads the cut bodies from rows those changed. A fill of this build then
-// reads them again and raises the rules version. A fill of rules version 1 writes again, the edited
-// message's second edit and its delete and a new message with a cut body, then edited, and lowers
-// the version again; and a fill of this build reads again once more. At the end the table holds,
-// column for column, body and body_from included, the rows a fill of this build alone writes of
-// the same log from an empty table.
+// reads them again and raises the rules version, and a sweep of the spec-vector pass (SweepToEnd)
+// marks the replaced issue version. A fill of rules version 1 writes again, the edited message's
+// second edit and its delete and a new message with a cut body, then edited, and lowers the
+// version again; and a fill of this build reads again once more. At the end every mark names an
+// issue row and none a post's row, which the re-read rewrites, and the table holds, column for
+// column, body and body_from included, the rows a fill of this build alone writes of the same log
+// from an empty table, swept as well.
 func TestTheReReadLeavesTheRowsAFillOfThisBuildAloneWrites(t *testing.T) {
 	t.Parallel()
 	for _, eventType := range rulesAdded[2] {
@@ -70,6 +73,9 @@ func TestTheReReadLeavesTheRowsAFillOfThisBuildAloneWrites(t *testing.T) {
 	}
 
 	createIssue(t, database, broker, 1, "Rotate the signing keys", "The brown fox jumps")
+	retitle := textversionstest.Project + "-1"
+	textversionstest.CommitEvents(t, database, broker, model.Event{IssueKey: &retitle, Type: "issue.updated",
+		Actor: model.Actor{Kind: "user", ID: "alice"}, Payload: map[string]any{"key": retitle, "title": "Rotate the signing keys, then audit"}})
 	long := longCommentBody()
 	comment := writePost(t, database, broker, kindComment, long)
 	correctPost(t, database, broker, kindComment, comment.id, "The rotation moved to the spec.", false)
@@ -86,6 +92,13 @@ func TestTheReReadLeavesTheRowsAFillOfThisBuildAloneWrites(t *testing.T) {
 		t.Fatal("the message's created row the fill of rules version 1 wrote holds its whole first body, so the check of the redo cannot fail")
 	}
 	fill(this, "a fill of this build after rules version 1's", RulesVersion)
+	sweep := func(what string) {
+		t.Helper()
+		if _, err := SweepToEnd(ctx, database); err != nil {
+			t.Fatalf("sweep %s: %v", what, err)
+		}
+	}
+	sweep("the rows of the first two fills")
 
 	correctPost(t, database, broker, kindMessage, edited.id, "Friday is fine.", false)
 	correctPost(t, database, broker, kindMessage, edited.id, "", true)
@@ -94,11 +107,13 @@ func TestTheReReadLeavesTheRowsAFillOfThisBuildAloneWrites(t *testing.T) {
 	fill(older, "a second fill of rules version 1", 1)
 	fill(this, "a second fill of this build", RulesVersion)
 	got := keywordRows(t, database)
+	requireMarksNameIssueRows(t, database)
 
-	if _, err := database.Pool.Exec(ctx, `delete from search_text_versions; delete from search_text_versions_fill`); err != nil {
+	if _, err := database.Pool.Exec(ctx, `delete from search_text_versions_spec; delete from search_text_versions; delete from search_text_versions_fill`); err != nil {
 		t.Fatalf("empty the keyword table: %v", err)
 	}
 	fill(testFiller(database, events.NewHorizon(database.Pool), io.Discard), "a fill of this build alone", RulesVersion)
+	sweep("the rows of a fill of this build alone")
 	want := keywordRows(t, database)
 	if len(want) == 0 {
 		t.Fatal("the fill of this build alone wrote no row")

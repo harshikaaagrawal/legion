@@ -23,8 +23,10 @@ import (
 // check's role, the look's number and the check's opening time, the generation the issue holds,
 // the look id and the task checkTask writes now, from the record's last wake (LastWakeKind,
 // LastWakeDetail) and its last mark (Last), with the mark of the new task of an open look
-// (record.SuperviseRequest.LookReissue). The look keeps its number, its wake and its bound: the
-// check_look row its start queued still ends it. The new task takes the place of the old one,
+// (record.SuperviseRequest.LookReissue). Where the issue's newest read of its checks is not
+// usable, the task names why, and a fresh read is asked for before that row, as startLook asks
+// for it (lookChecks). The look keeps its number, its wake and its bound: the check_look row its
+// start queued still ends it. The new task takes the place of the old one,
 // which gives no look id, or one that is not the current look's, and so never holds (supervise's
 // queue and its send), and the old start row finishes at its fence for the same reason (the
 // outbox's checkLookHolds). The start row of a look whose issue runs again finishes there too,
@@ -107,17 +109,17 @@ func (e *Engine) RepairOpenChecks(ctx context.Context, tx pgx.Tx) (looks, genera
 		if !reissue {
 			continue
 		}
-		checks, err := e.lookChecks(ctx, tx, issue.Key)
+		checks, unread, err := e.lookChecks(ctx, tx, *issue)
 		if err != nil {
 			return 0, 0, err
 		}
-		start := lookStart(*issue, check, checks)
+		start := lookStart(*issue, check, checks, unread)
 		start.LookReissue = true
 		if err := e.enqueue(ctx, tx, issue.Key, start); err != nil {
 			return 0, 0, err
 		}
 		e.logOnCommit(ctx, "workflow: the boot gave an open production check look an id of its own and a new task", "issue", issue.Key,
-			"mergeCommit", check.MergeSHA, "look", check.Looks, "role", check.Role, "last", check.Last, "why", why)
+			"mergeCommit", check.MergeSHA, "look", check.Looks, "role", check.Role, "last", check.Last, "why", why, "unread", unread)
 	}
 	return looks, generations, nil
 }
@@ -131,12 +133,12 @@ func (e *Engine) RepairOpenChecks(ctx context.Context, tx pgx.Tx) (looks, genera
 // the worker on the step of the check's role (record.WorkerClaim), whose delivery holds its id
 // and which the send drops where the id does not hold. A task that gives the current id reaches
 // the claim and takes the place of any other, as the boot's new task would, so a second boot
-// before such a row runs gives the look no other id. A task of no look, of another look or of the
-// check a later merge replaced counts for neither: it gives no id of the current look, and the
-// release before writes a look's task only for the current look of the check (its start fence),
-// so such a task changes nothing of what the claim holds of the current look. A claim the store
-// does not hold holds no task, and a key or a role that makes no claim token has no claim, as
-// admission's resumeSlottedWorkers passes one over.
+// before such a row runs gives the look no other id. A task of no look, of another look or of
+// another check of the issue (no check at that opening) counts for neither: it gives no id of the
+// current look, and the release before writes a look's task only for the current look of the
+// check (its start fence), so such a task changes nothing of what the claim holds of the current
+// look. A claim the store does not hold holds no task, and a key or a role that makes no claim
+// token has no claim, as admission's resumeSlottedWorkers passes one over.
 func (e *Engine) lookTaskGivesAnotherID(ctx context.Context, tx pgx.Tx, issue *record.Issue, check *record.ProductionCheck) (bool, error) {
 	starts, err := e.store.QueuedLookStarts(ctx, tx, issue.Key, check.Role)
 	if err != nil {

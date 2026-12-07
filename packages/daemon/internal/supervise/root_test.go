@@ -9,6 +9,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sjawhar/legion/daemon/internal/phase"
 	"github.com/sjawhar/legion/daemon/internal/runtime"
@@ -130,7 +131,9 @@ func TestARootsExitRetiresItsPhasesUnconfirmedTask(t *testing.T) {
 // The compound failure: a root's exit whose Suspend fails leaves a process that may still run, the
 // resumes that follow are refused while it does, and the claim fails. The retry the workflow sends
 // next resumes the same session after that exited process — never with nothing to wait out, which
-// on tmux would start a second agent on the session beside the first.
+// on tmux would start a second agent on the session beside the first. The workflow's retry leaves
+// the hour of the claim's failed launches (Claim.LaunchFailureTimes), which the refused resumes
+// filled, so it comes after that hour.
 func TestARetryAfterAFailedRootExitAndRefusedResumesWaitsOutTheExitedProcess(t *testing.T) {
 	h := newHarnessOf(t, rootClaim())
 	h.reach(StateIdle)
@@ -144,6 +147,7 @@ func TestARetryAfterAFailedRootExitAndRefusedResumesWaitsOutTheExitedProcess(t *
 		t.Fatalf("resume returned %v, want the runtime's refusal", err)
 	}
 	h.wantState(StateFailed)
+	h.advance(time.Hour)
 
 	h.must(RequestRetry{Claim: rootToken})
 

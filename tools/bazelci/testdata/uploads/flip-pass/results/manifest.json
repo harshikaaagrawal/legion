@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "origin": {
+    "repository": "cybermonklabs/legion",
+    "head_sha": "d679cfeb6efb6d31582c7a8b5ec4502cc63be8fd",
+    "event": "capture",
+    "run_id": 1,
+    "attempt": 1,
+    "job": "capture",
+    "invocation": "flip-pass-0000",
+    "architecture": "x64",
+    "command": "test",
+    "bazel_uuid": "f6cfc43e-c7bf-4dbd-a0d1-9ed8ff199cc4"
+  },
+  "directories": [
+    {
+      "path": "testlogs/d000001",
+      "source": "/legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/flaky_test",
+      "origins": [
+        {
+          "bep_event": 17,
+          "output": 0
+        }
+      ],
+      "members": [
+        {
+          "path": "testlogs/d000001/test.cache_status",
+          "sha256": "1b67c474b2dd88aa42adbea147847067576d19f38975586df3a434f6ae1915b7",
+          "bytes": 173
+        },
+        {
+          "path": "testlogs/d000001/test.log",
+          "sha256": "0946b8272acbef3cc03afd8f1011b9441e4600cfaf15f6812725d419efdbcda5",
+          "bytes": 268
+        },
+        {
+          "path": "testlogs/d000001/test.outputs/try.txt",
+          "sha256": "ea4b195e70e7b92e70002382b4caf810d607a30495912de70120e5a269b961fe",
+          "bytes": 16
+        },
+        {
+          "path": "testlogs/d000001/test.outputs_manifest/MANIFEST",
+          "sha256": "ffd921b88890ace01a09f1eb4d07da9939ce3317d497753acf88021853f3d27e",
+          "bytes": 12
+        },
+        {
+          "path": "testlogs/d000001/test.xml",
+          "sha256": "726365b7f9119cf2db09b4e0da7c9e9d32bcb2cb3db27295f7ed68081c88662d",
+          "bytes": 623
+        }
+      ]
+    }
+  ],
+  "results": [
+    {
+      "result": {
+        "label": "//:flaky_test",
+        "configuration": "80fd9ee87d03a4d5865a77d89ec7963129c18e08fa7bdcf43f0e111d818ffcaa",
+        "run": 1,
+        "shard": 1,
+        "attempt": 1
+      },
+      "bep_event": 17,
+      "reports": [
+        {
+          "output": 0,
+          "reference": {
+            "name": "test.log",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/flaky_test/test.log"
+          },
+          "path": "testlogs/d000001/test.log",
+          "directory": "testlogs/d000001",
+          "sha256": "0946b8272acbef3cc03afd8f1011b9441e4600cfaf15f6812725d419efdbcda5",
+          "bytes": 268
+        },
+        {
+          "output": 1,
+          "reference": {
+            "name": "test.xml",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/flaky_test/test.xml"
+          },
+          "path": "testlogs/d000001/test.xml",
+          "directory": "testlogs/d000001",
+          "sha256": "726365b7f9119cf2db09b4e0da7c9e9d32bcb2cb3db27295f7ed68081c88662d",
+          "bytes": 623
+        },
+        {
+          "output": 2,
+          "reference": {
+            "name": "test.outputs/try.txt",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/flaky_test/test.outputs/try.txt"
+          },
+          "path": "testlogs/d000001/test.outputs/try.txt",
+          "directory": "testlogs/d000001",
+          "sha256": "ea4b195e70e7b92e70002382b4caf810d607a30495912de70120e5a269b961fe",
+          "bytes": 16
+        },
+        {
+          "output": 3,
+          "reference": {
+            "name": "test.outputs_manifest__MANIFEST",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/flaky_test/test.outputs_manifest/MANIFEST"
+          },
+          "path": "testlogs/d000001/test.outputs_manifest/MANIFEST",
+          "directory": "testlogs/d000001",
+          "sha256": "ffd921b88890ace01a09f1eb4d07da9939ce3317d497753acf88021853f3d27e",
+          "bytes": 12
+        }
+      ]
+    }
+  ]
+}

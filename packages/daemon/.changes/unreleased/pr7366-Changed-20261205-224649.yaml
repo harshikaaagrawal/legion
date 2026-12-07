@@ -1,0 +1,5 @@
+kind: Changed
+body: A pull request no longer builds the worker image or publishes its `sha-` tag. A merge group whose change reaches a file the image builds from builds the image and probes it (the Dockerfile's last step runs `legion probe-image`), and pushes and attests nothing. `release.yaml` still builds, pushes and attests main's image. To get a `sha-` tag for a branch, dispatch `worker-image.yaml` on it (`gh workflow run worker-image.yaml --ref <branch>`); the kind end-to-end proofs that run their own head's image make that dispatch before they start. A change to only the daemon's `_test.go` files, or only to files under a `testdata` directory, no longer selects the image build.
+time: 2026-12-05T22:46:49.556623011Z
+custom:
+    Issue: pr7366

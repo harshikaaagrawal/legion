@@ -1,0 +1,6 @@
+# A module of capture-ws's own (local_path_override in capture-ws/MODULE.bazel): its test's runfiles
+# tree has no file of capture-ws, so Bazel's compact log gives the tree a _main/.runfile input with
+# no digest, the empty file of the input key.
+module(name = "ext")
+
+bazel_dep(name = "rules_shell", version = "0.10.0")

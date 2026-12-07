@@ -1,0 +1,5 @@
+# Playwright 1.64.1's --reporter=json report of capture-playwright/marker.spec.ts with retries: 1: the one row fails on its first try and passes on its retry.
+# write /legion/scratch/tmp/infra-7803/capture/playwright/package.json: {"name":"bazel-capture-playwright","private":true}
+(cd /legion/scratch/tmp/infra-7803/capture/playwright && bun add --exact @playwright/test@1.64.1)
+# copy capture-playwright/playwright.config.ts and capture-playwright/marker.spec.ts into /legion/scratch/tmp/infra-7803/capture/playwright
+(cd /legion/scratch/tmp/infra-7803/capture/playwright && PLAYWRIGHT_JSON_OUTPUT_FILE=/legion/scratch/tmp/infra-7803/uploader/tools/bazelci/testdata/playwright/report.json CAPTURE_MARKER_DIR=/legion/scratch/tmp/infra-7803/capture/playwright/markers bunx playwright test --reporter=json)

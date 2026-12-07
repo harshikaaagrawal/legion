@@ -206,6 +206,54 @@ func TestALaunchIntoAPodWithUnboundLaunchersAndNoReaderSaysNoReadCouldBeMade(t *
 	noReadSent(t, g, workerToken, otherToken)
 }
 
+// The read a launch's own replacement makes through the pod's launcher (launchTaken)
+// sends the merged heads the launch's spec carries (runtime.SpawnSpec.MergedHeads), which the
+// daemon reads from the issue's record, so the launcher leaves each and its ancestors out and the
+// daemon is not told that the replacement took a merged pull request's final head. A spec that
+// carries more heads than the frame's bound (shimwire.MaxWorkspaceWorkMergedHeads) still replaces
+// the pod, and the daemon is handed the read's error, the frame's own refusal, with no read sent.
+// The replacement is the one of TestALaunchIntoAPodWithUnboundLaunchersReadsThroughALauncherThatCan.
+func TestALaunchsOwnReplacementReadsWithTheMergedHeadsItsSpecCarries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		heads   []string
+		because string
+	}{
+		{name: "the heads the record names", heads: []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}},
+		{name: "more heads than a frame carries", heads: headsOverTheBound(), because: "malformed frame"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var took tookLaunches
+			g := newRig(t, nil, withWorkspaceRead(oneCommitRead), withOptions(func(o *Options) { o.LaunchTook = took.record }))
+			testerLoc := g.spawn(workerSpec(t))
+			editSecret(g, roleSecretName(testerLoc.Sandbox.Name, claim.RoleReviewer), func(s *corev1.Secret) {
+				s.Annotations[launcherPodUIDAnnotation] = "uid-another-pod"
+			})
+			spec := testSpec(t, otherToken, claim.RoleReviewer, testTree)
+			spec.MergedHeads = tc.heads
+			if reviewerLoc := g.spawn(spec); reviewerLoc.Sandbox.PodUID == testerLoc.Sandbox.PodUID {
+				t.Fatalf("the reviewer's start kept the pod %s, whose reviewer launcher binds another pod", testerLoc.Sandbox.PodUID)
+			}
+			pod := testerLoc.Sandbox.PodUID
+			want := readTaken(otherToken, pod, runtime.PodAct(pod), workerSpec(t).Repository.String())
+			if tc.because != "" {
+				want.Work = runtime.WorkspaceWork{PodUID: pod}
+				took.want(t, want, "not bound", tc.because)
+				if sent := g.workspaceReadsSent(); len(sent) != 0 {
+					t.Fatalf("the pod's launchers were sent %+v, want no read: its frame is over the bound", sent)
+				}
+				return
+			}
+			took.want(t, want, "not bound", "")
+			if sent := g.workspaceReadsSent(); len(sent) != 1 || !slices.Equal(sent[0].MergedHeads, tc.heads) {
+				t.Fatalf("the pod's launchers were sent %+v, want the one read, carrying the spec's merged heads %q", sent, tc.heads)
+			}
+		})
+	}
+}
+
 // suspendedKept is a rig whose issue Sandbox keeps a volume, Suspended by a round's ReplacePod over
 // the pod that loc records, with that pod gone. failInit has that pod show a failed workspace-init
 // first, past its restart grace (initRestartGrace), so the suspension writes the reset mark

@@ -3,7 +3,7 @@
 # that each part the rig says it runs is the part that runs, and that the parts work together, one
 # step each, before any proof reads anything through them. The rig is the whole daemon, booted by
 # the function `legion start` calls over a real PostgreSQL; the Envoy listener release production
-# pins, built from its own commit, with production's 5-minute session age; a real nats-server with
+# pins, built from its own commit, with production's configured session age; a real nats-server with
 # the grants production renders, each part on it as its own user; one implementer claim and the
 # project's controller, each a real `legion worker-shim` around a real Oh My Pi with this
 # checkout's two plugins; and a scratch Dispatch that publishes its events on the rig's NATS. The

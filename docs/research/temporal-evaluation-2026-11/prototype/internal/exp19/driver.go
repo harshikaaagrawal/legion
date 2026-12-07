@@ -30,8 +30,6 @@ const (
 	workflowTimeout = 150 * time.Second
 	workerStartWait = 40 * time.Second
 	bodyWait        = 30 * time.Second
-	// settleAfterKill is how long the server is left alone with a dead worker before
-	// the activity is looked at again.
 	settleAfterKill = 2 * time.Second
 	// replacementObserve is how long the replacement worker polls the same task queue
 	// before the run reads whether anything was handed to it.
@@ -42,14 +40,6 @@ const (
 	describePoll       = 200 * time.Millisecond
 )
 
-// Run is experiment 19: Temporal's Asynchronous Activity Completion, measured in three
-// cases on one server. Case A hands an activity out and kills the worker that took it.
-// Case B completes it from a process that holds only its task token. Case C takes two
-// readings of the edges: what the server answers to the token of an attempt it has
-// moved on from, and what happens to a handout nobody completes.
-//
-// Every value below is printed as the run observed it, including a value that
-// contradicts what the mechanism is described to do.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if role := os.Getenv(roleEnv); role != "" {
 		// This process is one of the helper processes the driver started, not a run
@@ -113,8 +103,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return state.verdict()
 }
 
-// run is one execution of the experiment: the three cases share the server, the
-// queues and the scratch directory, and each records what it measured for the verdict.
 type run struct {
 	cfg           harness.Config
 	client        client.Client
@@ -123,12 +111,10 @@ type run struct {
 	workflowQueue string
 	stamp         int64
 
-	// Case A's handout, which case B completes from another process.
 	handoutParams  Params
 	handout        client.WorkflowRun
 	handoutStarted time.Time
 
-	// What the verdict looks at: whether each case could take its reading at all.
 	killSent        bool
 	bodyBeforeKill  int
 	stateBeforeKill string
@@ -137,13 +123,9 @@ type run struct {
 	staleTokenTried bool
 	boundReturned   bool
 
-	// The replacement worker of case A, which stays for the cases after it.
 	worker2 *Child
 }
 
-// caseA hands an activity out, kills the worker process that took it, and starts a
-// replacement worker on the same task queue: the question is whether the server hands
-// the same work to the replacement, and how often the body runs.
 func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("case-a", "the handout that is not re-run: the worker that took the activity is killed with SIGKILL and replaced while the activity is still started")
 
@@ -160,7 +142,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("handout-start-to-close-timeout", params.StartToClose)
 	harness.Fact("handout-maximum-attempts", params.MaxAttempts)
 
-	// 1. The worker that will be killed.
 	first, err := StartWorkerChild(ctx, r.cfg, "worker1", r.workDir, r.activityQueue, workerStartWait)
 	if err != nil {
 		return err
@@ -168,7 +149,6 @@ func (r *run) caseA(ctx context.Context) error {
 	defer first.Stop()
 	harness.Fact("worker1-pid", first.PID)
 
-	// 2. The workflow, whose one activity is dispatched to that worker's queue.
 	handout, err := r.start(ctx, "handout", params, workflowTimeout)
 	if err != nil {
 		return err
@@ -177,7 +157,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("handout-workflow-id", handout.GetID())
 	harness.Fact("handout-run-id", handout.GetRunID())
 
-	// 3. Wait until the body has run and handed its token out.
 	lines, err := WaitForLines(ctx, params.EffectFile, 1, bodyWait)
 	if err != nil {
 		return fmt.Errorf("the handout activity's body never ran: %w", err)
@@ -202,7 +181,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("handout-activity-attempt-before-kill", before.Attempt)
 	harness.Fact("handout-workflow-status-before-kill", status)
 
-	// 4. The kill itself, by the exact pid the driver recorded.
 	if !first.Alive() {
 		harness.Fact("kill-sent", false)
 		harness.Fact("worker1-already-gone", true)
@@ -235,8 +213,6 @@ func (r *run) caseA(ctx context.Context) error {
 	harness.Fact("handout-body-executions-after-kill", bodyAfterKill)
 	harness.Fact("handout-workflow-status-after-kill", status)
 
-	// 5. The replacement worker: a worker that could run the body again, if the
-	// server offered it the activity.
 	second, err := StartWorkerChild(ctx, r.cfg, "worker2", r.workDir, r.activityQueue, workerStartWait)
 	if err != nil {
 		return err
@@ -277,8 +253,6 @@ func (r *run) caseA(ctx context.Context) error {
 	return nil
 }
 
-// caseB completes that same handed-out activity from a process holding only its task
-// token, and reads what the workflow then received.
 func (r *run) caseB(ctx context.Context) error {
 	harness.Fact("case-b", "the completion from another process: a process that runs no worker and registers no activity calls client.CompleteActivity with the task token")
 
@@ -361,8 +335,6 @@ func (r *run) caseCFence(ctx context.Context) error {
 	}
 	harness.Fact("fence-workflow-id", fence.GetID())
 
-	// Both attempts have run once the body has written two lines: attempt 1 before it
-	// failed, attempt 2 before it handed its token out.
 	lines, err := WaitForLines(ctx, params.EffectFile, 2, bodyWait)
 	if err != nil {
 		return fmt.Errorf("the fence's second attempt never ran: %w", err)
@@ -445,9 +417,6 @@ func (r *run) caseCFence(ctx context.Context) error {
 	return nil
 }
 
-// caseCBound runs the same handout with a short start-to-close timeout and completes
-// it from nowhere: the question is what the workflow is told when the bound expires,
-// and whether the body runs again.
 func (r *run) caseCBound(ctx context.Context) error {
 	harness.Fact("case-c-bound", "the bound: the same handout with a short start-to-close timeout and nobody completing it")
 
@@ -516,8 +485,6 @@ func (r *run) caseCBound(ctx context.Context) error {
 	return nil
 }
 
-// stopWorkers takes down the worker process the cases after case A share. The worker
-// that was killed is reaped by the case that killed it.
 func (r *run) stopWorkers() {
 	if r.worker2 != nil {
 		r.worker2.Stop()
@@ -553,7 +520,6 @@ func (r *run) file(name string) string {
 	return filepath.Join(r.workDir, fmt.Sprintf("exp19-%s-%d", name, r.stamp))
 }
 
-// start runs one handout workflow.
 func (r *run) start(ctx context.Context, name string, p Params, timeout time.Duration) (client.WorkflowRun, error) {
 	run, err := r.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       fmt.Sprintf("exp19-%s-%d", name, r.stamp),
@@ -579,15 +545,12 @@ func (r *run) wait(ctx context.Context, run client.WorkflowRun, timeout time.Dur
 	return res, true, nil
 }
 
-// PendingActivity is what DescribeWorkflowExecution says about the handout activity.
 type PendingActivity struct {
 	Present bool
 	State   string
 	Attempt int32
 }
 
-// DescribeActivity asks the server what it holds for the run's handout activity now,
-// and what the workflow's own status is.
 func DescribeActivity(ctx context.Context, c client.Client, run client.WorkflowRun) (PendingActivity, enumspb.WorkflowExecutionStatus, error) {
 	desc, err := c.DescribeWorkflowExecution(ctx, run.GetID(), run.GetRunID())
 	if err != nil {
@@ -639,7 +602,6 @@ type ActivityFacts struct {
 	Final     string
 }
 
-// ReadHistory reads a run's whole history from the server and counts what it says.
 func ReadHistory(ctx context.Context, c client.Client, run client.WorkflowRun) (ActivityFacts, error) {
 	events, err := harness.History(ctx, c, run.GetID(), run.GetRunID())
 	if err != nil {
@@ -667,7 +629,6 @@ func ReadHistory(ctx context.Context, c client.Client, run client.WorkflowRun) (
 	return facts, nil
 }
 
-// sleep waits for d and reports that the context ended first.
 func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

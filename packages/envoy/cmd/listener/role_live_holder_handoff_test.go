@@ -94,9 +94,9 @@ func TestAMarkedSendToAFinishedRoleWhoseHolderLookupFailsIsRefusedAndNotHandedOf
 	rig.record(t, agent)
 	// The holder's record stands in the bucket alone, so the resolution reads the bucket for it,
 	// and that read fails. Only the holder's read fails: a read of another session the listener
-	// makes meanwhile (a consumer repair's read of the stopped agent) answers, and cannot take the
-	// failure meant for the holder (a loaded run of the package on 2026-11-23: that repair read
-	// took it, and the send was answered 202).
+	// makes meanwhile answers, and cannot take the failure meant for the holder. rig.stop waits for
+	// the consumer delete its route started (knownSessionRig.stop), so that delete is not one of the
+	// reads that can come meanwhile.
 	claimRoleBeyondTheSessionCache(t, rig.harness, holder, role)
 	failed := failTheNextSessionReadOf(t, rig.deps.consumers, rig.harness.sessions, holder)
 	client := rig.harness.client

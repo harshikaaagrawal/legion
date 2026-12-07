@@ -33,8 +33,9 @@ const (
 	RenewDivisor = 3
 
 	// RenewBackoffInitial and RenewBackoffMax are agent-secrets renew's wait after a failed
-	// renewal: two seconds, doubling to a ten-second cap. NextBackoff is that step, and
-	// cmd/cipher/main.go's renewLoop calls it.
+	// renewal: two seconds, doubling to a ten-second cap. NextBackoff is that step, which the
+	// sign-in's renewer calls (cmd/cipher/signin_renewer.go); cmd/cipher/main.go's renewLoop calls
+	// Model.NextBackoff on Production, or on Production scaled to a test's time unit.
 	RenewBackoffInitial = 2 * time.Second
 	RenewBackoffMax     = 10 * time.Second
 
@@ -60,9 +61,9 @@ const (
 func RenewAfter(leaseLeft time.Duration) time.Duration { return leaseLeft / RenewDivisor }
 
 // NextBackoff is agent-secrets renew's wait after one more failed renewal: the first is
-// RenewBackoffInitial and each after it doubles, to RenewBackoffMax
-// (cmd/cipher/main.go, renewLoop). Model.NextBackoff is the same step at a model's own
-// second, which a scaled model needs and this one cannot give.
+// RenewBackoffInitial and each after it doubles, to RenewBackoffMax (cmd/cipher/signin_renewer.go).
+// Model.NextBackoff is the same step at a model's own second, which a scaled model needs and this
+// one cannot give (cmd/cipher/main.go, renewLoop).
 func NextBackoff(current time.Duration) time.Duration { return Production().NextBackoff(current) }
 
 // HelperRenewAfter is agent-secrets-helper's own interval, kept after a renewal and after a
@@ -117,11 +118,16 @@ func Production() Model {
 	}
 }
 
-// Scale answers this model with every wait and its second shortened by the same factor, unit
+// Scale answers this model with every wait and its second scaled by the same factor, unit
 // standing in for a second. Every lease and sweep given to the scaled model is in that unit
-// too, so a lease of 91 at unit a millisecond is 91 ms.
+// too, so a lease of 91 at unit a millisecond is 91 ms, and Scale(m.Unit) returns m unchanged.
 func (m Model) Scale(unit time.Duration) Model {
-	at := func(d time.Duration) time.Duration { return d * unit / m.Unit }
+	if unit == m.Unit {
+		return m
+	}
+	at := func(d time.Duration) time.Duration {
+		return (d/m.Unit)*unit + ((d%m.Unit)*unit)/m.Unit
+	}
 	return Model{
 		BackoffInitial: at(m.BackoffInitial),
 		BackoffMax:     at(m.BackoffMax),

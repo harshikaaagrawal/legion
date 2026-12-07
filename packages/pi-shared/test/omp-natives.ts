@@ -21,6 +21,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  realpath,
   rename,
   rm,
   stat,
@@ -164,14 +165,16 @@ const embeddedNative = /^filename: "(pi_natives\.[^"/]+)", size: ([0-9]+)/;
 /**
  * The digest that names the binary's cache (the first 16 bytes of its sha256, in hex, as the Go
  * tests name it) and the native files it embeds, each with its size, which every extracted file
- * must match. A binary that lists none is refused, since then no file it extracted could be
- * checked. The binary is read, not mapped: while a Bun.mmap of it is live, spawning it fails with
- * ETXTBSY.
+ * must match, both read from the file `resolveBinary` returns. A binary that lists none is
+ * refused, since then no file it extracted could be checked. The binary is read, not mapped: while
+ * a Bun.mmap of it is live, spawning it fails with ETXTBSY.
  */
 async function readBinary(
   binary: string
 ): Promise<{ digest: string; embedded: Map<string, number> }> {
-  const buffer = Buffer.from(await Bun.file(binary).arrayBuffer());
+  const file = await resolveBinary(binary);
+  const named = file === binary ? binary : `${binary} (read at ${file})`;
+  const buffer = Buffer.from(await Bun.file(file).arrayBuffer());
   const embedded = new Map<string, number>();
   for (
     let at = buffer.indexOf(embeddedMarker);
@@ -186,17 +189,53 @@ async function readBinary(
     const size = Number(listed);
     const earlier = embedded.get(name);
     if (earlier !== undefined && earlier !== size) {
-      throw new Error(`${binary} lists ${name} at ${earlier} bytes and at ${size}`);
+      throw new Error(`${named} lists ${name} at ${earlier} bytes and at ${size}`);
     }
     embedded.set(name, size);
   }
   if (embedded.size === 0) {
     throw new Error(
-      `${binary} lists no embedded natives (${embeddedNative.source}), so no file it extracted could be checked`
+      `${named} lists no embedded natives (${embeddedNative.source}), so no file it extracted could be checked`
     );
   }
   const digest = new Bun.CryptoHasher("sha256").update(buffer).digest("hex").slice(0, 32);
   return { digest, embedded };
+}
+
+/** The agent-session omp wrapper's first bytes, as lookpath.ResolveSessionAgent reads them. */
+const wrapperMarker = Buffer.from("#!/bin/sh\n# agent-session omp wrapper:");
+
+/**
+ * The file whose natives list and digest name `binary`'s cache: a marked agent-session wrapper (a
+ * Legion pod's /opt/omp/bin/omp) is read through its sibling omp.real, by the rule the launcher
+ * applies, lookpath.ResolveSessionAgent (packages/daemon/internal/lookpath/lookpath.go), while the
+ * harness still runs the given path, which execs omp.real when no session id is set. Any other
+ * file is read where its symlinks resolve. This is lookpath.ResolveSessionAgent's copy in
+ * TypeScript: the two decide which file names the natives cache that this file and the Go tests'
+ * testbin.OMPHome share, so a change to one is a change to both.
+ */
+async function resolveBinary(binary: string): Promise<string> {
+  const resolved = await realpath(binary);
+  if (path.basename(resolved) !== "omp") return resolved;
+  const wrapper = await stat(resolved);
+  if (!wrapper.isFile()) throw new Error(`OMP entry ${resolved} is not a regular file`);
+  const header = Buffer.from(await Bun.file(resolved).slice(0, wrapperMarker.length).arrayBuffer());
+  if (!header.equals(wrapperMarker)) return resolved;
+  const backing = `${resolved}.real`;
+  const refusal = `installed OMP wrapper ${resolved} must name a regular executable of the same owner at ${backing}`;
+  const real = await lstat(backing).catch((error: Error) => {
+    throw new Error(`${refusal}: ${error.message}`, { cause: error });
+  });
+  if (
+    wrapper.uid !== real.uid ||
+    (wrapper.mode & 0o022) !== 0 ||
+    (real.mode & 0o022) !== 0 ||
+    !real.isFile() ||
+    (real.mode & 0o111) === 0
+  ) {
+    throw new Error(`${refusal}; neither file may be group- or world-writable`);
+  }
+  return backing;
 }
 
 /**

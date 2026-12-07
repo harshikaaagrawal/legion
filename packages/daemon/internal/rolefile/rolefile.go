@@ -5,8 +5,8 @@
 // until the process is killed, a fifo, whose plain open waits for a writer for as long as none
 // comes, a device, a socket, or a regular file of any size. OpenRegular never follows a link and
 // never waits, and refuses anything but a regular file in words naming it; ReadBounded refuses a
-// file larger than its caller's bound rather than read on; RemoveTree follows no link and waits on
-// nothing anywhere it walks.
+// file larger than its caller's bound rather than read on; RemoveTree and RemoveTreeAt follow no
+// link and wait on nothing anywhere they walk.
 package rolefile
 
 import (
@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -95,6 +96,16 @@ func Openat(dirfd int, name string, flag int, perm uint32) (int, error) {
 func Unlinkat(dirfd int, name string, flags int) error {
 	for {
 		err := unix.Unlinkat(dirfd, name, flags)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
+}
+
+// Mkdirat is unix.Mkdirat, asked again when a signal interrupted it, as Openat asks.
+func Mkdirat(dirfd int, name string, perm uint32) error {
+	for {
+		err := unix.Mkdirat(dirfd, name, perm)
 		if !errors.Is(err, unix.EINTR) {
 			return err
 		}
@@ -212,7 +223,19 @@ func RemoveTree(path string) error {
 		return err
 	}
 	defer unix.Close(parent)
-	if err := removeAt(parent, &node{name: parentPath}, name); err != nil {
+	return RemoveTreeAt(parent, parentPath, name)
+}
+
+// RemoveTreeAt removes name and everything under it from the open directory dirfd, as RemoveTree
+// removes path from its parent, for a caller that already holds that directory open: it follows
+// no link and waits on nothing anywhere it walks, and a name that is not there answers nil. dirPath
+// is dirfd's path as the errors print it. name is one entry of dirfd: "", ".", "..", and a name
+// holding a separator answer EINVAL, and nothing is removed.
+func RemoveTreeAt(dirfd int, dirPath, name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, filepath.Separator) {
+		return &fs.PathError{Op: "RemoveTreeAt", Path: filepath.Join(dirPath, name), Err: unix.EINVAL}
+	}
+	if err := removeAt(dirfd, &node{name: dirPath}, name); err != nil {
 		return &fs.PathError{Op: err.op, Path: err.at.path(), Err: err.err}
 	}
 	return nil
@@ -339,15 +362,40 @@ func removeAt(parent int, dir *node, name string) *walkError {
 	return &walkError{op: "unlinkat", at: at, err: removeErr}
 }
 
+// ModeAt is the file type of name under the directory dirfd (unix.AT_FDCWD for a path), as
+// fs.FileMode carries it (a regular file has no type bits, and an unknown type is
+// fs.ModeIrregular), read without following a link at name. A read that fails answers fstatat's
+// own error unchanged, so errors.Is(err, fs.ErrNotExist) holds for a missing name.
+func ModeAt(dirfd int, name string) (fs.FileMode, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(dirfd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return 0, err
+	}
+	switch stat.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+		return 0, nil
+	case unix.S_IFDIR:
+		return fs.ModeDir, nil
+	case unix.S_IFLNK:
+		return fs.ModeSymlink, nil
+	case unix.S_IFIFO:
+		return fs.ModeNamedPipe, nil
+	case unix.S_IFSOCK:
+		return fs.ModeSocket, nil
+	case unix.S_IFCHR:
+		return fs.ModeDevice | fs.ModeCharDevice, nil
+	case unix.S_IFBLK:
+		return fs.ModeDevice, nil
+	}
+	return fs.ModeIrregular, nil
+}
+
 // isDirectoryAt is whether name under the directory dirfd is a directory, read without following
 // a link at name. A name it cannot read is taken as no directory. removeAt asks it only once
 // openDirectory failed, to tell a directory it may not open from a file it may not read.
 func isDirectoryAt(dirfd int, name string) bool {
-	var stat unix.Stat_t
-	if err := unix.Fstatat(dirfd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return false
-	}
-	return stat.Mode&unix.S_IFMT == unix.S_IFDIR
+	mode, err := ModeAt(dirfd, name)
+	return err == nil && mode.IsDir()
 }
 
 // Kind names a file's kind as OpenRegular's refusals print it.
@@ -374,28 +422,9 @@ func Kind(mode fs.FileMode) string {
 // opened write-only while no reader holds it, or a device with nothing behind it. A name it
 // cannot read is called a socket, what open's ENXIO most often means.
 func kindAt(dirfd int, name string) string {
-	var stat unix.Stat_t
-	if err := unix.Fstatat(dirfd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	mode, err := ModeAt(dirfd, name)
+	if err != nil {
 		return "socket"
-	}
-	var mode fs.FileMode
-	switch stat.Mode & unix.S_IFMT {
-	case unix.S_IFREG:
-		// A regular file's mode has no type bits.
-	case unix.S_IFDIR:
-		mode = fs.ModeDir
-	case unix.S_IFLNK:
-		mode = fs.ModeSymlink
-	case unix.S_IFIFO:
-		mode = fs.ModeNamedPipe
-	case unix.S_IFSOCK:
-		mode = fs.ModeSocket
-	case unix.S_IFCHR:
-		mode = fs.ModeDevice | fs.ModeCharDevice
-	case unix.S_IFBLK:
-		mode = fs.ModeDevice
-	default:
-		mode = fs.ModeIrregular
 	}
 	return Kind(mode)
 }

@@ -147,7 +147,6 @@ I recommend Carrier: its estimate already counts the warehouse's cut-off time an
     "Signed off. Both acceptance criteria are met: the tester's handoff and both E2E lines prove them at 2f8e6c1, which the reviewer approved with no open threads. Retro and the merge follow; the tester's production check follows the merge, on the pull request.",
 };
 
-/** An example issue in Dispatch: its key and its spec document. */
 export interface Tracked {
   readonly key: string;
   readonly spec: string;
@@ -210,7 +209,6 @@ export async function handOver(issue: Tracked): Promise<void> {
   await api.patchIssue(issue.key, { labels: ["legion"], priority: 1, status: "todo" });
 }
 
-/** The daemon admits the issue, and its architect claims it. */
 export async function admit(issue: Tracked): Promise<void> {
   const api = await dispatchApi();
   await api.patchIssue(issue.key, { status: "in_progress" }, DAEMON);

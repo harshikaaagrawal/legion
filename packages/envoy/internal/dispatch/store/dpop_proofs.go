@@ -10,9 +10,10 @@ import (
 )
 
 // jtiRetentionMargin is how long past a DPoP proof's acceptance window its record is kept. The
-// window's end is dated on the clock of whoever checked the proof and compared with this
-// database's, so the margin covers the skew between the two; it is the broker's own margin for
-// the same record (internal/cipher/oauthstore).
+// window's end is dated on the clock of whoever checked the proof, and a deployment compares it
+// with this database's clock (a test of this package may name the instant each statement judges
+// at instead, judgeAt), so the margin covers the skew between the two; it is the broker's own
+// margin for the same record (internal/cipher/oauthstore).
 const jtiRetentionMargin = time.Minute
 
 // DPoPProofs is Dispatch's rfc9449.DPoPReplayStorage: the record of every RFC 9449 proof a
@@ -21,6 +22,11 @@ const jtiRetentionMargin = time.Minute
 // else writes the table.
 type DPoPProofs struct {
 	pool *Pool
+	// judgeAt is the instant CheckAndSetDPoPProofUsed and Sweep judge a record's end at. Nil, as
+	// NewDPoPProofs leaves it and every deployment runs, is the database's clock (now()); a test
+	// of this package names one to judge a record 1 s before and 1 s after its end, on no clock
+	// that moves while the test runs.
+	judgeAt *time.Time
 }
 
 // NewDPoPProofs is the replay store on pool.
@@ -37,8 +43,8 @@ func (d *DPoPProofs) CheckAndSetDPoPProofUsed(ctx context.Context, jti, _, _, _,
 	var recorded bool
 	err := d.pool.QueryRow(ctx, `insert into dpop_proofs (jti, htu, expires_at) values ($1, $2, $3)
 		on conflict (jti, htu) do update set expires_at = excluded.expires_at
-		where dpop_proofs.expires_at <= now()
-		returning true`, jti, htu, exp.Add(jtiRetentionMargin)).Scan(&recorded)
+		where dpop_proofs.expires_at <= coalesce($4::timestamptz, now())
+		returning true`, jti, htu, exp.Add(jtiRetentionMargin), d.judgeAt).Scan(&recorded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true, nil
 	}
@@ -53,7 +59,7 @@ func (d *DPoPProofs) CheckAndSetDPoPProofUsed(ctx context.Context, jti, _, _, _,
 // what one pass finds is the proofs of the last few minutes rather than a day's worth; the
 // maintenance pass runs it beside the idempotency-key sweep (api.RunMaintenanceSweep).
 func (d *DPoPProofs) Sweep(ctx context.Context) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `delete from dpop_proofs where expires_at <= now()`)
+	tag, err := d.pool.Exec(ctx, `delete from dpop_proofs where expires_at <= coalesce($1::timestamptz, now())`, d.judgeAt)
 	if err != nil {
 		return 0, fmt.Errorf("sweep DPoP proofs: %w", err)
 	}

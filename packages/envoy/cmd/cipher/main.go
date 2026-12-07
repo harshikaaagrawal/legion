@@ -809,9 +809,9 @@ const jsonFlag = "print the broker's response body verbatim: every field as the 
 // nextBackoff advances the backoff the poll loops of this package keep: two seconds, doubling
 // to a ten-second cap. `machine login` sleeps it between reads of its helper; the exec form's
 // wait sleeps it only after a read the broker did not hold (a broker from before ?wait=, or a
-// failed read). The renewer's own step is leasetime.NextBackoff, which the broker's lease bound
-// walks it by; these polls are nobody's lease, and a change made to move that floor is not a
-// change to how often either of them asks.
+// failed read). The renewers' own step is leasetime's NextBackoff (renewLoop's, its model's),
+// which the broker's lease bound walks them by; these polls are nobody's lease, and a change made
+// to move that floor is not a change to how often either of them asks.
 func nextBackoff(cur time.Duration) time.Duration {
 	return min(2*cur, 10*time.Second)
 }
@@ -894,6 +894,41 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 // renew
 // ---------------------------------------------------------------------------
 
+// renewTestSecondVar is the setting that gives agent-secrets renew's loop a test's time unit: a
+// duration from 1ms to 1s that stands in for each second of the waits it keeps (renewModel). Only
+// a test's build takes it (renewTestSecondAllowed), and only from the environment: the settings
+// file refuses it (loadClientConfig).
+const renewTestSecondVar = "AGENT_SECRETS_RENEW_TEST_SECOND"
+
+// renewTestSecondAllowed is false in every ordinary build of agent-secrets, so each refuses
+// renewTestSecondVar. Only a build with the tag cipher_test_time_unit sets it true
+// (renew_test_unit.go), and only tests make that build.
+var renewTestSecondAllowed = false
+
+// renewModel is the model renewLoop times its waits by: leasetime.Production, unless
+// renewTestSecondVar, read from the environment alone, gives a unit to stand in for its second
+// (leasetime.Model.Scale), which a pod's or a box's renewal of a test's build takes. An ordinary
+// build refuses the setting, and a sign-in's renewal (signIn) refuses it in any build: its
+// renewer (cmdRenewSignIn) keeps production's waits, and would ignore it. No refusal prints the
+// value.
+func renewModel(signIn bool) (leasetime.Model, error) {
+	raw := os.Getenv(renewTestSecondVar)
+	if raw == "" {
+		return leasetime.Production(), nil
+	}
+	if !renewTestSecondAllowed {
+		return leasetime.Model{}, fmt.Errorf("%s is for tests alone and is refused by this build; unset it", renewTestSecondVar)
+	}
+	if signIn {
+		return leasetime.Model{}, fmt.Errorf("%s does not apply to --sign-in; unset it", renewTestSecondVar)
+	}
+	unit, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || unit < time.Millisecond || unit > time.Second {
+		return leasetime.Model{}, fmt.Errorf("%s is no duration from 1ms to 1s %s; unset it", renewTestSecondVar, valueNotPrinted)
+	}
+	return leasetime.Production().Scale(unit), nil
+}
+
 // cmdRenew renews this session's enrollment until interrupted. With --pod-token-file (a pod; the
 // Legion worker shim passes the projected token file the runtime mounts) every renewal reads the
 // file again and sends its contents as pod_token, since the kubelet rotates the token in place;
@@ -903,9 +938,12 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 // (POD_TOKEN_REQUIRED, ENROLLMENT_NOT_LIVE, or an older broker's PROOF_INVALID saying "not
 // live") exits exitRenewRefused (76), so the worker shim stops rather than restarting a renewer
 // that cannot succeed; every other refusal, POD_IDENTITY_MISMATCH and POD_TOKEN_EXPIRED among
-// them, retries. With --sign-in it is the renewer of this machine's sign-in instead, which the
-// commands of the person who signed in start themselves and which stops once nothing needs the
-// enrollment (cmdRenewSignIn, signin_renewer.go).
+// them, retries. Without --sign-in or --pod-token-file, it refuses a person's sign-in without
+// sending a renewal. With --sign-in it is the renewer of this machine's sign-in instead,
+// which the commands of the person who signed in start themselves and which stops once nothing
+// needs the enrollment (cmdRenewSignIn, signin_renewer.go). AGENT_SECRETS_RENEW_TEST_SECOND that
+// this build or form does not take (renewModel) is a usage error, before the session is read or
+// anything is sent.
 func cmdRenew(args []string, stdout, stderr io.Writer) int {
 	flagArgs, positional := splitArgs(args, map[string]bool{"pod-token-file": true})
 	flags := newFlagSet("renew", stderr)
@@ -916,6 +954,11 @@ func cmdRenew(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(positional) > 0 {
 		fmt.Fprintln(stderr, "agent-secrets renew: no arguments are accepted")
+		return exitUsageError
+	}
+	model, err := renewModel(*signIn)
+	if err != nil {
+		fmt.Fprintf(stderr, "agent-secrets renew: %v\n", err)
 		return exitUsageError
 	}
 	if *signIn {
@@ -933,6 +976,15 @@ func cmdRenew(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "agent-secrets renew: a machine session's lease is renewed by agent-secrets-helper; agent-secrets renew is for agent boxes and pods")
 		return 1
 	}
+	// Only renew --sign-in trades the person's identity. This release's broker refuses to renew a
+	// sign-in session with no trade once its credential lapses, about an hour after the last trade.
+	// A plain renew would then let the sign-in's grants end with its lease.
+	if *podTokenFile == "" {
+		if person, ok := signInPerson(signer); ok {
+			fmt.Fprintf(stderr, "agent-secrets renew: this is %s's sign-in. Their own agent-secrets commands keep it renewed by starting agent-secrets renew --sign-in. agent-secrets renew is for agent boxes and pods.\n", redact.OneLine(person))
+			return 1
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *podTokenFile != "" {
@@ -943,7 +995,7 @@ func cmdRenew(args []string, stdout, stderr io.Writer) int {
 			return exitUsageError
 		}
 	}
-	return renewLoop(ctx, newClient(base), signer, enrollmentID, *podTokenFile, stderr, time.After)
+	return renewLoop(ctx, newClient(base), signer, enrollmentID, *podTokenFile, model, stderr, clock.Real())
 }
 
 // tokenUnreadable is the ERROR a pod's renewer prints when it cannot read its token: it sends
@@ -956,16 +1008,21 @@ func tokenUnreadable(enrollmentID string, err error) string {
 
 // renewLoop renews enrollmentID until ctx ends or the broker refuses it for good. podTokenFile
 // is a pod's projected token file, read again before every renewal because the kubelet rotates
-// it in place, and "" is every other session's renewal, which carries no body. After a failed
-// renewal it waits its backoff (leasetime.NextBackoff), or, where the broker answered 503
-// ISSUER_UNAVAILABLE, the wait that answer asked for where that is longer (apiError.RetryAfter, a
-// minute at most): the broker answers so when it could not check the pod's token because its
-// issuer's key set could not be read, and asks for no renewal before then. Only that answer of the
-// broker's own is read: a broker that does not serve answers no such code, so through a gap in
-// its serving renew keeps the backoff the broker's lease bound walks (leasetime), whatever wait a
-// front door's 503 names.
-func renewLoop(ctx context.Context, c *client, signer Signer, enrollmentID, podTokenFile string, stderr io.Writer, after func(time.Duration) <-chan time.Time) int {
-	backoff := leasetime.RenewBackoffInitial
+// it in place, and "" is every other session's renewal, which carries no body. It waits by clk's
+// Sleep alone, as model times it: model.BackoffInitial after a failed renewal, doubling to
+// model.BackoffMax (model.NextBackoff), and after one that renewed a third of the lease left
+// (leasetime.RenewAfter), read on clk against the lease's end the broker answered, or a third of
+// model.Unit when that end has already passed. cmdRenew runs it on renewModel's model
+// (leasetime.Production in every ordinary build) and clock.Real: 2, 4, 8, 10, 10 … seconds after
+// failures, and a third of the lease, or of a second. Where the broker answered a failed renewal
+// 503 ISSUER_UNAVAILABLE, it waits the wait that answer asked for where that is longer than its
+// backoff (apiError.RetryAfter, a minute at most): the broker answers so when it could not check
+// the pod's token because its issuer's key set could not be read, and asks for no renewal before
+// then. Only that answer of the broker's own is read: a broker that does not serve answers no such
+// code, so through a gap in its serving renew keeps the backoff the broker's lease bound walks
+// (leasetime), whatever wait a front door's 503 names.
+func renewLoop(ctx context.Context, c *client, signer Signer, enrollmentID, podTokenFile string, model leasetime.Model, stderr io.Writer, clk clock.Clock) int {
+	backoff := model.BackoffInitial
 	for {
 		var token string
 		var tokenErr error
@@ -997,23 +1054,19 @@ func renewLoop(ctx context.Context, c *client, signer Signer, enrollmentID, podT
 			} else {
 				fmt.Fprintf(stderr, "agent-secrets renew: %v; retrying in %s\n", err, wait)
 			}
-			select {
-			case <-ctx.Done():
+			if clk.Sleep(ctx, wait) != nil {
 				return 0
-			case <-after(wait):
 			}
-			backoff = leasetime.NextBackoff(backoff)
+			backoff = model.NextBackoff(backoff)
 			continue
 		}
-		backoff = leasetime.RenewBackoffInitial
-		lease := time.Until(expires)
+		backoff = model.BackoffInitial
+		lease := expires.Sub(clk.Now())
 		if lease <= 0 {
-			lease = time.Second
+			lease = model.Unit
 		}
-		select {
-		case <-ctx.Done():
+		if clk.Sleep(ctx, leasetime.RenewAfter(lease)) != nil {
 			return 0
-		case <-after(leasetime.RenewAfter(lease)):
 		}
 	}
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { drawnSources } from "./drawn-sources";
 import { type PaintOutlets, reconcileMarkdown } from "./reconcile-markdown";
 
 const noOutlets: PaintOutlets = new Map();
@@ -41,6 +42,57 @@ test("reconcile removes stale authored attributes and writes an explicit timing 
   paint(live, draft, noOutlets);
   expect(live.firstChild).toBe(paragraph);
   expect(paragraph).toHaveAttribute("elementtiming", "new-measurement");
+});
+
+test("equal coloured code keeps its tokens and receives a new timing marker", () => {
+  const live = document.createElement("div");
+  const html = '<pre data-language="js"><code>const n = 1</code></pre>';
+  paint(live, draftOf(html));
+  const source = live.firstElementChild as HTMLElement;
+  const colored = source.cloneNode(true) as HTMLElement;
+  const code = colored.firstElementChild as HTMLElement;
+  code.innerHTML = '<span class="proof-code-token">const</span> n = 1';
+  drawnSources.set(colored, source);
+  source.replaceWith(colored);
+  const token = colored.querySelector(".proof-code-token");
+  const fresh = draftOf(html);
+  fresh.firstElementChild?.setAttribute("elementtiming", "new-code");
+
+  paint(live, fresh, noOutlets);
+  expect(live.firstElementChild).toBe(colored);
+  expect(colored.querySelector(".proof-code-token")).toBe(token);
+  expect(colored).toHaveAttribute("elementtiming", "new-code");
+
+  paint(live, draftOf(html.replace('data-language="js"', 'data-language="py"')), noOutlets);
+  expect(live.firstElementChild).not.toBe(colored);
+  expect(live.querySelector("pre")).toHaveAttribute("data-language", "py");
+  expect(live.querySelector(".proof-code-token")).toBeNull();
+});
+
+test("equal Mermaid keeps its whole figure while an open fence restores the authored pre", () => {
+  const live = document.createElement("div");
+  const html = '<pre data-language="mermaid"><code>graph TD\n A --&gt; B</code></pre>';
+  paint(live, draftOf(html));
+  const source = live.firstElementChild as HTMLElement;
+  const figure = document.createElement("figure");
+  figure.textContent = "Drawn diagram";
+  drawnSources.set(figure, source);
+  source.replaceWith(figure);
+  const fresh = draftOf(html);
+  fresh.firstElementChild?.setAttribute("elementtiming", "not-on-figure");
+
+  paint(live, fresh, noOutlets);
+  expect(live.firstElementChild).toBe(figure);
+  expect(figure).not.toHaveAttribute("elementtiming");
+
+  const open = draftOf(html);
+  const pre = open.firstElementChild as HTMLPreElement;
+  const slices = reconcileMarkdown(live, open, noOutlets, noOutlets, pre, Infinity, false);
+  for (const _slice of slices) {
+    // Finish the reconciliation, including its incremental writes.
+  }
+  expect(live.firstElementChild).toBe(pre);
+  expect(live.textContent).toBe(source.textContent);
 });
 
 test("keeps the surviving list after an unchanged paragraph when both old lists contain x", () => {

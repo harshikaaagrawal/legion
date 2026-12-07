@@ -42,10 +42,12 @@ import (
 //   - one day's volume of runs at ten times the stated run rate, 200 deploy runs of 8 jobs and 600
 //     pull-request runs of 40 jobs, spread evenly over 5 minutes, one deploy run in four: each
 //     run's row (delivery.UpsertRun) and then its jobs in one statement (delivery.UpsertRunJobs);
-//   - after each deploy run's jobs, the deployed write (delivery.RecordDeployedEvents), which marks
-//     the pull request the run ships: a merged pull request of the deploy repository naming an
-//     issue, written before the measurement with its merge between that deploy run's creation and
-//     the one before it, so each deploy run ships one;
+//   - after each deploy run's jobs, its deploy (delivery.RecordProductionDeploys), the attribution
+//     to that deploy of the pull request the run ships (pull_request_deploys, which the
+//     reconcile's attribution step writes in production), and then the deployed write
+//     (delivery.RecordDeployedEvents), which marks that pull request: a merged pull request of the
+//     deploy repository naming an issue, written before the measurement with its merge between
+//     that deploy run's creation and the one before it, so each deploy run ships one;
 //   - one session-group write a second: a rename (delivery.UpdateSessionGroup, whose write is
 //     writeSessionGroup's) and, in place of every fifth, a delete (delivery.DeleteSessionGroup's
 //     batch), on groups created before the measurement.
@@ -398,17 +400,24 @@ func (p *farmPlan) created(index int64) time.Time {
 }
 
 // removeUnshipped deletes the pull requests planFarmDrive wrote that no deploy run of the window
-// shipped, once the measurement is over.
+// shipped, once the measurement is over, with any attribution of theirs: the next run's pull
+// requests take the numbers after the highest left, so they take these numbers again.
 func (p *farmPlan) removeUnshipped(r *farmReport, pool *store.Pool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	tag, err := pool.Exec(ctx, `delete from delivery_pull_requests where repo = $1 and number = any($2) and deployed_event_at is null`,
-		p.settings.DeployRepo, p.shipped)
+	var removed int64
+	err := pool.QueryRow(ctx, `with removed as (
+			delete from delivery_pull_requests where repo = $1 and number = any($2) and deployed_event_at is null
+			returning repo, number
+		), unattributed as (
+			delete from pull_request_deploys a using removed where a.repo = lower(removed.repo) and a.number = removed.number
+		)
+		select count(*) from removed`, p.settings.DeployRepo, p.shipped).Scan(&removed)
 	if err != nil {
 		r.fail("delete the pull requests no deploy run shipped: %v", err)
 		return
 	}
-	r.result("teardown deploy_prs_unshipped_deleted=%d", tag.RowsAffected())
+	r.result("teardown deploy_prs_unshipped_deleted=%d", removed)
 }
 
 // driveRuns writes a run each interval from the plan's start until ctx ends, one in four a deploy
@@ -481,6 +490,25 @@ func (p *farmPlan) writeRun(r *farmReport, writers map[string]*farmWriter, index
 	}
 	writers["run-jobs"].writes.Add(1)
 	if !deploy {
+		return
+	}
+	// The deploy the run's production job made, as the intake records it after the run's envelope,
+	// and the attribution of the pull request planFarmDrive merged for the run, between the deploy
+	// run before it and this one, which the reconcile's attribution step makes in production: the
+	// deployed write marks a pull request only once a deploy is attributed to it.
+	if _, err := delivery.RecordProductionDeploys(ctx, writers["deployed"].pool, p.settings); err != nil {
+		writers["deployed"].failures.Add(1)
+		r.fail("the deploy of run %d: %v", runID, err)
+		return
+	}
+	if _, err := writers["deployed"].pool.Exec(ctx, `insert into pull_request_deploys (repo, number, merge_sha, deploy_id)
+		select lower(pr.repo), pr.number, pr.merge_commit_sha, d.id
+		from delivery_pull_requests pr
+		join deploys d on d.source = 'delivery_run' and d.run_id = $2
+		where pr.repo = $1 and pr.merged_at >= $3 and pr.merged_at < $4 and pr.merge_commit_sha is not null
+		on conflict do nothing`, repo, runID, p.created(index-farmDeployEvery), created); err != nil {
+		writers["deployed"].failures.Add(1)
+		r.fail("the attribution to the deploy of run %d: %v", runID, err)
 		return
 	}
 	written, err := delivery.RecordDeployedEvents(ctx, writers["deployed"].pool, p.settings, p.broker)

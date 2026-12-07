@@ -1011,12 +1011,12 @@ describe("a card sent while the host sets up a prompt", () => {
     expect(host.sent).toEqual([]);
   });
 
-  // A switch to a new or resumed session (`agent-session.ts` `newSession` 17061-17063,
-  // `switchSession` 19019-19020, at the pinned tag) and a manual or extension compaction
-  // (`session-maintenance.ts` 1563-1564 at the pinned tag) disconnect the host from the agent
+  // A switch to a new or resumed session (`agent-session.ts` `newSession` 17831-17833,
+  // `switchSession` 19907-19908, at the pinned tag) and a manual or extension compaction
+  // (`session-maintenance.ts` 1586-1587 at the pinned tag) disconnect the host from the agent
   // before they abort a running run, so that run's `agent_end` never reaches an extension, and
   // the abort leaves the host idle at the `session_switch` or `session_compact` after it
-  // (`agent-session.ts` 16968-16994 at the pinned tag). A run the host drops with
+  // (`agent-session.ts` 17738-17764 at the pinned tag). A run the host drops with
   // neither (a switch or a compaction that fails after its abort) is over by the next prompt sent
   // from idle, whose `input` event finds the host idle. The extension tells the wake of each such
   // event (`noteIfIdle`), and a host idle there has no run, whatever the switch's reason. Each row
@@ -1075,9 +1075,9 @@ describe("a card sent while the host sets up a prompt", () => {
   });
 
   // A whole-session fork neither disconnects the agent nor aborts the run (`agent-session.ts`
-  // `fork`, 17208-17309 at the pinned tag), an automatic compaction runs while the host is busy with
-  // the run (between its steps, or in its post-run maintenance), and a steer typed into a running
-  // turn finds it busy too: the run goes on, and its cards keep their wake.
+  // `fork`, 17978-18079 at the pinned tag), an automatic compaction runs while the host is busy
+  // with the run (between its steps, or in its post-run maintenance), and a steer typed into a
+  // running turn finds it busy too: the run goes on, and its cards keep their wake.
   // A compaction between a run's steps hands its
   // `session_compact` and its `auto_compaction_end` to extensions detached, so the end can reach
   // the wake first. Each row is one event, run on a host of its own.

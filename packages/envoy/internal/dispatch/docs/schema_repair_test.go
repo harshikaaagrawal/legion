@@ -238,9 +238,9 @@ func TestSchemaRepairRefusesAnAskBlockTheContentRuleRefuses(t *testing.T) {
 	}
 }
 
-// A stored task item can pass the tree validator while the renderer rejects it: a checked task
-// whose empty first paragraph precedes a heading has no markdown representation the browser reads
-// back as a task. It remains repairable instead of failing room creation.
+// A stored tree can pass the tree validator while the renderer refuses it
+// (AppendRenderOnlySchemaViolationForTest): a callout with no block id has no id to write on its
+// directive line. It remains repairable instead of failing room creation.
 func TestStoredRenderOnlySchemaViolationLoadsForRepair(t *testing.T) {
 	t.Parallel()
 	database := storetest.Open(t)
@@ -249,6 +249,9 @@ func TestStoredRenderOnlySchemaViolationLoadsForRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := newSchemaRepairService(database)
+	// A settlement stamps the id the callout lacks, which repairs the tree, and the warmed room
+	// would arm one: it waits an hour, past the reads below that need the tree refused.
+	service.settle = time.Hour
 	testcleanup.Add(t, func() {
 		if err := docstest.Shutdown(t, context.Background(), service); err != nil {
 			t.Errorf("shutdown render-only service: %v", err)

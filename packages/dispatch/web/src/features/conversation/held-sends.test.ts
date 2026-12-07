@@ -1,5 +1,12 @@
-import { beforeAll, expect, jest, spyOn, test } from "bun:test";
-import { IDEMPOTENCY_KEY_TTL_MS } from "@legion/contracts/dispatch-api-constants";
+import { beforeAll, expect, jest, type Mock, spyOn, test } from "bun:test";
+import {
+  IDEMPOTENCY_KEY_TTL_MS,
+  IDEMPOTENCY_REPLAYED_HEADER,
+} from "@legion/contracts/dispatch-api-constants";
+import {
+  DISPATCH_TIMING_HEADER,
+  DISPATCH_TIMING_ID_HEADER,
+} from "@legion/contracts/dispatch-api-limits";
 import {
   type MutationKey,
   onlineManager,
@@ -10,12 +17,15 @@ import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 
 import { onFakeClock, settle } from "../../__tests__/fake-clock";
+import { mockFirstScreen } from "../../__tests__/first-screen-timing";
 import { type KeptTab, keptTab, keyMinted, UnloadTarget } from "../../__tests__/kept-sends-harness";
 import { keyedAttempt } from "../../__tests__/keyed-attempt";
-import { ApiError, api, NetworkError } from "../../api/client";
+import { ApiError, api, createApiClient, NetworkError } from "../../api/client";
 import { agentMessagesQuery } from "../../api/queries";
 import type { Comment, Message } from "../../api/types";
 import { useSending } from "../../hooks/useSending";
+import { identifyBrowserUser, startBrowserVisit } from "../../lib/browser-timings";
+import type { rumMark } from "../../lib/rum";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
 import {
   FIRST_BACKOFF_MS,
@@ -942,6 +952,250 @@ test("a session's sends are one line, shown and acted on from every surface of i
     }
   });
 });
+
+// A message the person discards while it waits behind an earlier one never goes out, so its Send
+// press is no run that waited: it gives no over-bound mark at its bound.
+test("a live Send discarded while it waits its turn gives no timing mark at its bound", async () => {
+  const main = document.createElement("main");
+  main.id = "main-content";
+  const front = document.createElement("section");
+  front.dataset.front = "true";
+  front.dataset.sessionId = "planner-session";
+  main.append(front);
+  const screen = mockFirstScreen(main);
+  const { mark, now } = screen;
+  const client = signedIn();
+  const createAgentMessage = spyOn(api, "createAgentMessage").mockImplementation(
+    () => Promise.withResolvers<Message>().promise
+  );
+  const path = "/agents/planner-session/live";
+  try {
+    // This visit starts no first-screen watcher: no load or press opened it.
+    identifyBrowserUser(undefined);
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    history.replaceState(null, "", path);
+    startBrowserVisit(path, "/agents/:sessionId/live", "live", undefined);
+    const live = renderHook(() => useSessionSends("planner-session"), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    try {
+      now.mockReturnValue(100);
+      const press = new MouseEvent("click", { bubbles: true, button: 0, cancelable: true });
+      Object.defineProperty(press, "isTrusted", { value: true });
+      Object.defineProperty(press, "timeStamp", { value: 100 });
+      act(() => {
+        live.result.current.send(["agent-live", "planner-session"], "one", "steer");
+        live.result.current.send(["agent-live", "planner-session"], "two", "steer", press);
+      });
+      await act(settle);
+      const waiting = live.result.current.pending.find((send) => send.draft.draft.body === "two");
+      if (waiting === undefined) throw new Error("The second Send is not held");
+      expect(waiting.status).toBe("waiting");
+      act(() => live.result.current.discard(waiting));
+      now.mockReturnValue(15_100);
+      act(() => jest.advanceTimersByTime(15_000));
+      expect(createAgentMessage).toHaveBeenCalledTimes(1);
+      expect(mark).not.toHaveBeenCalled();
+    } finally {
+      live.unmount();
+    }
+  } finally {
+    createAgentMessage.mockRestore();
+    identifyBrowserUser(undefined);
+    screen.restore();
+  }
+});
+
+/** Runs `body` on the live view of `planner-session`, under RUM's caught marks (`mark`) and the
+ *  held clock (`now`, `runFrame`; `mockFirstScreen`): the person presses Send on the view at
+ *  100 ms, and the send goes through the session's sends, the write store and the API client's
+ *  transport, which answers its first attempt `503` and its automatic retry under the same key,
+ *  1 s later, with what `retry` gives. `body` runs once that retry is out. */
+async function withRetriedSend(
+  retry: () => Promise<Response>,
+  body: (page: {
+    readonly front: HTMLElement;
+    readonly mark: Mock<typeof rumMark>;
+    readonly now: Mock<() => number>;
+    readonly runFrame: (at: number) => void;
+  }) => Promise<void>
+): Promise<void> {
+  const main = document.createElement("main");
+  main.id = "main-content";
+  const front = document.createElement("section");
+  front.dataset.front = "true";
+  front.dataset.sessionId = "planner-session";
+  main.append(front);
+  const screen = mockFirstScreen(main);
+  const client = signedIn();
+  const timed: (string | null)[] = [];
+  const transport = createApiClient(async (_input, init) => {
+    timed.push(new Headers(init?.headers).get(DISPATCH_TIMING_HEADER));
+    if (timed.length === 1) {
+      return Response.json({ code: "UNAVAILABLE", error: "down" }, { status: 503 });
+    }
+    return retry();
+  });
+  const createAgentMessage = spyOn(api, "createAgentMessage").mockImplementation(
+    (sessionID, input, bounds) => transport.createAgentMessage(sessionID, input, bounds)
+  );
+  const path = "/agents/planner-session/live";
+  try {
+    // This visit starts no first-screen watcher: no load or press opened it.
+    identifyBrowserUser(undefined);
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    history.replaceState(null, "", path);
+    startBrowserVisit(path, "/agents/:sessionId/live", "live", undefined);
+    const live = renderHook(() => useSessionSends("planner-session"), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    try {
+      screen.now.mockReturnValue(100);
+      const press = new MouseEvent("click", { bubbles: true, button: 0, cancelable: true });
+      Object.defineProperty(press, "isTrusted", { value: true });
+      Object.defineProperty(press, "target", { value: front });
+      Object.defineProperty(press, "timeStamp", { value: 100 });
+      act(() => {
+        live.result.current.send(["agent-live", "planner-session"], "one", "steer", press);
+      });
+      await act(settle);
+      expect(timed).toEqual(["1"]);
+      screen.now.mockReturnValue(100 + FIRST_BACKOFF_MS);
+      await act(async () => {
+        jest.advanceTimersByTime(FIRST_BACKOFF_MS);
+        await settle();
+      });
+      // Both attempts went out timed for the press.
+      expect(timed).toEqual(["1", "1"]);
+      await body({ front, mark: screen.mark, now: screen.now, runFrame: screen.runFrame });
+    } finally {
+      live.unmount();
+    }
+  } finally {
+    createAgentMessage.mockRestore();
+    identifyBrowserUser(undefined);
+    screen.restore();
+  }
+}
+
+// A Send whose attempt fails is made again under its key, and each attempt is timed for its
+// press: a failed attempt ends no run. Dispatch's refusal of a retry ends the write, and with it
+// the run, so the press gives no mark; a retry still out at the bound is named there as pending.
+test.each(["refused", "still out"] as const)(
+  "a live Send whose first attempt fails and whose retry is %s sends an over-bound mark only while its write is tried",
+  async (retry) => {
+    await withRetriedSend(
+      () =>
+        retry === "refused"
+          ? Promise.resolve(
+              Response.json({ code: "COMMENT_INPUT", error: "the body is empty" }, { status: 400 })
+            )
+          : Promise.withResolvers<Response>().promise,
+      async ({ mark, now }) => {
+        now.mockReturnValue(15_100);
+        await act(async () => {
+          jest.advanceTimersByTime(15_000 - FIRST_BACKOFF_MS);
+          await settle();
+        });
+        expect(mark.mock.calls).toEqual(
+          retry === "refused"
+            ? []
+            : [
+                [
+                  "dispatch.agent-live.send",
+                  {
+                    over_bound_ms: 15_000,
+                    press_to_mark_ms: 15_000,
+                    request_pending: true,
+                    request_route: "/api/v1/agents/{session_id}/messages",
+                  },
+                ],
+              ]
+        );
+      }
+    );
+  }
+);
+
+// The retry's answer lands the write, and the store's end of it leaves the press, whose answer an
+// attempt took, watching for its result: once the live view draws the person's saved turn, the
+// press sends one measured mark, timed from the press, that names the retry by its timing ID, or
+// by its route and the replay, with the attempts and the retry's own request time.
+test.each(["with its timing ID", "as Dispatch's replay"] as const)(
+  "a live Send whose first attempt fails and whose retry is answered %s sends one measured mark from its press",
+  async (answered) => {
+    const message = "00000000-0000-4000-8000-000000000041";
+    const timingId = "6b8adbc8-9422-4055-9250-4d858c646d17";
+    const answer = Promise.withResolvers<Response>();
+    await withRetriedSend(
+      () => answer.promise,
+      async ({ front, mark, now, runFrame }) => {
+        now.mockReturnValue(1_400);
+        await act(async () => {
+          answer.resolve(
+            Response.json(
+              { body: "one", deliveries: [], id: message },
+              {
+                headers:
+                  answered === "with its timing ID"
+                    ? { [DISPATCH_TIMING_ID_HEADER]: timingId }
+                    : { [IDEMPOTENCY_REPLAYED_HEADER]: "?1" },
+                status: 201,
+              }
+            )
+          );
+          await settle();
+        });
+        expect(mark.mock.calls.map(([name]) => name)).toEqual(["dispatch.send"]);
+        // The live view draws the person's saved turn.
+        const row = document.createElement("div");
+        row.dataset.agentTurn = "user";
+        row.dataset.messageId = `dispatch:${message}`;
+        const text = document.createElement("p");
+        text.setAttribute("elementtiming", "agent-live-content");
+        text.textContent = "one";
+        text.getBoundingClientRect = () => new DOMRect(0, 0, 20, 20);
+        row.append(text);
+        front.append(row);
+        runFrame(1_500);
+        runFrame(1_516);
+        expect(mark.mock.calls).toEqual([
+          [
+            "dispatch.send",
+            {
+              message_id: message,
+              request_attempts: 2,
+              send_view: "/agents/:sessionId/live",
+            },
+          ],
+          [
+            "dispatch.agent-live.send",
+            {
+              duration_ms: 1_416,
+              press_to_mark_ms: 1_416,
+              render_bound_ms: 16,
+              render_source: "frame_bound",
+              request_attempts: 2,
+              request_ms: 300,
+              request_route: "/api/v1/agents/{session_id}/messages",
+              ...(answered === "with its timing ID"
+                ? { request_id: timingId }
+                : { request_replayed: true }),
+            },
+          ],
+        ]);
+        now.mockReturnValue(20_000);
+        await act(async () => {
+          jest.advanceTimersByTime(20_000);
+          await settle();
+        });
+        expect(mark).toHaveBeenCalledTimes(2);
+      }
+    );
+  }
+);
 
 // Stop trying on a late send lets the attempt in flight answer and makes none after it; the send
 // is then refused stopped, and its Retry goes under the same key.

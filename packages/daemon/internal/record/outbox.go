@@ -170,11 +170,13 @@ const (
 // root behind it, and on the board lane it would wait behind a notice that waits as long as its
 // architect holds no role, while the news it sends is owed to every holder of the tree. It also
 // runs the read of an issue's checks for the judge of its close (close_read), a read of Dispatch
-// that writes nothing there and must not wait behind such a notice either, and the read of whether
-// a closed issue's work merged (merge_read), which reads Dispatch and GitHub and applies what it
-// read as a fact, as the close read does. The document that says
-// what the close waits for (close_wait_publish) is a write of the issue's Dispatch row, so it runs
-// on the board lane among the issue's other writes, ahead of the status write of its close.
+// that writes nothing there and must not wait behind such a notice either. The close read also
+// reads GitHub's merged pull request where the issue's merge snapshot is not complete
+// (Merge.Complete), and applies it as a fact. It also runs the read of whether a closed issue's
+// work merged (merge_read), which reads Dispatch and GitHub and applies what it read as a fact, as
+// the close read does. The document that says what the close waits for (close_wait_publish) is a
+// write of the issue's Dispatch row, so it runs on the board lane among the issue's other writes,
+// ahead of the status write of its close.
 // The record lane runs the writes of the records of the issue's work — each step's record and the
 // rating a retro gave the plan (step_record), and the plan of each run (plan_record) — on a lane of
 // their own, so a Dispatch that is slow to take a record, or one that backs a record off until it
@@ -545,14 +547,31 @@ type Notice struct {
 	// each other: created_at is the database's now() at the start of the fact's transaction
 	// (store/migrations/0004_record.up.sql), while the row is held from the engine's clock later
 	// in that same transaction (workflow's claimReady). A row the pacer let out at its join waited
-	// no turn, and its let-out writes PacedAt as PacedFrom (ReleaseHeldCatchUp), so the commit
-	// that came between the write and the join is not read as a wait.
+	// no turn (PacedTurns 0), and its line names no wait whatever this pair reads, so the commit
+	// that came between the write and the join is not read as a wait; its PacedAt is still the
+	// real let-out moment (ReleaseHeldCatchUp).
 	PacedFrom time.Time `json:"paced_from,omitzero"`
 	// PacedTurns is how many turns the pacing let out between the row's join of its queue and its
 	// own let-out (wakepace.Let.Turns), which the line its wake writes names beside the queue. The
 	// let-out writes it with PacedAt (ReleaseHeldCatchUp), and it goes where PacedAt goes: dropped
 	// at the publish, kept on a re-held copy.
 	PacedTurns int `json:"paced_turns,omitempty"`
+	// PacedDue, PacedPassedBy, PacedLeftAhead and PacedLate are the account of a held catch-up's
+	// wait that a machine's paced launch keeps of its own (supervise.WakeWait): the moment the
+	// pacer estimated for the row's place as it joined
+	// the queue, how many wakes went ahead of it after that join and how many waiting ahead of it
+	// gave their place up, and how long after the moment the limiter reserved for its turn that
+	// turn came (wakepace.Let.Late). The line its wake writes names them beside the moment the
+	// outbox published it (the daemon's wakeRan). The let-out writes them with PacedAt
+	// (ReleaseHeldCatchUp) for a row that waited in the queue, and none of them for a row the
+	// pacer let out at its join, which was given no due time; they go where PacedAt goes: dropped
+	// at the publish, kept on a re-held copy. A release before these fields refuses a row that
+	// carries them (DisallowUnknownFields), so the way back of
+	// 20261205212853_claim_launch_failure_times takes them off every notice.
+	PacedDue       time.Time     `json:"paced_due,omitzero"`
+	PacedPassedBy  int           `json:"paced_passed_by,omitempty"`
+	PacedLeftAhead int           `json:"paced_left_ahead,omitempty"`
+	PacedLate      time.Duration `json:"paced_late,omitempty"`
 	// ResendOf is the outbox row a re-held copy copies. The copy is published under that row's
 	// dedupe key (OutboxKey), so the listener's report of a failed forward names the original row,
 	// whichever copy failed (exceptionNotice), and the listener's role lane drops a copy that
@@ -1121,25 +1140,37 @@ type CatchUpIssue struct {
 func (Notice) OutboxKind() OutboxKind { return OutboxKindNotice }
 
 // Published is the notice the runner publishes for outbox row id, and the dedupe key it goes under:
-// a re-held copy goes under the key of the row it copies, and without ResendOf. The reserved
-// moment and the moment it was reserved from go out with neither: all three are the daemon's own
-// bookkeeping of the row, and what the pacing did says nothing to the architect that reads the
-// notice (the daemon's wakeRan writes it to the log instead). A re-held copy carries only what
-// the publish carried: the daemon's exceptionNotice decodes the listener's report into a notice
-// and puts nothing back, and only the receipt-timeout path restores the paced moments and turns
-// by hand (the daemon's noticeAnswered). Both then validate the copy before queueing it
-// (reholdNotice, through NewOutboxRow), so a field validateOutboxPayload requires for its kind,
-// as it requires CatchUp of a catch-up notice, is stripped here only together with a restore of
-// its own there, or every re-hold of that kind is refused for want of it
-// (record's TestAPublishedNoticeIsStillAValidOutboxPayload).
+// a re-held copy goes under the key of the row it copies, and without ResendOf. The account of
+// the wake pacing goes out with neither (WithPacingOf): it is the daemon's own bookkeeping of the
+// row, and what the pacing did says nothing to the architect that reads the notice (the daemon's
+// wakeRan writes it to the log instead). A re-held copy carries only what the publish carried:
+// the daemon's exceptionNotice decodes the listener's report into a notice and puts nothing back,
+// and only the receipt-timeout path restores the account by hand (the daemon's noticeAnswered).
+// Both then validate the copy before queueing it (reholdNotice, through NewOutboxRow), so a field
+// validateOutboxPayload requires for its kind, as it requires CatchUp of a catch-up notice, is
+// stripped here only together with a restore of its own there, or every re-hold of that kind is
+// refused for want of it (record's TestAPublishedNoticeIsStillAValidOutboxPayload).
 func (n Notice) Published(id int64) (Notice, string) {
-	n.PacedAt, n.PacedFrom, n.PacedTurns = time.Time{}, time.Time{}, 0
+	n = n.WithPacingOf(Notice{})
 	if n.ResendOf == 0 {
 		return n, OutboxKey(id)
 	}
 	copied := n.ResendOf
 	n.ResendOf = 0
 	return n, OutboxKey(copied)
+}
+
+// WithPacingOf is n carrying from's account of the wake pacing: the moment the pacing let the
+// catch-up out and the moment its hold began, the turns it waited, and the due time its join was
+// given with what moved it (PacedAt, PacedFrom, PacedTurns, PacedDue, PacedPassedBy,
+// PacedLeftAhead, PacedLate). It is the one statement of which fields that account is, for the
+// publish that strips it (Published, from the zero notice) and the re-hold that puts it back on
+// the copy (the daemon's noticeAnswered), so a field added to the account is stripped and carried
+// alike.
+func (n Notice) WithPacingOf(from Notice) Notice {
+	n.PacedAt, n.PacedFrom, n.PacedTurns = from.PacedAt, from.PacedFrom, from.PacedTurns
+	n.PacedDue, n.PacedPassedBy, n.PacedLeftAhead, n.PacedLate = from.PacedDue, from.PacedPassedBy, from.PacedLeftAhead, from.PacedLate
+	return n
 }
 
 // CatchUpHeldAt is the moment a catch-up the wake pacing holds is written at, in its row's
@@ -1621,6 +1652,27 @@ type SuperviseRequest struct {
 	// to the claim's retry, which forgets the session inside that one decision (supervise's
 	// RequestRetry), so a start that never ran leaves the session where it was.
 	FreshSession bool `json:"freshSession,omitempty"`
+	// Readmission names the person's re-admission that produced the start, a move of an issue back
+	// to todo (Readmission, Issue.Readmitted): admission's start of the promoted root's architect
+	// (workflow.Engine.StartPromotedArchitect), every start its return of the tree's mid-phase
+	// members writes (admit's startMidPhaseMembers: each phase worker's,
+	// workflow.Engine.StartPromotedWorker, and each other role's that has run), each start of the
+	// re-admitted issue's first phase, a root's or a child's (workflow's gateOpened: a child's own
+	// architect and the first step's worker), and each start a person's todo on a held root
+	// produces, which reopens no generation (workflow's releaseHeldRoot: the held phase's retry among
+	// them). A start such a move leaves to a later fact names it as well, from the wait that kept it
+	// (ChildrenWait.Readmission, HeldStart.Readmission, WaitedStart.Readmission). Such a start is a
+	// person's retry of its claim, and it starts the hour of the claim's failed launches over
+	// (supervise.Claim.LaunchFailureTimes): the outbox hands the
+	// re-admission to the decision that brings the claim back (supervise's RequestSpawn,
+	// RequestRuleResume and RequestRetry, which reaches a claim held for its failed launches too),
+	// and the claim records it as taken with the reset, so it resets each claim once, however often
+	// the outbox attempts the row, however many of the re-admission's starts reach the claim and
+	// whatever re-admission of another issue the claim took between (supervise.Claim.Readmissions).
+	// A start for any other reason carries none and leaves the hour.
+	// A release before this field refuses a row that carries it (DisallowUnknownFields), so the way
+	// back of 20261205212853_claim_launch_failure_times takes the key off every supervise row.
+	Readmission *Readmission `json:"readmission,omitempty"`
 	// Agent is the agent of the step the start is a run of, in the identity plan.Agent.ID gives
 	// (plan.AgentID): `key:<key>` for the agent of a key, `step:<place>:<task>` for the agent of a
 	// step with no key, or empty, a start that names none. Of a start that names none, of a claim
@@ -1657,11 +1709,10 @@ type SuperviseRequest struct {
 	// the outbox fences it on the open check and its look (the row acts only while the check is
 	// open at that look with the look open) instead of on the generation and the lingering tree.
 	CheckLook int `json:"checkLook,omitempty"`
-	// CheckOpenedAt is the check instance the look belongs to (ProductionCheck.OpenedAt, its ID):
-	// a later merge of the same issue replaces the check and counts its looks from one again, so a
-	// start row of the replaced check's look 1 would otherwise act on the new check's. The outbox
-	// finishes a start without acting when the issue's check is not the one it names; zero names
-	// no instance (a row queued before the field) and is not fenced.
+	// CheckOpenedAt identifies the check the look belongs to (ProductionCheck.OpenedAt).
+	// Each merge's check counts its looks from one. The outbox only starts the look of the
+	// check this row identifies. A zero opening is from a release before the field and
+	// can identify only the newest check at generation zero.
 	CheckOpenedAt time.Time `json:"checkOpenedAt,omitzero"`
 	// LookID is the secret look id of the look a start of a look starts (CheckLook): the id the
 	// check recorded for that look (ProductionCheck.LookID), which the start's Task gives the
@@ -2615,13 +2666,12 @@ type MergeReadAnswer struct {
 // production any more.
 //
 // Look is the look the check stood at when the wake was named, so a row left over from an earlier
-// look starts nothing; OpenedAt is the check instance it was named for
-// (ProductionCheck.OpenedAt), since a later merge of the same issue replaces the check and counts
-// its looks from one again — zero names no instance and is not fenced. WakeAt is the wake the row
-// was queued for (ProductionCheck.WakeAt, at the microsecond), so a row whose wake the check no
-// longer records, the one a failure between looks moved, starts nothing either; zero, a row a
-// release before this field queued, is not fenced. Reason is what the wake is, for the look's
-// wake and the log: the agent's own wake, or the retry of a look nobody reported.
+// look starts nothing. OpenedAt identifies the check, since each merge's check counts
+// its looks from one. A zero opening can identify only the newest check at generation zero.
+// WakeAt is when the row was queued to run (ProductionCheck.WakeAt, at the microsecond).
+// A wake the check no longer records starts nothing, such as one a failure between looks
+// moved. A zero wake, from a release before the field, is not fenced by time. Reason names
+// the cause in the task and log: an agent's requested wake or a retry of a silent look.
 type CheckWakeDue struct {
 	Look     int       `json:"look"`
 	OpenedAt time.Time `json:"openedAt,omitzero"`
@@ -2633,9 +2683,9 @@ func (CheckWakeDue) OutboxKind() OutboxKind { return OutboxKindCheckWake }
 
 // CheckLook is a look's bound: due at the look's wake plus the look bound, it ends look Look of
 // the issue's production check as a pending report would, when the look is still open then.
-// OpenedAt is the check instance the look is of (ProductionCheck.OpenedAt): a later merge of the
-// same issue replaces the check and counts its looks from one again, and a bound row of the
-// replaced check's look must not end the new check's; zero names no instance and is not fenced.
+// OpenedAt identifies the check whose look ends. A look bound from one merge must not end a
+// look of another check just because its number matches. A zero opening can identify only
+// the newest check at generation zero.
 type CheckLook struct {
 	Look     int       `json:"look"`
 	OpenedAt time.Time `json:"openedAt,omitzero"`
@@ -2645,7 +2695,11 @@ func (CheckLook) OutboxKind() OutboxKind { return OutboxKindCheckLook }
 
 // CheckBound is the whole check's bound, due at its bound_at: it starts the check's last look, or
 // defers while a look is open.
-type CheckBound struct{}
+type CheckBound struct {
+	// OpenedAt identifies the check whose whole-check bound is due. A zero opening from the
+	// release before reads as the issue's newest check.
+	OpenedAt time.Time `json:"openedAt,omitzero"`
+}
 
 func (CheckBound) OutboxKind() OutboxKind { return OutboxKindCheckBound }
 
@@ -3184,6 +3238,14 @@ func ConflictNotice(pr *PullRequest) string {
 // to). Head is the head that conflicted, Landed the head the merge left ("" before it lands), Base
 // the base branch, Phase the phase the issue stays in, PullRequest the pull request's number, and
 // Why the first of R0's reasons that held (MergeForward.Why), which the ask and the hold state.
+// Checks is the required checks that had no pass on the head when the ask was made
+// (MergeForward.Checks), for why ConflictCheckNotGreen, and empty for every other why: the ask
+// and the hold name each of them (mergeForwardReason). A row of that why that names none, as
+// every row a release before Checks queued does, gives the reason without the names. A row is
+// decoded strictly (DecodeOutboxPayload, DisallowUnknownFields), so a release before Checks
+// refuses a row that carries `checks`, and its rollback takes that key off the queued
+// merge_forward rows first (docs/kubernetes.md, "Rolling back the release that names the checks a
+// merge forward waits on").
 //
 // SentLaunch is carried by an ask the workflow sent again at a launch of the asked role's claim
 // (workflow's askAgain): that launch. An ask queued at a reopen carries the launch after the
@@ -3210,6 +3272,7 @@ type MergeForwardMessage struct {
 	Phase       phase.Phase      `json:"phase"`
 	PullRequest int              `json:"pullRequest"`
 	Why         ConflictWhy      `json:"why,omitempty"`
+	Checks      []string         `json:"checks,omitempty"`
 	SentLaunch  uint64           `json:"sentLaunch,omitempty"`
 }
 
@@ -3219,7 +3282,15 @@ func (MergeForwardMessage) OutboxKind() OutboxKind { return OutboxKindMergeForwa
 // (ConflictWhy), of the base branch base, and "" for any other word. validateOutboxPayload refuses
 // a row whose why this answers "" for, save the empty why of a landed or a review, which gives no
 // reason, so no message can go out with a reason it cannot state.
-func mergeForwardReason(why ConflictWhy, base string) string {
+//
+// For ConflictCheckNotGreen it says that the head conflicts with its base and names each of
+// checks, the required checks with no pass on the head (MergeForwardMessage.Checks), and with no
+// checks, as a row a release before them queued carries, it says that a check the base requires
+// has no pass on the head. A check's name is whoever wrote the workflow's text, and the sentence
+// is read into an agent's prompt, so each name is quoted as a Go string (strconv.Quote), as
+// workflow's settledChecks quotes the names it lists. Neither form says what GitHub runs: a head
+// that conflicts with its base can still have checks running.
+func mergeForwardReason(why ConflictWhy, base string, checks []string) string {
 	switch why {
 	case ConflictMergeNext:
 		return "The next step of the issue is the merge, and GitHub cannot merge a head that conflicts with its base."
@@ -3228,7 +3299,17 @@ func mergeForwardReason(why ConflictWhy, base string) string {
 	case ConflictRequiresCurrent:
 		return fmt.Sprintf("A ruleset of %s requires a pull request to be current with %s before it merges.", base, base)
 	case ConflictCheckNotGreen:
-		return fmt.Sprintf("A check that %s requires has not passed on this head, and GitHub runs no checks on a head that conflicts with its base.", base)
+		switch len(checks) {
+		case 0:
+			return fmt.Sprintf("This head conflicts with its base branch %s, and a check that %s requires has no pass on this head.", base, base)
+		case 1:
+			return fmt.Sprintf("This head conflicts with its base branch %s, and this check that %s requires has no pass on this head: %s.", base, base, strconv.Quote(checks[0]))
+		}
+		quoted := make([]string, len(checks))
+		for i, name := range checks {
+			quoted[i] = strconv.Quote(name)
+		}
+		return fmt.Sprintf("This head conflicts with its base branch %s, and each of these checks that %s requires has no pass on this head: %s.", base, base, strings.Join(quoted, ", "))
 	}
 	return ""
 }
@@ -3296,7 +3377,7 @@ func (p MergeForwardMessage) Message(issue, repo string) string {
 			" Merge %s forward in the issue workspace, $LEGION_WORKSPACE. Every role of the issue but the reviewer, which reads from a clone of its own, shares that one workspace."+
 			" Merge as skill://legion-worker/references/conflicts-and-rewrites.md says, and push the issue branch."+
 			" Write no handoff and make no completion for this forward merge.%s",
-			issue, pull, p.Head, p.Base, p.Phase, mergeForwardReason(p.Why, p.Base), p.Base, own)
+			issue, pull, p.Head, p.Base, p.Phase, mergeForwardReason(p.Why, p.Base, p.Checks), p.Base, own)
 	case MergeForwardHold:
 		where := fmt.Sprintf(" The implementer is asked to merge %s forward in the issue workspace, $LEGION_WORKSPACE, which you share with it.", p.Base)
 		stop, merger, keep := " Stop writing the workspace now.", "", " Keep your session and the jobs of your turn."
@@ -3315,7 +3396,7 @@ func (p MergeForwardMessage) Message(issue, repo string) string {
 			" Do not complete your phase at head %s. Complete it at the new head that the daemon names.%s"+
 			" The daemon tells you the new head when it lands."+
 			" A result you recorded at head %s stays a result of head %s.",
-			issue, pull, p.Head, p.Base, mergeForwardReason(p.Why, p.Base), where, p.Phase, stop, merger, p.Head, keep, p.Head, p.Head)
+			issue, pull, p.Head, p.Base, mergeForwardReason(p.Why, p.Base, p.Checks), where, p.Phase, stop, merger, p.Head, keep, p.Head, p.Head)
 	case MergeForwardLanded:
 		merge := ""
 		if p.Role == claim.RoleMerger && p.Phase == phase.Merging {
@@ -4187,7 +4268,7 @@ func validateOutboxPayload(issue string, payload OutboxPayload) error {
 		if landing != (value.Landed != "") {
 			return fmt.Errorf("a merge-forward landed or review names the head that landed, and an ask or a hold names none; a %s names %q", value.Step, value.Landed)
 		}
-		if mergeForwardReason(value.Why, value.Base) == "" && (value.Why != "" || !landing) {
+		if mergeForwardReason(value.Why, value.Base, nil) == "" && (value.Why != "" || !landing) {
 			return fmt.Errorf("a merge-forward ask or hold names why the daemon acted, as one of R0's reasons, and a landed or a review names one of them or none; a %s names %q", value.Step, value.Why)
 		}
 		if value.Step != MergeForwardAsk && value.SentLaunch != 0 {

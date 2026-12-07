@@ -4,7 +4,7 @@ Read this when the skill's wake table sends you here, and for the every-turn che
 
 ## Trees waiting on a root claim
 
-A root architect whose claim on its root was refused waits, and nothing tells it when the holder lets go. `dispatch read` each root (a record whose `tree` is its own key) that the summary's `active` line names and whose own line reads `<KEY> admitted <status>`. When `Claimed by:` is `nobody` or ends `· not running`, post `<KEY>: the claim is free; claim it again.` as a Dispatch comment on `<KEY>` that mentions `role:<token>`. Build the token as `skill://legion-controller/references/operations.md#a-request-to-another-session` says.
+A root architect whose claim on its root was refused waits, and nothing tells it when the holder lets go. `dispatch read` each root (a record whose `tree` is its own key) that the summary's `active` line names and whose own line reads `<KEY> admitted <status>`. When `Claimed by:` is `nobody` or ends `· not running`, post `The claim on this root, which <what it delivers> (dispatch://<KEY>), is free; claim it again.` as a Dispatch comment on `<KEY>` that mentions `role:<token>`. Build the token as `skill://legion-controller/references/operations.md#a-request-to-another-session` says.
 
 ## `tick`
 

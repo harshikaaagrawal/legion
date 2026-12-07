@@ -23,6 +23,7 @@ import (
 // Dispatch blocker shape holds: every issue of it waits by design, so it is silent, and a pass
 // that names the two trees of a plan's holds is a pass that still leaves a waiting tree alone.
 func TestAHoldOfAPlanIsNoWaitByDesign(t *testing.T) {
+	t.Parallel()
 	bound := deploymentBound(t, "")
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
@@ -65,6 +66,12 @@ func TestAHoldOfAPlanIsNoWaitByDesign(t *testing.T) {
 	blockedChild(heldParent, heldChild, "B1", "LEGION-619")
 	const stopped = "LEGION-620"
 	treeOf(stopped, "C", &record.Hold{From: phase.Merging, Reason: record.HoldTaskStopped})
+
+	// This case distinguishes waits from stops in a project that can still move.
+	// The two holds and the person waiting above do not make a working project by themselves.
+	const working = "LEGION-630"
+	seedQuietRoot(t, pool, working, "D", phase.Implementing)
+	seedClaim(t, records, working, working, claim.RoleImplementer, supervise.StateWorking)
 
 	// The premise, read from the one walk the measure reads (record.Waiting's second answer): each
 	// held root reads the word of its hold, the held parent's child the Dispatch blocker that

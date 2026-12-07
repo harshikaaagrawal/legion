@@ -1,0 +1,13 @@
+kind: Changed
+body: |-
+    `skills/legion-worker/references/tools.md` keeps `go vet` in an issue pod to the packages a
+    change touches, and sends a whole module's `go vet` and `go build` to CI on the pull request
+    with its test run. It adds two rules, each with its reason, that the agents of an issue share
+    one pod's memory: one compile, test run or build runs at a time across a role and its
+    subagents, and no command starts many processes at once, such as a loop that ends each step
+    with `&`. Its first item also says that the memory guard, where it would otherwise stop
+    nothing, stops a role's agent that grew by its floor, which ends that role's turn and starts
+    its session again with its task.
+time: 2026-12-03T17:26:44Z
+custom:
+    Issue: pr6959

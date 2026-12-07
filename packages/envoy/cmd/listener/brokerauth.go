@@ -143,6 +143,36 @@ func newBrokerTokens(config listenerBrokerConfig) *brokerTokens {
 	return &brokerTokens{config: config}
 }
 
+// spentProofRequestWait is the JetStream MaxWait of the spent-proof bucket's handle unless a test
+// sets another (withSpentProofRequestWait), which no deployment does: the bucket's open
+// (ensureSpentProofBucket) and every proof's record and give-back through that handle, which their
+// callers' own contexts bound besides (bus.BoundedOn).
+const spentProofRequestWait = 10 * time.Second
+
+// spentProofOption configures the spent-proof bucket's open (brokerTokens.open).
+type spentProofOption func(*spentProofOpts)
+
+type spentProofOpts struct {
+	// requestWait is the JetStream MaxWait open gives the bucket's handle, spentProofRequestWait
+	// unless a test sets it (withSpentProofRequestWait).
+	requestWait time.Duration
+}
+
+// withSpentProofRequestWait sets the JetStream MaxWait open gives the spent-proof bucket's handle,
+// which bounds the bucket's open and every proof's record and give-back made on it,
+// spentProofRequestWait (10 s) unless a test sets it: a test whose rows need each call answered
+// sets the time left to its shared give-up where it opens the bucket in its own process, and
+// main.go passes storeRequestWait, the wait a test build sets for the listener processes its rigs
+// start, so a call the server answers late is not ended at 10 s. A d of zero or less keeps
+// spentProofRequestWait; storeRequestWait is 0 in every deployed build, so no deployment sets it.
+func withSpentProofRequestWait(d time.Duration) spentProofOption {
+	return func(o *spentProofOpts) {
+		if d > 0 {
+			o.requestWait = d
+		}
+	}
+}
+
 // open opens the spent-proof bucket on conn's JetStream (ensureSpentProofBucket) and, on a listener
 // that takes broker tokens, builds the verifier over it. Every listener opens the bucket at its
 // start, whether or not it takes broker tokens: an edge listener's grant creates no bucket
@@ -150,9 +180,15 @@ func newBrokerTokens(config listenerBrokerConfig) *brokerTokens {
 // none and cannot open it refuses to start as every listener refuses a bucket of its own; one
 // that takes broker tokens on a bus with no JetStream fails here, naming EnvBrokerURL, rather than
 // falling back to a store in its own memory, which would let one replica accept a proof another
-// replica had already spent. ctx is the start's (bus.EnsureKeyValue).
-func (b *brokerTokens) open(ctx context.Context, conn *nats.Conn, replicas int) error {
-	js, err := conn.JetStream(nats.MaxWait(10 * time.Second))
+// replica had already spent. ctx is the start's (bus.EnsureKeyValue), and options are a test's
+// own or main.go's withSpentProofRequestWait(storeRequestWait()), which carries 0 and changes
+// nothing in a deployed build.
+func (b *brokerTokens) open(ctx context.Context, conn *nats.Conn, replicas int, options ...spentProofOption) error {
+	opts := spentProofOpts{requestWait: spentProofRequestWait}
+	for _, o := range options {
+		o(&opts)
+	}
+	js, err := conn.JetStream(nats.MaxWait(opts.requestWait))
 	if err != nil {
 		if b == nil {
 			return fmt.Errorf("JetStream for the spent-proof bucket %s: %w", bus.DPoPProofBucket, err)
@@ -488,6 +524,39 @@ func brokerCaller(r *http.Request) (ciphertoken.Caller, bool) {
 	return caller, ok
 }
 
+// daemonCaller reports whether r presented a Legion daemon's own broker token: a token whose
+// session is legion-daemon:<P> (ciphertoken.LegionDaemonSessionPrefix), whose scope is the named
+// project scope, whose one project is P, and which carries the broker's Legion status
+// (ciphertoken.Caller.LegionStatus, the scope word legion-status), the mark Dispatch reads a
+// daemon's token by (internal/dispatch/api's brokerTokenActor).
+//
+// No token but the daemon's own meets all four conditions, for three reasons:
+//   - The broker grants the Legion status to a daemon's own account entry alone: an entry that
+//     names a project P and fixes the session legion-daemon:P (the kubernetes identity
+//     provider's isLegionDaemon). Another entry that fixes such a session, a Google machine's or
+//     a workflow's, mints a token of that session in the named scope with its one project and no
+//     status, and so does an older broker for a session that named itself legion-daemon:<P>.
+//   - The broker refuses a request that names a legion-daemon: session for itself, at a trade
+//     and at a pod-session registration (exchange.DaemonNamed). So a person's token, and a
+//     restricted member's machine login, whose token is in the named scope with one project
+//     too, carry a session of their own, never a daemon's.
+//   - This listener's verifier serves no read-only token (brokerTokens.open sets no
+//     ciphertoken.Options.ServesReadOnly), so a token narrowed to reading, which keeps the
+//     projects of the same trade, reaches no route.
+//
+// What it lets a daemon do beyond its own session is what the shared bearer it replaces did, and
+// no more: make the clean stop of another session's registration (deleteSessionHandler), and send
+// its notices uncounted by the sender limit (senderLimit.take), since they have no sender. Each
+// route that reads it says which of the two it is.
+func daemonCaller(r *http.Request) bool {
+	caller, proved := brokerCaller(r)
+	if !proved || !caller.LegionStatus || caller.ProjectScope != ciphertoken.ProjectScopeNamed || len(caller.Projects) != 1 {
+		return false
+	}
+	project := caller.Projects[0]
+	return project != "" && caller.Session == ciphertoken.LegionDaemonSessionPrefix+project
+}
+
 // sessionNotBound is the refusal a write that acts as session gets from the credential the
 // request presented: empty when the request presented no broker token, or when the token names
 // this very session, and otherwise the message the route answers 403 with. It logs that refusal
@@ -510,7 +579,9 @@ func brokerCaller(r *http.Request) (ciphertoken.Caller, bool) {
 // (packages/envoy-client/src/broker-credential.ts). So the handoff's DELETE names the session its
 // own token names, and no rule beyond this one is needed to keep it working. The
 // client_instance_id that DELETE carries decides something else and keeps deciding it: which
-// client instance's registration under that one session id may be removed.
+// client instance's registration under that one session id may be removed. The one request a
+// route makes for another session without asking here is a Legion daemon's clean stop
+// (daemonCaller, deleteSessionHandler).
 //
 // An empty session is no refusal: the body names no session, so the request acts as none, and
 // nothing is recorded under another session's name. The two message routes alone allow that, and

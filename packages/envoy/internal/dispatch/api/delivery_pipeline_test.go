@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery/deliverytest"
 	"github.com/sjawhar/envoy/internal/dispatch/delivery/measures"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
@@ -272,6 +273,11 @@ func TestGetDeliveryPipelineComputesTheFixture(t *testing.T) {
 			t.Fatalf("seed PR %d: %v", pr.number, err)
 		}
 	}
+	// Each pull request's deploy, as the attribution step stores it over this linear main, and a
+	// deploy from the route before PR 11's merge (recordDeployBefore), the repository's first, so
+	// PR 11 counts its lead time.
+	deliverytest.ShipAsALinearHistory(t, pool)
+	recordDeployBefore(t, pool, "acme/widgets", pipelineFixtureTime(32, 6, 0))
 
 	raw, body := getDeliveryPipeline(t, handler, "at="+pipelineAt)
 	if want := []string{"2026-09-26", "2026-09-27", "2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"}; strings.Join(body.Days, ",") != strings.Join(want, ",") {

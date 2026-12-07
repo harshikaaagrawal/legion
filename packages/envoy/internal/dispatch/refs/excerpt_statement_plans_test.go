@@ -11,15 +11,15 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 )
 
-// TestExcerptStatementPlans prints the plans of the excerpt statements dispatch://INFRA-7790
-// changes, on the seeded measurement database DISPATCH_BENCH_DATABASE_URL names (benchtime): each
-// under EXPLAIN (ANALYZE, BUFFERS), its median of runs 2 to 12 with that run's plan, and no bound.
-// CI never sets the variable, so CI never runs it. The change's statements read
-// reference_excerpt_freshness, a table its migration adds, so no one schema holds both sides, and
-// each row is one side alone (benchtime.Before, After): the side the database's schema holds, read
-// from to_regclass('reference_excerpt_freshness') on the runner's connection.
+// TestExcerptStatementPlans prints the plans of the excerpt statements listed below, on the seeded
+// measurement database DISPATCH_BENCH_DATABASE_URL names (benchtime): each under EXPLAIN (ANALYZE,
+// BUFFERS), its median of runs 2 to 12 with that run's plan, and no bound, except the after side's
+// last row, which runs once. CI never sets the variable, so CI never runs it. This build's marking
+// reads reference_excerpt_freshness, a table its migration adds, so no one schema holds both
+// sides, and each row is one side alone (benchtime.Before, After): the side the database's schema
+// holds, read from to_regclass('reference_excerpt_freshness') on the runner's connection.
 // scripts/excerpt-writes.sh runs it twice on one database: at the base commit's schema, and again
-// once the head's server has migrated it.
+// once the head's server has migrated it and written a day of versions.
 //
 //   - Without the table, the database is at the base schema, and the rows are the before side:
 //     main's MarkStaleExcerpts, its one update over every mention holding an excerpt, as
@@ -28,8 +28,16 @@ import (
 //   - With it, the rows are the after side: MarkStaleExcerpts' list of the documents its walk
 //     owes, from the walk's start (staleExcerptsWalkStart) and staleExcerptsBatch documents at most
 //     (staleExcerptDocumentsQuery); its mark of the document citing the most cited issue that
-//     holds the most mention rows (markStaleDocumentStatement); and this build's StoredExcerpts of
-//     the most cited issue.
+//     holds the most mention rows (markStaleDocumentStatement); this build's StoredExcerpts of the
+//     most cited issue; and main's MarkStaleExcerpts as the previous build runs it on this schema,
+//     at a rollback or at a restart of a pod of that build, over the mentions this build left
+//     stamped below their document's latest version, after a line logging how many it sets owed.
+//     That last row runs once, in a transaction it rolls back (benchtime.AfterOnce), and after
+//     every other row: each rolled-back run of an update leaves a dead row version of every row it
+//     set, and with autovacuum off, as the script runs the database, each later run would read a
+//     table grown by that many row versions.
+//
+// It plans no statement that records an excerpt, nor ClearExcerpts, nor the read of ExcerptsMoved.
 //
 // The most cited issue is the issue target with the most artifact mention rows of refs, read from
 // the database and logged with that count. Each StoredExcerpts statement is the one the function
@@ -54,15 +62,8 @@ func TestExcerptStatementPlans(t *testing.T) {
 
 	if !freshness {
 		t.Log("reference excerpts: the database holds no reference_excerpt_freshness, so it is at the base schema and the rows are the before side")
-		marked := &execRecorder{}
-		if _, err := mainMarkStaleExcerpts(ctx, marked); err != nil {
-			t.Fatalf("record main's MarkStaleExcerpts: %v", err)
-		}
-		if len(marked.statements) != 1 {
-			t.Fatalf("main's MarkStaleExcerpts sent %d statements; the row measures its one", len(marked.statements))
-		}
 		runner.Before(t, "reference excerpts: main's MarkStaleExcerpts, its one update over every mention",
-			benchtime.Statement{SQL: marked.statements[0].sql, Args: marked.statements[0].args})
+			mainMarkingStatement(t))
 		runner.Before(t, "reference excerpts: main's StoredExcerpts of the most cited issue",
 			storedExcerptsRead(t, runner, "main's StoredExcerpts", mainStoredExcerpts, issue))
 		return
@@ -81,6 +82,34 @@ func TestExcerptStatementPlans(t *testing.T) {
 		benchtime.Statement{SQL: markStaleDocumentStatement, Args: []any{document}})
 	runner.After(t, "reference excerpts: StoredExcerpts of the most cited issue",
 		storedExcerptsRead(t, runner, "StoredExcerpts", StoredExcerpts, issue))
+	// The predicate of main's MarkStaleExcerpts (mainMarkStaleExcerpts): the mentions its update
+	// sets owed.
+	var stamped int64
+	if err := runner.Conn().QueryRow(ctx, `
+		select count(*) from refs r
+		where r.from_kind = 'artifact' and r.excerpt_version is not null
+		  and r.excerpt_version < (
+		    select coalesce(max(v.number), 0) from artifact_versions v where v.artifact_id = r.from_id::uuid
+		  )`).Scan(&stamped); err != nil {
+		t.Fatalf("count the mentions main's MarkStaleExcerpts sets owed: %v", err)
+	}
+	t.Logf("reference excerpts: main's MarkStaleExcerpts at a rollback sets %d artifact mention rows owed, each stamped below its document's latest version", stamped)
+	runner.AfterOnce(t, "reference excerpts: main's MarkStaleExcerpts at a rollback, over the rows this build left stamped below their document's latest version",
+		mainMarkingStatement(t))
+}
+
+// mainMarkingStatement is the one statement main's MarkStaleExcerpts sends, text and arguments,
+// recorded by an execRecorder, so nothing runs it here.
+func mainMarkingStatement(t *testing.T) benchtime.Statement {
+	t.Helper()
+	marked := &execRecorder{}
+	if _, err := mainMarkStaleExcerpts(context.Background(), marked); err != nil {
+		t.Fatalf("record main's MarkStaleExcerpts: %v", err)
+	}
+	if len(marked.statements) != 1 {
+		t.Fatalf("main's MarkStaleExcerpts sent %d statements; the row measures its one", len(marked.statements))
+	}
+	return benchtime.Statement{SQL: marked.statements[0].sql, Args: marked.statements[0].args}
 }
 
 // storedExcerptsRead is the statement read, StoredExcerpts or main's, sends for the mentions of the

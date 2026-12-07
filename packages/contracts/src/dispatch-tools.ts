@@ -7,6 +7,7 @@
 // `dispatch-tools-constants.ts` beside the tool schemas.
 export * from "./dispatch-tools-constants";
 
+import type { GraphNode, NodeStateInput, PointerInput } from "./dispatch-api.generated";
 import {
   DEFAULT_ISSUE_PAGE_LIMIT,
   DEFAULT_ISSUE_READ_EVENTS,
@@ -1246,6 +1247,77 @@ const RELATED_CHECK_RESULT =
   "which items it found and how it searched, that it searched and found nothing, or that no " +
   "check was made, why, and the dispatch search to run instead.";
 
+/** The node a reasoning tool names under an issue, written once for the tools that name one: the
+ *  node a lens looks at and the node a pointer goes out of. Dispatch finds it under the issue
+ *  (`FindNodeUnderIssue` in packages/envoy/internal/dispatch/api/node_address.go) and answers one
+ *  it does not hold there, or one the caller may not see, as a node that does not exist. */
+const NODE_UNDER_ISSUE =
+  "the dispatch:// address of a node of the issue you may see: the issue itself " +
+  "(dispatch://KEY-1), a document (dispatch://KEY-1/spec) or one of its blocks " +
+  "(dispatch://KEY-1/spec#b-<id>), an ask, a comment or a message or one of their blocks, or a " +
+  "lens (dispatch://lens/<uuid>), a finding (dispatch://lens/<uuid>#b-<id>), a risk " +
+  "(dispatch://risk/<uuid>) or a constraint (dispatch://constraint/<uuid>) of the issue; any " +
+  "other node is 404 NOT_FOUND";
+
+/** How a lens names its kind, written once for dispatch_lens's description and its argument. */
+const LENS_KIND_RULE =
+  "kind is the id of a lens_kind of the catalogue, such as pre-mortem, trade-off, inversion or " +
+  "botec (GET /api/v1/schema/blocks lists every kind under lens_kinds); an id the catalogue " +
+  "does not hold is refused with 400 INVALID_POINTER";
+
+/** What every write of a reasoning node (a lens, a finding, a risk, a constraint, a pointer)
+ *  sends and stores: Dispatch writes these at no event (`writeReasoningNodes` in
+ *  packages/envoy/internal/dispatch/api/reasoning_write.go). */
+const REASONING_WRITE_RULE =
+  "The write appends no event and notifies nobody: a reader finds what it wrote by reading it. " +
+  "A refused write stores nothing.";
+
+/** Who a node the reasoning tools write is for: every reader of its project, or its author alone
+ *  (graphstore's VisibilityProject and VisibilityAuthor). */
+export const NODE_VISIBILITIES = ["project", "author"] as const satisfies readonly NonNullable<
+  GraphNode["visibility"]
+>[];
+export type NodeVisibility = (typeof NODE_VISIBILITIES)[number];
+
+/** The pointer tuples dispatch_pointer writes out of a node, each held to its type rule by
+ *  graphstore's pointerRules. */
+export const POINTER_KINDS = [
+  "has_kind",
+  "triggered_by",
+  "constrained_by",
+  "prevented_by",
+] as const satisfies readonly PointerInput["kind"][];
+
+/** What dispatch_pointer does with one pointer tuple. */
+export const POINTER_ACTIONS = [
+  "append",
+  "retract",
+  "retarget",
+] as const satisfies readonly PointerInput["action"][];
+
+/** The node states dispatch_state writes; settled is dispatch_settle's alone. */
+export const WRITABLE_NODE_STATES = [
+  "proposed",
+  "overtaken",
+  "live",
+  "gone",
+] as const satisfies readonly NodeStateInput["state"][];
+
+/** The `visibility` argument of the tools that write a reasoning node, `what` naming the node. */
+function reasoningVisibility<E extends SchemaNode<E>>(z: SchemaApi<E>, what: string): E {
+  return z
+    .enum(NODE_VISIBILITIES)
+    .describe(
+      `Who ${what} for: project or author. Left out, it is the visibility of the node it is written under or on, and project where there is none; project under or on a node reserved for its author is refused with 400 VISIBILITY_WIDER_THAN_PARENT, naming both nodes. author keeps it to you alone and is refused with 403 AUTHOR_NAMES_NOBODY under the deployment's shared agent token, which proves no author.`
+    )
+    .optional();
+}
+
+/** dispatch_pointer's one cross-field rule: a retarget names the far end it moves from, and
+ *  nothing else does. Dispatch holds the same rule (`writePointer`, 400 POINTER_INPUT). */
+const POINTER_FROM_RULE =
+  "from goes with action retarget, and a retarget names it: the far end the node's pointer is at now.";
+
 export const dispatchToolSpecs = [
   {
     name: "dispatch_issue",
@@ -2211,16 +2283,19 @@ export const dispatchToolSpecs = [
       "Apply deterministic document edits: replace or delete quoted text, insert markdown at an anchor, retype an identified paragraph or typed block into a schema-declared typed block, delete or move a whole block by its id, or delete a table row or column in place. " +
       "Do not use it for review feedback or for reading; use dispatch comment, dispatch suggest, or dispatch doc-read instead. " +
       "For replace, delete, and quote anchors, find text as rendered: inline Markdown (**bold**, `code`) is tolerated and must be balanced; a leading '# ' matches a heading at any level whose whole text is the rest. A find that opens with a list marker ('- ', '5. ', with an optional '[ ] ' or '[x] ' after it) and matches no text as written selects an item of that kind of list whose text starts with the rest, its number not matched and a box matching only a task item in that state. A find or quote anchor stays inside one block, and in a table inside one cell: ' | ' is the boundary markdown writes between two cells, not text a cell holds, so a quote that runs across cells is refused, naming the cells; change several cells with one operation per cell in the same batch, and anchor on one cell's text. replace parses with as markdown, as insert parses its markdown: a with that parses to one paragraph is the new text of the matched span, and one that parses to blocks ('---' over a paragraph, a list, a table, two paragraphs) writes those blocks where the match sits, so a marker of a different kind from the block's own opens the block it names ('4. Design' is an ordered list, which a heading cannot hold) unless you escape it ('4\\. Design'). A with that opens with a marker of the same kind as the matched block's own would write it twice and is INVALID_OP - including prose that merely looks like one ('1999. was a year' into an ordered item), which you write as text by escaping it ('1999\\. was a year'). The exceptions are an item a find's list marker selected (it matched no text as written): replace(find=\"5. Old\", with=\"5. New\") gives the item the text 'New' under its own number, and a with that is the marker alone is INVALID_OP; and a heading rename whose find carried a heading marker: replace(find=\"## Old\", with=\"## New\") gives '## New', where a different level applies only when find named the heading's actual level (find \"## Old\" with \"### New\" makes it an h3), since '# ' selects a heading without naming its level. A task item (`- [ ]` / `- [x]`) is ticked the same way: when find matches from the start of the item's text and with opens with '[x] ' or '[ ] ', the opening sets the item's box and the rest is its new text (replace(find=\"Write it\", with=\"[x] Write it\") ticks it); the same opening over a plain list item or a paragraph stays literal text. Any non-empty with that renders to no text - whitespace alone - is INVALID_OP rather than a silent deletion; pass an empty with to delete the matched text on purpose - a list item, quote, typed block or footnote definition left holding only the emptied paragraph keeps it. " +
-      "The blocks a with writes are refused, with the document unchanged, where the block holding the match cannot hold them: a heading and any cell of a table, which hold one line of text, and a typed block whose content rule they break - write that block's new text alone, and insert the blocks beside it. A hard break in with is INVALID_OP when the matched text is in a heading or a table cell, which are written on one line. In a table cell, with is the cell's text: write a | in it bare, in code too, since code whose text has an odd run of backslashes right before a | cannot be stored in a cell and is INVALID_OP, naming the cell. " +
-      "A delete whose find is a block's entire text removes the block (a list emptied of its items goes too); delete with block removes any block by id, and move with block relocates one. A delete or retype that would take an ask block out of the document while its ask is open is refused, with nothing sent; an answered ask block stays in its document (only a resolved one may be removed, and an agent's removal or retype of an answered one is refused 409 ANSWERED_ASK_KEPT). delete_row and delete_column take a table block and a zero-based index, preserving the table block id and refusing to remove cells with open asks or unresolved comments. " +
+      "The blocks a with writes are refused, with the document unchanged, where the block holding the match cannot hold them: a heading and any cell of a table, which hold one line of text, and a typed block whose content rule they break - write that block's new text alone, and insert the blocks beside it (beside a typed block, anchor the insert on the typed block's own block:<id>). A hard break in with is INVALID_OP when the matched text is in a heading or a table cell, which are written on one line. In a table cell, with is the cell's text: write a | in it bare, in code too, since code whose text has an odd run of backslashes right before a | cannot be stored in a cell and is INVALID_OP, naming the cell. " +
+      "A delete whose find is a block's entire text removes the block (a list emptied of its items goes too), and one whose find's list marker selected an item removes that whole item, the items nested in it included; delete with block removes any block by id, and move with block relocates one. A delete or retype that would take an ask block out of the document while its ask is open is refused, with nothing sent; an answered ask block stays in its document (only a resolved one may be removed, and an agent's removal or retype of an answered one is refused 409 ANSWERED_ASK_KEPT). delete_row and delete_column take a table block and a zero-based index, preserving the table block id and refusing to remove cells with open asks or unresolved comments. " +
+      "The ops apply in order, each reading the document as the ops before it left it, and none removes or changes a block it does not name: a delete of a block removes all it holds but the blocks an earlier insert or move wrote into it, so a list an earlier insert joined to it stays where it stood. An op whose block field names a block an earlier delete with block removed, that block or one inside it, is refused with INVALID_OP naming that delete; an after or before anchor block:<id> naming such a block, and an op naming any other block, text or heading an earlier op removed, get TARGET_NOT_FOUND, the document unchanged. " +
+      "An insert anchored on a block lands beside that block, inside the block's own parent: the innermost typed block, list item or blockquote holding it, or the document. Markdown that parent's content rule cannot hold there (a heading in a requirement, a paragraph after an ask's options) is refused with INSERT_DOES_NOT_FIT, nothing written; to write beside a typed block, anchor on the typed block's own block:<id>. " +
+      "A move lands the same way, so a block moved beside a requirement's paragraph lands in the requirement; a moved block that parent's content rule cannot hold there is refused with INSERT_DOES_NOT_FIT too, and a list item moves among the items of the innermost list holding its anchor. " +
       'Insert and move anchors also accept "start", "end", "heading:<exact heading text>", and "block:<id>"; dispatch doc-read --blocks lists every block\'s id, type, opening words and token, and each table\'s rows and cells with the indexes delete_row and delete_column take (GET /api/v1/artifacts/{artifact UUID}/blocks serves the same list). ' +
       'An insert writes inside a block instead with into, "block:<id>", after that block\'s last child: that is how a reading goes into a decision or an answered ask. ' +
-      "Optionally require the state just read: precondition selects exactly one of a document token from dispatch doc-read, or block {id, token} values from dispatch doc-read --blocks. A block guard must include every block the batch changes; Dispatch resolves quote targets and rejects an uncovered batch rather than applying it. Use a document token for insert or move, which depend on document order. Prefer block tokens when the covered content blocks are independent sections. Tokens include inline marks, so a fresh human comment also makes a stale edit fail. PRECONDITION_FAILED means re-read. " +
+      "Optionally require the state just read: precondition selects exactly one of a document token from dispatch doc-read, or block {id, token} values from dispatch doc-read --blocks. A block guard must include the block each op names or whose text it matches, and for a move the block it moves; Dispatch resolves quote targets and rejects an uncovered batch rather than applying it, naming each block it lacks. A guarded removal is refused when it takes a block that neither the guard names nor a named block contains, such as the nested lists of a list item a find's marker selects: it is refused with PRECONDITION_FAILED and nothing is written, and the refusal's unguarded_blocks, and a line of it, name each such block with the token it carries now. A list or quote a removal empties of blocks the guard covers is taken. A typed block a replace's with of blocks rewrites in place under its own id the guard need not name: the result's unguarded_blocks, and a line of the result, name each such block the guard left out with the token it carried before the edit, and naming it in the guard refuses the edit with PRECONDITION_FAILED if it changed. Use a document token for insert or move, which depend on document order. Prefer block tokens when the covered content blocks are independent sections. Tokens include inline marks, so a fresh human comment also makes a stale edit fail. A PRECONDITION_FAILED carrying unguarded_blocks is answered by comparing each block's token there with the token your own read listed for it, never by sending the token it names: where they match, add the block to precondition.blocks at the token you read and send the edit again; where they differ, or your read listed no token for it, another writer changed or added that block since your read, so read the document again before you remove it. Any other PRECONDITION_FAILED means re-read. " +
       `${WRITE_REFUSAL_RETRY} ` +
       `${CI_CHECK_RULE} ` +
       "The result carries the document token this edit produced, so a chain of guarded edits passes each result's token as the next edit's precondition with no dispatch doc-read between them. " +
       "A batch that leaves the document exactly as it was mints no version, named or not, and the result says nothing changed and names each operation that did nothing. " +
-      "A change a browser removes while the edit is in flight is never reported as applied: EDIT_LOST_TO_CONCURRENT_CHANGE means the write was refused and nothing was written, so re-read the document and decide again, as with PRECONDITION_FAILED; lost_ops on a successful result names operations whose text the live document no longer has, because the deletion landed after the version was written. " +
+      "A change a browser removes while the edit is in flight is never reported as applied: EDIT_LOST_TO_CONCURRENT_CHANGE means the write was refused and nothing was written, so re-read the document and decide again, as with a PRECONDITION_FAILED that carries no unguarded_blocks; lost_ops on a successful result names operations whose text the live document no longer has, because the deletion landed after the version was written. " +
       "Several paragraphs, or a list, go in one replace, since with writes the blocks its markdown names; blocks beside a block go in one insert, since two inserts at one anchor come out reversed. The result prints the markdown of each block the edit wrote, so read that rather than the document again. " +
       "Each ask block the edit adds gets the related-item check dispatch ask gets, waiting at most five seconds for all of them together: the result prints, after its first line, `Ask block <id>:` and what that check found, that it found nothing, or that it was not made and why. " +
       "A block id written as {#id} longer than 256 bytes is stored, but its block is no graph node, so no reference reaches it. " +
@@ -2252,7 +2327,7 @@ export const dispatchToolSpecs = [
               with: z
                 .string()
                 .describe(
-                  "Replacement text for replace, which every replace names: an empty value deletes the match on purpose. A replace takes op, find, with and occurrence alone, and one without with, or carrying any other key whatever it holds, is refused before it is sent, and by the server with 400 REPLACE_FIELDS, the document unchanged. Inside a code block, with is the code's literal text as sent (line breaks at its end do not survive a read); elsewhere parsed as markdown, as insert's markdown is. Text that parses to one paragraph is written inside the matched block, where a backslash escape keeps prose that merely looks like a marker, a leading '[x] ' or '[ ] ' over a task item's text matched from its start sets the item's checkbox, and any non-empty value that renders to no text is refused - only an empty value deletes the match. Text that parses to blocks ('---' over a paragraph, a list, a table, two paragraphs) writes those blocks where the match sits, fitted as the editor fits them, and is refused, with the document unchanged, where the block holding the match cannot hold them: a heading, any cell of a table, and a typed block whose content rule they break. A leading marker of the same kind as the matched block's own is refused either way, since the block renders it already, unless it is a heading rename (where a level named by find is what lets with change it) or an item find's own marker selected. A CR LF or a lone carriage return in it is written as a line feed."
+                  "Replacement text for replace, which every replace names: an empty value deletes the match on purpose. A replace takes op, find, with and occurrence alone, and one without with, or carrying any other key whatever it holds, is refused before it is sent, and by the server with 400 REPLACE_FIELDS, the document unchanged. Inside a code block, with is the code's literal text as sent (line breaks at its end do not survive a read); elsewhere parsed as markdown, as insert's markdown is. Text that parses to one paragraph is written inside the matched block, where a backslash escape keeps prose that merely looks like a marker, a leading '[x] ' or '[ ] ' over a task item's text matched from its start sets the item's checkbox, and any non-empty value that renders to no text is refused - only an empty value deletes the match. Such text keeps every bold, italic, strikethrough, link or code span the match lies wholly inside, so replacing 'said' in '**Sami said bold**' gives '**Sami answered bold**'; a find that spells a span's own markup ('**Sami bold**') lets with decide that span's formatting, keeping it by writing it or dropping it by leaving it off. A find that matched the text as written spells no markup: '2*3*4' in '*a 2\\*3\\*4 b*' is the span's own text, so the italic stays. A find that crosses a span's edge, covering text inside it and text outside it ('wrote this' where only 'this' is a link), is refused with 400 FIND_CROSSES_SPAN, naming the span and the find that keeps the text it names, and nothing is written: spell the span's markup over the part of it find covers ('wrote [this](https://example.com/Sami)', a link with the URL and title it has), which lets with decide that part's formatting. A bold or italic span the find cuts so that its kept part would end or start on a space is refused, and no find keeps that range ('bold now' and '**bold** now' over '**Sami said bold** now'): move the space out of the span. A link the edit removes whole must be spelled as it is wherever find spells it, since the edit would remove a link another writer may have changed: a find, a replace's or a delete's, that spells it with another URL or title is refused the same way, over the link's whole text ('[this](https://wrong.example/9)') or over part of it where the edit removes the rest - a delete whose list marker selects the item holding the link, or a with of blocks, which drops the whitespace beside find - while an edit that removes only part of any other link changes only the text find names, and the rest of the link keeps the document's URL and title. A find, a replace's or a delete's, over part of a link written as its own text (a bare URL, an autolink, a www link, an email address) is refused the same way whatever it spells, since the link would show one address and go to another: find the whole link text the refusal names, with the whole new address in with. A find over the whole text of such a link spells its markup, so with decides the link: an address in with is a link to that address, and words that are no address are written with no link. No find spells strikethrough's markup, so replace the text outside a struck span in an operation of its own. Text that parses to blocks ('---' over a paragraph, a list, a table, two paragraphs) writes those blocks where the match sits, fitted as the editor fits them, and keeps none of the spans the match lies inside; it is refused, with the document unchanged, where the block holding the match cannot hold them: a heading, any cell of a table, and a typed block whose content rule they break. A leading marker of the same kind as the matched block's own is refused either way, since the block renders it already, unless it is a heading rename (where a level named by find is what lets with change it) or an item find's own marker selected. A CR LF or a lone carriage return in it is written as a line feed."
                 )
                 .optional(),
               occurrence: z
@@ -3643,6 +3718,400 @@ export const dispatchToolSpecs = [
         z,
         "It lists the asks that were open at that time. It leaves out the parts that keep no history: Unread threads, Credential requests and snoozes."
       ),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_lens",
+    example: {
+      issue: "DSP-1",
+      on: "dispatch://DSP-1/spec",
+      kind: "trade-off",
+      findings: ["A second region doubles the write path's cost."],
+    },
+    description:
+      "Invoke a lens on one node of an issue: one analysis, of one kind of the lens catalogue, " +
+      `logged under the node it looks at. ${LENS_KIND_RULE}, and a call naming no kind with 400 ` +
+      `LENS_KIND_REQUIRED. on is ${NODE_UNDER_ISSUE}; an on that is gone is refused with 409 ` +
+      "NODE_GONE, naming it. verdict is what the analysis concluded. " +
+      "Each findings item is one finding of the lens, in order; add one later with dispatch " +
+      "finding. A pre-mortem's findings are its risks: write each with dispatch risk. " +
+      "triggered_by is the dispatch://lens/<uuid> address of the lens of the issue whose " +
+      "finding asked for this one. Change a lens's kind, or add or remove a triggered_by, with " +
+      "dispatch pointer; a lens of kind pre-mortem keeps that kind. The result names the lens's " +
+      "dispatch://lens/<uuid> address and each finding's dispatch://lens/<uuid>#b-<id> address. " +
+      `${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      on: z.string({ min: 1 }).describe(`The node the lens looks at: ${NODE_UNDER_ISSUE}.`),
+      kind: z.string({ min: 1 }).describe(`The lens's kind. ${LENS_KIND_RULE}.`),
+      verdict: z.string({ min: 1 }).describe("What the analysis concluded.").optional(),
+      findings: z
+        .array(z.string({ min: 1 }), { min: 1 })
+        .describe("The lens's findings, in order, each the text of one finding block.")
+        .optional(),
+      triggered_by: z
+        .string({ min: 1 })
+        .describe(
+          "The dispatch://lens/<uuid> address of the lens of the issue whose finding asked for this one."
+        )
+        .optional(),
+      visibility: reasoningVisibility(z, "the lens and its findings are"),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_finding",
+    example: {
+      issue: "DSP-1",
+      lens: "dispatch://lens/01234567-0000-4000-8000-000000000001",
+      text: "The cache doubles the write path's cost.",
+    },
+    description:
+      "Add one finding to a lens invoked with dispatch lens: one block of the lens's finding, " +
+      "after every finding it holds, at an address of its own, dispatch://lens/<uuid>#b-<id>. " +
+      "lens is the lens's dispatch://lens/<uuid> address; a lens outside the issue, or one you " +
+      "may not see, is 404 NOT_FOUND, a gone lens is 409 NODE_GONE, naming it, and a node that " +
+      "is no lens is 400 INVALID_POINTER. With no visibility the finding is for whoever its " +
+      "lens is for, and project under a lens kept for its author is refused with 400 " +
+      "VISIBILITY_WIDER_THAN_PARENT, naming the finding and the lens. A pre-mortem's " +
+      "findings are its risks: write each with dispatch risk. The result names the finding's " +
+      `address. ${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      lens: z
+        .string({ min: 1 })
+        .describe("The dispatch://lens/<uuid> address of the lens the finding belongs to."),
+      text: z.string({ min: 1 }).describe("The finding's text."),
+      visibility: reasoningVisibility(z, "the finding is"),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_risk",
+    example: {
+      issue: "DSP-1",
+      lens: "dispatch://lens/01234567-0000-4000-8000-000000000001",
+      heading: "The migration locks the table for minutes.",
+      early_warning: "Writes queue behind the migration's lock.",
+      prevention: "Build the index concurrently.",
+    },
+    description:
+      "Write one risk under a pre-mortem lens of an issue: the failure it names (heading), the " +
+      "sign it is seen coming by (early_warning) and what keeps it from happening (prevention). " +
+      "lens is the dispatch://lens/<uuid> address of a lens of kind pre-mortem; a lens of any " +
+      "other kind is refused with 400 INVALID_POINTER, which says a risk belongs under a " +
+      "pre-mortem. prevented_by is the dispatch:// address of a check block that covers the " +
+      "risk, of any issue of the issue's project " +
+      "(dispatch://KEY-1/artifact/verification-md#b-<id>); a block that is no check, a check " +
+      "of another project and a check of a retired document are 400 INVALID_POINTER, the last " +
+      "two naming the check. Add a second check, or move one, with dispatch pointer. A lens " +
+      "outside the issue, and a lens or a check you may not see, are 404 NOT_FOUND, and a gone " +
+      "lens is 409 NODE_GONE, naming it. The result names the risk's dispatch://risk/<uuid> " +
+      "address. " +
+      `${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      lens: z
+        .string({ min: 1 })
+        .describe("The dispatch://lens/<uuid> address of the pre-mortem the risk stands under."),
+      heading: z.string({ min: 1 }).describe("The failure the risk names."),
+      early_warning: z.string({ min: 1 }).describe("The sign the failure is seen coming by."),
+      prevention: z.string({ min: 1 }).describe("What keeps the failure from happening."),
+      prevented_by: z
+        .string({ min: 1 })
+        .describe(
+          "The dispatch:// address of a check block that covers the risk, of any issue of the issue's project."
+        )
+        .optional(),
+      visibility: reasoningVisibility(z, "the risk is"),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_constraint",
+    example: {
+      issue: "DSP-1",
+      standard: "RFC 9110",
+      reference: "section 9.2.2, idempotent methods",
+    },
+    description:
+      "Write one constraint under an issue: what forced a requirement from outside the " +
+      "conversation. A constraint is a standard with its reference (standard, reference), or a " +
+      "measurement with its value and where it was taken (measurement, value, taken_where); a " +
+      "call that is neither, leaves out a field of its shape, or names fields of both is " +
+      "refused with 400 CONSTRAINT_INPUT. Point a requirement of the issue's spec at it with " +
+      "dispatch pointer (kind constrained_by). The result names the constraint's " +
+      "dispatch://constraint/<uuid> address; dispatch constraints lists the issue's constraints. " +
+      `${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      standard: z.string({ min: 1 }).describe("The standard, with reference.").optional(),
+      reference: z
+        .string({ min: 1 })
+        .describe("Where in the standard the requirement comes from.")
+        .optional(),
+      measurement: z
+        .string({ min: 1 })
+        .describe("What was measured, with value and taken_where.")
+        .optional(),
+      value: z.string({ min: 1 }).describe("The value the measurement read.").optional(),
+      taken_where: z
+        .string({ min: 1 })
+        .describe("Where, and on what, the measurement was taken.")
+        .optional(),
+      visibility: reasoningVisibility(z, "the constraint is"),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_constraints",
+    example: { issue: "DSP-1" },
+    description:
+      "List the constraints under an issue that you may see, in the order they were written: " +
+      "each one's dispatch://constraint/<uuid> address, its standard and reference or its " +
+      "measurement, value and where it was taken, who wrote it (a person or a session: under " +
+      "the deployment's shared agent token the session the call named, and nobody where the " +
+      "write named only a workload), its state, and author where it is yours alone. " +
+      ISSUE_REFERENCE,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_pointer",
+    example: {
+      issue: "DSP-1",
+      node: "dispatch://lens/01234567-0000-4000-8000-000000000001",
+      kind: "has_kind",
+      action: "retarget",
+      from: "trade-off",
+      to: "botec",
+    },
+    description:
+      "Append, retract or retarget one pointer out of a node of an issue. kind is has_kind (a " +
+      "lens to its kind, from and to being lens_kind ids such as trade-off), triggered_by (a " +
+      "lens to a lens of the issue invoked before it, whose finding asked for it), " +
+      "constrained_by (a requirement block of the issue's spec to a constraint of the issue or " +
+      "of the catalogue, dispatch://constraint/<uuid>) or prevented_by (a risk to a check block " +
+      "that covers it, of any issue of the issue's project). action append adds a pointer at to, " +
+      "retract removes the one at to, and retarget moves the one at from to to in one write. " +
+      "node is the dispatch:// address of the node the pointer goes out of. Dispatch holds " +
+      "every pointer to its type rule: a far end of the wrong type, a prevented_by at a check of " +
+      "another project or of a retired document (naming the check), a triggered_by at the lens " +
+      "itself or at a lens invoked after it (naming both lenses), so no trigger closes a " +
+      "cycle, and a lens left with no kind are refused with 400 INVALID_POINTER, and a second " +
+      "has_kind on a lens, or a retarget of a pre-mortem's kind away from pre-mortem, with 409 " +
+      "POINTER_ALREADY_ASSERTED. A node outside the issue, a far end outside it (but a " +
+      "has_kind's lens_kind, a constrained_by's constraint of the catalogue, which stand under " +
+      "no issue, and a prevented_by's check of another issue of the project), one you may not " +
+      "see, and a pointer to retract or retarget that the node does not hold are 404 NOT_FOUND; " +
+      "a gone far end answers the same, and a gone node, the one the pointer goes out of, is 409 " +
+      "NODE_GONE, naming it. No pointer moves a node to another " +
+      `parent. ${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      node: z.string({ min: 1 }).describe(`The node the pointer goes out of: ${NODE_UNDER_ISSUE}.`),
+      kind: z.enum(POINTER_KINDS).describe("The pointer's kind."),
+      action: z
+        .enum(POINTER_ACTIONS)
+        .describe("append adds a pointer at to; retract removes it; retarget moves it from from."),
+      to: z
+        .string({ min: 1 })
+        .describe(
+          "The pointer's far end: the one added or removed, or the one a retarget moves it to. A has_kind's is a lens_kind id; a constrained_by's is the dispatch://constraint/<uuid> address of a constraint of the issue or of the catalogue; a prevented_by's is the dispatch:// address of a check block of any issue of the issue's project; any other is a dispatch:// address of the issue."
+        ),
+      from: z
+        .string({ min: 1 })
+        .describe("For retarget alone: the far end the node's pointer is at now.")
+        .optional(),
+    }),
+    validation: {
+      check: (value) => {
+        const { action, from } = value as { readonly action?: unknown; readonly from?: unknown };
+        return (action === "retarget") === (typeof from === "string");
+      },
+      message: POINTER_FROM_RULE,
+    },
+    strict: true,
+  },
+  {
+    name: "dispatch_lenses",
+    example: { on: "dispatch://DSP-1/spec" },
+    description:
+      "Read the lenses invoked on one node, in the order they were invoked, and each chain of " +
+      "triggered lenses they stand in. on is the dispatch:// address of any node you may see: an " +
+      "issue, a document or a block of one, an ask, a comment or a message, or a lens " +
+      "(dispatch://lens/<uuid>), a finding, a risk or a constraint; a node that does not exist " +
+      "and one you may not see are both 404 NOT_FOUND. Each lens comes whole: its " +
+      "dispatch://lens/<uuid> address, its kind with the words a person reads for it, the node " +
+      "it stands on, who invoked it (a person or a session: under the deployment's shared agent " +
+      "token the session the call named, and nobody where the write named only a workload or " +
+      "envoy-dispatch premortem-convert wrote it), when, its verdict, its state, author where " +
+      "it is yours alone, the lenses that triggered it and the lenses it triggered, its " +
+      "findings in rank order, and its risks each with the checks that prevent it. Where on is " +
+      "itself a lens, the result reads that lens too, so either end of a trigger reads the " +
+      "other. A chain is the lenses joined by triggered_by, walked both ways, in the order they " +
+      "were invoked; it lists at most 50 and names the lens where it stopped. A lens, a finding " +
+      "or a risk you may not see is in no list and no chain. Invoke a lens with dispatch lens.",
+    arguments: (z) => ({
+      on: z
+        .string({ min: 1 })
+        .describe(
+          "The dispatch:// address of the node whose lenses to read, such as dispatch://KEY-1/spec or dispatch://lens/<uuid>."
+        ),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_state",
+    example: {
+      issue: "DSP-1",
+      node: "dispatch://DSP-1/spec#b-r-cache",
+      state: "proposed",
+    },
+    description:
+      "Write the state of one node of an issue. proposed marks it a question still open: a " +
+      "proposed requirement raises no coverage gap, and dispatch proposed lists the issue's " +
+      "proposed nodes. overtaken marks it outdated by later work, live puts it back, and gone " +
+      "takes a lens, a finding, a risk or a constraint out of every read for good: a node taken " +
+      "gone takes every node under it gone with it, at every depth - a finding, a risk, a lens " +
+      "invoked on it and what stands under that lens - and a block of a document is removed " +
+      "by editing its document. gone is final, so any write on a gone node is refused with " +
+      "409 NODE_GONE, naming the node. A state the node cannot take is refused with 409 " +
+      "NODE_STATE_NOT_WRITABLE, naming the node's kind, its state and the value: gone on a " +
+      "block of a document, an issue, a document, an ask, a comment or a message, and any " +
+      "state on a block of an ask, a comment or a message, which the store keeps no node of " +
+      "and every read answers live. A write on the block of an :::ask block of a document " +
+      "returns 409 ASK_HOLDS_STATE and writes nothing, naming the ask whose node holds the " +
+      "question's state (its own ask or the source ask for a copy) or saying no ask holds " +
+      "it yet. Write the state on the named ask instead. " +
+      "Settle a proposal with dispatch settle. A node taken gone " +
+      "takes what stands under it, those nodes you may not see included, so a person alone " +
+      "takes a lens, a finding, a risk or a constraint to gone: any other caller, the node's " +
+      "own author included, is refused with 403 STATE_NOT_PERMITTED naming the node, whatever " +
+      "stands under it, and an agent marks a node it wrote overtaken instead. Any other move " +
+      "into or out of proposed or settled takes the settle's rule: a person makes it on any " +
+      "node, and an agent only on a node whose author is the author its credential proves; " +
+      "any other is refused with 403 STATE_NOT_PERMITTED, naming the node, so the " +
+      "deployment's shared agent token makes no such move, ends no proposal and takes nothing " +
+      "out. The result names the node's state before and after. " +
+      `${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      node: z.string({ min: 1 }).describe(`The node whose state to write: ${NODE_UNDER_ISSUE}.`),
+      state: z
+        .enum(WRITABLE_NODE_STATES)
+        .describe(
+          "The node's new state: proposed, overtaken, live, or gone on a lens, a finding, a risk or a constraint alone."
+        ),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_settle",
+    example: { issue: "DSP-1", node: "dispatch://DSP-1/spec#b-r-cache" },
+    description:
+      "Settle one proposed node of an issue: its state becomes settled, written by you. A " +
+      "person settles any proposal. An agent settles only a proposal whose author (for a block " +
+      "of a document, the writer of the version that first held the block) is the author its " +
+      "credential proves: the same person for a personal token or a secrets-broker session " +
+      "that names a person, the same session for a broker session that names none, the same " +
+      "workload for a pod's service-account token. Any other is refused with 403 " +
+      "SETTLE_NOT_PERMITTED; the deployment's shared agent token proves no author, so it " +
+      "settles nothing. A gone node is refused with 409 NODE_GONE. A settle on the block of " +
+      "an :::ask block returns 409 ASK_HOLDS_STATE and writes nothing, naming the ask whose " +
+      "node holds the question's state (its own ask or the source ask for a copy) or saying " +
+      "no ask holds it yet. Any other node not at proposed is refused with 409 NODE_NOT_PROPOSED. " +
+      "dispatch proposed lists the issue's proposed nodes. " +
+      `${REASONING_WRITE_RULE} ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      node: z.string({ min: 1 }).describe(`The proposed node to settle: ${NODE_UNDER_ISSUE}.`),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_proposed",
+    example: { issue: "DSP-1" },
+    description:
+      "List the nodes of an issue whose state is proposed and that you may see: the questions " +
+      "still open, which coverage counts as no gap. Each comes with its dispatch:// address, " +
+      "its kind and the words it is read by. Settle one with dispatch settle, or move it with " +
+      `dispatch state. ${ISSUE_REFERENCE}`,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+    }),
+    strict: true,
+  },
+  {
+    name: "dispatch_premortem_convert",
+    example: {
+      issue: "DSP-1",
+      artifact: "premortem-md",
+      prevented_by: [
+        {
+          risk: 0,
+          checks: ["dispatch://DSP-1/artifact/verification-md#b-k1"],
+          reason: "k1 fails a slice that ships nothing a user sees.",
+        },
+        { risk: 1, checks: [], reason: "No check covers a second indexer yet." },
+      ],
+      preview: true,
+    },
+    description:
+      "Convert a pre-mortem document of an issue into nodes, once, in one transaction. It first " +
+      "retires the document: it leaves the issue's document list and takes no new text, its " +
+      "address answers the lens the conversion then writes, and each prevented_by at a check " +
+      "it holds is removed, since nobody runs its checks. Then it writes one lens of kind " +
+      "pre-mortem under the issue, whose verdict is the document's verdict followed by its two " +
+      'closing sections, "What a world-class implementation looks like" and "The smallest ' +
+      'first slice that proves the model", word for word, and under it one risk for risk 0 ' +
+      "and each numbered risk, each with its heading, its early warning and its prevention, " +
+      "and a prevented_by pointer to each check its entry names. " +
+      "prevented_by holds one entry for each risk the document holds: its number as the " +
+      "document numbers it, the dispatch:// addresses of the check blocks that prevent it, of " +
+      "any issue of the issue's project ([] for none), and why. An entry for a number the " +
+      "document does not hold, a number twice, a risk with no entry, an address that names no " +
+      "check block you may see, a blank reason, and an entry of any other shape are refused " +
+      "with 400 ARTIFACT_INPUT, naming the entry by its position from 1 and its risk number, " +
+      "and an entry naming a check of another project, of a retired document or of the document " +
+      "itself, which the conversion retires, with 400 INVALID_POINTER, naming the entry, its " +
+      "risk and the check, with preview as without it; nothing is written and the document " +
+      "stays unretired. preview answers what the conversion would write and writes nothing; " +
+      "run it first. A document converted already is answered as such, naming its lens, and " +
+      "nothing is written. The result names the lens's dispatch://lens/<uuid> address and each " +
+      "risk's dispatch://risk/<uuid> address. The conversion appends one event, the document's " +
+      "document.retired, whose reason names the lens; a refused call stores nothing. " +
+      ISSUE_REFERENCE,
+    arguments: (z) => ({
+      issue: z.string().describe(ISSUE_REFERENCE),
+      artifact: z
+        .string({ min: 1 })
+        .describe("The slug of the issue's pre-mortem document, such as graph-premortem-md."),
+      prevented_by: z
+        .array(
+          z.object({
+            risk: z
+              .number({ int: true, min: 0 })
+              .describe("The risk's number as the document numbers it: 0 for risk 0."),
+            checks: z
+              .array(z.string({ min: 1 }))
+              .describe(
+                "The dispatch:// addresses of the check blocks that prevent the risk, such as dispatch://KEY-1/artifact/verification-md#b-<id>; [] for none."
+              ),
+            reason: z
+              .string({ min: 1 })
+              .describe("Why those checks prevent the risk, or why none does."),
+          }),
+          { min: 1 }
+        )
+        .describe("One entry { risk, checks, reason } for each risk the document holds."),
+      preview: z
+        .boolean()
+        .describe("true answers what the conversion would write and writes nothing.")
+        .optional(),
     }),
     strict: true,
   },

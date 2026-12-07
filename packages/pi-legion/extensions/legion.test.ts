@@ -2820,8 +2820,8 @@ describe.skipIf(skip)("Legion OMP extension", () => {
     });
 
     // The host starts a run before that run's messages (`agent_start`,
-    // `packages/agent/src/agent-loop.ts:693-695, 760-771`). The start clears the end it saved for
-    // the run it continues (`AgentSession`, `agent-session.ts:6808-6811`), so the hidden
+    // `packages/agent/src/agent-loop.ts:720-722, 787-798`). The start clears the end it saved for
+    // the run it continues (`AgentSession`, `agent-session.ts:6992-6998`), so the hidden
     // run's end is its own and its pass reports it. Red when the hidden run's terminal end is taken
     // for a dropped continuation, or for a turn closed with no pass: that end then sends a third
     // report.
@@ -9092,6 +9092,39 @@ describe.skipIf(skip)("the recreated-workspace notice", () => {
       messages: [copy(id), task],
     });
     expect(await requestOf({ messages: [copy(id), task] }, context)).toBeUndefined();
+  });
+
+  test("a second request with another copy of the notice keeps the first request as its prefix", async () => {
+    let branch: readonly unknown[] = [];
+    const { id, beforeAgentStart, requestOf, context } = await recoveryPane(() => branch);
+    branch = [entry(id)];
+    const ctx = {
+      ...context,
+      model: {
+        id: "gpt-6.2",
+        api: "openai-responses",
+        reasoning: true,
+        thinking: { prefixBinding: true },
+        compat: { supportsDeveloperRole: true },
+      },
+    };
+    expect(await beforeAgentStart({ prompt: "task" }, ctx)).toBeUndefined();
+    const notice = copy(id);
+    const first = [notice, task];
+    const firstResult = await requestOf({ messages: first }, ctx);
+    expect(firstResult ?? { messages: first }).toEqual({ messages: [notice, task] });
+
+    // Recovery took the saved copy off the branch, but the live messages still hold it.
+    branch = [];
+    expect(await beforeAgentStart({ prompt: "retry task" }, ctx)).toEqual({
+      message: expect.objectContaining({ details: { id } }),
+    });
+    const duplicate = { ...notice, content: "The same notice sent again." };
+    const nextTask = turn("user", "TURN-3").message;
+    const second = [...first, duplicate, nextTask];
+    expect(await requestOf({ messages: second }, ctx)).toEqual({
+      messages: [...first, nextTask],
+    });
   });
 
   // A session recreated twice carries the earlier recreation's notice in its history. When the

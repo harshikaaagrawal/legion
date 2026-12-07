@@ -3,7 +3,7 @@
  * (INFRA-1026): what it asks Dispatch, in what order it records the attempt, and every frame it
  * leaves as the card it was.
  */
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { IDEMPOTENCY_ANSWER_NOT_KEPT, IDEMPOTENCY_KEY_COMMITTED } from "@legion/contracts";
 import { type DispatchDelivery, renderInbound } from "@legion/envoy-client/delivery";
 import { type DispatchClient, DispatchWriteLandedError } from "@legion/envoy-client/dispatch-http";
@@ -52,11 +52,13 @@ function personSends(
   });
 }
 
+type AcceptArgs = Parameters<DispatchClient["acceptMessageDelivery"]>;
+
 /** A host as thin as the step allows: the record of handled attempts, the accept route's answer,
  *  and what it was asked, in the order it happened. */
 function host(
   input: {
-    readonly accept?: (id: string, attempt: number) => unknown;
+    readonly accept?: (...args: AcceptArgs) => unknown;
     readonly dispatch?: () => Promise<DispatchClient | undefined>;
     readonly handledAlready?: readonly string[];
   } = {}
@@ -74,12 +76,13 @@ function host(
       input.dispatch ??
       (async () =>
         ({
-          acceptMessageDelivery: async (id: string, attempt: number) => {
+          acceptMessageDelivery: async (...args: AcceptArgs) => {
+            const [id, attempt] = args;
             order.push(`accept:${id}#${attempt}`);
             if (input.accept === undefined) {
               return { body: "Ship it.", delivery: "steer", message_id: id };
             }
-            return input.accept(id, attempt);
+            return input.accept(...args);
           },
         }) as unknown as DispatchClient),
     entries,
@@ -113,6 +116,46 @@ test("records the attempt before it asks Dispatch, and injects the stored body",
   expect(session.order).toEqual([`handle:${MESSAGE}#1`, `accept:${MESSAGE}#1`]);
   expect(session.entries).toEqual([{ attempt: 1, message_id: MESSAGE }]);
   expect(session.refusals).toEqual([]);
+});
+
+test("measures receipt to accept after the handled write and Dispatch setup", async () => {
+  const storedAt = "2026-12-03T04:05:06.123456789Z";
+  const session = host({
+    accept: (id, attempt, input, _beforeFirstSend, timing) => {
+      expect(attempt).toBe(1);
+      expect(input).toEqual({ actor: { id: SESSION, kind: "session" } });
+      expect(timing).toEqual({
+        envoy_stored_at: storedAt,
+        plugin_receipt_to_accept_ms: 37.5,
+      });
+      return { body: "Ship it.", delivery: "steer", message_id: id };
+    },
+  });
+  let monotonicMs = 10;
+  const now = spyOn(performance, "now").mockImplementation(() => monotonicMs);
+  try {
+    const frame = { storedAt, receivedAtMonotonicMs: performance.now() };
+    monotonicMs = 20;
+    const accepted = await acceptUserTurn({
+      ...session,
+      rendered: renderInbound(personSends("Ship it?"), SESSION, DIRECT),
+      frame,
+      async handle(key, delivery) {
+        await Promise.resolve();
+        session.handle(key, delivery);
+        monotonicMs = 30;
+      },
+      async dispatch() {
+        expect(monotonicMs).toBe(30);
+        await Promise.resolve();
+        monotonicMs = 47.5;
+        return session.dispatch();
+      },
+    });
+    expect(accepted?.turn).toEqual({ body: "Ship it.", messageId: MESSAGE, mode: "steer" });
+  } finally {
+    now.mockRestore();
+  }
 });
 
 test("does not ask Dispatch to accept when the recipient moves during configuration", async () => {

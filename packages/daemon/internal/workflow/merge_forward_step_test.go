@@ -51,6 +51,9 @@ func TestAMergeForwardAtAStepOfADeploymentRoleTellsThatRole(t *testing.T) {
 			}
 
 			confirmsConflict(t, pool, requiresCI)
+			// The read's ask names the required check with no pass on the head; the ask an earlier
+			// release made names none.
+			checks := []string{"ci"}
 			if tc.at == phase.Testing {
 				// No conflict interrupts a tester's round (classify.ConflictDefersForRound), so the
 				// control stands on an ask an earlier release made in testing.
@@ -58,8 +61,9 @@ func TestAMergeForwardAtAStepOfADeploymentRoleTellsThatRole(t *testing.T) {
 					t.Fatalf("the confirmed conflict in testing queued %v, want nothing", got)
 				}
 				legacyRoundAsk(t, pool, conflictConfirmWait, record.ConflictCheckNotGreen)
+				checks = nil
 			}
-			askedOnce(t, pool, tc.at, tc.status, record.ConflictCheckNotGreen, tc.worker)
+			askedOnce(t, pool, tc.at, tc.status, record.ConflictCheckNotGreen, tc.worker, checks...)
 
 			asked := len(mergeForwardMessages(t, pool))
 			landsMergeForward(t, pool)
@@ -143,7 +147,7 @@ func TestAMergeForwardIsAskedAtADeploymentStepOnlyAfterTheImplementer(t *testing
 				}
 				return
 			}
-			askedOnce(t, pool, phase.Step, "in_progress", record.ConflictCheckNotGreen, tc.role)
+			askedOnce(t, pool, phase.Step, "in_progress", record.ConflictCheckNotGreen, tc.role, "ci")
 		})
 		t.Run(tc.name+", a head push", func(t *testing.T) {
 			pool := seed(t)

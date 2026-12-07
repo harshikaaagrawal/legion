@@ -430,8 +430,8 @@ func startedWaits(rows map[string]Row, issues []record.Issue, started map[string
 // all. The facts come back with the held set, the child waits and the started issues' waits
 // filled, so the release, the promotion, the architect's notice and the state's `blocked` all
 // answer from the one judgement.
-// slots is the caller's own read of the slots table, which record.Waiting reads as the set of
-// issues already holding one.
+// slots is the project's own slots (record.OwnSlots), which record.Waiting reads as the set of
+// issues already holding one and the stored decision must cover as its holders.
 //
 // The held rows are what the line left behind, with the word for why (record.Waiting's second
 // answer, which C2 of dispatch://INFRA-3107 asks the pass for, so that a reader cannot take a
@@ -439,11 +439,11 @@ func startedWaits(rows map[string]Row, issues []record.Issue, started map[string
 // drop sites on every judgement, whoever asked for the line: the state and the controller's
 // tick read them, and so does the admission pass's stalled-tree measure (admit's
 // tellStalledTrees), which takes the words of this judgement rather than walking the project's
-// issues again; every other caller takes the value and ignores it. now is the caller's
-// own clock, and the one thing it decides is one of those words: the tree_closed word asks
-// whether a root's linger is still running at it (record.Lingering), so that a parked root's
-// member reads tree_parked once that root's linger has run out. It reaches the judgement as
-// record.LineFacts.Now, which the line's own placement reads nowhere.
+// issues again. The caller's clock decides whether a root still lingers and whether a decision
+// with hidden inputs has expired. When the stored rank cannot order this line, JudgeLine keeps
+// Waiting's order and records why in the facts. A decision orders it only while it was read for
+// the line's keys in their parts, the returned keys in the line's own order, its holders and the
+// issues that wait for a slot now (SlotWaiters).
 //
 // It is the one place the line is judged: admission's own pass (admit's promoteHolds), the
 // projected state and the controller tick's read of what the project waits on all come through
@@ -472,7 +472,36 @@ func JudgeLine(ctx context.Context, tx pgx.Tx, store record.Store, project strin
 	facts.Waits = startedWaits(rows, issues, started, facts)
 	line, held := record.Waiting(issues, slots, facts)
 	rows, err = loadMissing(ctx, tx, store, project, Judged(issues, record.WaitingIssues(line)), rows)
-	return rows, facts, line, held, err
+	if err != nil {
+		return rows, facts, nil, nil, err
+	}
+	facts.RankState, err = store.RankState(ctx, tx, project)
+	if err != nil {
+		return rows, facts, nil, nil, err
+	}
+	facts.RankCurrent, facts.RankReason = false, ""
+	decision := facts.RankState.Decision
+	switch {
+	case facts.RankState.Unread != nil:
+		facts.RankReason = facts.RankState.Unread.Reason
+	case decision == nil:
+		facts.RankReason = record.RankReasonNoDecision
+	case decision.Project != project:
+		facts.RankReason = record.RankReasonLineChanged
+	case decision.Expired(facts.Now):
+		facts.RankReason = record.RankReasonExpired
+	case !decision.CoversHolders(slots):
+		facts.RankReason = record.RankReasonHoldersChanged
+	case !decision.CoversWaiting(SlotWaiters(line, Blocked(rows, issues, line, facts))):
+		facts.RankReason = record.RankReasonWaitingChanged
+	default:
+		if ordered, ok := record.OrderLine(line, *decision); ok && decision.CoversReturned(line) {
+			line, facts.RankCurrent = ordered, true
+		} else {
+			facts.RankReason = record.RankReasonLineChanged
+		}
+	}
+	return rows, facts, line, held, nil
 }
 
 // loadMissing adds to rows the mirror rows of the keys among keys whose row it does not already

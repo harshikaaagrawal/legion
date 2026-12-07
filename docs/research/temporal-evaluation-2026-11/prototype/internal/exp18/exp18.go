@@ -32,7 +32,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/libx"
 )
 
-// The names this experiment's pieces are registered and recorded under.
 const (
 	WorkflowName = "exp18PhaseWorkflow"
 
@@ -45,10 +44,8 @@ const (
 	// changed code first gets to replay that run's history.
 	ReleaseEvent = "release"
 
-	// PatchName is the name of the patch that guards the inserted step.
 	PatchName = "review-before-implement"
 
-	// VersionOld and VersionNew are the two versions of the versioned registry.
 	VersionOld = "v1"
 	VersionNew = "v2"
 )
@@ -76,7 +73,6 @@ type Params struct {
 	Instance       string `json:"instance"`
 }
 
-// RecordedWorkflow is the code as it stood before the change.
 func RecordedWorkflow(ctx *task.WorkflowContext) (any, error) {
 	p, err := input(ctx)
 	if err != nil {
@@ -94,8 +90,6 @@ func RecordedWorkflow(ctx *task.WorkflowContext) (any, error) {
 	return nil, call(ctx, p, StepDeliver)
 }
 
-// ChangedWorkflow is the ordinary change: one new activity inserted in the middle,
-// with nothing said to the library about it.
 func ChangedWorkflow(ctx *task.WorkflowContext) (any, error) {
 	p, err := input(ctx)
 	if err != nil {
@@ -168,9 +162,6 @@ type stepInput struct {
 	Step   string `json:"step"`
 }
 
-// Step is the activity body every phase step shares: it writes its line and returns
-// what it wrote. Each step is registered under its own name, so the four steps are
-// four activities to the library.
 func Step(ctx task.ActivityContext) (any, error) {
 	var in stepInput
 	if err := ctx.GetInput(&in); err != nil {
@@ -184,8 +175,6 @@ func Step(ctx task.ActivityContext) (any, error) {
 	return line, nil
 }
 
-// Registry is one deployment's registry: body registered under the canonical name,
-// with the four step activities beside it.
 func Registry(body task.Workflow) (*task.TaskRegistry, error) {
 	r := task.NewTaskRegistry()
 	if err := r.AddWorkflowN(WorkflowName, body); err != nil {
@@ -217,7 +206,6 @@ func withActivities(r *task.TaskRegistry) (*task.TaskRegistry, error) {
 	return r, nil
 }
 
-// Options is how every deployment of this experiment runs the library.
 func Options(dsn, schema string) dtx.Options {
 	return dtx.Options{
 		DSN: dsn, Schema: schema,
@@ -234,7 +222,6 @@ type Deployment struct {
 	stop   context.CancelFunc
 }
 
-// Deploy starts one deployment with the given registry.
 func Deploy(ctx context.Context, r *task.TaskRegistry, dsn, schema string) (*Deployment, error) {
 	runCtx, stop := context.WithCancel(ctx)
 	engine, err := dtx.Start(runCtx, r, Options(dsn, schema))
@@ -245,7 +232,6 @@ func Deploy(ctx context.Context, r *task.TaskRegistry, dsn, schema string) (*Dep
 	return &Deployment{Engine: engine, stop: stop}, nil
 }
 
-// Stop takes the deployment down, as a rollout replacing it would.
 func (d *Deployment) Stop(ctx context.Context) {
 	if d == nil {
 		return

@@ -8,7 +8,7 @@
  * called which.
  */
 
-import { expect, test } from "bun:test"
+import { expect, jest, test } from "bun:test"
 import { join } from "node:path"
 import {
   AGENT_STREAM_LIMITS,
@@ -21,6 +21,7 @@ import {
 import { AgentStreamPublisher } from "@legion/pi-shared/agent-stream"
 import {
   type ModAppendOrigin,
+  type ModCallArguments,
   type ModCallName,
   type ModCallResults,
   type ModCommandInfo,
@@ -695,6 +696,96 @@ test("a command typed at the terminal shows although its origin is the run's own
     ["user", "/config"],
   ])
 })
+
+test.each(["ordinary", "recovered"] as const)(
+  "a %s command hides its early or late echo without hiding terminal commands",
+  async (kind) => {
+    for (const early of [true, false]) {
+      const finishing = Promise.withResolvers<ModCallResults["composer.run"]>()
+      const requested = Promise.withResolvers<string>()
+      const resultRead = Promise.withResolvers<void>()
+      const answers: Partial<{ [N in ModCallName]: ModCallResults[N] }> = {
+        "command.run": { stopped: true },
+        "composer.prepare": {},
+        "composer.ready": { ready: true },
+        "composer.finish": { kind: "command" },
+      }
+      const session = modSession({
+        link: {
+          connected: () => true,
+          request: <N extends ModCallName>(
+            call: N,
+            args: ModCallArguments[N],
+          ): Promise<ModCallResults[N]> => {
+            if (call === "composer.run" || (call === "command.run" && kind === "ordinary")) {
+              const owned = args as ModCallArguments["composer.run"]
+              requested.resolve(owned.token)
+              return finishing.promise as unknown as Promise<ModCallResults[N]>
+            }
+            const answer = answers[call]
+            return answer === undefined
+              ? Promise.reject(new Error(`no answer for ${call}`))
+              : Promise.resolve(answer)
+          },
+        },
+        warn: () => undefined,
+        pane: {
+          verify: async () => undefined,
+          key: async (_, { ready, current, beforeWrite }) => {
+            if (!(await ready()) || !current()) return false
+            beforeWrite()
+            return true
+          },
+        },
+      })
+      const live = harness({ runsCommandRow: (row) => session.runsCommandRow(row) })
+      const feed = (event: ModEvent): void => {
+        session.observe(event)
+        live.feed(event)
+      }
+      const output = (): void => {
+        feed(commandEcho("usage", "", "row-recovered-usage"))
+        feed(commandStdout("Total cost:            $0.0993", "row-recovered-stdout"))
+      }
+
+      feed(commandEcho("help", "", "row-terminal-before"))
+      const printed = session.runCommand("cost", "", "/cost")
+      try {
+        const token = await requested.promise
+        jest.useFakeTimers()
+        jest.advanceTimersByTime(3_001)
+        feed(commandEcho("config", "", "row-terminal-panel"))
+        if (early) {
+          feed({ kind: "command-complete", token })
+          output()
+        }
+        finishing.resolve({
+          get text() {
+            resultRead.resolve()
+            return ""
+          },
+        })
+        if (!early) {
+          await resultRead.promise
+          feed({ kind: "command-complete", token })
+          output()
+        }
+        expect(await printed).toBe("Total cost:            $0.0993")
+        feed(commandEcho("config", "", "row-terminal-after"))
+
+        expect(session.runsCommandRow("row-recovered-usage")).toBe(true)
+        expect(messages(live.replay()).map((message) => [message.role, textOf(message)])).toEqual([
+          ["user", "/help"],
+          ["user", "/config"],
+          ["user", "/config"],
+        ])
+      } finally {
+        jest.useRealTimers()
+        finishing.resolve({})
+      }
+    }
+  },
+)
 
 // A run whose `$.command.run` has not been answered has written no row of its own yet, so a row
 // that arrives while it waits belongs to whoever typed it. Measured on live Claude Code 2.1.310

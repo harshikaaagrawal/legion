@@ -66,8 +66,6 @@
 #    without one the step exits 127 and the job carries on: that is what left every legion
 #    release's "## Worker image" section unwritten until release.yaml's worker_image_release,
 #    a job that checked nothing out, got its checkout.
-# 7. .github/scripts/check-workflow-secrets.py refuses forwarding stored secrets to a reusable
-#    workflow or using `secrets: inherit`.
 # 8. A step that starts publishing a build job's output waits for that output's private-name check.
 #    A names job maps secrets.PRIVATE_NAME_TERMS and checks the output of each job it needs.
 #    In any other job, a step whose `if:` tests `needs.<build>.result ==

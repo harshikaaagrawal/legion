@@ -97,7 +97,8 @@ afterEach(() => {
 test.each([
   ["shot.png", "shot.png"],
   ["  ", "picture"],
-])("a pending picture with alt %p shows its caption without fetching an image", (alt, caption) => {
+  [" shot.png ", "shot.png"],
+])("a pending picture with alt %p shows Uploading <caption>… with no image", (alt, caption) => {
   const latest = fakeWatch();
   const view = pictureView(
     picture("pending-upload:01234567-89ab-4cde-8fab-0123456789ab", alt),
@@ -111,7 +112,7 @@ test.each([
   expect(dom).toHaveAttribute("data-dispatch-pending-picture", "");
   expect(dom).toHaveAttribute("role", "img");
   expect(dom).toHaveAttribute("aria-label", `Uploading ${caption}`);
-  expect(dom.textContent).toBe(caption);
+  expect(dom.textContent).toBe(`Uploading ${caption}…`);
   expect(dom.querySelector("img")).toBeNull();
   expect(latest.asked).toEqual([]);
   expect(view.contentDOM).toBeUndefined();

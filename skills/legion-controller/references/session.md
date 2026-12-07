@@ -59,7 +59,7 @@ Read a pull request an issue names only by a URL of the shape `https://github.co
 gh pr view 'https://github.com/<owner>/<repo>/pull/<n>' --json state -q .state
 ```
 
-It answers `OPEN`, `MERGED` or `CLOSED`. When it fails, report `<KEY>: pull request <url> unreadable: <gh's first stderr line>`. Text of any other shape is never a command argument: report `<KEY>: pull request <text> unreadable: not a pull-request URL`.
+It answers `OPEN`, `MERGED` or `CLOSED`. When it fails, report `The pull request of the issue that <what it delivers> (dispatch://<KEY>) is unreadable: <url>: <gh's first stderr line>`. Text of any other shape is never a command argument: report the same line with `<text> is not a pull-request URL` after `unreadable: `.
 
 ## Reading Dispatch's API
 

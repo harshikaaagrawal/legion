@@ -158,6 +158,8 @@
 # (Ctrl-C, or SIGTERM to the script), when the teardown every run ends with stops every process
 # and drops the database. It names no window, so it is not given with --disruptions,
 # --expect-lost or --resume-plugins-from.
+# For a local RUM proof, give --serve all four DISPATCH_RUM_* settings and the loopback
+# DISPATCH_TEST_RUM_INTAKE_ORIGIN capture origin. Only the isolated Dispatch process gets these values.
 #
 # --log-model-requests, which only --serve takes, starts a logging proxy in front of the model
 # gateway ANTHROPIC_BASE_URL names and hands both sessions that proxy as their own
@@ -194,11 +196,11 @@
 #   SESSION_DELIVERY_HOLD_S       wait after that for a repeat (default 15)
 #   SESSION_DELIVERY_EVIDENCE_DIR default a fresh directory under TMPDIR; kept and printed
 #
-# No DISPATCH_*, ENVOY_*, NATS_*, OMP*, PI_*, LEGION_*, CLAUDE_*, PGHOSTADDR, PGSERVICE or
-# PGSERVICEFILE variable of the caller reaches anything the run starts. Every service and session
-# gets PATH, what the script sets, and, for the sessions alone, ANTHROPIC_API_KEY (read from
-# SESSION_DELIVERY_MODEL_KEY_FILE), ANTHROPIC_BASE_URL when the caller sets it, and
-# BUN_INSTALL_CACHE_DIR for bunx when the caller sets it.
+# Except for the local RUM settings above, no DISPATCH_*, ENVOY_*, NATS_*, OMP*, PI_*,
+# LEGION_*, CLAUDE_*, PGHOSTADDR, PGSERVICE or PGSERVICEFILE variable of the caller reaches
+# anything the run starts. Every service and session gets PATH and what the script sets.
+# The sessions alone get ANTHROPIC_API_KEY (read from SESSION_DELIVERY_MODEL_KEY_FILE) and
+# ANTHROPIC_BASE_URL when set. Only bunx gets BUN_INSTALL_CACHE_DIR when set.
 # Everything started is stopped on exit by the pid it was started as; the database is dropped; the
 # evidence directory is kept. Manual only, never CI: it needs a model provider.
 #
@@ -212,6 +214,8 @@ set -euo pipefail
 # scripts/e2e/lib/loopback-dsn.sh says why a caller of the loopback guard clears the three.
 for variable in $(compgen -e); do
   case $variable in
+    DISPATCH_RUM_APPLICATION_ID | DISPATCH_RUM_CLIENT_TOKEN | DISPATCH_RUM_SITE | DISPATCH_RUM_ENV | DISPATCH_TEST_RUM_INTAKE_ORIGIN)
+      export -n "$variable" ;;
     DISPATCH_* | ENVOY_* | NATS_* | OMP* | PI_* | LEGION_* | CLAUDE_* | PGHOSTADDR | PGSERVICE | PGSERVICEFILE)
       [ "$variable" = LEGION_TEST_PG_DSN ] || unset "$variable" ;;
   esac
@@ -293,6 +297,11 @@ done
   refuse "--log-model-requests logs what the served sessions ask the model; give it with --serve"
 [[ -z "$log_model_requests" || -n "${ANTHROPIC_BASE_URL:-}" ]] ||
   refuse "--log-model-requests needs ANTHROPIC_BASE_URL: the proxy it starts forwards every request there"
+# Test only whether a setting is present, so bash -x sees no RUM values.
+if [[ -n "$serve" && -z "${DISPATCH_TEST_RUM_INTAKE_ORIGIN:+set}" &&
+      -n "${DISPATCH_RUM_APPLICATION_ID:+set}${DISPATCH_RUM_CLIENT_TOKEN:+set}${DISPATCH_RUM_SITE:+set}${DISPATCH_RUM_ENV:+set}" ]]; then
+  refuse "--serve with RUM settings requires DISPATCH_TEST_RUM_INTAKE_ORIGIN to keep telemetry on this machine"
+fi
 
 [ -n "${LEGION_TEST_PG_DSN:+set}" ] ||
   refuse "LEGION_TEST_PG_DSN is required: a loopback Postgres with pgvector (postgres://<user>@127.0.0.1:<port>/<db>?sslmode=disable). The run starts no database; docs/solutions/testing/the-real-dispatch-stack-runs-inside-a-legion-pod-with-no-postgres-no-docker-and-no-root-INFRA-42.md starts one without root."
@@ -726,16 +735,24 @@ agent_token=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 signing_key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 mkdir -p "$web_dist"
 dispatch_ready() { curl -fsS --max-time 2 "${dispatch_url}/healthz" | jq -e '.ok and .nats'; }
-# start_dispatch's subshell turns the shell's xtrace off before it expands DATABASE_URL, the
-# connection string run_database_url_env rebuilt, which carries the DSN's password, so a run under
-# `bash -x` traces no part of it into Dispatch's log, where the subshell's stderr goes.
+# The subshell turns xtrace off before it expands the database, signing and RUM settings, so a
+# run under `bash -x` does not trace their values into Dispatch's log.
 start_dispatch() {
-  (set +x; isolated_exec "" HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent XDG_DATA_HOME=/nonexistent \
-    DATABASE_URL="$database_url" DISPATCH_AGENT_TOKEN="$agent_token" DISPATCH_IDENTITY=header:X-Dispatch-User \
-    DISPATCH_IDENTITY_HEADER_TRUSTED=1 DISPATCH_LISTEN_HOST=127.0.0.1 DISPATCH_PORT="$dispatch_port" \
-    DISPATCH_SERVER_URL="$dispatch_url" DISPATCH_SIGNING_KEY="$signing_key" DISPATCH_WEB_DIST="$web_dist" \
-    ENVOY_URL="$(listener_url dispatch)" NATS_URLS="nats://127.0.0.1:${proxy_port[proxy-dispatch]}" -- \
-    python3 "$held_port" exec --from "$work/ports/keep-dispatch.sock" --fd-env DISPATCH_LISTEN_FD -- "$work/bin/envoy-dispatch") \
+  (
+    set +x
+    rum_env=()
+    if [[ -n "$serve" ]]; then
+      for setting in DISPATCH_RUM_APPLICATION_ID DISPATCH_RUM_CLIENT_TOKEN DISPATCH_RUM_SITE DISPATCH_RUM_ENV DISPATCH_TEST_RUM_INTAKE_ORIGIN; do
+        [[ -z "${!setting:-}" ]] || rum_env+=("$setting=${!setting}")
+      done
+    fi
+    isolated_exec "" HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent XDG_DATA_HOME=/nonexistent \
+      DATABASE_URL="$database_url" DISPATCH_AGENT_TOKEN="$agent_token" DISPATCH_IDENTITY=header:X-Dispatch-User \
+      DISPATCH_IDENTITY_HEADER_TRUSTED=1 DISPATCH_LISTEN_HOST=127.0.0.1 DISPATCH_PORT="$dispatch_port" \
+      DISPATCH_SERVER_URL="$dispatch_url" DISPATCH_SIGNING_KEY="$signing_key" DISPATCH_WEB_DIST="$web_dist" \
+      ENVOY_URL="$(listener_url dispatch)" NATS_URLS="nats://127.0.0.1:${proxy_port[proxy-dispatch]}" "${rum_env[@]}" -- \
+      python3 "$held_port" exec --from "$work/ports/keep-dispatch.sock" --fd-env DISPATCH_LISTEN_FD -- "$work/bin/envoy-dispatch"
+  ) \
     >>"$work/logs/dispatch.log" 2>&1 &
   pid[dispatch]=$!
   await dispatch "$work/logs/dispatch.log" 120 dispatch_ready

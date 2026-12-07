@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# cache-superseded.sh <mode> [<family>]: deletes the Actions cache entries a fill of
-# .github/workflows/ci-caches.yaml or ci-caches-changes.yaml superseded, keeping the one it names.
-# The fills' *-superseded jobs run it, each in a job of its own so the token that may delete caches
-# is in no job that builds code
+# cache-superseded.sh <mode> [<family>]: deletes the Actions cache entries a newer save superseded,
+# keeping the one it names: a fill of .github/workflows/ci-caches.yaml or ci-caches-changes.yaml,
+# or codeql.yaml's save of the Go module cache. The fills' *-superseded jobs and codeql.yaml's
+# gomod-superseded run it, each in a job of its own so the token that may delete caches is in no
+# job that builds or analyses code
 # (.github/ci-notes/ci-caches.md#what-the-refill-superseded-job-deletes-and-why-it-is-a-job-of-its-own).
 #
 #   commit <family>  refill-superseded and ci-caches-changes.yaml's superseded job: KEEP is the key
@@ -12,10 +13,10 @@
 #                    every other one goes. ci-caches-changes.yaml's runs can overlap, and there the
 #                    entry saved last stays, whichever commit it is: the one the readers' restore
 #                    picks, as it takes the newest entry by prefix.
-#   hash <family>    envoy-infra-superseded: KEEP is a key holding a 64-hex hash of module files.
-#                    Deletes every other entry of REF of the family whose key is KEEP but for that
-#                    hash, whatever its age: the same runner and Go, other module files, the
-#                    hashless key included.
+#   hash <family>    envoy-infra-superseded and codeql.yaml's gomod-superseded: KEEP is a key
+#                    holding a 64-hex hash of module files. Deletes every other entry of REF of the
+#                    family whose key is KEEP but for that hash, whatever its age: the same runner
+#                    and Go, other module files, the hashless key included.
 #   build            dispatch-builds-superseded: KEEP is a Dispatch build's key, the build, the
 #                    runner's OS and architecture, the script's 64-hex hash and the 40-hex commit.
 #                    Deletes REF's entries of that build, OS and architecture created before

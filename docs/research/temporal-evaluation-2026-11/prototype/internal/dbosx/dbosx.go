@@ -52,7 +52,6 @@ func SchemaName(prefix string) string {
 	return fmt.Sprintf("%s_%d_%d", prefix, os.Getpid(), time.Now().UnixNano()%1_000_000)
 }
 
-// Options is one process's DBOS system-database connection.
 type Options struct {
 	// DSN is the command line's -postgres-dsn.
 	DSN string
@@ -128,8 +127,6 @@ func Decode(ctx dbos.Context, value, serialization string) string {
 	return fmt.Sprintf("%v", decoded)
 }
 
-// DecodeAny is Decode, giving back the value itself rather than its printed form, for
-// a caller that has to look at what the value is.
 func DecodeAny(ctx dbos.Context, value, serialization string) (any, error) {
 	runtime, err := internals.RuntimeOf(ctx)
 	if err != nil {

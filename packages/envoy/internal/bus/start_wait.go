@@ -258,13 +258,13 @@ func awaitStream(ctx context.Context, logger *slog.Logger, js nats.JetStreamCont
 // updateStream). The create of a stream of more than one copy is one the server is still working
 // on until that stream's group elects its first leader, and the server answers it then: how many
 // sends that takes depends on the election, so no count of sends, and no clock of its own, ends
-// this wait. ctx does, which every caller bounds by the start's hang guard (startHangGuard), so a
-// bus that is not serving JetStream at all ends the start at that guard, with an error that says
-// how many sends drew no answer (unansweredUntil). Each send carries the wait of each request it
-// makes, and a send in flight when ctx ends is abandoned and its answer dropped (Bounded): a create
-// that lands after that leaves a stream the next start finds. Between two sends it pauses
-// bucketAppliedInterval, so a request that a context of the send's own ends at once
-// (requestsUnder) is not sent in a loop.
+// this wait. ctx does, which every caller bounds by the start's hang guard (startHangGuard, unless
+// WithStartHangGuard set another), so a bus that is not serving JetStream at all ends the start at
+// that guard, with an error that says how many sends drew no answer (unansweredUntil). Each send
+// carries the wait of each request it makes, and a send in flight when ctx ends is abandoned and
+// its answer dropped (Bounded): a create that lands after that leaves a stream the next start
+// finds. Between two sends it pauses bucketAppliedInterval, so a request that a context of the
+// send's own ends at once (requestsUnder) is not sent in a loop.
 // Any answer, the server's refusal included, is returned at once, so a refused create is sent
 // once. A refusal the server reports on the connection rather than in the request's answer
 // arrives here as an answer too, because every request of a start goes through a JetStream

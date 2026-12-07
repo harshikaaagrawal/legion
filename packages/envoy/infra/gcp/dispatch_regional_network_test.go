@@ -44,6 +44,7 @@ func existingClusterRegionalNetworkArgs(value bool) *gcp.DispatchArgs {
 // Router or RouterNat registers. The comparison is of the whole registration set, so any of the
 // three, or any resource the default does not register, is a line it does not hold.
 func TestDispatchRegionalNetworkFalseRegistersNoRegionalNetwork(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, existingClusterRegionalNetworkArgs(false), true)
 	require.NoError(t, err)
 	dropped := slices.Concat([]dispatchResourceName{{clusterType, "example-dispatch"}}, dispatchNetworkRegional)
@@ -55,6 +56,7 @@ func TestDispatchRegionalNetworkFalseRegistersNoRegionalNetwork(t *testing.T) {
 // the regional part with the rest, registered as it is there, each resource a same step from that
 // run to this one (dispatchPlanBetween).
 func TestDispatchRegionalNetworkTrueRegistersWhatUnsetDoes(t *testing.T) {
+	t.Parallel()
 	unset, err := runDispatch(t, existingClusterArgs(), true)
 	require.NoError(t, err)
 	m, err := runDispatch(t, existingClusterRegionalNetworkArgs(true), true)
@@ -73,6 +75,7 @@ func TestDispatchRegionalNetworkTrueRegistersWhatUnsetDoes(t *testing.T) {
 // anything registers, so nothing beyond the program's three providers exists. regionalNetwork true
 // without existingCluster is the default path, and registers exactly the default golden.
 func TestDispatchRefusesRegionalNetworkFalseWithoutAnExistingCluster(t *testing.T) {
+	t.Parallel()
 	const refusal = "regionalNetwork false leaves the component's own cluster no subnetwork: set existingCluster, or unset regionalNetwork"
 	args := dispatchArgs()
 	args.RegionalNetwork = pulumi.BoolRef(false)

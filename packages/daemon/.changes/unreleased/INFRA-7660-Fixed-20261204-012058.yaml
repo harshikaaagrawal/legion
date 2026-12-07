@@ -1,0 +1,15 @@
+kind: Fixed
+body: |-
+    A worker's process that the daemon took for dead while the worker's session was being
+    compacted, and then read as running again, could later really die in the middle of a turn.
+    The daemon recorded that real death as one that cut off no turn, so the relaunched worker was
+    not told its turn was interrupted. Now a turn that starts, or a turn's end, clears the
+    compaction that the false death dropped, so a death in a turn is recorded as a cut turn. A
+    death before any turn starts is still recorded as no turn.
+
+    Such a worker was also left stored working with its task unsent until the stall backstop
+    replaced its live process. Now the read that finds the process running gives the compaction
+    back, so the compaction's end gives the worker back as it was and sends the task.
+time: 2026-12-04T01:20:58Z
+custom:
+    Issue: INFRA-7660

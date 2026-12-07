@@ -213,6 +213,7 @@ These writes can make work P0:
 - Create a child with no priority of its own under a P0 parent.
 
 The controller can make all four writes in its own project with a broker credential that proves its registered session.
+Its Legion daemon registers that session in Dispatch only where the deployment's `legion.yaml` sets `controller_p0: true`.
 A shared token does not prove the session.
 The parent's architect can also create a child with no priority of its own under a P0 parent under the existing architect rule.
 If no exception applies and the credential lacks `p0`, Dispatch returns `403 OAUTH_SCOPE_REQUIRED` and makes no change.

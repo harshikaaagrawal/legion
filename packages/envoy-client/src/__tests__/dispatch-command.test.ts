@@ -85,8 +85,8 @@ describe("the dispatch command surface", () => {
     }
   });
 
-  test("names map both ways for all 49 tools, and no two flags of one command collide", () => {
-    expect(dispatchToolSpecs).toHaveLength(49);
+  test("names map both ways for all 60 tools, and no two flags of one command collide", () => {
+    expect(dispatchToolSpecs).toHaveLength(60);
     for (const spec of dispatchToolSpecs) {
       expect(toolForCommand(commandName(spec.name))).toBe(spec.name);
       const flags = commandFlags(spec.name);
@@ -391,19 +391,29 @@ describe("the dispatch command surface", () => {
         "ask",
         "claim",
         "comment",
+        "constraint",
+        "constraints",
         "doc-edit",
         "doc-read",
+        "finding",
         "handoff-read",
         "handoff-write",
         "issue-update",
+        "lens",
         "message",
         "plan-approve",
+        "pointer",
+        "premortem-convert",
+        "proposed",
         "read",
         "request-approval",
         "review",
+        "risk",
         "result",
         "results",
+        "settle",
         "spec-form",
+        "state",
         "steps",
         "suggest",
       ].sort()

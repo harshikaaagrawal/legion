@@ -171,6 +171,7 @@ func resolvedName(resolved record.Resolved) string {
 // records a running child at. The updates Dispatch appends on a child for a write above it (J3)
 // reach the record one after the other.
 func TestTheDispatchShapeReachesTheRecordFromBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// log is the file of the event log, http the name the HTTP bodies share
@@ -286,6 +287,7 @@ func TestTheDispatchShapeReachesTheRecordFromBytes(t *testing.T) {
 // cap a holder below P0 fills: no Legion tree fallback makes it P0, and its record holds no
 // resolved priority. The same update carrying an own P0 starts it outside the cap.
 func TestAnOlderDispatchsPayloadPromotesNothing(t *testing.T) {
+	t.Parallel()
 	update := string(shapeUpdate(t, "acme-1549-after-0.json"))
 	for _, tc := range []struct {
 		name   string

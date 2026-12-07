@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+  A read at a past time no longer answers an empty document for a version that stores no
+  markdown, no bytes and no hash. Where such a version is a document's newest version at the cut,
+  the text route, the block routes by slug and an issue's results route refuse the read as
+  `GET /api/v1/artifacts/{id}/versions/{number}` refuses that version: `500 FILE_MISSING`, or
+  `503 FILE_STORE_UNAVAILABLE` where no file store is configured. A version that stores the
+  empty markdown still reads as an empty document.
+time: 2026-12-07T04:56:11Z
+custom:
+  Issue: pr7718

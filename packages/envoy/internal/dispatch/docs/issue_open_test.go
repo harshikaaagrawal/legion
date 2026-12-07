@@ -850,7 +850,7 @@ func TestAnIssuesCloseClosesARoomWhoseRecordAlreadyReadsItsIssueClosed(t *testin
 //
 // The issue is then set closed further back than closeMargin, so the update's age decides it,
 // and the gate refuses alice's keystroke's append (ErrIssueClosed); the room's persistence hands
-// that refusal to refuseClosedIssueAppend (StoreUpdateContext). The gate returned on a record
+// that refusal to refuseClosedIssueAppend (StoreUpdateStored). The gate returned on a record
 // already reading closed, which left alice writing into a room nothing closed; its close now
 // runs whatever the record holds (refuseClosedIssueAppend, closeRefusedAppendRoom), so both
 // browsers' sockets end and they reconnect read-only. The room is closed for its issue rather

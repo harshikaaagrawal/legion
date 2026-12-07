@@ -31,6 +31,7 @@ func machineForm(t *testing.T, f *signInFixture, session string) url.Values {
 // machine-logins list for every `dispatch` call, every hook run and every session of a long-lived
 // process, and nothing removes those rows.
 func TestATradeThatDeclinesItsLauncherCredentialLeavesNoRow(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	before := f.count(t, "launcher_credentials")
@@ -66,6 +67,7 @@ func TestATradeThatDeclinesItsLauncherCredentialLeavesNoRow(t *testing.T) {
 // sessions enrol under. A second trade of the same key moves that one credential rather than
 // minting another, as it always has.
 func TestTheHelpersTradeStillGetsItsLauncherCredential(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	before := f.count(t, "launcher_credentials")
@@ -105,6 +107,7 @@ func TestTheHelpersTradeStillGetsItsLauncherCredential(t *testing.T) {
 // recorded for the refused trade, so the box signs in again rather than keeping a half-made
 // sign-in.
 func TestASignInThatDeclinesItsCredentialIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	before := f.count(t, "launcher_credentials")
@@ -139,6 +142,7 @@ func TestASignInThatDeclinesItsCredentialIsRefused(t *testing.T) {
 // waits on the sign-in row too, since it ends the tokens in a statement after the one that takes
 // the row's lock (machine's TestARevokeWaitingOnATradeEndsTheTokenTheTradeCommits holds that).
 func TestRevokingASignInEndsTheTokenItsTradeMinted(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	ctx := context.Background()
@@ -210,6 +214,7 @@ func recordSignIn(t *testing.T, f *signInFixture, person, thumbprint, machine st
 // on filling an operator's machine-logins list, and one misspelled the other way would lose the
 // credential its secrets depend on with nothing naming the cause, so neither is guessed.
 func TestALauncherCredentialValueTheBrokerCannotReadIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	before := f.count(t, "launcher_credentials")
@@ -253,18 +258,20 @@ func (f *fixture) launcherState(t *testing.T) string {
 // read is invalid_request; and a person's read trade on a sign-in that holds no credential is
 // invalid_grant naming `agent-secrets login`, and on a revoked sign-in invalid_grant.
 func TestAReadTradeMakesOrMovesNoLauncherCredential(t *testing.T) {
+	t.Parallel()
 	f := newNarrowingFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	signIn := narrowingRows["person-sign-in"]
 	t.Run("a read trade after the sign-in's credential lapsed is refused until an ordinary trade renews it", func(t *testing.T) {
 		box := newKey(t)
 		// The sign-in's credential expires with the identity token its ordinary trade presents,
-		// here a few seconds away, so it lapses while the test runs.
-		lapsing := f.googleIssuer.Mint(t, f.googleKey, map[string]any{
+		// here five minutes away: inside the fixture's fifteen-minute access lifetime, so the read
+		// token's expiry below shows the clamp to the credential's.
+		identity := f.googleIssuer.Mint(t, f.googleKey, map[string]any{
 			"iss": f.googleIssuer.URL(), "sub": "109" + person, "aud": deviceAudience, "iat": time.Now().Add(-time.Minute).Unix(),
-			"exp": time.Now().Add(3 * time.Second).Unix(), "email": person, "email_verified": true, "hd": signInDomain,
+			"exp": time.Now().Add(5 * time.Minute).Unix(), "email": person, "email_verified": true, "hd": signInDomain,
 		})
-		status, body := f.exchange(t, signInForm(lapsing, f.machineToken(t, signInMachine, machineAudience, true), narrowedBoxSession), box)
+		status, body := f.exchange(t, signInForm(identity, f.machineToken(t, signInMachine, machineAudience, true), narrowedBoxSession), box)
 		accessTokenOf(t, status, body)
 		credential, _ := body[oauthwire.ExtraCredentialID].(string)
 		lapsesAt := func() time.Time {
@@ -286,7 +293,13 @@ func TestAReadTradeMakesOrMovesNoLauncherCredential(t *testing.T) {
 		if answer := f.introspected(t, first); answer.ExpiresAt > lapses.Unix() {
 			t.Errorf("the read token expires at %d, after the credential it names lapses at %d", answer.ExpiresAt, lapses.Unix())
 		}
-		time.Sleep(time.Until(lapses) + 100*time.Millisecond)
+		tag, err := f.pool.Exec(ctx, `update launcher_credentials set expires_at = now() - interval '1 minute' where id = $1`, credential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := tag.RowsAffected(); n != 1 {
+			t.Fatalf("lapsing credential %s updated %d rows; want one", credential, n)
+		}
 		status, body = read()
 		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_grant", "One ordinary trade of the sign-in renews it")
 		status, body = f.exchange(t, f.personTrade(t, narrowedBoxSession), box)

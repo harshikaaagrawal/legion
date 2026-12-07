@@ -28,6 +28,7 @@ var shadows = [...]shadow{
 	{Table: "issue_components", Definition: issueComponentsShadow},
 	{Table: "priority_tuples", Definition: priorityTuplesShadow},
 	{Table: "projects", Definition: projectsShadow},
+	{Table: "project_rank_orders", Definition: projectRankOrdersShadow},
 	{Table: "asks", Definition: asksShadow},
 	{Table: "ask_followers", Definition: askFollowersShadow},
 	{Table: "comments", Definition: commentsShadow},
@@ -330,8 +331,9 @@ var MachineryTables = map[string]string{
 		"That progress selects the statement of a meaning search, at the present and at a cut " +
 		"(api/search.go, meaningStatementFor and meaningStatementAtACut). " +
 		"It holds no Dispatch content.",
-	"search_text_versions_fill": "It holds the cursor of the keyword table's fill and the time the fill reached. " +
-		"That reach decides whether a search at a cut is answered or refused (store.TextVersionsAt). " +
+	"search_text_versions_fill": "It holds the cursor of the keyword table's fill, the time the fill reached and the token its pass's marks carry. " +
+		"That reach decides whether a search at a cut is answered or refused (store.TextVersionsAt), " +
+		"and that token which marks the keyword relation counts (store.TextVersions.SQL). " +
 		"It holds no Dispatch content.",
 }
 
@@ -353,6 +355,8 @@ var CutReadTables = map[string]string{
 	"message_blocks": "Only the node and the id of the block that a reply names, which the reply's own row names, " +
 		"and the blocks of a message deleted at any time, whose blocks read removed with no text as the message reads deleted at the cut: " +
 		"the block index rewrites a message's blocks with no event, so an answer leaves out the text of every other block that a reply names, and whether it is removed.",
+	"message_send_request_keys": "Only the key of a message that the messages shadow gives at the cut, joined to it by the message's id: " +
+		"the transaction that stores a direct Send writes its key, and no write changes or deletes it after it.",
 	"document_blocks": "Only the nodes of a document whose newest version at the cut is its present newest version: " +
 		"a search at a cut leaves out the href of an ask hit whose typed block is in a document that changed after the cut.",
 	"document_block_texts": "Only the rows of the document's version at the cut, " +
@@ -374,4 +378,5 @@ var CutReadTables = map[string]string{
 		"the keyword table's fill has reached: through store.TextVersions.SQL(), or, in a meaning arm at a cut, " +
 		"as the version of the highest event_seq of those that started at or before the cut, the same version " +
 		"(api's searchAsOfVersionThen).",
+	"search_text_versions_spec": "Only through store.TextVersions.SQL(), for the rows of search_text_versions it names.",
 }

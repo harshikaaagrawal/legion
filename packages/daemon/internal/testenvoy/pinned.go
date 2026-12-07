@@ -18,27 +18,25 @@ import (
 // lists beside it: PinnedRevision. PinnedRelease is the release tag at that commit, which
 // `gh api repos/cybermonklabs/legion/git/ref/tags/<release>` answers with PinnedRevision.
 const (
-	PinnedImage    = "ghcr.io/cybermonklabs/legion/envoy@sha256:e4a763892f91fe4bda08a934d37caa64d19646c7f19caf245cd8e50da9ddc2c6"
-	PinnedRevision = "15338e75e3e5dee1651afd5ec71230d1c4cfdf86"
-	PinnedRelease  = "legion-envoy-v34.21.0"
+	PinnedImage    = "ghcr.io/cybermonklabs/legion/envoy@sha256:743cf2bcf68436a817be9ad29523b93b522e0111d1b2f73cde7ffcb03f90e98e"
+	PinnedRevision = "4803fa099a4d9cf439f8814daa4d8f76bdf4ff65"
+	PinnedRelease  = "legion-envoy-v35.131.0"
 )
 
 // The envoy-infra release whose NATS grants production renders, which the rig's nats-server gives
 // its users: scripts/e2e/lib/live-rig-grants.go runs in that release's packages/envoy/infra. It is
 // not the listener's commit. The deployment repository renders the hub's users with the
-// envoy-infra package it pins, which moves apart from the listener's image, and between the two
-// commits packages/envoy/natsgrant and packages/envoy/infra/core changed, the listener's and
-// Dispatch's deny lists among them: grants read at the listener's commit would not be the ones
-// production's users hold.
+// envoy-infra package it pins, which moves apart from the listener's image, so grants read at the
+// listener's commit need not be the ones production's users hold.
 //
 // Each is read again the same way when production moves.
 // PinnedGrantsRelease is the `envoy-infra:` line of the deployment repository's
-// envoy-cluster/Pulumi.yaml (`envoy-infra@10.129.0`), whose tag is `envoy-infra-v<version>`, and
+// envoy-cluster/Pulumi.yaml (`envoy-infra@<version>`), whose tag is `envoy-infra-v<version>`, and
 // `gh api repos/cybermonklabs/legion/git/ref/tags/<release>` answers that tag with
 // PinnedGrantsRevision.
 const (
-	PinnedGrantsRevision = "824cea7ea76f9c1e580ba168b2110aa0af98d4cb"
-	PinnedGrantsRelease  = "envoy-infra-v10.129.0"
+	PinnedGrantsRevision = "0fb5a4e54f900ac50764bae4c96562f185fb394c"
+	PinnedGrantsRelease  = "envoy-infra-v10.130.0"
 )
 
 // PinnedBuild is the command scripts/e2e/lib/live-rig.sh builds the listener with, in

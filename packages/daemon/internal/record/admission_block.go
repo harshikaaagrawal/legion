@@ -23,11 +23,15 @@ import (
 // the whole state's `slots`, the slots reading, which only the whole state serves, for `legion
 // state` alone (projection.Project). P0Holders
 // is the count of the holders admission treats as P0 (record.HoldersOf), which the Dispatch
-// board's header copies (dispatch://INFRA-5636), 0 included. No field holds a time, so a block
-// judged twice over the same records encodes the same. One word of the held list does read the
-// clock: HeldTreeClosed asks whether a root's linger still runs at the pass's moment
+// board's header copies, 0 included. Rank reports the stored Dispatch
+// decision and whether the line can use it. No field holds the judgement's own time, so a block
+// judged twice over the same records encodes the same: Rank's times are the stored decision's
+// and unread state's, or taken from the decision (blockers' admissionRank). Two parts do read the
+// clock. HeldTreeClosed asks whether a root's linger still runs at the pass's moment
 // (LineFacts.Now), so a member of a parked tree moves from tree_closed to tree_parked when that
 // linger runs out, with no write (admit's queueAdmissionBlock says when that change is written).
+// And a decision with hidden inputs stops ordering the line at its deadline (RankDecision.Expired),
+// which the expiry fact then writes (intake.RankExpired).
 type AdmissionBlock struct {
 	Cap       int            `json:"cap"`
 	P0Holders int            `json:"p0Holders"`
@@ -36,6 +40,7 @@ type AdmissionBlock struct {
 	Trees     []string       `json:"trees"`
 	Blocked   []BlockedIssue `json:"blocked"`
 	Held      []HeldIssue    `json:"held"`
+	Rank      AdmissionRank  `json:"rank"`
 }
 
 // MarshalJSON keeps every list an array on the wire, empty rather than `null`, as api.Admission

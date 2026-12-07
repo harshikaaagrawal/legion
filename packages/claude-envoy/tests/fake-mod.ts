@@ -136,7 +136,35 @@ export async function startFakeMod(
         const own = answers["command.list"]
         return own === undefined ? [] : await own(request.args)
       }
-      default: {
+      case "session.state":
+        return (
+          (await answers["session.state"]?.(request.args)) ?? {
+            interactive: false,
+            idle: true,
+            unread: [],
+          }
+        )
+      case "session.withdraw":
+        return (await answers["session.withdraw"]?.(request.args)) ?? { armed: false }
+      case "session.withdraw-cancel":
+        return (await answers["session.withdraw-cancel"]?.(request.args)) ?? { cancelled: false }
+      case "composer.prepare":
+        return (await answers["composer.prepare"]?.(request.args)) ?? { deny: "not interactive" }
+      case "composer.ready":
+        return (await answers["composer.ready"]?.(request.args)) ?? { ready: false }
+      case "composer.finish":
+        return (
+          (await answers["composer.finish"]?.(request.args)) ?? {
+            kind: "refused",
+            reason: "not interactive",
+          }
+        )
+      case "composer.run": {
+        const own = answers["composer.run"]
+        if (own === undefined) throw new Error("not interactive")
+        return await own(request.args)
+      }
+      case "set-effort": {
         const own = answers["set-effort"]
         return own === undefined ? { effort: request.args.effort } : await own(request.args)
       }

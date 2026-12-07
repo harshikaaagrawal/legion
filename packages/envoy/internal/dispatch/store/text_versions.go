@@ -32,12 +32,71 @@ type TextVersions struct {
 // raises the row's rules, so no time is reached while the cursor row records an earlier version.
 const TextVersionsRules = 2
 
+// TextVersionParts is the formula of the whole vector of an issue version that
+// search_text_versions_spec marks 'version' (migration 20261202072449), as SQL in two parts that
+// Whole joins: Head, the key and the title at weight A with their positions, ts_filter of the
+// vector the row stores, which a narrowed row keeps too; and Spec, the spec version's
+// artifact_versions.search at weight C. The relation answers Whole as such a version's search
+// (TextVersions.SQL); textversions' pass narrows a row only where the vector it stores equals
+// Whole byte for byte, and its restore writes Whole back. All three are made from this one text,
+// so the restore writes back exactly the vector the relation answers and the pass proved equal to
+// the one it replaced.
+type TextVersionParts struct {
+	Head, Spec string
+}
+
+// TextVersionPartsOf is the parts of the whole vector of an issue version whose row's stored
+// vector is the SQL expression stored and whose spec version's artifact_versions.search is the
+// expression spec.
+func TextVersionPartsOf(stored, spec string) TextVersionParts {
+	return TextVersionParts{Head: "ts_filter(" + stored + ", '{a}')", Spec: "setweight(" + spec + ", 'C')"}
+}
+
+// Whole is the whole vector the parts make, Head || Spec: the spec's positions follow the head's.
+func (p TextVersionParts) Whole() string {
+	return p.Head + " || " + p.Spec
+}
+
 // SQL is the relation as one parenthesised select, for a statement to join as `from <SQL> v`
 // and match, filter, rank, page and cut snippets in itself, as the present search's arms do over
 // the items' own tables. Its columns, in this order, are a contract its readers build on
 // (TestTheKeywordRelationAnswersTheContractColumns): kind text, id text, issue_key text,
 // project_key text, event_id bigint, event_seq integer, started_at timestamptz, body text,
-// spec_artifact_id uuid, spec_version integer, search tsvector and deleted_at timestamptz.
+// spec_artifact_id uuid, spec_version integer, search tsvector, deleted_at timestamptz and
+// match_search tsvector.
+//
+// search is the version's whole vector, which a reader ranks and rechecks a match on, and
+// match_search the vector the row stores, which the table's GIN index holds, so a reader that
+// matches through the index names match_search (migration 20261202072449). They differ only for
+// an issue version that search_text_versions_spec marks 'version': the keyword fill writes every
+// issue version whole and marks none, and its background pass narrows an issue version that a
+// later version of the same issue has replaced, storing ts_filter(whole, '{a}') ||
+// strip(av.search), where av is the spec version's row of artifact_versions the version names
+// by spec_artifact_id and spec_version, and marking it 'version' where the whole vector
+// recomposes from that. For such a row search is ts_filter(search, '{a}') || setweight(av.search,
+// 'C') (TextVersionParts), which the pass proved equal to the whole vector it replaced, and the
+// stored vector where no av.search is found; for every other row it is the stored vector. The
+// stored vector holds the same lexemes as the whole one, so it answers a query's words alone, the
+// query's querytree with each phrase operator made & (lexemes, & and |), as the whole one does: a
+// search at a past time matches match_search by the words alone through the index
+// (api.searchAsOfQueryWords) and keeps and ranks the rows whose search matches the query, unless
+// its querytree is T, which it tests on search with no index read. The mark and av.search are
+// each read by a unique key in the select list, as deleted_at is, so a statement that never reads
+// search reads neither, and one that reads it for only some rows (those the index matched, say)
+// reads them for those rows alone. The mark, its row and the vector it names are read in one
+// statement's snapshot, and the pass writes a narrowed row and its mark in one statement, so a
+// read sees a row whole and unmarked or narrowed and marked.
+//
+// A mark counts only while its fill_token is the token of the fill's cursor row
+// (search_text_versions_fill.token), which the statement reads once, an uncorrelated scalar
+// subquery inside the mark's read. Each new cursor row takes a new token from its column's
+// default, the one a reset of the log writes again included, and the pass writes the token of the
+// cursor row it locked into each mark. A fill of a build before migration 20261202072449 knows no
+// mark: where it finds the log reset it empties the keyword table and writes the cursor row again,
+// and leaves the marks, each keyed by a row of the table it emptied; the table it fills again may
+// hold a whole row under such a key that does not recompose from its spec version. Such a mark
+// carries the old token, so the relation reads its row as an unmarked one, its stored vector as
+// search.
 //
 // deleted_at is the post's own delete mark as it stands now (comments.deleted_at for a comment,
 // messages.deleted_at for a message), on every version of a deleted post whatever the cut, and
@@ -55,14 +114,24 @@ const TextVersionsRules = 2
 // statement that joins it cannot stand in for them.
 func (v TextVersions) SQL() string {
 	cut := "'" + textVersionsTime(v.Cut) + "'::timestamptz"
+	whole := TextVersionPartsOf("v.search", `(select a.search from public.artifact_versions a
+                                            where a.artifact_id = v.spec_artifact_id and a.number = v.spec_version)`).Whole()
 	return `(select v.kind, v.id, v.issue_key, v.project_key, v.event_id, v.event_seq, v.started_at, v.body,
-        v.spec_artifact_id, v.spec_version, v.search,
+        v.spec_artifact_id, v.spec_version,
+        case when v.kind = 'issue'
+                  and (select s.spec_vector from public.search_text_versions_spec s
+                        where s.id = v.id and s.event_seq = v.event_seq
+                          and s.fill_token = (select f.token from public.search_text_versions_fill f where f.id = 1)) = 'version'
+             then coalesce(` + whole + `, v.search)
+             else v.search
+        end as search,
         case v.kind
           when 'comment' then (select c.deleted_at from public.comments c
                                 where c.id = case when pg_input_is_valid(v.id, 'uuid') then v.id::uuid end)
           when 'message' then (select m.deleted_at from public.messages m
                                 where m.id = case when pg_input_is_valid(v.id, 'uuid') then v.id::uuid end)
-        end as deleted_at
+        end as deleted_at,
+        v.search as match_search
    from public.search_text_versions v
   where v.started_at <= ` + cut + `
     and not exists (select from public.search_text_versions l

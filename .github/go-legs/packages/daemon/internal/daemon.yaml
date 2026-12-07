@@ -313,6 +313,7 @@
   - TestAnIssueCloseEndsItsPodOnlyWhenTheStoreAuthorizedIt  # 0.4 s
   - TestAnIssueThatRanBeforeTheReleaseGoesOn  # 26.1 s
   - TestAnIssueWaitsWhileGitHubHasNotAnsweredForItsRepositoryAndIsAdmittedWhenItDoes  # 0.3 s
+  - TestAnIssueWhosePullRequestMergedBeforeItsRunWaitsInVerifyingOnACompleteMergeSnapshot  # 24.9 s
   - TestAnIssueWithNoLiveClaimHasItsSandboxReleased  # 0.9 s
   - TestAnOldControllerSessionIsReplacedAtADaemonDrivenRelaunch  # 1.0 s
   - TestAnOldPodWithDrainingDriftOpensNoRoundAtAnyAge  # 0.3 s

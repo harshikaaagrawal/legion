@@ -28,10 +28,12 @@ GATE = gate("docs", "docs", runs=[
     ("skills/**", "`docs/site/generators/legion-skills.ts#skillsDir` reads skills/*/SKILL.md"),
     ("deploy/kubernetes/**", "docs/site/generators/legion-config.ts's exampleFiles lists every tracked deploy/kubernetes *.example/*.yml/*.yaml and its renderExamples reads each whole"),
     ("scripts/third-party-notices.ts", "`docs/site/astro.config.mjs#viteRuntimeGeneratedCode`; `packages/dispatch/web/vite.config.ts#viteRuntimeGeneratedCode`"),
-    (".github/scripts/check-private-names.sh", at("private-names", "Check the built site has no private name, internal host or tailnet host", DOCS_SITE)),
+    (".github/scripts/check-private-names.sh", at_docs("Check the built site has no private name, internal host or tailnet host")),
     (".github/scripts/repo-paths.sh", "`docs/site/repo-paths.ts#script` and `docs/site/repo-paths.ts#execFileSync` runs it for the site's own URL, base and edit links "
                                       f"(astro.config.mjs), read by {at_docs('Build the docs site')}"),
-    (f"{ENVOY}/cmd/dispatch/settings.go", "docs/site/generators/dispatch-config.ts's page sources it, checked by generators/lib/markdown.ts's writePage"),
+    (f"{ENVOY}/cmd/dispatch/settings.go", "the ordered settings registry docs/site/generators/dispatch-config.ts's page prints through envoy-dispatch settings, "
+                                          "beside the rows each settings_<feature>.go declares, which the go build of ./cmd/dispatch above reads; "
+                                          "checked by generators/lib/markdown.ts's writePage"),
     (f"{DAEMON}/internal/config/keytable.go", "docs/site/generators/legion-config.ts's page sources it, checked by generators/lib/markdown.ts's writePage"),
     (BUILD_BINARIES, f"`docs/site/scripts/generate.ts#scripts/build-binaries.sh` runs it ({at_docs('Build the docs site')})"),
     (RUN_SERVER, f"packages/dispatch/e2e/harness-listeners.ts's dispatchServer runs it ({at_docs('Take the screenshots')})"),

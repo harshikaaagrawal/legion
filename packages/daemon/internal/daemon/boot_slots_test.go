@@ -362,9 +362,7 @@ func TestTheFirstBootOnTheReleaseKeepsEveryWorkingIssueAtItsTurn(t *testing.T) {
 	// Two slots, which the seven the migration left are well above: the boot starts nothing new
 	// and stops nothing that runs.
 	handlers := bootHandlers(t, records, 2)
-	if _, err := intake.ApplyFact(ctx, pool, "daemon", "boot-1", intake.DaemonBooted{Boot: 1}, handlers...); err != nil {
-		t.Fatalf("apply the first boot on the release: %v", err)
-	}
+	applyFact(t, pool, "daemon", "boot-1", intake.DaemonBooted{Boot: 1}, handlers...)
 	working := slotHolders(t, pool)
 	if want := []string{spec, building, testing}; !reflect.DeepEqual(working, want) {
 		t.Fatalf("the slots after the first boot = %v, want %v: the spec's root and the two children at work, above the cap of 2, with the root in accepting and the two in merging holding none",
@@ -444,10 +442,9 @@ func finish(t *testing.T, pool *store.Pool, records record.Store, key string) {
 	}
 }
 
-// tick applies the controller's tick, the admission pass that runs on no fact of its own.
+// tick applies the controller's tick, the admission pass that runs on no fact of its own, and
+// answers the rank read the pass asks for, as the daemon's reader does.
 func tick(t *testing.T, pool *store.Pool, handlers []intake.Handler, eventID string) {
 	t.Helper()
-	if _, err := intake.ApplyFact(context.Background(), pool, "controller", eventID, intake.ControllerTick{}, handlers...); err != nil {
-		t.Fatalf("apply %s: %v", eventID, err)
-	}
+	applyFact(t, pool, "controller", eventID, intake.ControllerTick{}, handlers...)
 }

@@ -20,6 +20,7 @@ import (
 // middle of entry 4, the admission pass holds entry 4's work, not the task of the retry of
 // entry 3, and the return starts implementing on it (dispatch://INFRA-3320 R9 and R12).
 func TestParentWaitsHoldsTheWorkOfAnEntryRaisedAfterARetryOfTheOneBefore(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := pwAdmission(t, 2)
 	spSeedParent(t, pool, spParent, phase.Implementing, true, nil)

@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+  Send mod events from a session-owned worker instead of a turn hook's cancellation context.
+  Reconnect event delivery without waiting for a held requests poll, while preserving its
+  requests and their single execution. Report an aborted turn after its withdrawal note.
+time: 2026-12-05T15:51:13Z
+custom:
+    Issue: mod-event-cancellation

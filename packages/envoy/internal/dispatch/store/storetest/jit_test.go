@@ -18,7 +18,10 @@ import (
 // (store.sessionSettings), so a session of Open's and OpenFilled's pools reads the setting from the
 // client, and the database's own setting is read from the server's catalog (pg_db_role_setting),
 // where WithoutJIT writes it; a server default is never there. Open's template and the filled
-// template refuse connections, so each one's own setting is read from the catalog too.
+// template refuse connections, so each one's own setting is read from the catalog too. Open's
+// template is the server's, which TestMain may have found rather than made: a process that made it
+// under the same name turned JIT off on its build too, since that step is part of what names it
+// (templateForm), and the setting stays with the build through its rename.
 func TestEveryDatabaseRunsWithoutJIT(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

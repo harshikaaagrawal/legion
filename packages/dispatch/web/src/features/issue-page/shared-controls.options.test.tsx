@@ -2322,8 +2322,10 @@ test("the default shapes keep their recorded class strings", async () => {
       "block min-w-0 max-w-[90ch] truncate text-sm font-medium underline text-link hover:text-link-hover",
     "ProofDocument Next open decision":
       "ml-auto flex min-h-11 min-w-11 items-center justify-center rounded-full md:min-h-7 md:min-w-7 border-line-strong not-refused:hover:border-accent text-ink-secondary",
+    // The count mark centres its number itself because below `xl` with a coarse pointer the
+    // unlayered touch floor applies `inline-flex` without `justify-content`.
     "ProofDocument block references":
-      "pointer-events-auto absolute right-0 min-h-11 min-w-11 rounded-full text-xs font-semibold bg-badge-info text-badge-info-ink",
+      "pointer-events-auto absolute right-0 flex min-h-11 min-w-11 items-center justify-center rounded-full text-xs font-semibold bg-badge-info text-badge-info-ink",
     // `main`'s features/doc/ProofDocument.tsx: the line naming what changed since the reader's
     // last read.
     "ProofDocument read line": "text-sm text-ink-secondary",

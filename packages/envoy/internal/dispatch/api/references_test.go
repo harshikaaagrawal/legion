@@ -22,6 +22,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/dispatch/events"
+	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
@@ -411,7 +412,7 @@ func TestIssueReferencesRejectUnauthenticatedRequest(t *testing.T) {
 //
 // What ended the read is told by the server's own statements on the read's connection, not by how
 // long it took (requireReadEndedAtItsBudget). The server runs on a clock that stands still until
-// the test moves it (clocktest.New). boundedClosure reads the read's start, what is left of the
+// the test moves it (clocktest.New). inClosureRead reads the read's start, what is left of the
 // bound and its context's bound on that clock. The read's transaction is held on the read's own
 // goroutine before its begin reaches the database (closureReadTrace.holdBegin), after the read
 // has read its start; the test moves the clock to readBoundLeft short of the bound and lets the
@@ -499,7 +500,7 @@ func awaitReadHeld(t *testing.T, held <-chan struct{}, answered <-chan *httptest
 // bounded closure read on the server's own statements, from the hooks pgx calls as each starts and
 // ends: from the read's first budget statement after it is armed (setStatementBudget, which
 // closureBudget sends before each statement of the read, starting it with refs.ClosureTag) to the
-// rollback boundedClosure sends on that same connection once the read has ended. It keeps what each
+// rollback inJITOffRead sends on that same connection once the read has ended. It keeps what each
 // budget statement gave, as set_config takes it ("2000ms"), in the order the read sent them,
 // whether the rollback came, and the error of the first statement to fail on that connection, the
 // one the bound cut. Statements of other connections, the server's background work among them,
@@ -543,7 +544,7 @@ func (s *closureReadTrace) holdRead(t *testing.T) (held <-chan struct{}, release
 }
 
 // holdBegin arms the trace to hold the first begin of a transaction of a request
-// startRead sent (readOfTheTest) before pgx sends it: for a closure read, after boundedClosure has
+// startRead sent (readOfTheTest) before pgx sends it: for a closure read, after inClosureRead has
 // read the read's start on the server's clock and before closureBudget reads what is left of the
 // bound for its first statement. It answers as holdRead does.
 func (s *closureReadTrace) holdBegin(t *testing.T) (held <-chan struct{}, release func()) {
@@ -1402,6 +1403,7 @@ func TestReferencesReadBacklinksAcrossProjectsWithProvenance(t *testing.T) {
 		Kind: "ask", ID: ask.ID, IssueKey: &legionKey, Project: "LEGION", Ref: askRef,
 		MadeBy: []model.Actor{ask.Author}, MadeAt: &ask.CreatedAt, ChangedBy: []model.Actor{ask.Author}, ChangedAt: &ask.CreatedAt,
 		Parent: &model.NodeParent{Kind: "issue", ID: legion.Key, Ref: "dispatch://" + legion.Key},
+		State:  graphstore.StateLive, Visibility: graphstore.VisibilityProject,
 	}); !reflect.DeepEqual(incoming.Node, want) {
 		t.Fatalf("queried node = %#v; want %#v", incoming.Node, want)
 	}
@@ -1417,6 +1419,7 @@ func TestReferencesReadBacklinksAcrossProjectsWithProvenance(t *testing.T) {
 		Kind: "block", ID: "message/" + message.ID + "#b1", BlockID: "b1", IssueKey: &acmeKey, Project: "ACME", Ref: messageRef + "#b-b1",
 		MadeBy: []model.Actor{message.Author}, MadeAt: &message.CreatedAt, ChangedBy: []model.Actor{message.Author}, ChangedAt: &message.CreatedAt,
 		Parent: &model.NodeParent{Kind: "message", ID: message.ID, Ref: messageRef},
+		State:  graphstore.StateLive, Visibility: graphstore.VisibilityProject,
 	}
 	if edge.Kind != "mentions" || edge.Direction != "in" || !reflect.DeepEqual(edge.Node, wantNode) {
 		t.Fatalf("backlink edge = %#v; want mentions in from %#v", edge, wantNode)

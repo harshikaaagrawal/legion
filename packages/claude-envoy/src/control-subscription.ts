@@ -1,4 +1,10 @@
-import { type AgentStreamControlMessage, agentStreamControlSubject } from "@legion/contracts"
+import {
+  type AgentStreamControlMessage,
+  type AgentStreamInterrupt,
+  type AgentStreamInterruptAnswer,
+  agentStreamControlSubject,
+  parseAgentStreamInterrupt,
+} from "@legion/contracts"
 import { messageFor } from "@legion/envoy-client/errors"
 import type { ChannelConnection, ChannelTopicSubscription } from "./channel-topics"
 
@@ -37,6 +43,8 @@ export interface ControlSubscriptionOptions {
     replying: boolean,
     forSession: string,
   ) => string | undefined
+  /** Handles a validated interrupt with a reply subject without arming a viewer. */
+  readonly interrupt?: (request: AgentStreamInterrupt) => Promise<AgentStreamInterruptAnswer>
 }
 
 export interface ControlSubscription {
@@ -59,31 +67,59 @@ export function controlSubscription(options: ControlSubscriptionOptions): Contro
   let connection = options.connection
   let subscription: ChannelTopicSubscription | undefined
   let stopped = false
+  let sessionEpoch = 0
+
+  const publish = (subject: string, payload: string): void => {
+    if (!stopped && !connection.isClosed()) connection.publish(subject, encoder.encode(payload))
+  }
+  const warnControl = (error: unknown): void => {
+    options.warn(`a live view control message failed — ${messageFor(error)}`)
+  }
 
   const pump = async (taken: ChannelTopicSubscription, forSession: string): Promise<void> => {
     try {
       for await (const message of taken) {
-        // Any client on the bus can publish here. A `null` payload parses cleanly and then
-        // throws on `.type`, and a reply over the server's max_payload throws out of the
-        // publish; either would end the iterator and take the session deaf with it.
+        if (
+          stopped ||
+          subscription !== taken ||
+          options.session() !== forSession ||
+          connection.isClosed()
+        ) {
+          break
+        }
+        // Malformed JSON or a failed publish must not end the iterator.
         try {
           const parsed: unknown = JSON.parse(decoder.decode(message.data))
           if (typeof parsed !== "object" || parsed === null) continue
-          const request = parsed as AgentStreamControlMessage
-          if (request.type !== "replay" && request.type !== "watch") continue
+          const request = parsed as AgentStreamControlMessage | AgentStreamInterrupt
           const reply = message.reply
+          if (request.type === "interrupt") {
+            if (options.interrupt === undefined || reply === undefined || reply === "") continue
+            const interrupt = parseAgentStreamInterrupt(parsed)
+            if (interrupt === null) continue
+            const epoch = sessionEpoch
+            // Keep reading watch/replay while Stop settles; reply on the connection held then.
+            void options
+              .interrupt(interrupt)
+              .then((answer) => {
+                if (sessionEpoch === epoch) publish(reply, JSON.stringify(answer))
+              })
+              .catch(warnControl)
+            continue
+          }
+          if (request.type !== "replay" && request.type !== "watch") continue
           const answer = options.answer(request, reply !== undefined, forSession)
           if (answer === undefined || reply === undefined) continue
-          connection.publish(reply, encoder.encode(answer))
+          publish(reply, answer)
         } catch (error) {
-          options.warn(`a live view control message failed — ${messageFor(error)}`)
+          warnControl(error)
         }
       }
     } catch {
       // A dead iterator is a dropped connection, taken again below.
     }
-    if (subscription === taken) subscription = undefined
-    if (stopped || options.session() !== forSession) return
+    if (stopped || subscription !== taken || options.session() !== forSession) return
+    subscription = undefined
     const retry = setTimeout(() => {
       if (stopped || options.session() !== forSession || subscription !== undefined) return
       subscribeWhenAdmitted(forSession)
@@ -121,15 +157,14 @@ export function controlSubscription(options: ControlSubscriptionOptions): Contro
     get stopped(): boolean {
       return stopped
     },
-    publish(subject: string, payload: string): void {
-      if (!stopped && !connection.isClosed()) connection.publish(subject, encoder.encode(payload))
-    },
+    publish,
     start(): void {
       // The first subject goes through the gate too: a view starts after its session does, which
       // can be after a `/clear` or a `/new` whose move has not landed.
       subscribeWhenAdmitted(options.session())
     },
     moved(): void {
+      sessionEpoch += 1
       subscription?.unsubscribe()
       subscription = undefined
       subscribeWhenAdmitted(options.session())

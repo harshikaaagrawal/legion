@@ -43,6 +43,7 @@ import (
 // it. No writer leaves a root held at todo in a tree that opened: the record reads todo only while
 // the carried root waits, and its promotion is the write that opens the tree.
 func TestATodoOnAHeldRootReleasesTheHold(t *testing.T) {
+	t.Parallel()
 	const root, child = "LEGION-208", "LEGION-209"
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	newEngine := func() *workflow.Engine {

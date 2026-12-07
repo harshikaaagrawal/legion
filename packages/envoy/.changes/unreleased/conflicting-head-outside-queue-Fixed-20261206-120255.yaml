@@ -1,0 +1,13 @@
+kind: Fixed
+body: |-
+  Outside the merge queue, a pull request that conflicts with its base no longer holds other pull requests.
+  GitHub's `CONFLICTING` answer at the current head and base makes it not ready.
+  Its summary states the refusal reason.
+  `MERGEABLE` clears the conflict.
+  `UNKNOWN` retains the last answer.
+  A conflict at an older head or another base does not apply.
+  Queued pull requests retain their readiness and holds.
+  Migration `20261206113015_pull_request_window_facts_conflicting_head` adds the two nullable columns that record the answer.
+time: 2026-12-06T12:02:55Z
+custom:
+  Issue: conflicting-head-outside-queue

@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+    A role's `jj duplicate` of a commit by someone outside Legion, such as a contributor's pull
+    request commit or a person's commit from `main`, now keeps that commit's message as it is, so
+    the push keeps its author too. Before, the role's jj overlay added the role's `Omp-Session` and
+    `Legion-Role` lines to the duplicate, and the push then made the role's GitHub App its author.
+    A duplicate still gets the two lines when the commit it copies already carries a `Legion-Role`
+    line, or when that commit's author is the role's own identity (`JJ_EMAIL`). An `Omp-Session`
+    line alone, which a person's own session writes too, is not enough.
+time: 2026-12-06T01:39:39Z
+custom:
+    Issue: pr7412

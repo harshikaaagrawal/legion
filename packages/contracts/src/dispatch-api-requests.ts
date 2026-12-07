@@ -3,6 +3,7 @@ import type {
   ArtifactVersionText,
   DocumentWriteAdvice,
   DuplicateCandidate,
+  EditBlockPrecondition,
   EditPreconditionCurrent,
   EditPreconditionMismatch,
   IssueDetails,
@@ -121,6 +122,11 @@ export interface DispatchServiceErrorShape {
   readonly candidates?: TargetCandidate[] | DuplicateCandidate[] | IDCandidate[];
   readonly current?: EditPreconditionCurrent;
   readonly mismatches?: EditPreconditionMismatch[];
+  /** On a `409 PRECONDITION_FAILED` of an edit under a block guard, each block the edit would
+   *  remove that the guard does not name, with the token it carries now: a token to compare with
+   *  the one the caller's own read listed, never one to send. Dispatch's refusal, in `error`, says
+   *  how to answer it (`unguardedReason` in packages/envoy/internal/dispatch/docs/edits.go). */
+  readonly unguarded_blocks?: EditBlockPrecondition[];
   /** Where to look next, which Dispatch adds to one refusal only: its answer to a path no route
    *  serves (`404 NOT_FOUND`, "no route for …", the router's `staticHandler`), which says that
    *  `GET /api/v1` lists every route. */

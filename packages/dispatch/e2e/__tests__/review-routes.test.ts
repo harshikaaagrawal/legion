@@ -5,11 +5,11 @@ import { phoneShotRoutes, reviewRoutes, scannedRoutes, shotRoutes } from "../rev
 import { walkRoutes } from "../two-builds-routes";
 
 // The review layers (an accessibility pass and a containerised visual review) open exactly the
-// pages e2e/review-routes.ts lists, so a page app.tsx adds without a row there is a page both
+// pages e2e/review-routes.ts lists, so a page the router adds without a row there is a page both
 // layers would miss unseen. e2e/__tests__/two-builds-routes.test.ts holds `walkRoutes` to the
-// router itself; this holds the review table to `walkRoutes`. The other direction - that an
-// entry's `pattern` names a router route - is the type of that field (`WalkRoutePath`) and so a
-// compile error, which is why no row below asserts it.
+// router's own route list, `ROUTES` of web/src/route-data.ts; this holds the review table to
+// `walkRoutes`. The other direction - that an entry's `pattern` names a router route - is the type
+// of that field (`WalkRoutePath`) and so a compile error, which is why no row below asserts it.
 
 const scanned = scannedRoutes.length;
 /** Each shot route is shot twice - the two themes - which is the "about 40" R2 counts. */

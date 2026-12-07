@@ -22,7 +22,7 @@ import (
 
 // startLeftLine is the line the outbox writes when the machine refuses to bring a claim back for a
 // start whose work the issue has left (supervise.ErrStartLeft).
-const startLeftLine = "outbox start serves a phase or a run the issue left before its claim was brought back; finished without acting"
+const startLeftLine = "outbox start serves a phase or a run the issue left before its claim was brought back; it starts no process for it"
 
 // startLeftBound is the real time each wait of the test is given: the outbox's run of the row,
 // which hands the claim's machine its request and waits for its decision, and the machine's own

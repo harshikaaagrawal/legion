@@ -56,7 +56,6 @@ readonly restate_bytes='50130840'
 readonly restate_member='restate-server-x86_64-unknown-linux-musl/restate-server'
 readonly restate_version_line='restate-server 1.8.1'
 
-# The Go module proxy the prototype's dependencies come from.
 readonly go_proxy_url='https://proxy.golang.org/'
 
 # The nine Temporal namespaces, one per Temporal experiment. The server's Action
@@ -86,8 +85,6 @@ say() {
 	printf 'temporal-evaluation: %s\n' "$*"
 }
 
-# --- where everything lives ---------------------------------------------------------
-
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 readonly script_dir
 readonly prototype_dir="$script_dir/prototype"
@@ -100,8 +97,6 @@ readonly repo_marker='packages/daemon/internal/workflow/table.go'
 [[ -f "$repo_root/$repo_marker" ]] ||
 	die "$repo_root holds no $repo_marker, so it is not the Legion repository's root; run this script from its place in the repository"
 [[ -d "$prototype_dir" ]] || die "no prototype directory at $prototype_dir"
-
-# --- 1. the temporary directory -----------------------------------------------------
 
 # The container's disk is small and shared with every other agent in the pod. A run
 # writes about 300 MB: the Temporal archive, the extracted command, the restate-server
@@ -124,7 +119,6 @@ tmp_real=$(cd -- "$tmp_root" && pwd -P) ||
 
 readonly tmp_real
 readonly base_dir="$tmp_real/temporal-evaluation-2026-11"
-# The installed commands are kept between runs; everything a run produces is not.
 readonly cli_dir="$base_dir/temporal-cli-$cli_version"
 readonly temporal_bin="$cli_dir/temporal"
 readonly restate_dir="$base_dir/restate-server-$restate_version"
@@ -139,11 +133,6 @@ mkdir -p -- "$cli_dir" "$restate_dir" "$bin_dir" "$server_dir"
 say "temporary directory: $base_dir"
 say "repository root: $repo_root"
 
-# --- 2. the PostgreSQL nine of the twenty-one need -----------------------------------
-
-# Experiments 7 to 9, 13 to 15 and 16 to 18 measure libraries whose whole state lives
-# in the application's own PostgreSQL. Without a database there is nothing to measure,
-# and a run that skipped them would not be this evaluation.
 [[ -n "${LEGION_TEST_PG_DSN:-}" ]] ||
 	die "LEGION_TEST_PG_DSN is empty. Nine of the twenty-one experiments -- 7 to 9 for DBOS, 13 to 15 for go-workflows and 16 to 18 for durabletask-go -- measure libraries that keep their workflow state in PostgreSQL, so this run cannot measure them without one. Set LEGION_TEST_PG_DSN to a PostgreSQL URL this process may create a database in and run again."
 readonly postgres_dsn="$LEGION_TEST_PG_DSN"
@@ -204,8 +193,6 @@ host_answers "$go_proxy_url" ||
 	die "the Go module proxy does not answer: $go_proxy_url. This run cannot build the prototype without it."
 say 'the Go module proxy answers'
 
-# --- 4. the pinned Temporal command --------------------------------------------------
-
 install_cli() {
 	local work="$cli_dir.download"
 	rm -rf -- "$work"
@@ -235,8 +222,6 @@ got_version=$("$temporal_bin" --version 2>&1 | head -n 1) ||
 [[ "$got_version" == "$cli_version_line" ]] ||
 	die "$temporal_bin prints '$got_version', not the pinned '$cli_version_line'; refusing to measure against another version"
 say "temporal command: $got_version"
-
-# --- 5. the pinned restate-server ----------------------------------------------------
 
 install_restate() {
 	local work="$restate_dir.download"
@@ -278,8 +263,6 @@ got_restate=$("$restate_bin" --version 2>&1 | head -n 1) ||
 	die "$restate_bin prints '$got_restate', not the pinned '$restate_version_line'; refusing to measure against another version"
 say "restate-server: $got_restate"
 
-# --- 6. gofmt -----------------------------------------------------------------------
-
 # The root go.work binds the daemon and the Envoy modules only, and this issue forbids
 # changing it, so every Go command here runs with the workspace off.
 export GOWORK=off
@@ -293,12 +276,8 @@ if [[ -n "$unformatted" ]]; then
 fi
 say 'gofmt -l: clean'
 
-# --- 7. go vet ----------------------------------------------------------------------
-
 (cd -- "$prototype_dir" && go vet ./...) || die 'go vet failed in the prototype'
 say 'go vet: clean'
-
-# --- 8. the six binaries --------------------------------------------------------------
 
 for command in experiments sessionworker dbosworker restateservice gwworker dtworker; do
 	(cd -- "$prototype_dir" && go build -o "$bin_dir/$command" "./cmd/$command") ||
@@ -431,11 +410,8 @@ for n in 1 2 3 4 5 6 19 20 21 7 8 9 10 11 12 13 14 15 16 17 18; do
 	work_dir="$run_dir/work/e$n"
 	mkdir -p -- "$work_dir"
 
-	# The flags this experiment's product needs, which its control needs too.
 	flags=()
 	label=''
-	# How long this experiment may take, and its control with it. Only experiment 20
-	# needs more than the bound every other experiment shares.
 	bound=$experiment_timeout
 	case "$n" in
 	[1-6])
@@ -522,15 +498,11 @@ for n in 1 2 3 4 5 6 19 20 21 7 8 9 10 11 12 13 14 15 16 17 18; do
 		;;
 	esac
 
-	# The Temporal dev server is only for experiments 1 to 6, 19, 20 and 21, which
-	# run one after another; nothing after them needs a server this script runs.
 	if ((n == 21)); then
 		stop_dev_server
 		say 'the dev server is stopped: experiments 1 to 6 and 19 to 21 are done, and 7 to 18 measure libraries and a server of their own'
 	fi
 done
-
-# --- 11. the verdict ------------------------------------------------------------------
 
 printf '\n'
 if ((${#failed[@]} > 0 || ${#controls_that_passed[@]} > 0)); then

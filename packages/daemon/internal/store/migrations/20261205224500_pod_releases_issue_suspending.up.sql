@@ -1,0 +1,17 @@
+-- 20261205224500_pod_releases_issue_suspending.up.sql — the index the stranded report's read of
+-- each issue's newest release that suspended a role uses.
+--
+-- The unfinished form of store's podResumesWithoutAFirstTurn, which the stranded report and the
+-- state route read through UnfinishedPodResumesTx, keeps a resume by two correlated subqueries over
+-- the releases of the resume's project and issue that suspended a role: the newest of them
+-- (`select max(id) from pod_releases where project = r.project and issue = r.issue and roles <>
+-- ''`), which the resume must name, and, for a resume a pause held, whether one was recorded after
+-- the newest release the resume saw (`exists (select 1 from pod_releases where project = r.project
+-- and issue = r.issue and roles <> '' and id > r.seen_release)`).
+--
+-- The index is partial: both subqueries filter on roles <> '', which its predicate matches
+-- exactly, and a release that suspended no role is never one either reads.
+--
+-- It carries no way back: a release before this one reads and writes pod_releases the same with
+-- the index in place, so a rollback leaves it standing.
+create index pod_releases_issue_suspending on pod_releases (project, issue, id) where roles <> '';

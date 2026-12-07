@@ -117,19 +117,19 @@
 #      own result decides then gets no failing ci-ok until the ci-ok job has waited for every
 #      other job of the run; a job CI_OK_EXEMPT names that does report to ci-ok, or
 #      that is no job of the file at all; a job named for a check main's ruleset requires (ci-ok,
-#      pr-title and private-names), or named by an expression that can evaluate to one, that is not the job of
-#      that name; ci-ok carrying any `name:` but `${{ github.event_name == 'workflow_dispatch' &&
-#      needs.changes.outputs.ref_is_main != 'true' && 'ci-ok (dispatch)' || 'ci-ok' }}`, pr-title
-#      any but `${{ github.event_name == 'workflow_dispatch' && 'pr-title (dispatch)' ||
-#      github.event_name == 'schedule' && 'pr-title (schedule)' || 'pr-title' }}`, since a job
-#      posts its own check under its display name, a skipped one posts a pass, a dispatch of any
-#      ref but exactly refs/heads/main tests that ref's tree and lands its check runs on the
-#      branch's head, a pull request's head, beside the pull request's own, where a reader by name
-#      takes the newer, and a scheduled run's pr-title checks nothing; the ci-ok job's step "Set every
-#      other ci-ok on this head to this job's conclusion" carrying any `if:` but `${{ always() &&
-#      (github.event_name != 'workflow_dispatch' || needs.changes.outputs.ref_is_main == 'true')
-#      }}`, since on any other dispatch it would set a pull request's ci-ok check runs to that
-#      run's verdict; the changes job lacking the output `ref_is_main: ${{
+#      pr-title and private-names), or named by an expression that can evaluate to one, that is not
+#      the job of that name; ci-ok missing the `name:` expression that gives `ci-ok (dispatch)`
+#      on a dispatch off main or a `formal-models-deep` dispatch and `ci-ok` otherwise, since
+#      a limited dispatch must not report the required check; pr-title missing the `name:`
+#      expression that gives `pr-title (dispatch)` on every dispatch, `pr-title (schedule)` on
+#      a scheduled run, and `pr-title` otherwise, since an off-main dispatch tests its own tree
+#      and posts checks beside the pull request's checks, where a reader by name takes the
+#      newer, and a scheduled run's pr-title checks nothing; the ci-ok job's
+#      step "Set every other ci-ok on this head to this job's conclusion" without the `if:`
+#      that skips it on a limited dispatch or after the hold step and runs it even after a
+#      failed verdict otherwise, since a limited dispatch must not change a pull request's
+#      ci-ok checks and the hold step must end the job; the changes job lacking the output
+#      `ref_is_main: ${{
 #      steps.ref.outputs.is_main }}` or its one step `ref`, whose `run:` is exactly `if [
 #      "$GITHUB_REF" = refs/heads/main ]; then echo is_main=true; else echo is_main=false; fi >>
 #      "$GITHUB_OUTPUT"` with no `if:`, since an expression's `==` and `!=` ignore case and read
@@ -234,7 +234,7 @@
 #      would answer for an older key and skip the build that fills this one, leaving it empty.
 #  12. a job of ci.yaml whose `if:` lacks `(github.event_name != 'merge_group' ||
 #      github.run_attempt == '1')`, or, for a job whose `if:` admits merge_group alone (the
-#      one cancel job, `cancel-started`), `github.run_attempt == '1'`: a group is
+#      one cancel job, `cancel-started`, and `worker-image`), `github.run_attempt == '1'`: a group is
 #      tested once, and `gh run rerun --failed` leaves out a `changes` that succeeded and hands
 #      the attempt that job's outputs again, so a job gated on `needs.changes.outputs.<x>`
 #      alone runs in full on a re-run attempt of a merge-group run and posts a ci-ok on a head
@@ -336,10 +336,12 @@
 #      `steps.scope.outputs.every_job`, written by the job's scope step, which
 #      ci-router-outputs.test.sh runs and holds to what it selects, and only beside a filter's
 #      verdict: an output that reads it alone is true only on a run that selects every job. Its
-#      other output, `steps.scope.outputs.two_builds_alone`, which a dispatch naming the two-build
-#      job's previous build writes, only dispatch_two_builds and dispatch_two_builds_go may read,
-#      right after the every-job term: read elsewhere it would select another job on a dispatch that
-#      runs that job alone. Also
+#      single-job dispatch outputs are `two_builds_alone` (only dispatch_two_builds and
+#      dispatch_two_builds_go may read it) and `formal_models_deep` (only formal_models may
+#      read it). Each goes right after the every-job term. Read elsewhere, it would select a
+#      different job on a dispatch meant to run one job alone. The filter step uses
+#      `${{ !steps.scope.outputs.every_job && !steps.scope.outputs.two_builds_alone &&
+#      !steps.scope.outputs.formal_models_deep }}`. Also
 #      a changes job with no step of id `scope`, and an output but ref_is_main that does not open
 #      with `${{ steps.scope.outputs.every_job && `, since one written with an older
 #      `github.event_name == 'workflow_dispatch' && 'true'` term selects its job on every dispatch
@@ -520,11 +522,14 @@
 #      it passes, naming the file and the job, since a call runs the called jobs on the caller's
 #      trigger, with the caller's permissions.
 #      In ci-results.yaml: (n) its job go-checks carries `if: (inputs.depth || 'deep') == 'ci'`,
-#      so the schedule starts no run of it; (i) each job runs on ubuntu-24.04, a GitHub-hosted
-#      runner, which ends with its job, so nothing a branch's code wrote outlives it; (c) no step
-#      saves a cache (actions/cache, actions/cache/save, a setup-go whose cache is not false, or a
-#      local action whose steps save one), since a save carries what a step wrote, a branch's test
-#      code among them, into an entry later runs restore, but job formal-models' step corpus-save,
+#      so the schedule starts no run of it; (i) its job formal-models runs on ubuntu-24.04-arm,
+#      the runner ci-caches.yaml fills the elan home on and ci.yaml's formal-models job
+#      (ci-job-formal-models.yaml) runs the same checks on, and each other job on ubuntu-24.04,
+#      each a GitHub-hosted runner, which ends with its job, so nothing a branch's code wrote
+#      outlives it, the refusal naming the job and the runner it runs on; (c) no step saves a
+#      cache (actions/cache, actions/cache/save, a setup-go whose cache is not false, or a local
+#      action whose steps save one), since a save carries what a step wrote, a branch's test code
+#      among them, into an entry later runs restore, but job formal-models' step corpus-save,
 #      an actions/cache/save pinned by SHA under a key that starts with models-fuzz-corpus-, with
 #      `if: ${{ !cancelled() && (inputs.depth || 'deep') == 'deep' }}`, after step upload, so it
 #      saves at the depth deep alone: on the schedule, which runs main's commit, or on a push run
@@ -545,7 +550,9 @@
 #      the word test, but a comment, a line of ci_report_rule.py's REPORT_FORMS, and one of them
 #      such a line, naming the step, the line and the list, as rule 26 reads a job
 #      (ci_report_rule.report_lines), since a -v replaces the -test.v=test2json of go test -json
-#      and a test could then print a line that reads as its own pass. In either file: (d) no
+#      and a test could then print a line that reads as its own pass, and job formal-models' line
+#      runs the models command, which writes those go test -json events itself, with `--` before
+#      the model ids so no id a spec file names is read as a flag. In either file: (d) no
 #      expression reads the vars context, since GitHub prints a variable's value unmasked; and (q)
 #      no expression reads the secrets context, in any spelling (secrets.X, secrets['X'],
 #      toJSON(secrets), in any case), no `permissions:` of the file or of a job grants
@@ -704,8 +711,12 @@
 # available` on each, and every closure unknown (1,243 reported problems on an agent pod whose
 # go was go1.27.1 against this repository's go1.27.3). CI never sees it, since setup-go installs
 # the pinned version. The engine therefore resolves the toolchain first, once per module
-# directory and under this machine's own GOMODCACHE and GOPROXY (`go env GOROOT`), and runs
+# directory and GOWORK, under this machine's own GOMODCACHE and GOPROXY (`go env GOROOT`), and runs
 # every go command with that toolchain's own binary under GOTOOLCHAIN=local.
+# A formal model's test module outside the root workspace needs a temporary go.work. The
+# table reads the workspace and module directives with Go's file editors and writes the
+# highest required Go version itself, so writing the workspace does not need that toolchain.
+# The module's go list uses the temporary workspace to resolve its toolchain.
 #
 # EXCLUDED leaves worker_image and browser_image to check-image-trigger-paths.sh, which proves
 # each covers every file its image build reads; each is a file of .github/ci-gates holding its
@@ -728,9 +739,15 @@
 # remedy: it writes each PUSH_WORKFLOWS workflow's on.push.paths. `generate <path>` computes every
 # filter and writes them to <path>, running only what they are computed from - the table, the go
 # commands, the //ci: lines and the listed blocks, which need Bun and the workspace's node_modules
-# - and fails, writing nothing, on any problem of that work, since the filters would then be
-# unknown; ci-filters-generate.sh turns that failure into a file that selects every job. A run of
-# any mode that changes a file of the tree but those that mode writes - the PUSH_WORKFLOWS
+# - and fails, writing nothing, on any error of that work, since the filters would then be
+# unknown; ci-filters-generate.sh turns that failure into a file that selects every job. A warning
+# does not stop it: it writes the filters past one.
+#
+# If a formal model's Go workspace cannot be prepared, generate warns which module could
+# not be read and selects every path for the formal-models job alone. The other filters are
+# still computed, and check reports the unreadable workspace as an error.
+#
+# A run of any mode that changes a file of the tree but those that mode writes - the PUSH_WORKFLOWS
 # workflows for `write`, <path> and <path>.inputs for `generate` - fails as the header says above,
 # and a `generate` run that fails so removes what it wrote. Any other word fails naming the three.
 #

@@ -101,7 +101,7 @@ func TestEveryWrittenEmbeddingRowCarriesItsProject(t *testing.T) {
 // that has had both migrations applied under an earlier release's writes. The rows are
 // unlabelled here the only way a test can make them so - the column is set back to null - and
 // the pass is then run as the boot runs it (store.FillEmbeddingProjectKeys,
-// cmd/dispatch/main.go).
+// cmd/dispatch/startup_store_loops.go).
 //
 // What it holds: the pass labels every row it can, in batches whose number is the rows over
 // store.EmbeddingProjectKeyBatch, it records itself finished, and a second run of it reads the

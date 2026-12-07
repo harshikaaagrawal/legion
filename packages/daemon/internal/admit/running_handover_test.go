@@ -22,6 +22,7 @@ import (
 //
 // The promotion clears the mark, so the record says the tree is open and this is a running root.
 func TestAPersonsTodoOnARunningHandedOverRootDoesNotPromoteItAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 
@@ -58,6 +59,7 @@ func TestAPersonsTodoOnARunningHandedOverRootDoesNotPromoteItAgain(t *testing.T)
 // still read as one: the same record, with no tree lifecycle open, stands in the line as a root
 // whose tree has not been opened and is promoted once.
 func TestAHandedOverRootWhoseTreeIsNotOpenIsStillPromoted(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 4)
 

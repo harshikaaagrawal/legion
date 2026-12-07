@@ -88,7 +88,7 @@ if [[ -n $pairing ]]; then
   exit 1
 fi
 
-mkdir -p -- "$1"
+mkdir -p -m 0755 -- "$1"
 tools_dir=$(cd -- "$1" && pwd -P)
 quint_home="$tools_dir/quint-home"
 

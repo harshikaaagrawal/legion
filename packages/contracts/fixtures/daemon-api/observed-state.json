@@ -342,7 +342,17 @@
           "LEGION-208"
         ]
       }
-    ]
+    ],
+    "rank": {
+      "setting": "priority_first",
+      "order": [
+        "LEGION-212",
+        "LEGION-211",
+        "LEGION-216"
+      ],
+      "readAt": "2126-09-22T09:17:30Z",
+      "unread": null
+    }
   },
   "issues": {
     "LEGION-207": {

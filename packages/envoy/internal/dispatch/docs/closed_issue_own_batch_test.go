@@ -26,7 +26,7 @@ import (
 // issue that the store would never take.
 //
 // The two keystrokes are recorded and handed to the room's persistence here as the room's update
-// observer and ygo's worker do (classifyDrained, StoreUpdateContext), so the test decides the
+// observer and ygo's worker do (classifyDrained, StoreUpdateStored), so the test decides the
 // order of the calls. Each carries when the room took it - A a minute ago, B now - and the issue
 // closed half a minute past the margin ago, so the gate's verdict on each is fixed by those times
 // alone.

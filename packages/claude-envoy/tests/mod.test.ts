@@ -7,16 +7,29 @@
  * The module holds one link per load, as a mod loaded into a session does, so the whole file
  * shares one session: it is started once and every test drives steps through it.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, beforeAll, expect, jest, test } from "bun:test"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { renderInbound } from "@legion/envoy-client/delivery"
+import type { DispatchClient } from "@legion/envoy-client/dispatch-http"
+import { fixtureSecret } from "@legion/test-fixtures/fixture-secret"
+import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories"
+import { until as waitUntil } from "@legion/test-fixtures/wait"
 import type {
+  CommandRunInput,
+  CommandRunResult,
   EngineInterface,
   HookStream,
   HttpInit,
   HttpResponse,
   On,
+  PromptBox,
+  PromptSubmitInput,
+  PromptSubmitResult,
   SessionAppendHook,
   SessionStartInput,
   SessionStartResult,
@@ -30,19 +43,35 @@ import type {
 } from "claude-code"
 import { register } from "../hooks/mod"
 import {
+  HOST_STOPPED,
   MOD_INSTANCE_HEADER,
   MOD_MIN_CLAUDE_VERSION,
+  MOD_PLUGIN_NAME,
+  MOD_ROUTE_EVENTS,
+  MOD_ROUTE_REQUESTS,
+  MOD_ROUTE_RESULTS,
   type ModCallResults,
   type ModEvent,
+  type ModEventsBody,
+  type ModRequestsBody,
+  type ModResultsBody,
+  RECOVERY_MARKER_PREFIX,
   unreadRowPrompt,
 } from "../hooks/mod-protocol"
 import { type ModLink, startModLink } from "../src/mod-link"
+import { modSession } from "../src/mod-session"
+import {
+  commandPrintedNothing,
+  commandStillRunning,
+  createUserTurnRouter,
+  type UserTurnRouterOptions,
+} from "../src/user-turn-router"
+import { readUserTurnState, userTurnState } from "../src/user-turn-state"
 
-/** Where the socket homes are made. A mod socket is `<home>/claude-envoy/ce-<hash>.sock`, and that
- *  whole path has 100 bytes to fit in (`MOD_SOCKET_PATH_MAX_BYTES`): under `tmpdir()` a deep
- *  `TMPDIR` (a dev box's `/mnt/scratch/...`, a Legion pod's) leaves none, so the homes go under
- *  `/tmp`, whatever `TMPDIR` is, as channel-fatal-exit.test.ts's do. */
-const SOCKET_ROOT = "/tmp"
+const commandStateRoot = temporaryDirectory("claude-mod-commands-")
+
+/** Keep the socket's temporary home short enough for the native 100-byte path limit. */
+const SOCKET_ROOT = tmpdir()
 
 /** The hook `on("session.start", ...)` takes, as `On` declares it. */
 type SessionStartHook = (
@@ -77,6 +106,16 @@ interface Session {
   readonly turnComplete: TurnCompleteHook
   /** The `session.append` hook every door's registration shares. */
   readonly appended: SessionAppendHook
+  readonly promptSubmit: (
+    $: EngineInterface,
+    e: PromptSubmitInput,
+    next: (e: PromptSubmitInput) => Promise<PromptSubmitResult>,
+  ) => Promise<PromptSubmitResult>
+  readonly commandRun: (
+    $: EngineInterface,
+    e: CommandRunInput,
+    next: (e: CommandRunInput) => Promise<CommandRunResult>,
+  ) => Promise<CommandRunResult>
 }
 
 /** Short on purpose: the socket is `<base>/claude-envoy/ce-<hash>.sock` and that whole path has
@@ -102,6 +141,8 @@ const appends: { readonly uuid: string; readonly text: string }[] = []
 const submits: { readonly text: string; readonly asUser: boolean }[] = []
 let dropNextPrompt: string | undefined
 let holdNextPrompt: PromiseWithResolvers<void> | undefined
+let draft: PromptBox = { text: "", cursor: 0 }
+let stoppedCommand = false
 let holdNextAppend: PromiseWithResolvers<void> | undefined
 /** This plugin's `$.store`, which is a JSON file on the live binary and a map here: values
  *  round-trip as `JSON.parse(JSON.stringify(value))` and `keys()` is insertion order, both
@@ -116,7 +157,11 @@ let scratch: string | undefined
 let over = false
 
 /** One request over the socket, as the host's own `$.http.fetch({ socketPath })` makes it. */
-function fetchOverSocket(url: string, init: HttpInit = {}): Promise<HttpResponse> {
+function fetchOverSocket(
+  url: string,
+  init: HttpInit = {},
+  signal?: AbortSignal,
+): Promise<HttpResponse> {
   const { promise, resolve, reject } = Promise.withResolvers<HttpResponse>()
   const target = new URL(url)
   const sent = httpRequest(
@@ -125,6 +170,7 @@ function fetchOverSocket(url: string, init: HttpInit = {}): Promise<HttpResponse
       path: target.pathname,
       method: init.method ?? "GET",
       headers: { host: target.host, ...(init.headers ?? {}) },
+      signal,
     },
     (response) => {
       let text = ""
@@ -149,6 +195,104 @@ function fetchOverSocket(url: string, init: HttpInit = {}): Promise<HttpResponse
 
 const requested: { readonly method: string; readonly instance: string | undefined }[] = []
 
+/** Native HTTP cancellation follows the calling hook's async context, not the closure that
+ *  saved its host call. A session.start worker has no turn signal, even when a turn wakes it. */
+const nativeCancellation = new AsyncLocalStorage<AbortSignal>()
+
+interface TransportBoundary {
+  readonly eventUuid: string
+  readonly poll: PromiseWithResolvers<void>
+  readonly releasePoll: PromiseWithResolvers<void>
+  readonly event: PromiseWithResolvers<void>
+  readonly releaseEvent: PromiseWithResolvers<void>
+  readonly eventSettled: PromiseWithResolvers<boolean>
+  readonly eventFailure: AbortSignal | undefined
+  readonly requestIds: string[]
+  readonly resultIds: string[]
+  pollHeld: boolean
+  pollReleased: boolean
+  pollsWhileHeld: number
+  eventHeld: boolean
+}
+
+let transportBoundary: TransportBoundary | undefined
+/** Records the id of one named call, and can hold that call's result before the real ModLink
+ *  receives it. */
+let heldCallResult:
+  | {
+      readonly call: "composer.finish" | "composer.run" | "command.run" | "session.withdraw-cancel"
+      id?: string
+      readonly reached: PromiseWithResolvers<void>
+      readonly release: PromiseWithResolvers<void>
+    }
+  | undefined
+
+/** Keep the real socket response intact while the mod cannot consume its poll yet.
+ *  The event gate lets cancellation happen before that socket call completes. */
+async function fetchFromContext(url: string, init?: HttpInit): Promise<HttpResponse> {
+  let boundary = transportBoundary
+  const route = new URL(url).pathname
+  let signal = nativeCancellation.getStore()
+  let heldEvent = false
+  const heldResult = heldCallResult
+  if (route === MOD_ROUTE_RESULTS && heldResult !== undefined) {
+    const body = JSON.parse(init?.body ?? "{}") as ModResultsBody
+    if (body.results.some(({ id }) => id === heldResult.id)) {
+      heldResult.reached.resolve()
+      await heldResult.release.promise
+    }
+  }
+  if (boundary !== undefined) {
+    if (route === MOD_ROUTE_REQUESTS && boundary.pollHeld && !boundary.pollReleased) {
+      boundary.pollsWhileHeld += 1
+    }
+    if (route === MOD_ROUTE_RESULTS) {
+      const body = JSON.parse(init?.body ?? "{}") as ModResultsBody
+      boundary.resultIds.push(...body.results.map((result) => result.id))
+    }
+    if (route === MOD_ROUTE_EVENTS && !boundary.eventHeld) {
+      const body = JSON.parse(init?.body ?? "{}") as ModEventsBody
+      const eventUuid = boundary.eventUuid
+      if (body.events.some((event) => event.kind === "append" && event.uuid === eventUuid)) {
+        boundary.eventHeld = true
+        heldEvent = true
+        signal = boundary.eventFailure ?? signal
+        boundary.event.resolve()
+        await boundary.releaseEvent.promise
+      }
+    }
+  }
+  let succeeded = false
+  try {
+    const response = await fetchOverSocket(url, init, signal)
+    // The poll may already be on the socket when the test arms the boundary.
+    if (route === MOD_ROUTE_REQUESTS) boundary = transportBoundary
+    const heldResult = heldCallResult
+    if (route === MOD_ROUTE_REQUESTS && heldResult !== undefined) {
+      const body = JSON.parse(response.text) as ModRequestsBody
+      const request = body.requests.find(
+        (request) =>
+          request.call === heldResult.call &&
+          (request.call !== "composer.finish" || request.args.sent),
+      )
+      if (request !== undefined) heldResult.id = request.id
+    }
+    if (boundary !== undefined && route === MOD_ROUTE_REQUESTS) {
+      const body = JSON.parse(response.text) as ModRequestsBody
+      boundary.requestIds.push(...body.requests.map((request) => request.id))
+      if (!boundary.pollHeld && body.requests.length > 0) {
+        boundary.pollHeld = true
+        boundary.poll.resolve()
+        await boundary.releasePoll.promise
+      }
+    }
+    succeeded = response.ok
+    return response
+  } finally {
+    if (heldEvent) boundary?.eventSettled.resolve(succeeded)
+  }
+}
+
 function engineOn(directory: string): EngineInterface {
   const unused = (call: string): Promise<never> =>
     Promise.reject(new Error(`$.${call} is no call of this test`))
@@ -172,6 +316,11 @@ function engineOn(directory: string): EngineInterface {
       },
     },
     prompt: {
+      read: async () => draft,
+      fill: async (box) => {
+        draft = box
+        return { ...box, isFilled: true }
+      },
       submit: async (args) => {
         const held = holdNextPrompt
         holdNextPrompt = undefined
@@ -179,6 +328,8 @@ function engineOn(directory: string): EngineInterface {
         const drop = dropNextPrompt
         dropNextPrompt = undefined
         if (drop !== undefined) return { drop }
+        if (args.text.startsWith("/"))
+          throw new Error("a text beginning with / would run a command (host check)")
         submits.push({ asUser: args.asUser === true, text: args.text })
         // Claude Code writes the prompt's row, and runs this mod's `session.append` hook for
         // it, before the call resolves: the row landed 15 ms to 26 ms ahead of the answer in
@@ -189,7 +340,15 @@ function engineOn(directory: string): EngineInterface {
         return { text: args.text }
       },
     },
-    command: { list: () => unused("command.list"), run: () => unused("command.run") },
+    command: {
+      list: () => unused("command.list"),
+      run: () =>
+        stoppedCommand
+          ? Promise.reject(
+              new Error(`HooksError: ${MOD_PLUGIN_NAME}: $.command.run: ${HOST_STOPPED}`),
+            )
+          : unused("command.run"),
+    },
     config: { list: () => unused("config.list"), set: () => unused("config.set") },
     model: { fork: () => unused("model.fork") },
     http: {
@@ -198,7 +357,7 @@ function engineOn(directory: string): EngineInterface {
           method: init?.method ?? "GET",
           instance: init?.headers?.[MOD_INSTANCE_HEADER],
         })
-        return fetchOverSocket(url, init)
+        return fetchFromContext(url, init)
       },
     },
     env: { get: async (name) => (name === "XDG_RUNTIME_DIR" ? directory : undefined) },
@@ -375,8 +534,9 @@ beforeAll(async () => {
     env: { XDG_RUNTIME_DIR: directory },
   })
   const hooks = new Map<string, unknown>()
-  const collect: On = (pattern: string, ...rest: unknown[]): void => {
+  const collect: On = (pattern: string, ...rest: unknown[]) => {
     hooks.set(pattern, rest[rest.length - 1])
+    return { catch: () => undefined }
   }
   register(collect)
   const engine = engineOn(directory)
@@ -385,6 +545,8 @@ beforeAll(async () => {
   session = {
     appended: hooks.get("session.append") as SessionAppendHook,
     engine,
+    promptSubmit: hooks.get("prompt.submit") as Session["promptSubmit"],
+    commandRun: hooks.get("command.run") as Session["commandRun"],
     server,
     step: hooks.get("turn.step") as StepHook,
     turnComplete: hooks.get("turn.complete") as TurnCompleteHook,
@@ -880,3 +1042,913 @@ test("a pointer prompt the engine holds past the row window still has its row st
   expect((await rowReported(`prompt-row-${promptRows}`)).wrote).toBe("pointer")
   await turn("turn-after-slow-pointer", 1)
 }, 20_000)
+
+test("session.state answers the interactive flag, current main-loop turn and unreleased row ids", async () => {
+  const { server } = started()
+  expect(await server.request("session.state", undefined)).toEqual({
+    interactive: true,
+    idle: true,
+    unread: [],
+  })
+  await turn("state-turn", 0, async () => {
+    expect(await server.request("session.state", undefined)).toMatchObject({
+      interactive: true,
+      idle: false,
+      turnId: "state-turn",
+      unread: [],
+    })
+    expect((await message("not yet read", undefined, "person")).as).toBe("row")
+    expect((await server.request("session.state", undefined)).unread).toEqual([MESSAGE])
+    await runStep({ turnId: "state-turn", index: 0, model: MODEL_WITH_EFFORT, messageCount: 2 })
+    expect((await server.request("session.state", undefined)).unread).toEqual([])
+  })
+})
+
+async function armWithdrawal(turnId: string, token = turnId, waiting: readonly string[] = []) {
+  return await started().server.request("session.withdraw", {
+    turnId,
+    token,
+    waiting,
+    deadline: Date.now() + 3_000,
+  })
+}
+
+test("an aborted turn appends one note within turn.complete and retains the unread card until the person's next request", async () => {
+  const { engine, server, turnStart, turnComplete } = started()
+  const old = "withdraw-the-person"
+  await turnStart(engine, { text: "go", turnId: old }, async (e) => ({ turnId: e.turnId }))
+  expect((await message("read before Esc", undefined, "person")).as).toBe("row")
+  await runStep({ turnId: old, index: 0, model: MODEL_WITH_EFFORT, messageCount: 2 })
+  const unread = "This row was stored after the request."
+  expect((await message(unread, undefined, "person")).as).toBe("row")
+  expect((await message("unread agent card")).as).toBe("row")
+  const stored = appends.length
+  const sent = submits.length
+  expect(await armWithdrawal("another-turn")).toEqual({ armed: false })
+  expect(await armWithdrawal(old)).toEqual({ armed: true })
+  dropNextPrompt = HOST_STOPPED
+  await turnComplete(
+    engine,
+    { answer: "", durationMs: 1, isAborted: true, reason: "aborted", turnId: old },
+    async (e) => {
+      expect(appends.length).toBe(stored + 1)
+      return { text: e.answer }
+    },
+  )
+  expect(appends[stored]?.text).toMatch(/The person withdrew 1 message.*This row was stored/)
+  expect(appends[stored]?.text).not.toContain("read before Esc")
+  expect(appends[stored]?.text).not.toContain("unread agent card")
+  expect(
+    (await eventsThrough((e) => e.kind === "turn-complete" && e.turnId === old)).at(-1),
+  ).toMatchObject({ stop: { token: old, withdrawn: [MESSAGE] } })
+  await until("the host's stopped refusal of the pointer", () => dropNextPrompt === undefined)
+  expect(submits.length).toBe(sent)
+  expect((await server.request("session.state", undefined)).unread).toEqual([])
+  // End an intervening person turn without a model request: the original card must still
+  // be watched, so its one pointer is sent now, without quoting the withdrawn person row.
+  await turn("person-resumed", 0)
+  await until("the original card was pointed at", () => submits.length === sent + 1)
+  expect(submits[sent]?.text).toContain("unread agent card")
+  expect(submits[sent]?.text).not.toContain(unread)
+  await turn("person-reads-card", 1)
+})
+
+test.each(["turn-context cancellation", "an event socket failure"] as const)(
+  "events cross a held requests poll after %s without abandoning its requests",
+  async (cause) => {
+    const { engine, server, turnStart, turnComplete } = started()
+    const turnId = `held-poll-${cause}`
+    const cancellation = new AbortController()
+    const failure = new AbortController()
+    const boundary: TransportBoundary = {
+      eventUuid: `${turnId}-inflight`,
+      poll: Promise.withResolvers<void>(),
+      releasePoll: Promise.withResolvers<void>(),
+      event: Promise.withResolvers<void>(),
+      releaseEvent: Promise.withResolvers<void>(),
+      eventSettled: Promise.withResolvers<boolean>(),
+      eventFailure: cause === "an event socket failure" ? failure.signal : undefined,
+      requestIds: [],
+      resultIds: [],
+      pollHeld: false,
+      pollReleased: false,
+      pollsWhileHeld: 0,
+      eventHeld: false,
+    }
+    const appendResponse = async (uuid: string): Promise<void> => {
+      await started().appended(
+        engine,
+        {
+          door: "response",
+          uuid,
+          origin: { kind: "model", model: MODEL_WITH_EFFORT },
+          message: {
+            type: "assistant",
+            role: "assistant",
+            content: [{ type: "text", text: "partial answer" }],
+          },
+        },
+        async (e) => ({ message: e.message, uuid: e.uuid }),
+      )
+    }
+    try {
+      await nativeCancellation.run(cancellation.signal, async () => {
+        await turnStart(engine, { text: "go", turnId }, async (e) => ({ turnId: e.turnId }))
+        expect((await message("unread across cancellation", undefined, "person")).as).toBe("row")
+        expect(await armWithdrawal(turnId)).toEqual({ armed: true })
+        transportBoundary = boundary
+        // This is a real server request inside the held response, not an empty fake poll.
+        const pendingState = server.request("session.state", undefined)
+        await boundary.poll.promise
+        await appendResponse(boundary.eventUuid)
+        await boundary.event.promise
+        cancellation.abort(new Error("user-cancel"))
+        if (boundary.eventFailure !== undefined) failure.abort(new Error("event socket closed"))
+        boundary.releaseEvent.resolve()
+        expect(await boundary.eventSettled.promise).toBe(cause === "turn-context cancellation")
+        // Another native row precedes completion, but only turn.complete may confirm the end.
+        const uuid = `${turnId}-after-cancel`
+        await appendResponse(uuid)
+        const stored = appends.length
+        await turnComplete(
+          engine,
+          { answer: "", durationMs: 1, isAborted: true, reason: "aborted", turnId },
+          async (e) => ({ text: e.answer }),
+        )
+        // Completion must arrive before this test releases the poll. No clock decides it.
+        const events = await eventsThrough((e) => e.kind === "turn-complete" && e.turnId === turnId)
+        expect(events.at(-1)).toMatchObject({
+          stopReason: "aborted",
+          turnId,
+          stop: { token: turnId, withdrawn: [MESSAGE] },
+        })
+        expect(
+          events.findIndex((e) => e.kind === "append" && e.uuid === uuid),
+        ).toBeGreaterThanOrEqual(0)
+        expect(boundary.pollsWhileHeld).toBe(0)
+        expect(boundary.resultIds).toEqual([])
+        expect(appends).toHaveLength(stored + 1)
+        expect(appends[stored]?.text).toContain("unread across cancellation")
+        boundary.pollReleased = true
+        boundary.releasePoll.resolve()
+        expect((await pendingState).turnId).toBeUndefined()
+      })
+      // The held request still completes once. A later mutating request also writes once.
+      const next = `${turnId}-next`
+      await turnStart(engine, { text: "next", turnId: next }, async (e) => ({ turnId: e.turnId }))
+      const stored = appends.length
+      expect((await message("one later write")).as).toBe("row")
+      expect(appends).toHaveLength(stored + 1)
+      await runStep({ turnId: next, index: 0, model: MODEL_WITH_EFFORT, messageCount: 2 })
+      await server.request("session.state", undefined)
+      expect(boundary.resultIds.toSorted()).toEqual(boundary.requestIds.toSorted())
+      expect(new Set(boundary.resultIds).size).toBe(boundary.resultIds.length)
+      await turnComplete(
+        engine,
+        { answer: "done", durationMs: 1, isAborted: false, reason: "answer", turnId: next },
+        async (e) => ({ text: e.answer }),
+      )
+    } finally {
+      boundary.pollReleased = true
+      boundary.releasePoll.resolve()
+      boundary.releaseEvent.resolve()
+      transportBoundary = undefined
+    }
+  },
+)
+
+test("a natural or cancelled stop leaves the person's row in the watch until a request reads it", async () => {
+  const { server } = started()
+  for (const cancelled of [false, true]) {
+    const turnId = `restore-unread-${String(cancelled)}`
+    const sent = submits.length
+    const stored = appends.length
+    await turn(turnId, 0, async () => {
+      expect((await message(`restore ${turnId}`, undefined, "person")).as).toBe("row")
+      expect(await armWithdrawal(turnId)).toEqual({ armed: true })
+      if (cancelled)
+        expect(await server.request("session.withdraw-cancel", { token: turnId })).toEqual({
+          cancelled: true,
+        })
+    })
+    await until("the normal unread pointer", () => submits.length === sent + 1)
+    expect(submits[sent]?.text).toContain(`restore ${turnId}`)
+    expect(appends.length).toBe(stored + 1)
+    expect((await server.request("session.state", undefined)).unread).toEqual([MESSAGE])
+    await turn(`${turnId}-read`, 1)
+    expect((await server.request("session.state", undefined)).unread).toEqual([])
+  }
+})
+
+test("a cancel that arrives while an aborted turn's note is being appended answers the withdrawal once the note lands", async () => {
+  const { engine, server, turnStart, turnComplete } = started()
+  const turnId = "withdraw-then-cancel"
+  await turnStart(engine, { text: "go", turnId }, async (e) => ({ turnId: e.turnId }))
+  expect((await message("withdraw this one", undefined, "person")).as).toBe("row")
+  expect(await armWithdrawal(turnId)).toEqual({ armed: true })
+  const stored = appends.length
+  const note = Promise.withResolvers<void>()
+  holdNextAppend = note
+  const taken: NonNullable<typeof heldCallResult> = {
+    call: "session.withdraw-cancel",
+    reached: Promise.withResolvers<void>(),
+    release: Promise.withResolvers<void>(),
+  }
+  taken.release.resolve()
+  try {
+    const completed = turnComplete(
+      engine,
+      { answer: "", durationMs: 1, isAborted: true, reason: "aborted", turnId },
+      async (e) => ({ text: e.answer }),
+    )
+    await waitUntil("the withdrawal note's append", () => holdNextAppend === undefined)
+    heldCallResult = taken
+    const cancel = server.request("session.withdraw-cancel", { token: turnId })
+    await waitUntil("the mod's take of the cancel", () => taken.id !== undefined)
+    note.resolve()
+    const stop = { token: turnId, withdrawn: [MESSAGE] }
+    expect(await cancel).toEqual({ cancelled: false, stop })
+    await completed
+    expect(appends).toHaveLength(stored + 1)
+    expect(appends[stored]?.text).toContain("withdraw this one")
+    expect(
+      (await eventsThrough((e) => e.kind === "turn-complete" && e.turnId === turnId)).at(-1),
+    ).toMatchObject({ stop })
+    expect((await server.request("session.state", undefined)).unread).toEqual([])
+  } finally {
+    note.resolve()
+    heldCallResult = undefined
+  }
+})
+
+const literalBodies = [
+  "@local-context.txt\nReply without tools.",
+  "! printf SHELL-CANARY",
+  "# Literal text",
+  "Line one.\n\nLine three.",
+]
+
+test.each(literalBodies)(
+  "guarded composer preserves the same literal text as asUser: %j",
+  async (text) => {
+    const { engine, promptSubmit, server, appended } = started()
+    const token = fixtureSecret("literal")
+    const marker = `${RECOVERY_MARKER_PREFIX}${randomUUID()}`
+    const saved = { text: "Unsent draft", cursor: 5 }
+    draft = saved
+    dropNextPrompt = HOST_STOPPED
+    expect(await message(text, undefined, "person")).toMatchObject({ deny: HOST_STOPPED })
+    expect(
+      await server.request("composer.prepare", {
+        token,
+        deadline: Date.now() + 3_000,
+        recovery: { kind: "prompt", marker, text, messageId: MESSAGE },
+      }),
+    ).toEqual({})
+    expect(draft.text).toBe(marker)
+    const sent = await server.request("composer.ready", { token })
+    expect(sent).toEqual({ ready: true })
+    const pending = server.request("composer.finish", { token, sent: true })
+    let resolved = false
+    void pending.then(() => {
+      resolved = true
+    })
+    draft = { text: "", cursor: 0 }
+    const received: string[] = []
+    const input = { text: marker, origin: { kind: "composer" } }
+    expect(
+      await promptSubmit(engine, input, async (e) => {
+        received.push(e.text)
+        return { text: e.text }
+      }),
+    ).toEqual({ text })
+    expect(received).toEqual([text])
+    expect(resolved).toBe(false)
+    const changedRow = `${token}-changed-by-another-hook`
+    await appended(
+      engine,
+      {
+        door: "prompt",
+        origin: { kind: "composer" },
+        uuid: changedRow,
+        message: { type: "user", content: [{ type: "text", text }] },
+      },
+      async (e) => ({
+        message: { ...e.message, content: [{ type: "text", text: "not the exact body" }] },
+        uuid: e.uuid,
+      }),
+    )
+    expect((await rowReported(changedRow)).dispatchMessageId).toBeUndefined()
+    expect(resolved).toBe(false)
+    const uuid = `${token}-row`
+    await appended(
+      engine,
+      {
+        door: "prompt",
+        origin: { kind: "composer" },
+        uuid,
+        message: { type: "user", content: [{ type: "text", text }] },
+      },
+      async (e) => ({ message: e.message, uuid: e.uuid }),
+    )
+    expect(await pending).toEqual({ kind: "prompt", uuid })
+    expect(await rowReported(uuid)).toMatchObject({ dispatchMessageId: MESSAGE, wrote: "message" })
+    expect(draft).toEqual(saved)
+    expect(
+      await promptSubmit(engine, input, async () => {
+        throw new Error("an old marker must not submit twice")
+      }),
+    ).toMatchObject({ drop: expect.any(String) })
+    expect(await message(text, undefined, "person")).toEqual({ as: "prompt" })
+    expect(submits.at(-1)).toEqual({ asUser: true, text })
+    await turn(`${token}-taken`, 1)
+  },
+)
+
+test("a missing marker fails closed, preserves newer input, and never attributes a matching stray row", async () => {
+  const { engine, promptSubmit, server } = started()
+  const token = "mismatch"
+  draft = { text: "Unsent draft", cursor: 5 }
+  const marker = `${RECOVERY_MARKER_PREFIX}${randomUUID()}`
+  expect(
+    await server.request("composer.prepare", {
+      token,
+      deadline: Date.now() + 3_000,
+      recovery: { kind: "prompt", marker, text: "exact body", messageId: MESSAGE },
+    }),
+  ).toEqual({})
+  expect(await server.request("composer.ready", { token })).toEqual({ ready: true })
+  draft = { text: "A newer draft", cursor: 2 }
+  const answer = await promptSubmit(
+    engine,
+    { text: draft.text, origin: { kind: "composer" } },
+    async () => {
+      throw new Error("a changed composer prompt must not submit")
+    },
+  )
+  expect(answer).toEqual({ drop: "the prompt changed before the guarded Dispatch Send" })
+  expect(await server.request("composer.finish", { token, sent: true })).toEqual({
+    kind: "refused",
+    reason: "the prompt changed before the guarded Dispatch Send",
+  })
+  expect(draft).toEqual({ text: "A newer draft", cursor: 2 })
+})
+
+test("a typed prompt that only contains the recovery prefix is submitted, and a whole marker no guarded Send owns is dropped", async () => {
+  const { engine, promptSubmit } = started()
+  for (const text of [
+    `What does ${RECOVERY_MARKER_PREFIX}${randomUUID()} in this log line mean?`,
+    `${RECOVERY_MARKER_PREFIX}${randomUUID()} was pasted with more after it`,
+    `${RECOVERY_MARKER_PREFIX}not-a-uuid`,
+  ]) {
+    const received: string[] = []
+    expect(
+      await promptSubmit(engine, { text, origin: { kind: "composer" } }, async (e) => {
+        received.push(e.text)
+        return { text: e.text }
+      }),
+    ).toEqual({ text })
+    expect(received).toEqual([text])
+  }
+  expect(
+    await promptSubmit(
+      engine,
+      { text: `${RECOVERY_MARKER_PREFIX}${randomUUID()}`, origin: { kind: "composer" } },
+      async () => {
+        throw new Error("a marker no guarded Send owns must not submit")
+      },
+    ),
+  ).toEqual({ drop: "no guarded Dispatch Send owns this marker" })
+})
+
+test("after Esc the exact command runs once without a model prompt and restores the draft before execution", async () => {
+  const { engine, server } = started()
+  await expect(message("/context", undefined, "person")).rejects.toThrow("host check")
+  stoppedCommand = true
+  try {
+    expect(await server.request("command.run", { command: "context" })).toEqual({ stopped: true })
+  } finally {
+    stoppedCommand = false
+  }
+  const token = randomUUID()
+  const saved = { text: "Unsent draft", cursor: 5 }
+  const originalRun = engine.command.run
+  const output = { context: ["## Context Usage"] }
+  const commands: unknown[] = []
+  const sent = submits.length
+  const stored = appends.length
+  draft = saved
+  engine.command.run = async (args) => {
+    expect(draft).toEqual(saved)
+    expect((await server.request("session.state", undefined)).idle).toBe(true)
+    commands.push(args)
+    return output
+  }
+  try {
+    expect(
+      await server.request("composer.prepare", {
+        token,
+        deadline: Date.now() + 3_000,
+        recovery: {
+          kind: "command",
+          command: "context",
+          args: "original arguments",
+          text: "/context original arguments",
+        },
+      }),
+    ).toEqual({})
+    expect(draft.text).toBe(`${RECOVERY_MARKER_PREFIX}${token}`)
+    expect(await server.request("composer.ready", { token })).toEqual({ ready: true })
+    const marker = draft.text
+    draft = { text: "", cursor: 0 }
+    expect(
+      await started().promptSubmit(
+        engine,
+        { text: marker, origin: { kind: "composer" } },
+        async () => {
+          throw new Error("the command marker must not enter a model turn")
+        },
+      ),
+    ).toEqual({ drop: "Dispatch is submitting your command." })
+    const pending = server.request("composer.finish", { token, sent: true })
+    expect(
+      await started().promptSubmit(
+        engine,
+        { text: marker, origin: { kind: "composer" } },
+        async () => {
+          throw new Error("a marker must not submit twice")
+        },
+      ),
+    ).toMatchObject({ drop: expect.any(String) })
+    expect(await pending).toEqual({ kind: "command" })
+    expect(commands).toEqual([])
+    expect(await server.request("composer.run", { token })).toEqual(output)
+    await expect(server.request("composer.run", { token })).rejects.toThrow("expired")
+    expect(commands).toEqual([{ command: "context", args: "original arguments" }])
+    expect(draft).toEqual(saved)
+    expect(submits).toHaveLength(sent)
+    expect(appends).toHaveLength(stored)
+  } finally {
+    engine.command.run = originalRun
+  }
+})
+
+/** Drive the real router, session, socket and mod together; only the native engine is a fixture. */
+async function commandDelivery(
+  submit: (marker: string) => Promise<void>,
+  options: {
+    readonly commandWaitingMs?: number
+    readonly leaveMarker?: boolean
+    readonly commandEchoMs?: number
+  } = {},
+) {
+  const { server } = started()
+  const calls: { call: string; args: unknown }[] = []
+  const posts: Parameters<UserTurnRouterOptions["reply"]>[1][] = []
+  const markers: string[] = []
+  const session = modSession({
+    link: {
+      connected: () => server.connected(),
+      request: (call, args, options) => {
+        calls.push({ call, args })
+        return server.request(call, args, options)
+      },
+    },
+    warn: () => undefined,
+    commandEchoMs: options.commandEchoMs ?? 10,
+    pane: {
+      verify: async () => undefined,
+      key: async (_, { ready, current, beforeWrite }) => {
+        if (!(await ready()) || !current()) return false
+        beforeWrite()
+        const marker = draft.text
+        markers.push(marker)
+        if (options.leaveMarker !== true) draft = { text: "", cursor: 0 }
+        await submit(marker)
+        return true
+      },
+    },
+  })
+  const file = join(commandStateRoot, `${fixtureSecret("router")}.json`)
+  const router = createUserTurnRouter({
+    session,
+    state: userTurnState(file, await readUserTurnState(file)),
+    sessionId: () => SESSION_ID,
+    dispatch: async () =>
+      ({
+        acceptMessageDelivery: async () => ({
+          message_id: MESSAGE,
+          body: "/cost",
+          delivery: "steer",
+        }),
+      }) as unknown as DispatchClient,
+    reply: async (_, result) => {
+      posts.push(result)
+    },
+    effortPicked: () => undefined,
+    refreshSettings: () => undefined,
+    warn: () => undefined,
+    ...(options.commandWaitingMs === undefined
+      ? {}
+      : { commandWaitingMs: options.commandWaitingMs }),
+  })
+  const topic = `notifications.agent.${SESSION_ID}`
+  const rendered = renderInbound(
+    JSON.stringify({
+      event_id: fixtureSecret("cmdevent"),
+      source: "dispatch",
+      source_event_id: "command-source",
+      topic,
+      dedupe_key: `agent.${SESSION_ID}.${MESSAGE}:steer`,
+      issued_at: Date.now(),
+      payload_summary: "/cost",
+      payload: JSON.stringify({
+        event: {
+          actor: { id: "alice", kind: "user" },
+          issue_key: null,
+          type: "message.created",
+          payload: {
+            author: { id: "alice", kind: "user" },
+            body: "/cost",
+            created_at: "2026-12-05T00:00:00Z",
+            deliveries: [],
+            id: MESSAGE,
+            in_reply_to: null,
+            issue_key: null,
+            target: `session:${SESSION_ID}`,
+          },
+        },
+        delivery: { attempt: 1, mode: "steer" },
+      }),
+      trace_id: "command-trace",
+    }),
+    SESSION_ID,
+    topic,
+  )
+  const prepared = await router.prepare(
+    rendered,
+    () => undefined,
+    () => undefined,
+  )
+  expect(prepared?.acceptedKind).toBe("command")
+  await prepared?.handoff()
+  return { calls, markers, posts, session }
+}
+
+test("/cost has the same no-output router reply before and after Stop while the native hook receives usage", async () => {
+  const { engine, commandRun } = started()
+  const originalRun = engine.command.run
+  const hooks: CommandRunInput[] = []
+  const replies: (string | undefined)[] = []
+  const markers: string[] = []
+  const sent = submits.length
+  const stored = appends.length
+  engine.command.run = async (args) => {
+    if (stoppedCommand) return await originalRun(args)
+    expect(args.command).toBe("cost")
+    return await commandRun(
+      engine,
+      // Native 2.1.310 resolves /cost to usage before command.run, even when it prints nothing.
+      { command: "usage", args: args.args ?? "", origin: { kind: "plugin" } },
+      async (e) => {
+        hooks.push(e)
+        return {}
+      },
+    )
+  }
+  try {
+    for (const stopped of [false, true, true]) {
+      stoppedCommand = stopped
+      const delivery = await commandDelivery(async (marker) => {
+        stoppedCommand = false
+        expect(
+          await started().promptSubmit(
+            engine,
+            { text: marker, origin: { kind: "composer" } },
+            async () => {
+              throw new Error("a command marker must not reach the model")
+            },
+          ),
+        ).toEqual({ drop: "Dispatch is submitting your command." })
+      })
+      await until("the alias command's router reply", () => delivery.posts.length === 1)
+      expect(delivery.posts[0]?.error).toBeUndefined()
+      replies.push(delivery.posts[0]?.body)
+      markers.push(...delivery.markers)
+    }
+    expect(replies).toEqual(Array(3).fill(commandPrintedNothing("/cost")))
+    expect(hooks.map(({ command, args }) => ({ command, args }))).toEqual(
+      Array(3).fill({ command: "usage", args: "" }),
+    )
+    expect(markers).toHaveLength(2)
+    expect(new Set(markers).size).toBe(2)
+    expect(markers.every((marker) => marker.startsWith(RECOVERY_MARKER_PREFIX))).toBe(true)
+    expect(submits).toHaveLength(sent)
+    expect(appends).toHaveLength(stored)
+  } finally {
+    stoppedCommand = false
+    engine.command.run = originalRun
+  }
+})
+
+test.each(["changed marker", "replacement slash command", "changed arguments"] as const)(
+  "command recovery reports a delivery error for %s without executing a command",
+  async (change) => {
+    const { engine, promptSubmit, commandRun } = started()
+    const originalRun = engine.command.run
+    let executed = 0
+    engine.command.run = async (args) => {
+      if (stoppedCommand) return await originalRun(args)
+      executed += 1
+      return {}
+    }
+    stoppedCommand = true
+    try {
+      const delivery = await commandDelivery(async (marker) => {
+        const text = change === "changed arguments" ? `${marker} extra` : `${marker}-changed`
+        if (change === "replacement slash command") {
+          await commandRun(
+            engine,
+            { command: "usage", args: "", origin: { kind: "composer" } },
+            async () => {
+              throw new Error("a replacement slash command must not run")
+            },
+          )
+        } else {
+          draft = { text, cursor: 3 }
+          await promptSubmit(engine, { text, origin: { kind: "composer" } }, async () => {
+            throw new Error("changed input must not reach the model")
+          })
+        }
+      })
+      await until("the changed command's delivery error", () => delivery.posts.length === 1)
+      const reason =
+        change === "replacement slash command"
+          ? "the command changed before the guarded Dispatch Send"
+          : "the prompt changed before the guarded Dispatch Send"
+      expect(delivery.posts[0]?.body).toBe(`/cost was not run: ${reason}`)
+      expect(delivery.posts[0]?.error).toBeUndefined()
+      expect(executed).toBe(0)
+    } finally {
+      stoppedCommand = false
+      engine.command.run = originalRun
+    }
+  },
+)
+
+test("a command admitted before the proof deadline keeps the ordinary waiting reply and completes once after that deadline", async () => {
+  const { engine } = started()
+  const originalRun = engine.command.run
+  const entered = Promise.withResolvers<void>()
+  const output = Promise.withResolvers<CommandRunResult>()
+  let executed = 0
+  engine.command.run = async (args) => {
+    if (stoppedCommand) return await originalRun(args)
+    executed += 1
+    entered.resolve()
+    return await output.promise
+  }
+  stoppedCommand = true
+  let clock: { mockRestore(): void } | undefined
+  try {
+    const delivery = await commandDelivery(
+      async (marker) => {
+        stoppedCommand = false
+        await started().promptSubmit(
+          engine,
+          { text: marker, origin: { kind: "composer" } },
+          async () => {
+            throw new Error("a command marker must not reach the model")
+          },
+        )
+      },
+      { commandWaitingMs: 1 },
+    )
+    await entered.promise
+    const prepared = delivery.calls.find(({ call }) => call === "composer.prepare")
+    expect(prepared?.args).toMatchObject({ deadline: expect.any(Number) })
+    const args = prepared?.args
+    if (typeof args !== "object" || args === null || !("deadline" in args)) {
+      throw new Error("the command recovery was not prepared")
+    }
+    const deadline = Number(args.deadline)
+    clock = jest.spyOn(Date, "now").mockReturnValue(deadline + 1)
+    await until("the held command's waiting reply", () => delivery.posts.length === 1)
+    expect(delivery.posts[0]?.body).toBe(commandStillRunning("/cost"))
+    expect(delivery.posts[0]?.error).toBeUndefined()
+    output.resolve({})
+    await until("the held command's final reply", () => delivery.posts.length === 2)
+    expect(delivery.posts[1]).toMatchObject({
+      body: commandPrintedNothing("/cost"),
+      followUp: true,
+    })
+    expect(executed).toBe(1)
+  } finally {
+    clock?.mockRestore()
+    output.resolve({})
+    stoppedCommand = false
+    engine.command.run = originalRun
+  }
+})
+
+test.each(["unprocessed marker", "lost admission reply"] as const)(
+  "an unanswered command admission fails delivery and revokes its marker: %s",
+  async (failure) => {
+    const { engine, promptSubmit, server } = started()
+    const originalRun = engine.command.run
+    const saved = { text: "Keep this unsent draft", cursor: 7 }
+    const held = {
+      call: "composer.finish" as const,
+      reached: Promise.withResolvers<void>(),
+      release: Promise.withResolvers<void>(),
+    }
+    let executed = 0
+    engine.command.run = async (args) => {
+      if (stoppedCommand) return await originalRun(args)
+      executed += 1
+      return {}
+    }
+    draft = saved
+    stoppedCommand = true
+    if (failure === "lost admission reply") heldCallResult = held
+    try {
+      const delivery = await commandDelivery(
+        async (marker) => {
+          if (failure === "unprocessed marker") return
+          await promptSubmit(engine, { text: marker, origin: { kind: "composer" } }, async () => {
+            throw new Error("a command marker must not reach the model")
+          })
+        },
+        { leaveMarker: failure === "unprocessed marker" },
+      )
+      if (failure === "lost admission reply") await held.reached.promise
+      await waitUntil(
+        "the unanswered admission's failed delivery",
+        () => delivery.posts.length === 1,
+      )
+      expect(delivery.posts[0]?.body?.startsWith("/cost was not run: ")).toBe(true)
+      expect(delivery.posts[0]?.followUp).not.toBe(true)
+      expect(delivery.calls.some(({ call }) => call === "composer.run")).toBe(false)
+      expect(executed).toBe(0)
+      await waitUntil("the expired composer restoring the draft", () => draft === saved)
+      expect((await server.request("session.state", undefined)).idle).toBe(true)
+      const prepared = delivery.calls.find(({ call }) => call === "composer.prepare")?.args
+      if (typeof prepared !== "object" || prepared === null || !("token" in prepared)) {
+        throw new Error("the unanswered admission has no token")
+      }
+      await expect(
+        server.request("composer.run", { token: String(prepared.token) }),
+      ).rejects.toThrow("expired")
+      expect(
+        await promptSubmit(
+          engine,
+          { text: delivery.markers[0] ?? "", origin: { kind: "composer" } },
+          async () => {
+            throw new Error("an expired marker must not submit")
+          },
+        ),
+      ).toMatchObject({ drop: expect.any(String) })
+      held.release.resolve()
+      delivery.session.observe({ kind: "command-complete", token: String(prepared.token) })
+      delivery.session.observe({
+        kind: "append",
+        door: "command",
+        uuid: "terminal-after-unanswered-admission",
+        origin: { kind: "engine" },
+        message: {
+          type: "user",
+          content: [{ type: "text", text: "<command-name>/config</command-name>" }],
+        },
+      })
+      expect(delivery.session.runsCommandRow("terminal-after-unanswered-admission")).toBe(false)
+      expect(executed).toBe(0)
+    } finally {
+      held.release.resolve()
+      heldCallResult = undefined
+      stoppedCommand = false
+      engine.command.run = originalRun
+    }
+  },
+)
+
+test.each(["ordinary", "recovered"] as const)(
+  "the mod's completion event claims %s stdout before its held result reaches the router",
+  async (kind) => {
+    const { engine, promptSubmit, appended } = started()
+    const originalRun = engine.command.run
+    const nativeOutput = Promise.withResolvers<CommandRunResult>()
+    const entered = Promise.withResolvers<void>()
+    const held = {
+      call: kind === "recovered" ? ("composer.run" as const) : ("command.run" as const),
+      reached: Promise.withResolvers<void>(),
+      release: Promise.withResolvers<void>(),
+    }
+    heldCallResult = held
+    engine.command.run = async (args) => {
+      if (stoppedCommand) return await originalRun(args)
+      expect("token" in args).toBe(false)
+      entered.resolve()
+      return await nativeOutput.promise
+    }
+    stoppedCommand = kind === "recovered"
+    try {
+      const delivery = await commandDelivery(
+        async (marker) => {
+          stoppedCommand = false
+          await promptSubmit(engine, { text: marker, origin: { kind: "composer" } }, async () => {
+            throw new Error("a command marker must not reach the model")
+          })
+        },
+        { commandEchoMs: 1_000 },
+      )
+      await entered.promise
+      const prepared = delivery.calls.find(
+        ({ call }) => call === (kind === "recovered" ? "composer.prepare" : "command.run"),
+      )?.args
+      if (typeof prepared !== "object" || prepared === null || !("token" in prepared)) {
+        throw new Error("the command has no token")
+      }
+      nativeOutput.resolve({})
+      await held.reached.promise
+      const completed = await eventsThrough(
+        (event) => event.kind === "command-complete" && event.token === prepared.token,
+      )
+      for (const event of completed) delivery.session.observe(event)
+      for (const [uuid, text] of [
+        ["native-late-echo", "<command-name>/usage</command-name>"],
+        ["native-late-stdout", "<local-command-stdout>real late stdout</local-command-stdout>"],
+      ] as const) {
+        await appended(
+          engine,
+          {
+            door: "command",
+            origin: { kind: "engine" },
+            uuid,
+            message: { type: "user", content: [{ type: "text", text }] },
+          },
+          async (e) => ({ message: e.message, uuid: e.uuid }),
+        )
+      }
+      const rows = await eventsThrough(
+        (event) => event.kind === "append" && event.uuid === "native-late-stdout",
+      )
+      for (const event of rows) delivery.session.observe(event)
+      expect(delivery.session.runsCommandRow("native-late-echo")).toBe(true)
+      expect(delivery.posts).toEqual([])
+      held.release.resolve()
+      await waitUntil("the real event-owned stdout reply", () => delivery.posts.length === 1)
+      expect(delivery.posts[0]?.body).toBe("real late stdout")
+    } finally {
+      nativeOutput.resolve({})
+      held.release.resolve()
+      heldCallResult = undefined
+      stoppedCommand = false
+      engine.command.run = originalRun
+    }
+  },
+)
+
+test.each(["newer input", "refused restoration"] as const)(
+  "command admission releases the composer without execution after %s",
+  async (failure) => {
+    const { engine, promptSubmit, server } = started()
+    const originalRun = engine.command.run
+    const originalFill = engine.prompt.fill
+    const saved = { text: "Original unsent draft", cursor: 4 }
+    const newer = { text: "Newer terminal input", cursor: 6 }
+    let executed = false
+    draft = saved
+    stoppedCommand = true
+    engine.command.run = async (args) => {
+      if (stoppedCommand) return await originalRun(args)
+      executed = true
+      return {}
+    }
+    engine.prompt.fill = async (box) => {
+      if (failure === "refused restoration" && box === saved) {
+        return { ...draft, isFilled: false }
+      }
+      return await originalFill(box)
+    }
+    try {
+      const delivery = await commandDelivery(async (marker) => {
+        stoppedCommand = false
+        await promptSubmit(engine, { text: marker, origin: { kind: "composer" } }, async () => {
+          throw new Error("a command marker must not reach the model")
+        })
+        if (failure === "newer input") draft = newer
+      })
+      await waitUntil("the refused admission's delivery error", () => delivery.posts.length === 1)
+      expect(delivery.posts[0]?.body?.startsWith("/cost was not run: ")).toBe(true)
+      expect(delivery.calls.some(({ call }) => call === "composer.run")).toBe(false)
+      expect(executed).toBe(false)
+      expect((await server.request("session.state", undefined)).idle).toBe(true)
+      if (failure === "newer input") expect(draft).toEqual(newer)
+      else expect(draft.text.includes(RECOVERY_MARKER_PREFIX)).toBe(false)
+    } finally {
+      stoppedCommand = false
+      engine.command.run = originalRun
+      engine.prompt.fill = originalFill
+    }
+  },
+)

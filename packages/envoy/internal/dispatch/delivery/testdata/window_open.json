@@ -1,0 +1,2627 @@
+{
+  "about": "GitHub's first page of open pull requests, captured on 2026-12-06 by TestWindowReconcileLive (DISPATCH_WINDOW_LIVE=1) through gh using the role's GitHub App credential, not the fixture's installation token. Non-default branch names are replaced consistently by neutral branch-N names. Other response fields are unchanged. The test serves this page as the last page; the original pageInfo is retained here.",
+  "command": ["gh", "api", "graphql", "--include", "--input", "-"],
+  "request": {
+    "query": "query($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){nameWithOwner pullRequests(states:OPEN,first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{number state updatedAt headRefOid headRefName baseRefName isCrossRepository isDraft stack{number baseRefName} latestOpinionatedReviews(first:20,writersOnly:true){pageInfo{hasNextPage endCursor} nodes{databaseId state submittedAt author{login} commit{oid}}}}}}rateLimit{cost}}",
+    "variables": {
+      "cursor": null,
+      "name": "legion",
+      "owner": "cybermonklabs"
+    }
+  },
+  "response": {
+    "data": {
+      "rateLimit": {
+        "cost": 1
+      },
+      "repository": {
+        "nameWithOwner": "cybermonklabs/legion",
+        "pullRequests": {
+          "nodes": [
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-1",
+              "headRefOid": "b7d42db4effef8bc7ef4b232e3720251b1f6ef1d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "5752f192bbcc09d0a88603fdcec0fb3ad89edce4"
+                    },
+                    "databaseId": 5720569682,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-10-31T02:23:57Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2176,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-10-31T02:58:24Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-2",
+              "headRefOid": "8a1b95e5451615a0549146cfe3f17cfcf78f78d5",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "d3ca3ba308699797156ed8032992afb5698a6862"
+                    },
+                    "databaseId": 6072679587,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-26T10:43:03Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "233ce04eb40c497dbfa6031a3c25413fafcd9a36"
+                    },
+                    "databaseId": 6006329862,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T15:38:07Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2230,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T12:50:02Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-3",
+              "headRefOid": "25dd787a263eb20f411d0c4b86a4079b2122bb4f",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "09911ea5affc023d10d53206c85929ac0c3c3b94"
+                    },
+                    "databaseId": 6002242129,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-21T02:32:41Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2402,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T12:05:05Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-4",
+              "headRefOid": "0351a020ef322022f7dc3196e7f6e048debb3846",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "02ea3a9aa42fcbc936d1c224e8e59551f5d6dcba"
+                    },
+                    "databaseId": 6208956858,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-12-06T06:29:48Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2404,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T09:24:52Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-5",
+              "headRefOid": "9819785f16d3bec486e461dd47c233bf888e64c8",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "65d278e10d18dd8b6b2de638e42ca49a06d1b9d8"
+                    },
+                    "databaseId": 6015209957,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-22T23:55:19Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2544,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T12:05:01Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-6",
+              "headRefOid": "d806232f8b34deb96bd12b8fc2097d07479585f6",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "2e6a5b2d7d20e04aaf5f43293ae58ea029a15521"
+                    },
+                    "databaseId": 5867817099,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-12T01:54:23Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2616,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-12T14:30:36Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-7",
+              "headRefOid": "c5bcc4f6aa68c748f0617be1728aed6374caecf3",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "1259a95dff7885c8cef2adf2abb4fc1b413cc461"
+                    },
+                    "databaseId": 5787852654,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-05T15:53:21Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2618,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T05:22:10Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-8",
+              "headRefOid": "7837abb79bf34b4bad9ef886b8fe742e32dbc562",
+              "isCrossRepository": true,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2653,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T17:56:26Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-9",
+              "headRefOid": "7ae901ba80e3d6d4cbc763eaad28700742d36564",
+              "isCrossRepository": true,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2656,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-17T07:36:44Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-10",
+              "headRefOid": "88f1819b0f2c63b8992fefc311e1ffd82ffa1de8",
+              "isCrossRepository": true,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2658,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T12:04:58Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-11",
+              "headRefOid": "bfb83f5f64236cefec756991d38593f22843b1ff",
+              "isCrossRepository": true,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2659,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-17T07:36:56Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-12",
+              "headRefOid": "af49a41265e2dc5a9fe1b3bc16dabad645df30ee",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "3cadd30385ada229d4763cf5dbd5b92a2a322c34"
+                    },
+                    "databaseId": 6066259180,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-25T23:13:01Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "7ae4afd9c3410d52e15d3cd8b4fcd9aa8e1fedf2"
+                    },
+                    "databaseId": 6027230360,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T18:29:04Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2697,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T17:56:24Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-13",
+              "headRefOid": "c9f4ad5cc7bfe313fdd0dc275e70cc37c470db05",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c9f4ad5cc7bfe313fdd0dc275e70cc37c470db05"
+                    },
+                    "databaseId": 5755992506,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-03T16:37:09Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2724,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-24T07:21:48Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-14",
+              "headRefOid": "2dfbaa38fc86f48db0e37db8c041bfa3988d11bd",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "2dfbaa38fc86f48db0e37db8c041bfa3988d11bd"
+                    },
+                    "databaseId": 6031694869,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-24T00:22:08Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2752,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T07:34:25Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-15",
+              "headRefOid": "620b3f95a6a28e67483ec334f6db8862abf524b5",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2787,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-24T07:21:40Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-16",
+              "headRefOid": "c6a6d5666582d11bac4514ef24a326e89da89117",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "15cca287a54c052a6f85309a7b6a0be814ce9041"
+                    },
+                    "databaseId": 5879138934,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-12T17:35:03Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2813,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-22T00:34:05Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-17",
+              "headRefOid": "3ce34cd3a46342dfa508d4f851fc500a8cefd290",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "3ce34cd3a46342dfa508d4f851fc500a8cefd290"
+                    },
+                    "databaseId": 5793913854,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-06T00:07:59Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2819,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T11:26:16Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-18",
+              "headRefOid": "4140a2f6b682e93cb319c1a90d858943e2a63241",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "dce65672fbc4fce5a48efb3961701fb939653ad5"
+                    },
+                    "databaseId": 6202283432,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-05T10:16:26Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2827,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T20:47:31Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-19",
+              "headRefOid": "b780300cad6763bd9d90736badb00e575f6c61fa",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 2916,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-20T06:46:24Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-20",
+              "headRefOid": "727c4356811040a0b2fe109bbaf28f2e0d6d9dfa",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "727c4356811040a0b2fe109bbaf28f2e0d6d9dfa"
+                    },
+                    "databaseId": 6209197115,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-12-06T07:22:52Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 2918,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T07:22:53Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-21",
+              "headRefOid": "bb13dbf88a0a13572109513cb1eee87da644310b",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 3142,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-30T11:10:20Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-22",
+              "headRefOid": "8e525111aa30f88b313715d5184532328cec84bd",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "888c5208e64516a7259df4c7c3f8860d7af60110"
+                    },
+                    "databaseId": 6084376821,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-27T06:29:50Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 3513,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T17:56:22Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-23",
+              "headRefOid": "70c4a73307489852859967dfccaa8205a5287578",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 3574,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-17T07:45:44Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-24",
+              "headRefOid": "cd26f220b0cd85d2f64596d921a059a8383f9359",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "b987a9486e58de3bcd9e6e056e21493ed66f7fef"
+                    },
+                    "databaseId": 6209170288,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-06T07:15:29Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 3924,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T09:20:42Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-25",
+              "headRefOid": "da1f093586ac7b2db4ba2342fc827750791f0783",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "d260db8a87276bda30c4809c3b4254c359d7de0b"
+                    },
+                    "databaseId": 5977928553,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-19T15:27:22Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 3976,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T12:04:54Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-26",
+              "headRefOid": "f28f44f60d62331ca2a0983e378437787d2e180f",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "8ab2d9d99b9a389ccab34c3393c01c3d6824cbce"
+                    },
+                    "databaseId": 5998036629,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-20T19:11:32Z"
+                  },
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "16fbf2f2487eb7f40463a44b496a139f20c5ddb3"
+                    },
+                    "databaseId": 5989105072,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-20T07:38:55Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 3981,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T07:30:27Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-27",
+              "headRefOid": "53a07a90516db95f81e709a891ada330f563f0cd",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "fe79c4d9dd2b0958b976abeae350ae3ca8e95931"
+                    },
+                    "databaseId": 6009188556,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-22T00:33:03Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 3993,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T16:58:38Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-28",
+              "headRefOid": "c27d91fb412add7c66b2c751b1cfebf564ff3714",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4030,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T10:29:07Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-29",
+              "headRefOid": "79fe4b75be8574b52d91e981143f0c488501ba56",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4034,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-28T22:16:18Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-30",
+              "headRefOid": "a5d781a250ad61f03555cb668cb74468e1775a35",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "7da22bfcba36e411931c0ddc0ed8c1e84d8c7654"
+                    },
+                    "databaseId": 6208275269,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-06T04:07:16Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "187a8094eb83b35f6829c0798d1ebb3866d66d4c"
+                    },
+                    "databaseId": 5979562112,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-19T16:57:46Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4049,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T07:23:42Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-31",
+              "headRefOid": "c09874911bc9d6159fe21df2a6ef4ec85923b036",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4109,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-15T19:58:09Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-32",
+              "headRefOid": "7fea3e48dca54e630820132eacabe2c0470c8d9f",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "39d36dd5023fb2452b8ae3e9ac3d761cbdd39bf4"
+                    },
+                    "databaseId": 6207469683,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-06T01:33:05Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "eacfe8dbbb4c65df65ceff6f64c9e6fb39590659"
+                    },
+                    "databaseId": 6182611465,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-04T03:21:33Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4173,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T04:43:16Z"
+            },
+            {
+              "baseRefName": "branch-32",
+              "headRefName": "branch-33",
+              "headRefOid": "138dbee41c2885b74c08606558a54277ad67e777",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "138dbee41c2885b74c08606558a54277ad67e777"
+                    },
+                    "databaseId": 6178663277,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-03T21:14:08Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4182,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-03T21:14:24Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-34",
+              "headRefOid": "f483a9147160931aaef9fcb32b738a3104e3c20d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "f547956e8b6cb5622ba32941f39653e6f8f325f2"
+                    },
+                    "databaseId": 6083930072,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-27T05:38:29Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4187,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T12:47:33Z"
+            },
+            {
+              "baseRefName": "branch-32",
+              "headRefName": "branch-35",
+              "headRefOid": "4078e107cbe7704af3ce2cbef304726954db2bfb",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "4078e107cbe7704af3ce2cbef304726954db2bfb"
+                    },
+                    "databaseId": 6174031169,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-03T16:34:29Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4193,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-03T16:34:30Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-36",
+              "headRefOid": "b48c6fefa37071980cbcc22e879372fb882d7e6d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "40e4d652d5d49d03486097a0f9a3c100ccbf16ed"
+                    },
+                    "databaseId": 6107326554,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-30T05:37:49Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4206,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-30T07:54:24Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-37",
+              "headRefOid": "7f035bfa41bf5b3b90134192b9859ddfbb78a946",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "2a65821815698f2ff8b06d34be590d9c9daeda71"
+                    },
+                    "databaseId": 6104175471,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-29T18:23:05Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4209,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T14:19:39Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-38",
+              "headRefOid": "ed772a7e0d5f763a54bf0c024a35c43addea27b7",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "ed772a7e0d5f763a54bf0c024a35c43addea27b7"
+                    },
+                    "databaseId": 6104249177,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-29T18:43:07Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4210,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T22:11:04Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-39",
+              "headRefOid": "b2b7a3137ce62083fd7328435fa895bf0a92a120",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "b2b7a3137ce62083fd7328435fa895bf0a92a120"
+                    },
+                    "databaseId": 6079304304,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-26T19:04:57Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4216,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:52:19Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-40",
+              "headRefOid": "7f96168d65de40aea3fdcb7da4b2297f5cd14134",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "7f96168d65de40aea3fdcb7da4b2297f5cd14134"
+                    },
+                    "databaseId": 6108075058,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-30T07:05:25Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4230,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T11:26:25Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-41",
+              "headRefOid": "470936431cba9d7d78f8c0b3f70173061b3ef389",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "470936431cba9d7d78f8c0b3f70173061b3ef389"
+                    },
+                    "databaseId": 5982408444,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-19T20:03:50Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4238,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T00:43:34Z"
+            },
+            {
+              "baseRefName": "branch-43",
+              "headRefName": "branch-42",
+              "headRefOid": "e555ec6edfc2ecf9cbdb76469625fc9ed38adadb",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "e555ec6edfc2ecf9cbdb76469625fc9ed38adadb"
+                    },
+                    "databaseId": 6084773051,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-27T07:22:59Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4251,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:52:16Z"
+            },
+            {
+              "baseRefName": "branch-42",
+              "headRefName": "branch-44",
+              "headRefOid": "a64c6ff910e6ecaac5131e574af9c22a21a70612",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "a64c6ff910e6ecaac5131e574af9c22a21a70612"
+                    },
+                    "databaseId": 6101910209,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-29T07:29:14Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4258,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:52:12Z"
+            },
+            {
+              "baseRefName": "branch-46",
+              "headRefName": "branch-45",
+              "headRefOid": "c445152e93c13e2a12aa98d0921ea54dcf274aac",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c445152e93c13e2a12aa98d0921ea54dcf274aac"
+                    },
+                    "databaseId": 6123588989,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-01T01:31:26Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4259,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T01:31:26Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-47",
+              "headRefOid": "8d3592bee187129e0b9a3f58035ec98bcf8c5221",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4260,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T16:58:18Z"
+            },
+            {
+              "baseRefName": "branch-45",
+              "headRefName": "branch-48",
+              "headRefOid": "bd6e60a725ee5aaa19d0f7fb83509eb493f170f1",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "bd6e60a725ee5aaa19d0f7fb83509eb493f170f1"
+                    },
+                    "databaseId": 6097508233,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-28T11:31:19Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4261,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:52:04Z"
+            },
+            {
+              "baseRefName": "branch-45",
+              "headRefName": "branch-49",
+              "headRefOid": "c453ca762909b0da289bcaeaf12f8ba98d194956",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c453ca762909b0da289bcaeaf12f8ba98d194956"
+                    },
+                    "databaseId": 6082464759,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-27T01:53:34Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4269,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:52:00Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-50",
+              "headRefOid": "7e20492b625d6b015944d04549663706d23ded23",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "7e20492b625d6b015944d04549663706d23ded23"
+                    },
+                    "databaseId": 6030415733,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T22:18:13Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4278,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-03T04:23:57Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-51",
+              "headRefOid": "d4dd44ab16dbeb4547083ce46ddc28ed10255db3",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "d4dd44ab16dbeb4547083ce46ddc28ed10255db3"
+                    },
+                    "databaseId": 5960094179,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-18T15:51:47Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4282,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-03T04:24:00Z"
+            },
+            {
+              "baseRefName": "branch-45",
+              "headRefName": "branch-43",
+              "headRefOid": "fe0087b89bdb3a4cc8609040a74a06460e6c3247",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "fe0087b89bdb3a4cc8609040a74a06460e6c3247"
+                    },
+                    "databaseId": 6096197725,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-28T06:04:12Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4290,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:51:54Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-52",
+              "headRefOid": "f8b583dfce6593e1d5b964bbb27847466386c07d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "b1ede4f77836a6cbcd94803705f2ba3b5fc242ba"
+                    },
+                    "databaseId": 6015337176,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-23T00:21:42Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4304,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T17:56:21Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-53",
+              "headRefOid": "ff3c2dc3d960ad1ea62eac2c96ac381c57820023",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4322,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-03T08:14:36Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-54",
+              "headRefOid": "d39c542098bff303557ba579c67e92cae2f4fb7e",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "82e3e87eb81f5c0d2889204d4e34ac24f198bcd0"
+                    },
+                    "databaseId": 6207860071,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-12-06T02:44:51Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4336,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T08:18:57Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-55",
+              "headRefOid": "c9ac1b177bfc5c0d16751d59689a722ae4208b2b",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c9ac1b177bfc5c0d16751d59689a722ae4208b2b"
+                    },
+                    "databaseId": 6028553180,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T20:00:56Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4342,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T09:02:58Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-56",
+              "headRefOid": "3f6d7fe7231b6d0cdddec6d5eefb7ff7f81a795b",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4361,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-05T17:56:19Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-57",
+              "headRefOid": "7747e7671c3f1c420e29cad0a9d31dc58dbf4c5b",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4365,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-18T00:18:50Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-58",
+              "headRefOid": "d2da66d7eef2c0e9861b4b7599b4e81712d0bdc1",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4366,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T16:57:53Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-59",
+              "headRefOid": "df40decadf9eac6ea77c04b76bcb17c183635fa7",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4368,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T09:02:59Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-60",
+              "headRefOid": "aaf28da71812e5c4ee8d1b3d9e19f3b3048ab06a",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4384,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-18T09:00:19Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-61",
+              "headRefOid": "97c620377c81ac460fb8faae6f206bef03bc17b8",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4397,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-25T04:28:01Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-62",
+              "headRefOid": "493eccd0bbd7ac51e7903d0401a7e9a317ec2ad4",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4398,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-18T15:56:14Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-63",
+              "headRefOid": "aa41fbe125a937ad4bf5bad0c764c22060dabae2",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4399,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-25T17:19:06Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-64",
+              "headRefOid": "4a2fe0a04282e5b547ce05c48c10c85ef36225e3",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4403,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-18T10:42:05Z"
+            },
+            {
+              "baseRefName": "branch-66",
+              "headRefName": "branch-65",
+              "headRefOid": "32371f8943fad31af15a87eb7bcec5ed21bcfc49",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4412,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-18T18:39:53Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-67",
+              "headRefOid": "d95cb518dc14cb84d6982da94b29967bb46b8b73",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "d95cb518dc14cb84d6982da94b29967bb46b8b73"
+                    },
+                    "databaseId": 6013588992,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-22T17:49:28Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4419,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T11:26:31Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-68",
+              "headRefOid": "439c866a9c677509534a75d9d0fb40cfae5ff82c",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "439c866a9c677509534a75d9d0fb40cfae5ff82c"
+                    },
+                    "databaseId": 6006243652,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T15:17:59Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4437,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-23T01:59:38Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-69",
+              "headRefOid": "947174c2bce29fe6a8c208e24694c2e7258b3412",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "d65149386482481ecb1d78bb2c0dc73e1b6bcfbb"
+                    },
+                    "databaseId": 6207466593,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-12-06T01:32:08Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar"
+                    },
+                    "commit": {
+                      "oid": "432b8c3a5b5b8329dea4dafe66c221049d822bef"
+                    },
+                    "databaseId": 6198380505,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-12-04T23:33:57Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4438,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T08:46:14Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-70",
+              "headRefOid": "c4ad044303399b6a9c878d191f41bcec79f93080",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c4ad044303399b6a9c878d191f41bcec79f93080"
+                    },
+                    "databaseId": 6028553875,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T20:00:59Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4481,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-23T20:00:59Z"
+            },
+            {
+              "baseRefName": "branch-70",
+              "headRefName": "branch-71",
+              "headRefOid": "60d42f7f3be46239250caef0547702c0f3aa8a63",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "60d42f7f3be46239250caef0547702c0f3aa8a63"
+                    },
+                    "databaseId": 6028618362,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T20:05:23Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4483,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:51:43Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-72",
+              "headRefOid": "bf61aab704ba45805fddd2adc13fd829a53bbfc0",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "bf61aab704ba45805fddd2adc13fd829a53bbfc0"
+                    },
+                    "databaseId": 5977129014,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-19T14:43:10Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4510,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-20T07:11:39Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-73",
+              "headRefOid": "05b849c153d8a3a27c574c57a4c28d8205bd780f",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "b7edcde1257ca06dd3167384624672c67f6c2015"
+                    },
+                    "databaseId": 6059598343,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-25T14:33:22Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4523,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T18:28:09Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-74",
+              "headRefOid": "f4264502f94bea4fb32591ee2a89c535ab120da3",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "f4264502f94bea4fb32591ee2a89c535ab120da3"
+                    },
+                    "databaseId": 6030271822,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T22:05:52Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4527,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T17:05:56Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-75",
+              "headRefOid": "a64552af1adeadb41859dcc45ffd5d83e52e701b",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "1ee5710c26c744bc2878a8876d2c5a5d43d29787"
+                    },
+                    "databaseId": 5986442830,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-20T02:03:53Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4535,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T02:44:25Z"
+            },
+            {
+              "baseRefName": "branch-27",
+              "headRefName": "branch-76",
+              "headRefOid": "5f05204599c2b1594dcf09f4c70a8241084013d8",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "8cbabdb47be5266295b29137d795a9a31270af17"
+                    },
+                    "databaseId": 6004185874,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T08:37:34Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4540,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T07:18:51Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-77",
+              "headRefOid": "306d482c5ed0122c0575d7536aa625bd1b6a29a4",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "306d482c5ed0122c0575d7536aa625bd1b6a29a4"
+                    },
+                    "databaseId": 6028554452,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T20:01:01Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4561,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-01T00:51:40Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-78",
+              "headRefOid": "cb19159e7e85345a9674c88d2a5d6fc345f96d36",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4579,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-24T07:21:05Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-79",
+              "headRefOid": "e13e91c14bf1293ccf3438f09d346b7bbe2a1140",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "e13e91c14bf1293ccf3438f09d346b7bbe2a1140"
+                    },
+                    "databaseId": 6017462795,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-23T06:39:23Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4584,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-23T06:39:23Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-80",
+              "headRefOid": "908486b8c2e07a094f53b72eab21b336efe26efd",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "11a690a30b0b98434bd365dd752a9bf6296c5a7d"
+                    },
+                    "databaseId": 6097239156,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-11-28T10:27:16Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4596,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T09:23:26Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-81",
+              "headRefOid": "8bc3ca4f9ac906c078d98d77401875d289c0513d",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4605,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-20T10:03:13Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-82",
+              "headRefOid": "c8e2a689b56966ebf2b48b235a6146a52076d860",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c8e2a689b56966ebf2b48b235a6146a52076d860"
+                    },
+                    "databaseId": 6008701154,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T22:50:53Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4617,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T22:50:53Z"
+            },
+            {
+              "baseRefName": "branch-68",
+              "headRefName": "branch-83",
+              "headRefOid": "c950652fef992098ec627b809bec0524a80dc8aa",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "c950652fef992098ec627b809bec0524a80dc8aa"
+                    },
+                    "databaseId": 6004880041,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T11:23:57Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4655,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T11:23:57Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-84",
+              "headRefOid": "7f788c27413db2dac8ba16a51249557145fea18c",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "7f788c27413db2dac8ba16a51249557145fea18c"
+                    },
+                    "databaseId": 6209345514,
+                    "state": "CHANGES_REQUESTED",
+                    "submittedAt": "2026-12-06T07:46:43Z"
+                  },
+                  {
+                    "author": {
+                      "login": "sjawhar-agent"
+                    },
+                    "commit": {
+                      "oid": "151cf3398d4bcf2150634fac17602b80fbef6e61"
+                    },
+                    "databaseId": 6095349540,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-28T03:10:32Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "Mg",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4661,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-06T07:46:44Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-85",
+              "headRefOid": "9a1eb51e98ff7c3192ee23bd894de3b4b172599d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "9a1eb51e98ff7c3192ee23bd894de3b4b172599d"
+                    },
+                    "databaseId": 6010229450,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-22T04:04:12Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4664,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T10:52:14Z"
+            },
+            {
+              "baseRefName": "branch-87",
+              "headRefName": "branch-86",
+              "headRefOid": "7a09f10e604baca4ded9cb569cfb0539f7d723a4",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4669,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T12:04:51Z"
+            },
+            {
+              "baseRefName": "branch-85",
+              "headRefName": "branch-88",
+              "headRefOid": "7a7b998ace4cfab4448b0392450ef9be1460be5d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "7a7b998ace4cfab4448b0392450ef9be1460be5d"
+                    },
+                    "databaseId": 6003710865,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T07:05:57Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4672,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T07:18:14Z"
+            },
+            {
+              "baseRefName": "branch-90",
+              "headRefName": "branch-89",
+              "headRefOid": "6c9085c0f447e36d3d8f3e6e4225ce515367aca1",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4684,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T04:12:38Z"
+            },
+            {
+              "baseRefName": "branch-87",
+              "headRefName": "branch-91",
+              "headRefOid": "6f788a1f50bec59c7bce17c1a133ec4e2b03d7a8",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4689,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T01:33:16Z"
+            },
+            {
+              "baseRefName": "branch-85",
+              "headRefName": "branch-92",
+              "headRefOid": "20c22ad39bc889f00977d0da8d0a7bf98c9f5022",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "legion-reviewer"
+                    },
+                    "commit": {
+                      "oid": "20c22ad39bc889f00977d0da8d0a7bf98c9f5022"
+                    },
+                    "databaseId": 6002557881,
+                    "state": "APPROVED",
+                    "submittedAt": "2026-11-21T03:26:15Z"
+                  }
+                ],
+                "pageInfo": {
+                  "endCursor": "MQ",
+                  "hasNextPage": false
+                }
+              },
+              "number": 4694,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T04:39:32Z"
+            },
+            {
+              "baseRefName": "branch-91",
+              "headRefName": "branch-93",
+              "headRefOid": "679f90b68bf0340f9866b912994da8dd53bb972f",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4706,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T01:26:44Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-94",
+              "headRefOid": "0e1c253d222f0fe8f288ff74496e9eba2e3bbe9d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4707,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T03:26:37Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-95",
+              "headRefOid": "d4b5323bd1b944f6424b2b61eb97844f7fa5dfaa",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4710,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T08:04:04Z"
+            },
+            {
+              "baseRefName": "branch-90",
+              "headRefName": "branch-96",
+              "headRefOid": "6f5333eeaf3d0a6166b7258fd3d8d7e469b58126",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4713,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T02:47:39Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-97",
+              "headRefOid": "0ef9912110b7ae22d22b23497d15660585db904d",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4715,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T01:48:10Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-98",
+              "headRefOid": "8a7a6c14151beeb3b9744b30f27c0c3a27ebd5a0",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4717,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-04T11:26:37Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-99",
+              "headRefOid": "b0573b74ac8e5e6fd92d543ccb37b8a6100aca65",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4718,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-12-02T22:12:59Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-100",
+              "headRefOid": "99ecfcb0f28313639f325e06bf98037bcbc3c482",
+              "isCrossRepository": false,
+              "isDraft": false,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4720,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-27T20:42:09Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-101",
+              "headRefOid": "edd65433a754d98bfae0183b4c4508fc5707a7ef",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4727,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-21T03:06:49Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-102",
+              "headRefOid": "825a99b4b521deea03e15861a51f49dfd4316cd3",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4728,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T01:58:04Z"
+            },
+            {
+              "baseRefName": "main",
+              "headRefName": "branch-103",
+              "headRefOid": "6e5f36e4be8f2f1e413e844923e34c9b64da554a",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4729,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T00:43:54Z"
+            },
+            {
+              "baseRefName": "branch-103",
+              "headRefName": "branch-104",
+              "headRefOid": "1215b58334ae573fd0f5ef31c24d84851abfe06e",
+              "isCrossRepository": false,
+              "isDraft": true,
+              "latestOpinionatedReviews": {
+                "nodes": [],
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                }
+              },
+              "number": 4731,
+              "stack": null,
+              "state": "OPEN",
+              "updatedAt": "2026-11-29T16:57:45Z"
+            }
+          ],
+          "pageInfo": {
+            "endCursor": "Y3Vyc29yOnYyOpHPAAAAAUNIvE0=",
+            "hasNextPage": true
+          }
+        }
+      }
+    }
+  }
+}

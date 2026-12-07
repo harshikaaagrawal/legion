@@ -22,7 +22,12 @@ import {
   LIVE_SOCKET_MAX_AGE_CLOSE,
   NO_ROUTE_ROLLING_RELEASE_MESSAGE,
 } from "@legion/contracts/dispatch-api-constants";
-import { DISPATCH_LIVE_VIEW_MESSAGE_SOURCE } from "@legion/contracts/dispatch-api-limits";
+import {
+  DISPATCH_LIVE_VIEW_MESSAGE_SOURCE,
+  DISPATCH_MESSAGE_SOURCE_HEADER,
+  DISPATCH_TIMING_HEADER,
+  DISPATCH_TIMING_ID_HEADER,
+} from "@legion/contracts/dispatch-api-limits";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -61,7 +66,10 @@ import {
 import { useEventFeed } from "../../api/event-feed";
 import { liveSocketFor } from "../../api/live-socket";
 import type { Agent, Message, UserAgentStates } from "../../api/types";
+import * as browserTimings from "../../lib/browser-timings";
+import * as rum from "../../lib/rum";
 import { newSendKey } from "../../lib/send-key";
+import { TIMING_MARK } from "../../lib/timing-contract";
 import { messageDeliveryFields } from "../agents/delivery-fixture";
 import { heldSends } from "../conversation/held-sends";
 import { agentSend } from "../conversation/held-sends-fixture";
@@ -783,6 +791,64 @@ describe("Stop", () => {
     expect(next).not.toBe(key);
   });
 
+  test("Send again times its original press once and keeps the live-view source", async () => {
+    const answer = Promise.withResolvers<Response>();
+    const fetchSend = jest.fn((_input: RequestInfo | URL, _init?: RequestInit) => answer.promise);
+    const client = createApiClient(fetchSend);
+    const send = spyOn(api, "createAgentMessage").mockImplementation((...args) =>
+      client.createAgentMessage(...args)
+    );
+    const begin = spyOn(browserTimings, "beginNamedPress");
+    spies.push(
+      send,
+      begin,
+      spyOn(rum, "rumTracking").mockReturnValue(true),
+      spyOn(rum, "rumMark").mockImplementation(() => {}),
+      spyOn(rum, "setRumUser").mockReturnValue("changed"),
+      spyOn(rum, "startRumView").mockImplementation(() => {})
+    );
+    const originalURL = location.href;
+    const hidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    const path = `/agents/${SESSION}/live`;
+    history.replaceState(null, "", path);
+    browserTimings.startBrowserVisit(path, "/agents/:sessionId/live", "live", undefined);
+    try {
+      openStopView({ messages: [withdrawnRead("m1", "Queued for the session")] });
+      const again = await screen.findByRole("button", { name: "Send again" });
+      const press = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      const duplicate = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      // Match the trusted browser events used by the other named-press UI regressions.
+      Object.defineProperty(press, "isTrusted", { value: true });
+      Object.defineProperty(duplicate, "isTrusted", { value: true });
+      act(() => {
+        again.dispatchEvent(press);
+        again.dispatchEvent(duplicate);
+      });
+      await waitFor(() => expect(fetchSend).toHaveBeenCalledTimes(1));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(begin).toHaveBeenCalledTimes(1);
+      expect(begin).toHaveBeenCalledWith(TIMING_MARK.liveSend, press);
+      const headers = new Headers(fetchSend.mock.calls[0]?.[1]?.headers);
+      expect(headers.get(DISPATCH_TIMING_HEADER)).toBe("1");
+      expect(headers.get(DISPATCH_MESSAGE_SOURCE_HEADER)).toBe(DISPATCH_LIVE_VIEW_MESSAGE_SOURCE);
+      await act(async () =>
+        answer.resolve(
+          Response.json(message("00000000-0000-4000-8000-000000000001", "Queued for the session"), {
+            headers: { [DISPATCH_TIMING_ID_HEADER]: "6b8adbc8-9422-4055-9250-4d858c646d17" },
+            status: 201,
+          })
+        )
+      );
+      await waitFor(() => expect(screen.queryByTestId("agent-send-held")).not.toBeInTheDocument());
+    } finally {
+      browserTimings.identifyBrowserUser(undefined);
+      history.replaceState(null, "", originalURL);
+      if (hidden === undefined) Reflect.deleteProperty(document, "hidden");
+      else Object.defineProperty(document, "hidden", hidden);
+    }
+  });
+
   test("15: nothing to stop is shown", async () => {
     mockInterrupt().mockResolvedValue({ outcome: "nothing_to_stop", turn_id: "turn-1" });
     openStopView({ replay: [RUNNING_TURN] });
@@ -815,6 +881,64 @@ describe("Stop", () => {
       expect(interrupt).toHaveBeenCalledTimes(1);
     });
   });
+
+  test("17: AGENT_NO_ANSWER with no_responder is final and never warns of a late stop", async () => {
+    const fetch = jest.fn(async () =>
+      Response.json(
+        { code: "AGENT_NO_ANSWER", error: "no answer from session", cause: "no_responder" },
+        { status: 409 }
+      )
+    );
+    const client = createApiClient(fetch);
+    const interrupt = mockInterrupt().mockImplementation(client.interruptAgent.bind(client));
+    const view = openStopView({ replay: [RUNNING_TURN] });
+    await userEvent.setup().click(stopButton());
+    const outcome = await screen.findByTestId("agent-stop-outcome");
+    expect(outcome).toHaveTextContent("The stop reached no session. Nothing stopped.");
+    expect(screen.queryByText(/The turn may still stop/)).not.toBeInTheDocument();
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    view.frame(IDLE_TURN);
+    expect(screen.getByTestId("agent-stop-outcome")).toHaveTextContent(
+      "The stop reached no session. Nothing stopped."
+    );
+    view.frame({ ...NEXT_TURN, seq: 4 });
+    expect(screen.getByTestId("agent-stop-outcome")).toHaveTextContent(
+      "The stop reached no session. Nothing stopped."
+    );
+    expect(screen.queryByText(/The turn may still stop/)).not.toBeInTheDocument();
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [name, cause] of [
+    ["timeout", "timeout"],
+    ["unreadable", "unreadable"],
+    ["no cause", undefined],
+    ["an unknown cause", "future"],
+    ["a non-text cause", null],
+  ] as const) {
+    test(`17: AGENT_NO_ANSWER with ${name} preserves the warning and idle-frame transition`, async () => {
+      const fetch = jest.fn(async () =>
+        Response.json(
+          { code: "AGENT_NO_ANSWER", error: "no answer from session", cause },
+          { status: 409 }
+        )
+      );
+      const client = createApiClient(fetch);
+      const interrupt = mockInterrupt().mockImplementation(client.interruptAgent.bind(client));
+      const view = openStopView({ replay: [RUNNING_TURN] });
+      await userEvent.setup().click(stopButton());
+      const outcome = await screen.findByTestId("agent-stop-outcome");
+      expect(outcome).toHaveTextContent("The session did not answer. The turn may still stop.");
+      expect(interrupt).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      view.frame(IDLE_TURN);
+      expect(screen.getByTestId("agent-stop-outcome")).toHaveTextContent("The turn has ended.");
+      expect(interrupt).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  }
 
   test("17: a different 4xx is also final and shows Dispatch's refusal", async () => {
     const error = "You cannot stop this session.";

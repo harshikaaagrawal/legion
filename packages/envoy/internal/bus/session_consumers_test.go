@@ -1248,9 +1248,15 @@ func TestAPullEndsAtOnceWhenItsConnectionReconnects(t *testing.T) {
 		t.Fatalf("Next after a reconnect = %v, want %v", err, ErrSessionPullReconnected)
 	}
 	pull.Stop()
+	// The old request can still take a message while its inbox has interest (nextWaiting,
+	// nats-server v2.15.1 server/consumer.go:4520). Stop removes the new connection's interest,
+	// but the old socket's stays until the server reads its close. No client reads that delivery,
+	// and the helpers' ack wait keeps it from the next pull past the test binary's deadline.
+	// Wait for the server to hold no subscription on the old inbox before publishing.
+	testnats.AwaitNoSubscription(t, pull.watch.conn, pull.inbox)
 
 	// The caller pulls again, on the connection that came back, and takes what was published
-	// while no pull request stood.
+	// once the old request had no subscriber left.
 	after := publishStored(t, owner, agent, "after the reconnect")
 	if msg := next(t, pullSession(t, consumers, session)); msg.StreamSeq != after {
 		t.Fatalf("after the reconnect got %d, want %d", msg.StreamSeq, after)

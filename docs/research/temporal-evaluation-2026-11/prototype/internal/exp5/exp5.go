@@ -26,7 +26,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// The registered names of this experiment's pieces.
 const (
 	GatekeeperWorkflowName = "exp5Gatekeeper"
 	IssueWorkflowName      = "exp5Issue"
@@ -37,16 +36,12 @@ const (
 	StateQuery             = "state"
 )
 
-// Acquire is one issue asking for a slot: who asks, and where the grant must be sent.
 type Acquire struct {
 	IssueID    string
 	WorkflowID string
 }
 
-// GateState is everything the gatekeeper knows. It is the workflow's argument as well,
-// because continue-as-new carries it into the next run.
 type GateState struct {
-	// Cap is how many issues may hold a slot at once.
 	Cap int
 	// Holders is the issues holding one, Queue the issues waiting in arrival order.
 	Holders []string
@@ -62,9 +57,6 @@ type GateState struct {
 	RollAfter  int
 }
 
-// Gatekeeper is the cap: one workflow holding one counter for the whole deployment. It
-// grants a waiting issue a slot whenever one is free, and continues as new once it has
-// handled its run's worth of signals and nothing is in flight.
 func Gatekeeper(ctx workflow.Context, s GateState) error {
 	if err := workflow.SetQueryHandler(ctx, StateQuery, func() (GateState, error) { return s, nil }); err != nil {
 		return err
@@ -108,8 +100,6 @@ func Gatekeeper(ctx workflow.Context, s GateState) error {
 	}
 }
 
-// IssueParams is one issue's run. An empty Gatekeeper is the negative control: the same
-// work with no cap in front of it.
 type IssueParams struct {
 	IssueID      string
 	Gatekeeper   string
@@ -158,14 +148,12 @@ func IssueWorkflow(ctx workflow.Context, p IssueParams) (string, error) {
 	return stamp, err
 }
 
-// HoldRequest is one piece of work that occupies a slot for a while.
 type HoldRequest struct {
 	IssueID  string
 	Label    string
 	Duration time.Duration
 }
 
-// Hold is one recorded occupation of a slot: who held it, and between which moments.
 type Hold struct {
 	IssueID string
 	Begin   time.Time
@@ -188,15 +176,12 @@ func HoldSlot(ctx context.Context, req HoldRequest) (string, error) {
 		req.IssueID, req.Label, activity.GetInfo(ctx).Attempt, live), nil
 }
 
-// Register puts the gatekeeper, the issue workflow and the work on a worker.
 func Register(w worker.Worker) {
 	w.RegisterWorkflowWithOptions(Gatekeeper, workflow.RegisterOptions{Name: GatekeeperWorkflowName})
 	w.RegisterWorkflowWithOptions(IssueWorkflow, workflow.RegisterOptions{Name: IssueWorkflowName})
 	w.RegisterActivityWithOptions(HoldSlot, activity.RegisterOptions{Name: HoldActivityName})
 }
 
-// recorder is what one labelled run of the workload did: every hold it ran, and the most
-// it ever had live at once.
 type recorder struct {
 	mu    sync.Mutex
 	holds []Hold
@@ -209,7 +194,6 @@ var (
 	recorders   = map[string]*recorder{}
 )
 
-// recorderFor is the recorder of one labelled run, made on first use.
 func recorderFor(label string) *recorder {
 	recordersMu.Lock()
 	defer recordersMu.Unlock()
@@ -221,7 +205,6 @@ func recorderFor(label string) *recorder {
 	return rec
 }
 
-// begin records a hold starting and reports its index and how many are now live.
 func (r *recorder) begin(issueID string) (int, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -233,7 +216,6 @@ func (r *recorder) begin(issueID string) (int, int) {
 	return len(r.holds) - 1, r.live
 }
 
-// end records the hold at index finishing.
 func (r *recorder) end(at int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -252,8 +234,6 @@ func Observed(label string) (holds int, peakLive int, peakOverlap int) {
 	return len(rec.holds), rec.peak, overlap(rec.holds)
 }
 
-// overlap is the largest number of holds that were live at the same moment, swept over
-// the recorded timestamps. A hold with no end yet counts as still live.
 func overlap(holds []Hold) int {
 	type edge struct {
 		at    time.Time
@@ -283,17 +263,14 @@ func overlap(holds []Hold) int {
 	return peak
 }
 
-// holds reports whether an issue is among the slot holders.
 func holds(holders []string, issueID string) bool {
 	return slices.Contains(holders, issueID)
 }
 
-// queued reports whether an issue is already waiting.
 func queued(queue []Acquire, issueID string) bool {
 	return slices.ContainsFunc(queue, func(a Acquire) bool { return a.IssueID == issueID })
 }
 
-// without drops one issue from the holders, reporting whether it was there.
 func without(holders []string, issueID string) ([]string, bool) {
 	for i, holder := range holders {
 		if holder == issueID {

@@ -229,7 +229,11 @@ func (s *supervision) recordedDeath(token claim.Token) (*bootRelaunch, bool) {
 // moment: a place's turn is the pacer's to give. A launch the gate would not hold — the pacing
 // off, a project pause holding it (the pause's gate takes no place), the project controller's —
 // is handed none and launches as its gate decides, and a place a sweep before took for it is
-// given up.
+// given up. So is a launch its claim's machine holds for its failed launches
+// (supervise.LaunchHeldForFailures), an unfinished launch or the replay
+// of a recorded death alike, the replay counted with the charge it makes first where no raise
+// made it: a place joined for it would spend a turn of the pacing that leaving the place does not
+// give back, and its machine holds the launch with no place, arming the hold's end itself.
 //
 // A claim whose release the store refused keeps the place it was handed for the sweep that retries
 // it, so a refusal that clears costs the claim no place: its place goes back into its queue's pool,
@@ -256,7 +260,8 @@ func (s *supervision) placeRelaunches(launches []*bootRelaunch) {
 	}
 	for _, l := range launches {
 		c := l.m.View().Claim
-		if !supervise.PacedLaunch(deps, &c) {
+		charging := l.death && c.PendingCause != supervise.CauseDied
+		if !supervise.PacedLaunch(deps, &c) || supervise.LaunchHeldForFailures(deps, &c, charging) {
 			if l.place != nil {
 				l.place.Leave()
 			}

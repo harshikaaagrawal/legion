@@ -561,6 +561,7 @@ func TestReconcileOnThePilotsShapeAdmitsOnlyTheLabeledTodoRootQuickly(t *testing
 		dispatchProject: "CAPTURE", consumers: consumers, bootID: "pilot-boot", log: log,
 		holdPollInterval: 10 * time.Millisecond,
 	}
+	startFixtureRankReader(t, w)
 
 	started := time.Now()
 	if err := w.reconcile(context.Background()); err != nil {
@@ -747,18 +748,14 @@ func TestANewerLabeledEventInTheWindowBetweenReleasesCommitAndItsCommitHookIsRec
 		t.Fatal("Held() = true after the commit hook ran, want the hold cleared")
 	}
 
-	// Driven through the real ticker: the running poll's own next tick, having observed
-	// Held() true throughout, sees it turn false and promotes LEGION-RACE — no later event of any
-	// kind arrives.
-	testwait.Eventually(t, "the running poll's closing pass promotes LEGION-RACE with no later event", func() bool {
-		var slotted bool
-		if err := pool.QueryRow(context.Background(), "select exists(select 1 from slots where issue = $1)", "LEGION-RACE").Scan(&slotted); err != nil {
-			return false
-		}
-		return slotted
-	})
+	// The poll alone notices the hold cleared and asks for rank for the newly recorded root.
+	waitPollClosingPass(t, pool)
 	cancel()
 	<-done
+	drainFixtureRank(t, pool, admission, &outboxDispatch{}, engine, admission)
+	if holders := slotHolders(t, pool); !slices.Equal(holders, []string{"LEGION-RACE"}) {
+		t.Fatalf("slot holders after the closing pass and rank read = %v, want LEGION-RACE alone", holders)
+	}
 }
 
 // promoteAfterHoldClears only logged a failed ApplyFact and wasHeld reset unconditionally, so a
@@ -818,18 +815,28 @@ func TestPollHoldReleaseRetriesAFailedClosingPass(t *testing.T) {
 		t.Fatal("Held() = true after the commit hook ran, want the hold cleared")
 	}
 
-	// The first closing pass fails (failing's one failure, never consumed by the held phase); the
-	// poll retries on its own schedule and the second succeeds, admitting LEGION-RACE with no
-	// later event.
-	testwait.Eventually(t, "the poll retries a failed closing pass and eventually promotes LEGION-RACE", func() bool {
-		var slotted bool
-		if err := pool.QueryRow(context.Background(), "select exists(select 1 from slots where issue = $1)", "LEGION-RACE").Scan(&slotted); err != nil {
-			return false
-		}
-		return slotted
-	})
+	// Require the closing pass itself to commit after the injected failure before the fixture
+	// answers rank. A decision from an earlier pass cannot prove the poll retried.
+	waitPollClosingPass(t, pool)
 	cancel()
 	<-done
+	drainFixtureRank(t, pool, admission, &outboxDispatch{}, engine, admission)
+	if holders := slotHolders(t, pool); !slices.Equal(holders, []string{"LEGION-RACE"}) {
+		t.Fatalf("slot holders after the closing pass and rank read = %v, want LEGION-RACE alone", holders)
+	}
+}
+
+func waitPollClosingPass(t *testing.T, pool *store.Pool) {
+	t.Helper()
+	testwait.Eventually(t, "the poll commits its closing pass", func() bool {
+		var committed bool
+		err := pool.QueryRow(t.Context(), `select exists(select 1 from processed_events
+			where source = 'dispatch' and event_id like 'dispatch-position:CAPTURE:test-boot:closing:%')`).Scan(&committed)
+		if err != nil {
+			t.Fatalf("read the closing pass: %v", err)
+		}
+		return committed
+	})
 }
 
 // reconcileAdmission runs admission's boot reconcile as the workflow runtime does (reconcile): in
@@ -905,6 +912,7 @@ func TestAHeldRootKeepsItsPlaceOnTheRuntimeUntilItsOwnReleaseAdmitsIt(t *testing
 		{Key: "LEGION-HELD", ResolvedRepo: "sjawhar/legion", Title: "LEGION-HELD", Status: "todo", Rank: "A", HandedOver: true, LastSeq: 2},
 		{Key: "LEGION-NEXT", ResolvedRepo: "sjawhar/legion", Title: "LEGION-NEXT", Status: "todo", Rank: "B", HandedOver: true, LastSeq: 1},
 	}, 1000, intake.DispatchConsumerPosition{AckFloorStream: 0, Idle: false})
+	drainFixtureRank(t, pool, admission, &outboxDispatch{}, engine, admission)
 
 	if !admission.Held() {
 		t.Fatal("Held() = false after the boot read of a record behind Dispatch, want it held")

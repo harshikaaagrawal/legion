@@ -12,6 +12,24 @@ name: CI job envoy-go-build
 # tests are envoy-go-checks' and run in the merge queue only
 # (.github/ci-notes/ci.md#which-lane-a-job-runs-in-the-pull-request-or-the-merge-queue).
 #
+# Fifteen independent check, build, vet and test steps run through .github/scripts/harness-pool.sh:
+# each of their steps queues its command and returns, the commands run beside each other, no more
+# at once than the runner has cores, and the step "Wait for the script harnesses and judge them"
+# before the uploads and the ci-ok report is their verdict, with each command's log, exit status
+# and wall and CPU seconds in its log and the job summary (.github/ci-notes/ci.md#the-harness-pool;
+# this job's steps,
+# .github/ci-notes/ci-job-envoy-go-build.md#which-steps-run-in-the-pool-and-in-what-order).
+# What stays synchronous: the checkout, the architecture-check and spec-check composite actions and
+# their count steps (both run before setup-go and fail the job early on a refused tree, and their
+# count steps read their outputs), setup-bun, bun install, setup-go, Install gotestsum and the
+# go-envoy cache restore (every pooled command inherits the PATH, installed tools and caches they
+# leave); the go-envoy-darwin-vet cache restore right before darwin-vet is queued (so its GOCACHE
+# is restored before it writes there); and "Write the migration base the edited-migrations check
+# and the pmdoc differential compare with" before those two checks are queued (it is the job's one
+# command that fetches with a depth, through .github/scripts/edited-migrations-base.sh and
+# .github/scripts/fetch-depth-if-shallow.sh, and it writes GITHUB_OUTPUT, which a pooled command
+# cannot write for later steps).
+#
 # The job's last step reports ci-ok for the caller: on a merge-group run this job's own result
 # decides, it posts the failing ci-ok at once (.github/actions/ci-ok-report), as every job of
 # ci.yaml ends. `ci-ok-changes` carries `.github/workflows/ci.yaml#toJSON(needs.changes)` for it.
@@ -28,8 +46,8 @@ on:
         description: >-
           On a workflow_dispatch run, the commit main pointed at before the push the run tests
           (ci.yaml's input of the same name, which main-bypass-check.yaml passes). The
-          edited-migrations check uses it as its base and passes that base to the pmdoc
-          differential. A dispatch on main must name it; a dispatch on another branch that
+          migration-base step uses it as the base and hands it to the edited-migrations check and
+          the pmdoc differential. A dispatch on main must name it; a dispatch on another branch that
           names none compares with the branch's merge base with main.
         type: string
         required: false
@@ -138,44 +156,49 @@ jobs:
             ~/.cache/go-build
           key: go-envoy-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}
           restore-keys: ${{ format('go-envoy-{0}-{1}-', runner.os, runner.arch) }}
-      - name: Check Go formatting
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "::error::gofmt -l lists files that are not gofmt-formatted; run gofmt -w on them:"
-            echo "$unformatted"
-            exit 1
-          fi
-        working-directory: packages/envoy
+      # Each `harness-pool.sh start` step below queues its command and returns: the command runs in
+      # the step's own directory and environment, beside the others, and "Wait for the script
+      # harnesses and judge them" is their verdict and prints each one's log. Each is queued as soon
+      # as what it needs has run: these twelve right after the go-envoy restore, longest first; the
+      # darwin vet right after its own cache restore, which comes after them so that none of them
+      # waits for it; and the edited-migrations check and the pmdoc differential right after the
+      # step that writes their base. A multi-line script is the body of a shell function,
+      # pooled_<entry>, which the step exports and queues under `bash -e`, as GitHub runs a step's
+      # own script: nothing of it expands before the pool runs it, and actionlint's ShellCheck reads
+      # it as code (ci_job_reads.py's pooled_script says why).
       # These six packages need no database, so they run here on every push. This is their one
       # run: envoy-go's unit legs leave them out, .github/go-legs.yaml naming them under
       # `elsewhere`, which ci_job_reads.py holds to this step's package list, built from
       # NOTE_AND_SPEC_PACKAGES in .github/scripts/ci_job_reads.py. cmd/ci-report's tests also run
       # the steps of .github/actions/dispatch-results, with fakes of go, bun and agent-secrets.
       - name: Test the architecture-note and spec-file rules and their commands
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/architecture-notes-and-specs.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/dispatch/architecture/notes/ ./internal/runnerlog/ ./internal/dispatch/specgraph/ ./cmd/architecture-check/ ./cmd/spec-check/ ./cmd/ci-report/
+        run: ../../.github/scripts/harness-pool.sh start architecture-notes-and-specs gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/architecture-notes-and-specs.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/dispatch/architecture/notes/ ./internal/runnerlog/ ./internal/dispatch/specgraph/ ./cmd/architecture-check/ ./cmd/spec-check/ ./cmd/ci-report/
         working-directory: packages/envoy
-      - name: Check Go contracts are generated from the shared schema
-        run: bun run check:go
-        working-directory: packages/contracts
       - name: Check the OpenAPI document is generated from the route table
-        run: go run ./cmd/dispatch openapi --check
+        run: ../../.github/scripts/harness-pool.sh start openapi-check go run ./cmd/dispatch openapi --check
         working-directory: packages/envoy
-      # No CI job compares the spec files with the approved spec: R2 of The Spec gives that
-      # comparison at each push to Dispatch. The guard reads every file under .github/workflows,
-      # .github/actions, .github/scripts and scripts as text, names each place where the command's
-      # name and then the word compare follow each other, a comment or a quoted text too, and fails
-      # on it. It does not find a command that an expansion, an escape or an alias builds, or one
-      # with another word between the two. It fails when it read no workflow.
-      - name: Check that no CI file of this repository compares the spec files
-        run: go run ./cmd/spec-check guard --root ../..
+      # The release's archives (release-envoy-listener.yaml), THIRD_PARTY_NOTICES included.
+      - name: Pack envoy binaries
+        run: |
+          pooled_pack_envoy_binaries() {
+            for arch in $(jq -r '.envoy[]' ../../.github/go-release-targets.json); do
+              out="../../out/pr-artifacts/envoy-$arch"
+              mkdir -p "$out"
+              GOOS=linux GOARCH=$arch go build -buildvcs=false -o "$out/envoy-listener" ./cmd/listener
+              GOOS=linux GOARCH=$arch ../../scripts/go-third-party-notices.sh "$out/THIRD_PARTY_NOTICES" ./cmd/listener
+              tar czf "../../out/pr-artifacts/legion-envoy-$arch.tar.gz" -C "$out" envoy-listener THIRD_PARTY_NOTICES
+              tar tzvf "../../out/pr-artifacts/legion-envoy-$arch.tar.gz"
+            done
+          }
+          export -f pooled_pack_envoy_binaries
+          ../../.github/scripts/harness-pool.sh start pack-envoy-binaries bash -e -c pooled_pack_envoy_binaries
         working-directory: packages/envoy
       - name: Check pmdoc fixtures are up to date
-        run: bun run check
+        run: ../../../../../../.github/scripts/harness-pool.sh start pmdoc-fixtures bun run check
         working-directory: packages/envoy/internal/dispatch/pmdoc/gen
       # Check all generator scripts, including those the fixture check does not run.
       - name: Typecheck pmdoc's generator scripts (bunx tsc --noEmit -p internal/dispatch/pmdoc/gen)
-        run: bunx tsc --noEmit -p internal/dispatch/pmdoc/gen
+        run: ../../.github/scripts/harness-pool.sh start pmdoc-gen-typecheck bunx tsc --noEmit -p internal/dispatch/pmdoc/gen
         working-directory: packages/envoy
       # The fixture the web app's view tests draw (pmdoc/web_fixtures_test.go): a corpus text
       # whose display reading changed and a fixture nobody regenerated fails here rather than
@@ -185,7 +208,7 @@ jobs:
       # envoy-go's unit step skips both by the same names, both texts built from
       # WEB_FIXTURE_TESTS in .github/scripts/ci_job_reads.py.
       - name: Check the web app's display-tree fixture is up to date
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/web-display-fixture.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestTheWebFixtureFindsItsFilesFromAnyDirectory|TestWebDisplayFixture)$' ./internal/dispatch/pmdoc/ -args --check
+        run: ../../.github/scripts/harness-pool.sh start web-display-fixture gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/web-display-fixture.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestTheWebFixtureFindsItsFilesFromAnyDirectory|TestWebDisplayFixture)$' ./internal/dispatch/pmdoc/ -args --check
         working-directory: packages/envoy
       # pmdoc's readers on tables in a build made without inlining, the mode of every debugger
       # build: the table tests read through the block reader, and the display fixture test reads
@@ -198,24 +221,83 @@ jobs:
       # table then failed to read in the first build and read in the second. No other step builds
       # pmdoc without inlining.
       - name: Test pmdoc's tables in a build without inlining
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/pmdoc-tables-no-inline.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -gcflags=all=-l -run '^(TestTable.*|TestReadForDisplayMatchesItsFixtures)$' ./internal/dispatch/pmdoc/
+        run: ../../.github/scripts/harness-pool.sh start pmdoc-tables-no-inline gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/pmdoc-tables-no-inline.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -gcflags=all=-l -run '^(TestTable.*|TestReadForDisplayMatchesItsFixtures)$' ./internal/dispatch/pmdoc/
         working-directory: packages/envoy
       # The services, and the four envoy packages whose listener calls listenerwire's clients test
       # type-checks (its //ci:builds line): the test's go list -deps -export reads the export data
-      # of their closure, so this build writes that data into the build cache first, for this
-      # target and these flags, and the test step after it reads it rather than compiling it.
+      # of their closure, so this build writes that data into the build cache, for this target and
+      # these flags, and the listener-wire entry queued right after it reads what the build has
+      # written rather than compiling it again. The two can overlap in the pool: the Go build cache
+      # serves both at once, and what the build has not written yet the test compiles itself.
       - name: Build envoy services
-        run: go build ./cmd/dispatch ./cmd/listener ./internal/cipher/wake ./internal/dispatch/envoy ./loadtest/listenerclient ./internal/testnats/cmd/refillrig
+        run: ../../.github/scripts/harness-pool.sh start build-envoy-services go build ./cmd/dispatch ./cmd/listener ./internal/cipher/wake ./internal/dispatch/envoy ./loadtest/listenerclient ./internal/testnats/cmd/refillrig
         working-directory: packages/envoy
       # listenerwire's tests and wirecheck's need no database, and listenerwire's clients test
       # type-checks the daemon's listener clients, so they run here, their one run, and a change to
       # only those daemon packages starts this job rather than envoy-go's: envoy-go's unit legs
       # leave both packages out, .github/go-legs.yaml naming them under `elsewhere`, which
       # ci_job_reads.py holds to this step's package list, built from LISTENERWIRE_PACKAGES in
-      # .github/scripts/ci_job_reads.py. It runs after the build step above, whose cache entries its
-      # clients test reads.
+      # .github/scripts/ci_job_reads.py. It is queued right after the build entry above, whose cache
+      # entries its clients test reads.
       - name: Test the listener's wire package, its clients and wirecheck
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/listener-wire.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./listenerwire/ ./internal/wirecheck/
+        run: ../../.github/scripts/harness-pool.sh start listener-wire gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/listener-wire.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./listenerwire/ ./internal/wirecheck/
+        working-directory: packages/envoy
+      - name: Check Go contracts are generated from the shared schema
+        run: ../../.github/scripts/harness-pool.sh start contracts-check-go bun run check:go
+        working-directory: packages/contracts
+      # No CI job compares the spec files with the approved spec: R2 of The Spec gives that
+      # comparison at each push to Dispatch. The guard reads every file under .github/workflows,
+      # .github/actions, .github/scripts and scripts as text, names each place where the command's
+      # name and then the word compare follow each other, a comment or a quoted text too, and fails
+      # on it. It does not find a command that an expansion, an escape or an alias builds, or one
+      # with another word between the two. It fails when it read no workflow.
+      - name: Check that no CI file of this repository compares the spec files
+        run: ../../.github/scripts/harness-pool.sh start spec-check-guard go run ./cmd/spec-check guard --root ../..
+        working-directory: packages/envoy
+      - name: Check Go formatting
+        run: |
+          pooled_gofmt() {
+            unformatted=$(gofmt -l .)
+            if [ -n "$unformatted" ]; then
+              echo "::error::gofmt -l lists files that are not gofmt-formatted; run gofmt -w on them:"
+              echo "$unformatted"
+              exit 1
+            fi
+          }
+          export -f pooled_gofmt
+          ../../.github/scripts/harness-pool.sh start gofmt bash -e -c pooled_gofmt
+        working-directory: packages/envoy
+      # Every package of the module, its tests included, as macOS compiles it: the agent-secrets
+      # command ships for darwin (.github/agent-secrets-client-targets.json), and a file with no
+      # build constraint that uses a symbol only a `//go:build linux` file defines compiles on this
+      # runner and nowhere else. The vet runs once per tag set .github/scripts/go_build_tags.py
+      # reads off the module's own build constraints, so a file under a tag that lands later, or
+      # under a negated one, is vetted too rather than passed over in silence. One
+      # darwin architecture is enough: no file of the module tells amd64 from arm64 on darwin.
+      # Its objects go to a build cache of their own, the GOCACHE in the step's env, which the
+      # go-envoy-darwin-vet family holds (.github/workflows/ci-caches.yaml fills it again on every
+      # push to main): restored from nothing, the vet compiled the standard library and every
+      # dependency for darwin on every run, 137.9 s of job 137308591036 and 172 s at the median of
+      # 550 pull request runs. Kept out of go-envoy, whose entry every envoy job downloads.
+      # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-build-darwin
+          key: go-envoy-darwin-vet-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}
+          restore-keys: ${{ format('go-envoy-darwin-vet-{0}-{1}-', runner.os, runner.arch) }}
+      - name: Vet envoy for darwin, its tagged tests included
+        env:
+          GOCACHE: ${{ runner.temp }}/go-build-darwin
+        run: |
+          pooled_darwin_vet() {
+            flags=$(python3 ../../.github/scripts/go_build_tags.py . darwin arm64)
+            while IFS= read -r flag; do
+              echo "Vetting for darwin with $flag"
+              GOOS=darwin GOARCH=arm64 go vet "$flag" ./...
+            done <<< "$flags"
+          }
+          export -f pooled_darwin_vet
+          ../../.github/scripts/harness-pool.sh start darwin-vet bash -e -c pooled_darwin_vet
         working-directory: packages/envoy
       # A migration a database may already have run must keep its identity, or accept what such a
       # database records of it, its first identity, the base's text and every identity and text the
@@ -241,84 +323,93 @@ jobs:
       # newest commit of main the queue tested before the push, as
       # `gh workflow run ci.yaml --ref main -f migration-base=<that commit>`. The assignment of the
       # base is a line of its own, so under bash -e the script's exit, 2 included, is the step's.
-      # The command is built and then run, not run through `go run`, which turns its exit 2, a
-      # check that could not be taken, into an exit 1.
-      - name: Check that no migration a database may have run is edited without its replaces line
-        id: edited-migrations
+      # This stays a plain step: it is the job's one command that fetches with a depth
+      # (edited-migrations-base.sh through fetch-depth-if-shallow.sh), and it writes GITHUB_OUTPUT
+      # for the two pooled checks below, which a pooled command cannot write.
+      - id: migration-base
+        name: Write the migration base the edited-migrations check and the pmdoc differential compare with
         env:
           MIGRATION_BASE: ${{ inputs.migration-base }}
         run: |
           base=$(../../.github/scripts/edited-migrations-base.sh)
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          go build -o "$RUNNER_TEMP/edited-migrations" ./internal/pgmigrate/cmd/edited-migrations
-          "$RUNNER_TEMP/edited-migrations" --base "$base"
+        working-directory: packages/envoy
+      # The command is built and then run, not run through `go run`, which turns its exit 2, a
+      # check that could not be taken, into an exit 1.
+      - name: Check that no migration a database may have run is edited without its replaces line
+        env:
+          BASE: ${{ steps.migration-base.outputs.base }}
+        run: |
+          pooled_edited_migrations() {
+            go build -o "$RUNNER_TEMP/edited-migrations" ./internal/pgmigrate/cmd/edited-migrations
+            "$RUNNER_TEMP/edited-migrations" --base "$BASE"
+          }
+          export -f pooled_edited_migrations
+          ../../.github/scripts/harness-pool.sh start edited-migrations bash -e -c pooled_edited_migrations
         working-directory: packages/envoy
       # The pmdoc differential (gen/differential.sh): Go's reading of pmdoc's corpus against the
       # browser editor's, the base against the head, and the head's display reads against the
       # editor's read-only engine. A nonzero GATE count fails the step.
-      # It runs in this job because Bun is installed here and the step above fetches the base
-      # and passes it as an output.
+      # It runs in this job because Bun is installed here and the migration-base step above fetches
+      # the base and passes it as an output.
       # Both builds compile pmdoc and its dependencies cold: GOWORK=off uses the module's own
       # versions, which differ from the workspace's. The differential took 48 s on two CPUs;
-      # 3 minutes leaves room for the two cold compiles on a slower runner.
+      # 3 minutes (--minutes 3) leaves room for the two cold compiles on a slower runner.
       - name: Compare pmdoc's reading with the browser editor's
-        timeout-minutes: 3
         env:
-          BASE: ${{ steps.edited-migrations.outputs.base }}
-        run: |
-          bash gen/differential.sh --base "$BASE" --out "$RUNNER_TEMP/pmdoc-differential" --rendering-reported
+          BASE: ${{ steps.migration-base.outputs.base }}
+        run: ../../../../../.github/scripts/harness-pool.sh start --minutes 3 pmdoc-differential bash gen/differential.sh --base "$BASE" --out "$RUNNER_TEMP/pmdoc-differential" --rendering-reported
         working-directory: packages/envoy/internal/dispatch/pmdoc
-      # Every package of the module, its tests included, as macOS compiles it: the agent-secrets
-      # command ships for darwin (.github/agent-secrets-client-targets.json), and a file with no
-      # build constraint that uses a symbol only a `//go:build linux` file defines compiles on this
-      # runner and nowhere else. The vet runs once per tag set .github/scripts/go_build_tags.py
-      # reads off the module's own build constraints, so a file under a tag that lands later, or
-      # under a negated one, is vetted too rather than passed over in silence. One
-      # darwin architecture is enough: no file of the module tells amd64 from arm64 on darwin.
-      # Its objects go to a build cache of their own, the GOCACHE in the step's env, which the
-      # go-envoy-darwin-vet family holds (.github/workflows/ci-caches.yaml fills it again on every
-      # push to main): restored from nothing, the vet compiled the standard library and every
-      # dependency for darwin on every run, 137.9 s of job 137308591036 and 172 s at the median of
-      # 550 pull request runs. Kept out of go-envoy, whose entry every envoy job downloads.
-      # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/go-build-darwin
-          key: go-envoy-darwin-vet-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}
-          restore-keys: ${{ format('go-envoy-darwin-vet-{0}-{1}-', runner.os, runner.arch) }}
-      - name: Vet envoy for darwin, its tagged tests included
+      # The verdict on the commands the steps above queued: it waits for the last of them, prints
+      # each one's log in a group of its own with its wall and CPU seconds, and fails naming each
+      # command that failed (.github/scripts/harness-pool.sh). A job that passed every step to here
+      # queued all fifteen, so a wait that finds none fails it; one that failed before its pooled
+      # steps has nothing to judge, and --allow-none keeps that from adding a second error to the
+      # first. `!cancelled()` rather than `always()`: the runner signals a running step on a cancel
+      # only when its condition no longer holds, and the wait answers that signal by naming each
+      # command still running with its log so far; `exec`, so the signal reaches the wait itself.
+      - id: harness-wait
+        name: Wait for the script harnesses and judge them
+        if: ${{ !cancelled() }}
         env:
-          GOCACHE: ${{ runner.temp }}/go-build-darwin
+          JOB_STATUS: ${{ job.status }}
         run: |
-          flags=$(python3 ../../.github/scripts/go_build_tags.py . darwin arm64)
-          while IFS= read -r flag; do
-            echo "Vetting for darwin with $flag"
-            GOOS=darwin GOARCH=arm64 go vet "$flag" ./...
-          done <<< "$flags"
-        working-directory: packages/envoy
-      # The release's archives (release-envoy-listener.yaml), THIRD_PARTY_NOTICES included.
-      - name: Pack envoy binaries
-        run: |
-          for arch in $(jq -r '.envoy[]' ../../.github/go-release-targets.json); do
-            out="../../out/pr-artifacts/envoy-$arch"
-            mkdir -p "$out"
-            GOOS=linux GOARCH=$arch go build -buildvcs=false -o "$out/envoy-listener" ./cmd/listener
-            GOOS=linux GOARCH=$arch ../../scripts/go-third-party-notices.sh "$out/THIRD_PARTY_NOTICES" ./cmd/listener
-            tar czf "../../out/pr-artifacts/legion-envoy-$arch.tar.gz" -C "$out" envoy-listener THIRD_PARTY_NOTICES
-            tar tzvf "../../out/pr-artifacts/legion-envoy-$arch.tar.gz"
-          done
-        working-directory: packages/envoy
+          args=()
+          if [[ $JOB_STATUS != success ]]; then args+=(--allow-none); fi
+          exec .github/scripts/harness-pool.sh wait "${args[@]}"
+      # A job cancelled, or past its timeout, before the step above began: name each command it
+      # queued as it is, with its log so far, rather than lose them with the job.
+      - name: Name the script harnesses a cancelled job left
+        if: cancelled() && steps.harness-wait.outcome == 'skipped'
+        run: .github/scripts/harness-pool.sh wait --allow-none --now
+      # After the wait: Pack envoy binaries writes these archives in the pool.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: legion-envoy-binaries-pr
           path: |
             out/pr-artifacts/legion-envoy-amd64.tar.gz
             out/pr-artifacts/legion-envoy-arm64.tar.gz
-      # Keep each Go run's test2json events, including on failure.
+      # Keep each Go run's test2json events, including on failure. After the wait: each pooled
+      # call writes its events file as it runs, and the file is whole only once the call has ended.
       # why: docs/testing/which-tests-a-ci-job-ran.md#which-tests-a-ci-job-ran
       - name: Upload the go test events
         if: always()
         uses: ./.github/actions/go-test-events-upload
+        with:
+          check-run-id: ${{ job.check_run_id }}
+      # When each pooled command wrote each line of its log: the pool stamps every line of every
+      # command's log with the time it was written, and this keeps that record for 90 days, the
+      # repository's default (.github/actions/harness-times-upload, docs/testing.md). GitHub stamps
+      # a job's log by the line and the wait above prints each command's log at the end, so the
+      # job's own log says only when the wait printed it. `always()`, so a cancelled or timed-out
+      # job keeps what was stamped before it ended. `continue-on-error`, since nothing the pool
+      # records may change what a check decides: a failed upload is a red mark on this step alone,
+      # the job and its ci-ok report keep the commands' verdict, and the reader reports the lost
+      # record as UNKNOWN.
+      - name: Upload the harness case times
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/harness-times-upload
         with:
           check-run-id: ${{ job.check_run_id }}
 

@@ -41,6 +41,7 @@ func earlierSlotAdmission(cap int) *Admission {
 // after a current pass. The rollback must let the old rule run the one start it would otherwise
 // strand, without losing any queued row or retry state or leaving a binding for a roll forward.
 func TestWorkPastReviewAtTheReleaseKeepsItsOldRule(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	old, current := earlierSlotAdmission(1), pwAdmission(t, 1)
 	const accepting, retro, merging = "LEGION-710", "LEGION-720", "LEGION-730"
@@ -66,7 +67,7 @@ func TestWorkPastReviewAtTheReleaseKeepsItsOldRule(t *testing.T) {
 		if err != nil {
 			t.Fatalf("scope the accepting start: %v", err)
 		}
-		held, err := old.engine.StartPromotedWorker(t.Context(), tx, s, claim.RoleArchitect, false)
+		held, err := old.engine.StartPromotedWorker(t.Context(), tx, s, claim.RoleArchitect, false, nil)
 		if err != nil || held {
 			t.Fatalf("queue the accepting start: held %t, error %v", held, err)
 		}

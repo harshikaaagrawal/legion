@@ -16,25 +16,25 @@ import (
 // topic the subjects the client holds leave core (UsesCoreTransport) takes JetStream once a read
 // of the subjects again captures it (rereadForTransport), and keeps core NATS on the subjects the
 // client holds wherever that read is not made: inside streamSubjectsRereadGap of the last such
-// read's end, while a read of them is in flight and started within firstStreamSubjectsRead, on a
-// client with no connection or whose NATS user may not read the stream, and when the read fails or
-// ctx ends first. A role lane and its exception lane read nothing and keep core NATS. A topic this
-// build stores takes JetStream whatever the subjects the client holds say, with no read here: it
-// never takes core NATS, and PublishAckOn refuses it only on a read of its own (publishPathOf,
-// undeployedOnFreshRead).
+// read's end, while a read of them is in flight and started within its own bound
+// (subjectsRereadWait), on a client with no connection or whose NATS user may not read the stream,
+// and when the read fails or ctx ends first. A role lane and its exception lane read nothing and
+// keep core NATS. A topic this build stores takes JetStream whatever the subjects the client holds
+// say, with no read here: it never takes core NATS, and PublishAckOn refuses it only on a read of
+// its own (publishPathOf, undeployedOnFreshRead).
 //
 // It is not a refusal: a core publish of a topic the stream captures is stored too, under no
 // MsgId and with no acknowledgement, so it waits out neither the gap nor a read in flight that
-// started within firstStreamSubjectsRead, where a fresh judgement waits for both
+// started within its own bound (subjectsRereadWait), where a fresh judgement waits for both
 // (SubjectsAsk.Uncaptured). A core publish of a topic no stream captures - a
 // delivery exception on a github, dispatch, slack or legion lane, an ad-hoc topic - would
 // otherwise wait out a read the server leaves unanswered, as during a JetStream leader change, for
-// up to firstStreamSubjectsRead, and taking JetStream for such a topic on no read would wait out
-// the publish's whole deadline for an acknowledgement no stream sends. A read in flight past
-// firstStreamSubjectsRead, as long as the read itself may last, is joined, and once it has ended
-// the next judgement past streamSubjectsRereadGap starts a read of its own. So a direct publish
-// in the roll window inside the gap or during an unanswered read goes over core NATS, stored, with
-// no MsgId and no acknowledgement.
+// up to that bound, firstStreamSubjectsRead for every deployed client, and taking JetStream for
+// such a topic on no read would wait out the publish's whole deadline for an acknowledgement no
+// stream sends. A read in flight past that bound, as long as the read itself may last, is joined,
+// and once it has ended the next judgement past streamSubjectsRereadGap starts a read of its own.
+// So a direct publish in the roll window inside the gap or during an unanswered read goes over core
+// NATS, stored, with no MsgId and no acknowledgement.
 func (c *Client) PublishTakesJetStream(ctx context.Context, topic string) bool {
 	jetStream := c.publishTakesJetStream(ctx, topic)
 	if c != nil && c.afterPublishTransport != nil {
@@ -59,8 +59,9 @@ func (c *Client) publishTakesJetStream(ctx context.Context, topic string) bool {
 // rereadForTransport is a publish transport's read of the deployed subjects again
 // (PublishTakesJetStream): it starts one on the connection the client is connected over unless
 // the last ended within streamSubjectsRereadGap, joins a read in flight only once that read has
-// outlasted firstStreamSubjectsRead, and waits for the read it starts or joins to end or for ctx
-// to. It reads nothing on a client whose NATS user may not read the stream (subjectsRefused).
+// outlasted its own bound (subjectsRereadWait), and waits for the read it starts or joins to end
+// or for ctx to. It reads nothing on a client whose NATS user may not read the stream
+// (subjectsRefused).
 func (c *Client) rereadForTransport(ctx context.Context) {
 	if c.subjectsRefused.Load() {
 		return
@@ -68,7 +69,7 @@ func (c *Client) rereadForTransport(ctx context.Context) {
 	c.subjectsRereadMu.Lock()
 	reading := c.subjectsRereading
 	switch {
-	case reading != nil && time.Since(c.subjectsRereadStarted) < firstStreamSubjectsRead:
+	case reading != nil && time.Since(c.subjectsRereadStarted) < c.subjectsRereadWait():
 		c.subjectsRereadMu.Unlock()
 		return
 	case reading == nil:

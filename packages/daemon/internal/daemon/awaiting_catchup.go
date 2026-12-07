@@ -96,9 +96,9 @@ func (w *workflowRuntime) slottedIssues(ctx context.Context, tx pgx.Tx) (map[str
 // per registered step, where the mirror holds no approval request for it (bindGateRequest); and
 // the hold itself, which keeps that root out of the boot's own admission pass — no pass decides
 // whether it waits on a person, and none resumes it once answered, until the catch-up applies its
-// window and releases it, which the same boot does. It keeps its place in the waiting line while
-// held, within its priority, among the issues whose work came back, oldest first, so the cost is
-// the boot's reads and a pass of latency, not a lost turn, and that is what buys the hold.
+// window and releases it, which the same boot does. While held, the root keeps its place
+// within its band of Dispatch's delivery rank, among the issues whose work came back, oldest first.
+// The cost is the boot's reads and a pass of latency, not a lost turn.
 func (w *workflowRuntime) holdForCatchUp(ctx context.Context, tx pgx.Tx) error {
 	if w.dispatch == nil {
 		return nil

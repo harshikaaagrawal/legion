@@ -829,7 +829,7 @@ func TestSearchOnlyReturnsServerInsertedMarks(t *testing.T) {
 
 func TestMarkSnippetEscapesMarkupBeforeInjectingSearchMarks(t *testing.T) {
 	t.Parallel()
-	snippet := markSnippet("<script>alert(1)</script> " + markStart + "astrolabe" + markEnd + " <mark>x</mark>")
+	snippet := markSnippet("<script>alert(1)</script> "+markStart+"astrolabe"+markEnd+" <mark>x</mark>", markStart, markEnd)
 	if !strings.Contains(snippet, "&lt;script&gt;") || !strings.Contains(snippet, "&lt;mark&gt;x&lt;/mark&gt;") {
 		t.Fatalf("snippet %q did not escape user markup", snippet)
 	}

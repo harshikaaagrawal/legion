@@ -66,6 +66,7 @@ var exporterConsumerMetrics = []string{
 // dropped, the ten nats_consumer_ series of ossv-find-builder are kept without consumer_desc and
 // without the rules' mark, __tmp_kept_consumer, and every other series is kept as served.
 func TestTheHubsScrapeKeepsTheFindIndexConsumersSeriesAloneOnEveryRender(t *testing.T) {
+	t.Parallel()
 	exporter := installTools(t, t.TempDir(), liveTool{exporterTool, "prometheus-nats-exporter"})[0]
 	for _, row := range []struct {
 		name string

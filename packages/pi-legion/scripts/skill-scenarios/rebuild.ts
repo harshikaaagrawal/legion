@@ -548,14 +548,35 @@ SELECT content || COALESCE((
 FROM public.omp_session_files WHERE path = :'session_path';`;
 
 async function sessionStoreRead(sessionPath: string, env: Environment): Promise<string> {
+  const transcript = await readOnlyStatement(SESSION_QUERY, [`session_path=${sessionPath}`], env);
+  // psql prints the path's row as its text and a newline, and nothing where the store holds no
+  // row of it. A path the store holds is the store's. One it holds none of is read from the
+  // session archive where one is named, and otherwise the store's empty answer stands.
+  if (transcript !== "") return transcript;
+  return (await archivedTranscript(sessionPath, env)) ?? transcript;
+}
+
+// rebuild-session-archive.test.ts reads the session store through it, as the staging command does.
+export { sessionStoreRead };
+
+/**
+ * One statement, given on standard input, in a read-only transaction over the rebuild service,
+ * with each of `variables` (`name=value`) set for it: what psql printed, each row as its text and
+ * a newline. Every read of the session store goes through here, so each one runs with the same
+ * read-only settings.
+ */
+async function readOnlyStatement(
+  statement: string,
+  variables: readonly string[],
+  env: Environment
+): Promise<string> {
   const proc = Bun.spawn(
     [
       "psql",
       "-XqwtA",
       "--set=ON_ERROR_STOP=1",
       "--single-transaction",
-      "--set",
-      `session_path=${sessionPath}`,
+      ...variables.flatMap((variable) => ["--set", variable]),
       "-c",
       "SET LOCAL search_path = pg_catalog, pg_temp",
       "-c",
@@ -570,15 +591,47 @@ async function sessionStoreRead(sessionPath: string, env: Environment): Promise<
     ],
     {
       env,
-      stdin: new Blob([SESSION_QUERY]),
+      stdin: new Blob([statement]),
       stdout: "pipe",
       stderr: "ignore",
     }
   );
-  const [status, transcript] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+  const [status, printed] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
   if (status !== 0)
     throw new Error(`the read-only session store query failed (psql exit ${status})`);
-  return transcript;
+  return printed;
+}
+
+/**
+ * The session archive's copy of `sessionPath`, printed as psql prints the row the store held, or
+ * null where no archive is named or the archive holds no copy of the path. The archive job copies
+ * each session group over 14 days old to the archive and then deletes its rows from the store, so
+ * an older case's session is in the archive alone (scripts/sessions/archive.ts). The archive is
+ * named in this process's environment, as a pod carries it, and not in `env`, which holds only
+ * what psql's connection needs.
+ */
+async function archivedTranscript(sessionPath: string, env: Environment): Promise<string | null> {
+  // Loaded by the read that needs it, not imported at the top, so a read the store answers and
+  // `rebuild.ts run`, which reads no session, load nothing of the archive's reader.
+  const { ARCHIVE_ENV, ARCHIVE_TIMEOUT_ENV, archiveTimeoutMs, openArchive } = await import(
+    "../../../../scripts/sessions/archive"
+  );
+  const spec = (process.env[ARCHIVE_ENV] ?? "").trim();
+  if (spec === "") return null;
+  const timeoutMs = archiveTimeoutMs((process.env[ARCHIVE_TIMEOUT_ENV] ?? "").trim());
+  if (timeoutMs === null) {
+    throw new Error(`${ARCHIVE_TIMEOUT_ENV} is no whole number of milliseconds`);
+  }
+  // The archive is one database's, and the service entry names the database, not this script,
+  // so the server is asked which one it is.
+  const printed = await readOnlyStatement("SELECT current_database();", [], env);
+  const database = printed.endsWith("\n") ? printed.slice(0, -1) : printed;
+  if (database === "") {
+    throw new Error("the session store named no database, so its archive is unknown");
+  }
+  const archive = openArchive(spec, database, timeoutMs);
+  const row = await archive.row(sessionPath);
+  return row === null ? null : `${await archive.text(row)}\n`;
 }
 
 async function checked(

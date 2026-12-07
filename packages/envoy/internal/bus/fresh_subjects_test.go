@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // freshSubjectsClient creates ENVOY_NOTIFICATIONS with this build's subjects, as a deployment of
@@ -44,10 +45,19 @@ func freshSubjectsClientVia(t *testing.T, uri, dial string) (*Client, nats.JetSt
 	return client, js
 }
 
-// streamInfoReads subscribes a connection of the row's own to the subject a read of the stream's
-// subjects is sent on (streamInfoSubject) and returns a func that answers how many such reads
-// reached the server since it last answered: the wire's count, whatever sent them.
-func streamInfoReads(t *testing.T, uri string) func() int {
+// streamInfoReads subscribes a connection of the row's own, the watcher, to the subject a read of
+// the stream's subjects is sent on (streamInfoSubject) and returns a func that answers how many
+// such reads reached the watcher since it last answered: the wire's count, whatever sent them.
+// Each count first sends a marker on the connection client's reads go out on (ConnectedConn) and
+// waits for it at the watcher, so every read client sent on that connection before the count is
+// in it; a read another connection sent is in it only if it reached the watcher first. The count
+// rests on this rule: nats-server takes one connection's messages in the order they were sent and
+// hands each to every subscriber of its subject before it takes the next (processMsgResults), and
+// the watcher's connection puts what the server hands it on its subscriptions in the order it was
+// handed. A flush of the watcher proves nothing of the kind: the server hands a read to the
+// JetStream API's queue before it hands it to the watcher, and that queue's goroutines can answer
+// the read, and the watcher's flush come back, before the read reaches the watcher.
+func streamInfoReads(t *testing.T, client *Client, uri string) func() int {
 	t.Helper()
 	watcher, err := nats.Connect(uri, nats.Name("stream-info-watcher"))
 	if err != nil {
@@ -58,16 +68,24 @@ func streamInfoReads(t *testing.T, uri string) func() int {
 	if err != nil {
 		t.Fatalf("subscribe to %s: %v", streamInfoSubject, err)
 	}
+	marker := nats.NewInbox()
+	markers := make(chan *nats.Msg, 1)
+	if _, err := watcher.ChanSubscribe(marker, markers); err != nil {
+		t.Fatalf("subscribe to the count's marker %s: %v", marker, err)
+	}
 	if err := watcher.Flush(); err != nil {
-		t.Fatalf("flush the watcher's subscription: %v", err)
+		t.Fatalf("flush the watcher's subscriptions: %v", err)
 	}
 	return func() int {
 		t.Helper()
-		// The server routes a request to every subscriber of its subject before the request's
-		// answer, and writes the flush's PONG after it, so every read answered by now is pending.
-		if err := watcher.Flush(); err != nil {
-			t.Fatalf("flush the watcher: %v", err)
+		conn := client.ConnectedConn()
+		if conn == nil {
+			t.Fatal("the client holds no connection to send the count's marker on")
 		}
+		if err := conn.Publish(marker, nil); err != nil {
+			t.Fatalf("send the count's marker on the client's connection: %v", err)
+		}
+		testwait.Receive(t, "the count's marker, sent on the client's connection, at the watcher", markers)
 		pending, _, err := reads.Pending()
 		if err != nil {
 			t.Fatalf("count the reads: %v", err)
@@ -125,7 +143,7 @@ func TestABurstOfUncapturedJudgementsReadsTheDeployedSubjectsOncePerGap(t *testi
 		t.Fatalf("this build compiles a subject capturing %s; the row needs a topic no stream captures", uncaptured)
 	}
 	client, _, uri := freshSubjectsClient(t)
-	reads := streamInfoReads(t, uri)
+	reads := streamInfoReads(t, client, uri)
 
 	answers, _ := judgeAtOnce(client, captured, burst)
 	if slices.Contains(answers, true) {
@@ -328,7 +346,7 @@ func TestAPublishJudgesItsTransportOnAFreshReadOfTheSubjects(t *testing.T) {
 	const topic = newerTopic
 	requireOnlyNewerCaptures(t)
 	client, js, uri := freshSubjectsClient(t)
-	reads := streamInfoReads(t, uri)
+	reads := streamInfoReads(t, client, uri)
 	addNewerSubject(t, js)
 	kept := client.deployedSubjects.Load()
 	if kept == nil {

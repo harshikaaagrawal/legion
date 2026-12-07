@@ -1,10 +1,11 @@
 package pmdoc
 
 // testdata/engine-answers.json holds the browser editor's answer to each question these tests ask:
-// markdown readings, decodes, one edit and the entity names, each beside its input. gen.ts writes
-// the fixture, and `bun run check` (envoy-go-build's "Check pmdoc fixtures are up to date" step)
-// fails when an answer is stale. No Go test runs Bun. gen/engine-answers.sh sets PMDOC_ENGINE_QUESTIONS
-// to record the questions for regeneration.
+// markdown readings, decodes, one edit, the entity names and the markdown the live Proof editor
+// writes for a document's JSON (serialize), each beside its input. gen.ts writes the fixture, and
+// `bun run check` (envoy-go-build's "Check pmdoc fixtures are up to date" step) fails when an
+// answer is stale. No Go test runs Bun. gen/engine-answers.sh sets PMDOC_ENGINE_QUESTIONS to
+// record the questions for regeneration.
 
 import (
 	"encoding/base64"

@@ -22,10 +22,9 @@ import (
 // do not give (leaveOut).
 
 // versionAtTheCutStatement reads the newest version of document $1 that the artifact_versions
-// shadow gives at the cut: its markdown and the document token that its writer stored with it,
-// null for a version stored with no token. A document with no version then reads no row.
+// shadow gives at the cut. A document with no version then reads no row.
 const versionAtTheCutStatement = `
-		select coalesce(v.markdown, ''), v.document_token
+		select v.number, coalesce(v.markdown, ''), v.document_token, v.markdown is null and v.content is null and v.sha256 is null
 		from artifact_versions v where v.artifact_id = $1
 		order by v.number desc limit 1`
 
@@ -51,16 +50,21 @@ const blockIndexAtTheCutStatement = `
 
 // versionAtTheCut reads document artifactID's newest version at the cut ctx carries: its markdown
 // ("" for a document with no version then) and the document token stored with it (nil for none).
-// With blocks it also reads what the block index recorded of that version's blocks: the text of
-// each block, by block id (blockIndexAtTheCutStatement). One batch sends the statements; each
-// caller names the batch's error.
+// Where that version's row has null markdown, content and sha256, it holds no text, not even an
+// empty one, and the read answers as its error the refusal GET …/versions/{number} answers for
+// that version (bytelessVersionRefusal), which the routes that read a document at a cut publish as
+// asOfTypelessVersionAtACut. With blocks it also reads what the block index recorded of that
+// version's blocks: the text of each block, by block id (blockIndexAtTheCutStatement). One batch
+// sends the statements; each caller names the batch's error.
 func (s *server) versionAtTheCut(ctx context.Context, artifactID string, blocks bool) (string, *string, map[string]string, error) {
+	var number int
 	var markdown string
 	var token *string
+	var typeless bool
 	var texts map[string]string
 	batch := &pgx.Batch{}
 	batch.Queue(versionAtTheCutStatement, artifactID).QueryRow(func(row pgx.Row) error {
-		if err := row.Scan(&markdown, &token); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := row.Scan(&number, &markdown, &token, &typeless); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		return nil
@@ -80,6 +84,9 @@ func (s *server) versionAtTheCut(ctx context.Context, artifactID string, blocks 
 	}
 	if err := s.deps.Store.Pool.SendBatch(ctx, batch).Close(); err != nil {
 		return "", nil, nil, err
+	}
+	if typeless {
+		return "", nil, nil, s.bytelessVersionRefusal(artifactID, number, nil)
 	}
 	return markdown, token, texts, nil
 }

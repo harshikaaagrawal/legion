@@ -145,6 +145,7 @@ func requirePrivateProjectsRefusal(t *testing.T, row privateProjectsRefusal, err
 //     of monitorNamespaces beside privateProjects. The monitorNamespaces row fails with
 //     "privateProjects was taken beside the monitoring port open to the namespace "legion"".
 func TestPrivateProjectsNeedTheAuthService(t *testing.T) {
+	t.Parallel()
 	t.Run("gcp:NatsHub", func(t *testing.T) {
 		for _, row := range privateProjectsRefusals() {
 			t.Run(row.name, func(t *testing.T) {
@@ -215,6 +216,7 @@ func TestPrivateProjectsNeedTheAuthService(t *testing.T) {
 // whose Label is "listener", and every subtest fails with "privateProjects was taken beside the
 // session listener".
 func TestPrivateProjectsRefuseTheSeededListener(t *testing.T) {
+	t.Parallel()
 	const rest = `: a stored client seed while a project is private; every client connects through the auth service, so callout.serviceUser "example-auth" is the only user`
 	t.Run("gcp:NatsHub", func(t *testing.T) {
 		row := privateProjectsRefusal{who: `the session listener "example-hub"`, want: `privateProjects: listener "example-hub"` + rest}
@@ -248,6 +250,7 @@ func TestPrivateProjectsRefuseTheSeededListener(t *testing.T) {
 // renders the token check and not ENVOY_API_ALLOW_UNAUTHENTICATED. Each hub resolves and
 // registers.
 func TestPrivateProjectsAcceptATokenListenerThatRequiresACredential(t *testing.T) {
+	t.Parallel()
 	for _, placement := range clusteredListenerPlacements() {
 		t.Run(placement.name, func(t *testing.T) {
 			args := privateClusteredHub()
@@ -281,6 +284,7 @@ func TestPrivateProjectsAcceptATokenListenerThatRequiresACredential(t *testing.T
 // test fails with "privateProjects was taken beside a token-mode tailnet.listener that serves /v1
 // with no credential".
 func TestPrivateProjectsRefuseAnOpenTokenListener(t *testing.T) {
+	t.Parallel()
 	const want = "tailnet.listener and privateProjects: a tailnet.listener with no clientNamespaces serves /v1 with no credential (ENVOY_API_ALLOW_UNAUTHENTICATED)"
 	args := privateClusteredHub()
 	// clusteredArgs' tailnet entry, whose listener has no clientNamespaces.
@@ -312,6 +316,7 @@ func TestPrivateProjectsRefuseAnOpenTokenListener(t *testing.T) {
 // unconditional; the three public rows fail with "the chart waits on the NetworkPolicy without
 // privateProjects".
 func TestAPrivateClusteredHubsChartWaitsForItsNetworkPolicy(t *testing.T) {
+	t.Parallel()
 	policy := clusteredChildURN(networkPolicyType, "envoy-nats")
 	// chartDependencies is the chart's registered dependencies, in a hub that registers the
 	// policy, so a row whose list lacks the policy is about a policy that is there.

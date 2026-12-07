@@ -20,6 +20,7 @@ The measurement scripts harvest and measure the server through its read API, wit
 `harvest.py` writes a corpus into a directory under `$TMPDIR`.
 
 - It reads every project, every issue of every project, every document of every project and every issue's primary document, each document's latest markdown, and every issue's comments, asks and messages.
+  It reads each project's issues in one unpaged `GET /api/v1/issues?project=`, so a write during the harvest cannot move an issue across a page and skip or repeat it.
 
 - An issue's primary document is read from the issue's own artifact list, because `GET /api/v1/projects/{key}/artifacts` answers `and not is_primary` and leaves every spec out.
 

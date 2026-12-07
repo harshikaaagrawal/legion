@@ -12,57 +12,84 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sjawhar/envoy/internal/logtest"
+	"github.com/sjawhar/envoy/internal/metrics"
 	"github.com/sjawhar/envoy/internal/testnats"
 	"github.com/sjawhar/envoy/internal/testwait"
 )
 
-// A replica that closes logs what it counted since its last line. The reporter writes a kind's
-// line at most once a logInterval, and Close "waits for its last report" (reportWhileRunning); at
-// 2da040012c that last report kept to the interval as well (tally.take and the drops' own report
-// then), so everything a replica refused or dropped in the minute before it stopped was never
-// logged: on a rolling restart after a storm, the minute an operator reads the log for. On the
-// real stack, a broker at 2da040012c refused 3000 sessions in one burst ten seconds after its first
-// refusal line, then got SIGTERM: its log holds the first line (count=6) and none of the 3000.
-// Each row logs one line, counts more within the minute, closes the replica, and requires a second
-// line naming them.
+// A replica that closes logs what it counted since its last line, even inside logInterval.
+// Each later request waits for the previous one to be counted: the drops row's zero bounds
+// make the subscription's pending limit one request, so concurrent sends could lose one to
+// nats.go (pending_limit) rather than to the bounds. The clients' waits for the hub still overlap.
 func TestAClosingReplicaLogsWhatItCountedSinceItsLastLine(t *testing.T) {
-	// Not parallel: withLiveness writes livenessBound, livenessTick; withRefusingBound writes maxRefusing; withWaitingBound writes maxWaiting, package variables a replica reads
+	t.Parallel()
 	for name, row := range map[string]struct {
 		waitingBound, refusingBound int
 		line, count                 string
+		quickHub                    bool
+		counted                     func(*testing.T, *metrics.Registry) int
 	}{
 		// Connections holding no credential, each refused in a decision slot.
-		"refusals": {maxWaiting, maxRefusing, "refused NATS connections", "no_credential=2"},
+		"refusals": {
+			waitingBound: maxWaiting, refusingBound: maxRefusing,
+			line: "refused NATS connections", count: "no_credential=2",
+			counted: func(t *testing.T, registry *metrics.Registry) int {
+				t.Helper()
+				return refusedFor(t, registry, labelNoCredential)
+			},
+		},
 		// Requests past both bounds, each dropped unanswered.
-		"drops": {0, 0, "dropped authorization requests", "past_bounds=2"},
+		"drops": {
+			line: "dropped authorization requests", count: "past_bounds=2", quickHub: true,
+			counted: func(t *testing.T, registry *metrics.Registry) int {
+				t.Helper()
+				return droppedFor(t, registry, dropPastBounds)
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			withWaitingBound(t, row.waitingBound)
-			withRefusingBound(t, row.refusingBound)
-			withLiveness(t, 20*time.Millisecond, 10*time.Second)
+			t.Parallel()
 			keys := testnats.NewCalloutKeys(t)
-			url := testnats.StartWithCallout(t, keys)
+			var url string
+			if row.quickHub {
+				_, url = startQuickCalloutServer(t, keys)
+			} else {
+				url = testnats.StartWithCallout(t, keys)
+			}
 			log := &logtest.Buffer{}
-			service := startService(t, url, keys, Deps{Log: slog.New(slog.NewTextHandler(log, nil))}, Decide)
-			connect := func() {
-				nc, err := nats.Connect(url, nats.NoReconnect(), nats.Timeout(5*time.Second))
-				if err == nil {
-					nc.Close()
-				}
-				require.ErrorIs(t, err, nats.ErrAuthorization)
+			registry := metrics.New()
+			deps := Deps{Log: slog.New(slog.NewTextHandler(log, nil)), Metrics: NewMetrics(registry)}
+			service := startTuned(t, url, keys, deps, Decide,
+				replicaWaitingBound(row.waitingBound), replicaRefusingBound(row.refusingBound), replicaLiveness(20*time.Millisecond, 10*time.Second))
+			connect := func() <-chan error {
+				result := make(chan error, 1)
+				go func() {
+					nc, err := nats.Connect(url, nats.NoReconnect(), nats.Timeout(5*time.Second))
+					if err == nil {
+						nc.Close()
+					}
+					result <- err
+				}()
+				return result
 			}
 
-			connect()
-			testwait.WithinPolling(t, 5*time.Second, 20*time.Millisecond, "the first line", func() bool {
-				return strings.Contains(log.String(), row.line)
-			})
-			connect()
-			connect()
+			results := [3]<-chan error{connect()}
+			logtest.AwaitLogged(t, log, "the first report line", row.line)
+			for i := 1; i < len(results); i++ {
+				results[i] = connect()
+				testwait.Until(t, "the request counted before sending another or closing", func() (int, bool) {
+					n := row.counted(t, registry)
+					return n, n == i+1
+				})
+			}
 			service.Close()
 			lines := log.Lines(row.line)
 			require.Equal(t, 2, strings.Count(lines, row.line),
 				"the replica closed without logging the two it counted after its first line:\n%s", lines)
 			require.Contains(t, lines, row.count)
+			for _, result := range results {
+				require.ErrorIs(t, testwait.Receive(t, "client refusal", result), nats.ErrAuthorization)
+			}
 		})
 	}
 }

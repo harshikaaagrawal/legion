@@ -11,6 +11,7 @@ export function ComposerFoot({
   hint,
   pills,
   sendBusy,
+  sendMark,
   submitReason,
   title,
 }: {
@@ -22,6 +23,8 @@ export function ComposerFoot({
   readonly hint: ReactNode;
   readonly pills: ComponentProps<typeof DraftPills>["pills"];
   readonly sendBusy: string | undefined;
+  /** The marks Send carries for a timed press (`RefusableButton.wordsMark`), else none. */
+  readonly sendMark: ComponentProps<typeof RefusableButton>["wordsMark"];
   readonly submitReason: string | undefined;
   readonly title: string;
 }): ReactNode {
@@ -41,6 +44,7 @@ export function ComposerFoot({
         refusal={submitReason ?? null}
         refusalShownBy={footId}
         type="submit"
+        wordsMark={sendMark}
       >
         {title}
       </RefusableButton>

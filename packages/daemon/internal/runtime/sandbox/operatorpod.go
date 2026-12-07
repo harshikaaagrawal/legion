@@ -93,7 +93,9 @@ func exchangeOf(agentSecrets *AgentSecrets, broker bool) PodExchange {
 // store's two variables named apart, since they are Legion's under either store, the controller's
 // Slack channel list, which the runtime sets in the controller's pod alone, the image probe's own
 // (probeOwned: LEGION_IMAGE_PROBE_RUN, which it sets in the image probe's pod alone, to tell
-// `legion probe-image` it is the daemon's boot run), Claude Code's three
+// `legion probe-image` it is the daemon's boot run), the pod launcher's own (launcherOwned: the
+// bytecode pair of the shared leak check its install built, which it sets on every role it
+// starts), Claude Code's three
 // (claudelaunch.Environment) and the session its launcher keeps (claudelaunch.SessionVariable),
 // which it tells a Claude role alone, in its start command, what holds a resumed Oh My Pi to the
 // session it resumes (runtime.SessionExclusiveVariable), which it tells a launch that resumes a
@@ -146,6 +148,9 @@ func podVariables(pod Pod, launchSecrets []string, exchange PodExchange) map[str
 	}
 	for _, name := range slices.Sorted(maps.Keys(probeOwned)) {
 		add(name, "Legion's runtime sets in the image probe's pod, to tell legion probe-image it is the daemon's boot run", false)
+	}
+	for _, name := range slices.Sorted(maps.Keys(launcherOwned)) {
+		add(name, "Legion's pod launcher sets on every role it starts, to name the bytecode of the shared leak check its install built", false)
 	}
 	if exchange != NoExchange {
 		for _, name := range slices.Sorted(maps.Keys(exchangeOwned)) {

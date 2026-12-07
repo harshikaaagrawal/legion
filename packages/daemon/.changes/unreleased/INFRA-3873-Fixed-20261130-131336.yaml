@@ -1,0 +1,31 @@
+kind: Fixed
+body: |-
+    An issue pod's launcher packs the loose refs under `refs/jj/` of the issue's clone into
+    `packed-refs`: at its first pass, before it serves a role, and at a clock pass once 64 or more
+    are loose or the pack before failed. jj writes one loose ref for each commit, and nothing
+    packed them: on 2026-11-15, 4,625 loose keep refs on the issue's 9p volume made a push take
+    14.5 to 20 s. The pack starts no program the clone's configuration names: it runs with no hook,
+    no fsmonitor, no pager and no lazy fetch (`GIT_NO_LAZY_FETCH=1`), since every role can write
+    the clone's configuration, and with `core.sharedRepository=false` and git's own lock
+    timeouts pinned. Its git runs in a namespace of its own that covers every directory some
+    role's namespace covers (each role's private directories and the volume's reviews directory),
+    in a nested unprivileged user namespace that holds no capability over those covers, so a path
+    a role plants in the clone reaches no file that role could not reach itself; in a microVM pod,
+    where that namespace has no PID namespace of its own, the launcher kills every process left in
+    it once the pack has ended. It does not start while a path git resolves for a write or a
+    removal leads outside the clone's git directory (a symlink at `.git/refs`, `.git/refs/jj` or
+    under it, a `packed-refs` that is not a regular file, a `commondir`, or a ref storage other
+    than `files`), while `HEAD`, `config` or `objects/info/alternates` is not a regular file, or
+    while `objects` or `objects/info` is a symlink or no directory; git's other waits end at the
+    pack's bound. It keeps `.git/refs/jj/keep/.keep`, through an open that cannot block, so its
+    prune never empties the directory a jj writing beside it needs. A pack that outlasts its bound
+    of 30 s gets SIGTERM, then SIGKILL 1 s later, and the launcher removes the files that pack
+    left in the same pass. The sweep's read of which process holds a lock passes over a process
+    that has exited, which holds no file, so a killed git that waits to be reaped no longer keeps
+    every lock of the clone.
+    The git lock sweep, `workspace-init`, the review clone's refresh and the repository cache's
+    lock removal also remove a `packed-refs.new` that a killed git left, which made every later
+    pack, every delete of a packed ref and every `git fetch --prune` that deletes one fail.
+time: 2026-11-30T13:13:36Z
+custom:
+    Issue: INFRA-3873

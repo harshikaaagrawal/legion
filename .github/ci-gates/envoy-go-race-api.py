@@ -25,6 +25,9 @@ GATE = gate("envoy_go_race_api", "envoy-go-race-api", workflow=CI, runs=[ceiling
     (GO_LEGS_SCRIPT, f"{at(RACE_API_LEGS_JOB, RACE_API.step, ENVOY_GO_RACE_API_FILE)} runs it for the leg's group and package"),
     (GO_LEGS, f"{GO_LEGS_SCRIPT} reads each leg's packages from it"),
     (f"{GO_LEGS_GROUPS}/**", f"{GO_LEGS_SCRIPT} reads the groups of a split package's tests from it"),
+    (f"{DAEMON}/docker/worker.Dockerfile", f"{at(RACE_API_LEGS_JOB, RACE_API_CLIENT_STEP, ENVOY_GO_RACE_API_FILE)} reads its "
+                                           f"ARG PGDG_KEY_SHA256, the SHA-256 it holds apt.postgresql.org's signing key to, "
+                                           f"before apt reads one index that key signs"),
     ("packages/envoy-client/bin/dispatch.ts",
      f"{ENVOY}/internal/dispatch/api/decision_entries_test.go's runDispatchCLI runs "
      "`bun ../../../../envoy-client/bin/dispatch.ts`, this tree's dispatch command"),

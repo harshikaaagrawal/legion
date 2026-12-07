@@ -266,6 +266,7 @@ func assertArchitectWakes(t *testing.T, pool *pgxpool.Pool, root string, arms []
 // is stalled whatever that pass writes, and its reason says the start was written in the same
 // transaction rather than that no start waits in the queue, which after that pass is false.
 func TestEachArchitectWakeArmTellsTheControllerOnceForARootAndRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		arm    record.ArchitectStallArm
@@ -351,6 +352,7 @@ func TestEachArchitectWakeArmTellsTheControllerOnceForARootAndRun(t *testing.T) 
 // marked apart (the arm is part of the mark's key), so neither case hides the other, and a
 // second pass adds nothing.
 func TestARootTwoArchitectWakeArmsReadRaisesBothOfThem(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 1)
@@ -394,6 +396,7 @@ func TestARootTwoArchitectWakeArmsReadRaisesBothOfThem(t *testing.T) {
 //   - a root in planning whose row stands at an entry the derivation raised: the reach leaves it
 //     out past admitted, so nothing is written and nothing is named.
 func TestATaskItsRowSupersededRaisesNoTookNothingWakeAndTheRowsEntryIsSent(t *testing.T) {
+	t.Parallel()
 	const resumed = "A person answered your ask ask-q; read it."
 	answered := &record.Awaiting{Ask: "ask-q", Since: seqMark(10), AnsweredBy: record.AnsweredByAsk, AnsweredDetail: "ask-q"}
 	for _, tc := range []struct {
@@ -492,6 +495,7 @@ func TestATaskItsRowSupersededRaisesNoTookNothingWakeAndTheRowsEntryIsSent(t *te
 // the task of its entry, queued past the bound, unconfirmed — so the status is the whole of what
 // quiets it.
 func TestAnArchitectWakeIsNotRaisedForARootThatCannotHearItsEntry(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 2)
@@ -519,6 +523,7 @@ func TestAnArchitectWakeIsNotRaisedForARootThatCannotHearItsEntry(t *testing.T) 
 // the one field its case names, so a root that went quiet because its fixture never stood up
 // would prove nothing.
 func TestNoArchitectWakeIsRaisedForARootThatIsMovingAlong(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*architectWakeFixture)
@@ -573,6 +578,7 @@ func TestNoArchitectWakeIsRaisedForARootThatIsMovingAlong(t *testing.T) {
 //     the controller is woken;
 //   - the claim ready, its agent ready nine minutes ago: that is inside the bound, so no arm holds.
 func TestTheTookNothingArchitectWakeCountsATakenBackTaskFromTheRelaunchedAgentsReady(t *testing.T) {
+	t.Parallel()
 	queued := fixedNow.Add(-40 * time.Minute)
 	for _, tc := range []struct {
 		name      string
@@ -639,6 +645,7 @@ func TestTheTookNothingArchitectWakeCountsATakenBackTaskFromTheRelaunchedAgentsR
 //     that first moment;
 //   - first queued nine minutes ago: inside the bound, so nothing is named.
 func TestTheTookNothingArchitectWakeCountsFromTheEntrysFirstQueueing(t *testing.T) {
+	t.Parallel()
 	resent := fixedNow.Add(-5 * time.Minute)
 	for _, tc := range []struct {
 		name  string
@@ -717,6 +724,7 @@ func TestTheTookNothingArchitectWakeCountsFromTheEntrysFirstQueueing(t *testing.
 // (workflow.Engine.ResumeAwaitedRoot). Stranded leaves such a root out, which is a different
 // question again: the answer will start the claim, so something will.
 func TestTheUnreachableClaimArchitectWakeIsRaisedOnlyWhereNoQueuedStartRelaunchesTheClaim(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		state supervise.ClaimState
@@ -884,6 +892,7 @@ func TestTheUnreachableClaimArchitectWakeIsRaisedOnlyWhereNoQueuedStartRelaunche
 // start that has already run against the claim and left it failed is
 // TestTheUnreachableClaimArchitectWakeIsRaisedForAClaimItsOwnStartKeepsFailingToLaunch's case.
 func TestTheUnreachableClaimArchitectWakeIsRaisedForAStartQueuedPastTheBoundThatNeverRan(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		age   time.Duration
@@ -942,6 +951,7 @@ func TestTheUnreachableClaimArchitectWakeIsRaisedForAStartQueuedPastTheBoundThat
 // arm reads runs from the re-admission's own slot and entry, so a root admitted again is quiet
 // until it has stood its own 90 minutes.
 func TestTheArchitectWakeBoundStartsAgainWhenARootIsReadmitted(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 1)
@@ -990,6 +1000,7 @@ func TestTheArchitectWakeBoundStartsAgainWhenARootIsReadmitted(t *testing.T) {
 // root standing at admitted. The sweep's architect reach does serve such a root, so the quiet is
 // the arm's own reading and not a root the pass never looked at.
 func TestTheGateArchitectWakeIsNotRaisedForARootAHandoverCarriedIn(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 1)
@@ -1020,6 +1031,7 @@ func TestTheGateArchitectWakeIsNotRaisedForARootAHandoverCarriedIn(t *testing.T)
 // admission alone would wake the controller the moment the answer landed. The bound runs from
 // the later of the admission and the entry the resume raised, which is the issue's own decision.
 func TestTheGateArchitectWakeReadsTheLaterOfTheAdmissionAndTheEntryRaised(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 1)
@@ -1052,6 +1064,7 @@ func TestTheGateArchitectWakeReadsTheLaterOfTheAdmissionAndTheEntryRaised(t *tes
 // the stall only at the next fact. A root beside it that is moving along raises nothing, so it
 // holds the gate open neither before the wake nor after it.
 func TestTheArchitectWakeOpensTheEntrySweepsGateUntilItIsTold(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	registerController(t, pool)
 	admission := quiet(t, 2)
@@ -1084,6 +1097,7 @@ func TestTheArchitectWakeOpensTheEntrySweepsGateUntilItIsTold(t *testing.T) {
 // would hear of it: a gate that answered yes would apply an entry sweep's fact every minute for
 // as long as no controller runs. The first pass after a controller registers tells it, once.
 func TestAnArchitectWakeWaitsForARegisteredController(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const root = "LEGION-842"

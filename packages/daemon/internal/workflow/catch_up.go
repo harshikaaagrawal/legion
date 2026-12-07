@@ -427,7 +427,7 @@ func openStepIn(open []record.RunningStep, role claim.Role) (record.RunningStep,
 
 // heldLookEnded says whether pending, the task a phase worker's claim holds, is the task of a
 // production check look that no longer holds (record.LookHolds, against issue and its check read
-// in tx): a look that ended, of a check that closed or that a later merge replaced, or of an issue
+// in tx): a look that ended, of a check that closed or of no check at that opening, or of an issue
 // that runs again, which the issue of every ready phase worker does. Such a task is no work of the
 // phase (the HoldsWork rule of dispatch://INFRA-3518): the claim's own send drops it (supervise's
 // look fence), so a worker holding it alone would be sent nothing. A task of no look is never one.
@@ -435,7 +435,7 @@ func (e *Engine) heldLookEnded(ctx context.Context, tx pgx.Tx, issue record.Issu
 	if pending.CheckLook.Look <= 0 {
 		return false, nil
 	}
-	check, err := e.store.ProductionCheck(ctx, tx, issue.Key)
+	check, err := e.store.ProductionCheckAt(ctx, tx, issue.Key, pending.CheckLook.OpenedAt)
 	if err != nil {
 		return false, err
 	}

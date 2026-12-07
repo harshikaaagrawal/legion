@@ -795,14 +795,16 @@ func TestAnOffProjectIsToldAtTheEntryWhichChecksNeedAnAgent(t *testing.T) {
 	})
 }
 
-// openCheck opens one check for each generation and merge: a second open in one generation opens
-// nothing, and a check of the same merge from an earlier generation, closed recorded, is replaced
-// by one of the issue's generation.
+// A second open for the same merge and generation does nothing. A recorded pass at the
+// same merge in an earlier generation is kept, but does not prevent a new check from opening.
 func TestOpenCheckOpensOneCheckForEachGenerationAndMerge(t *testing.T) {
 	t.Parallel()
 	rig := newWaitRig(t, claim.RoleTester)
 	mergedRoot(t, rig)
 	root := rig.issue(waitRoot)
+	rig.seedCheck(waitRoot, waitGeneration-1, waitRootMerge, record.CheckRecorded)
+	previous := rig.check(waitRoot)
+	rig.now = rig.now.Add(time.Hour)
 	open := func() {
 		t.Helper()
 		factTx(t, rig.pool, rig.engine, func(ctx context.Context, tx pgx.Tx) error {
@@ -816,10 +818,10 @@ func TestOpenCheckOpensOneCheckForEachGenerationAndMerge(t *testing.T) {
 	if again := rig.check(waitRoot); !again.OpenedAt.Equal(first.OpenedAt) || again.Looks != 1 {
 		t.Fatalf("the check after a second open = %+v, want the first, %s, untouched", again, first.OpenedAt)
 	}
-	rig.seedCheck(waitRoot, waitGeneration-1, waitRootMerge, record.CheckRecorded)
-	rig.now = rig.now.Add(time.Hour)
-	open()
-	if replaced := rig.check(waitRoot); replaced.Generation != waitGeneration || !replaced.Open() || replaced.MergeSHA != waitRootMerge {
-		t.Fatalf("the check after an open over an earlier generation's = %+v, want one of generation %d open on %s", replaced, waitGeneration, waitRootMerge)
+	if first.Generation != waitGeneration || !first.Open() || first.MergeSHA != waitRootMerge {
+		t.Fatalf("the new check = %+v, want one of generation %d open on %s", first, waitGeneration, waitRootMerge)
+	}
+	if got := readNamedCheck(t, rig, previous); got.Generation != previous.Generation || got.Outcome != record.CheckRecorded || got.Open() {
+		t.Fatalf("the earlier generation's check = %+v, want its recorded pass retained", got)
 	}
 }

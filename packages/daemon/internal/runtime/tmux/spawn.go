@@ -98,12 +98,22 @@ var controllerOwned = map[string]bool{"LEGION_CONTROLLER": true, "LEGION_SLACK_C
 // pairs are written last on purpose (runtime.SpendAttributesVariable).
 var composed = map[string]bool{runtime.SpendAttributesVariable: true}
 
+// launcherOwned are the variables a pod's launcher sets itself on every role it starts, and no
+// pane is told by anything of Legion's: leakguard.BytecodeCheckerVar, the bytecode pair of the
+// shared leak check a pod's install built (internal/launcher's bytecodeCheckerEnv). A pane has no
+// such install, and its guard holds the check it finds to that pair wherever the name is set, so
+// no launch spec (ownedNames), operator's pane variable (checkPaneEnv) or provider key
+// (readProviderKeyNames) may set it. It stays out of runtimeOwned, which is exactly what panePairs
+// sets.
+var launcherOwned = map[string]bool{leakguard.BytecodeCheckerVar: true}
+
 // ownedNames is every variable a launch spec may not set: the ones the runtime sets on some pane
-// itself and the composed ones, whose value is the operator's to begin and the runtime's to
-// finish, since the shared refusal reads one set (runtime.ValidateSpawnSpec).
+// itself, the composed ones, whose value is the operator's to begin and the runtime's to finish,
+// and the ones only a pod's launcher sets (launcherOwned), since the shared refusal reads one set
+// (runtime.ValidateSpawnSpec).
 var ownedNames = func() map[string]bool {
 	owned := map[string]bool{}
-	for _, set := range []map[string]bool{runtimeOwned, controllerOwned, composed} {
+	for _, set := range []map[string]bool{runtimeOwned, controllerOwned, composed, launcherOwned} {
 		for name := range set {
 			owned[name] = true
 		}

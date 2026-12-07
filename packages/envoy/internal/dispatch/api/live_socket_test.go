@@ -1389,3 +1389,54 @@ func TestAnIdleDeliverySocketIsSentAHeartbeat(t *testing.T) {
 		t.Fatalf("an idle socket's first frame = %s, want {\"type\":\"heartbeat\"} alone", data)
 	}
 }
+
+func TestLiveHeartbeatReportsOnlyMatchingPongs(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
+	pings := clocktest.New(start)
+	deadlines := clocktest.New(start)
+	rig := newLiveSocketRig(t, testServerOptions{liveSocketClock: deadlines, liveSocketPingClock: pings}, nil)
+	client := rig.open(t, gws.DefaultDialer, asUser("alice"))
+	tags := make(chan string, 1)
+	client.conn.SetPingHandler(func(tag string) error {
+		tags <- tag
+		return nil
+	})
+	client.read()
+	interval := rig.served.deps.StreamHeartbeat
+	tick := func(at time.Time, want string) string {
+		t.Helper()
+		pings.AwaitArmedAt(t, "the next heartbeat", at)
+		pings.Set(at)
+		tag := testwait.Receive(t, "the socket's control ping", tags)
+		if data := client.take(t, "the heartbeat next to the ping"); string(data) != want {
+			t.Fatalf("heartbeat = %s, want %s", data, want)
+		}
+		return tag
+	}
+	pong := func(tag string, elapsed time.Duration) {
+		t.Helper()
+		pings.Advance(elapsed)
+		deadlines.Advance(time.Millisecond)
+		if err := client.conn.WriteControl(gws.PongMessage, []byte(tag), time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		deadlines.AwaitArmedAt(t, "the pong renewed the read deadline", deadlines.Now().Add(2*interval))
+	}
+
+	const noSample = `{"type":"heartbeat"}`
+	const sampled = `{"type":"heartbeat","round_trip_ms":0.125}`
+	firstAt := start.Add(interval)
+	first := tick(firstAt, noSample)
+	pings.AwaitArmedAt(t, "the heartbeat after the first ping", firstAt.Add(interval))
+	pong("unsolicited", 50*time.Microsecond)
+	pong(first, 75*time.Microsecond)
+	secondAt := firstAt.Add(interval)
+	second := tick(secondAt, sampled)
+	if second == first {
+		t.Fatal("the second ping repeated the first ping's payload")
+	}
+	pings.AwaitArmedAt(t, "the heartbeat after the second ping", secondAt.Add(interval))
+	pong(first, time.Millisecond) // This is a late duplicate, not a reply to the second ping.
+	tick(secondAt.Add(interval), sampled)
+}

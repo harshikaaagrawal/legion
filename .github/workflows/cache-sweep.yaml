@@ -1,0 +1,51 @@
+name: Cache sweep
+
+# why: .github/ci-notes/cache-sweep.md#when-the-sweep-runs
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+# why: .github/ci-notes/cache-sweep.md#when-the-sweep-runs
+concurrency:
+  group: cache-sweep
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sweep:
+    # A dispatch runs the copy of this file on the ref it names: each copy that keeps this guard
+    # skips the job on any other ref than main, so the sweep's own steps run only from main.
+    # why: .github/ci-notes/cache-sweep.md#what-the-sweep-holds-and-reads
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # The upload's own 20 minutes and a runner's wait for it; the sweep's --limit, which its
+    # listings count against, leaves this job three minutes for its checkout and its build.
+    timeout-minutes: 30
+    # why: .github/ci-notes/cache-sweep.md#what-the-sweep-holds-and-reads
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.work
+          go-download-base-url: https://go.dev/dl
+          token: ''
+          cache: false
+
+      # why: .github/ci-notes/cache-sweep.md#what-the-sweep-holds-and-reads
+      - name: Build bazel-sweep from main's checkout
+        run: go -C tools build -o "$RUNNER_TEMP/bazel-sweep" ./bazelci/cmd/bazel-sweep
+
+      # why: .github/ci-notes/cache-sweep.md#what-the-sweep-brings-and-what-it-leaves
+      - name: Bring each upload that did not succeed to the bucket
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/bazel-sweep" --workflow cache-upload.yaml --ref main --limit 27m'

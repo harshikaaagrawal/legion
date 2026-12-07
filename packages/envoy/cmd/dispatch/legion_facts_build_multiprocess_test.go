@@ -92,7 +92,7 @@ func TestASecondReleaseReadsTheProjectWholeAndRecordsItsOwnCommit(t *testing.T) 
 	second.waitHealthy(t)
 	readAgain := waitForComputedBuild(t, database, second, fixture.Project, factsReleaseC2)
 	if !readAgain.After(readWhole) {
-		t.Errorf("the record of %s moved to %s as of %s, which is not after the %s the release before it recorded: a whole read computes as of the moment its pass started",
+		t.Errorf("the record of %s moved to %s as of %s, which is not after the %s the release before it recorded: a whole read computes as of the moment its page read the observations at",
 			fixture.Project, factsReleaseC2, readAgain.UTC(), readWhole.UTC())
 	}
 	t.Logf("the binary stamped %s read %s whole again as of %s, %s after the release before it",

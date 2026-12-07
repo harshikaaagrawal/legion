@@ -107,8 +107,6 @@ WORD_NUMBERS = {
 TENS = {word: value for word, value in WORD_NUMBERS.items() if 20 <= value <= 90}
 UNITS = {word: value for word, value in WORD_NUMBERS.items() if value <= 9}
 
-# A word after a number that makes it no measurement: these are the words of a sentence,
-# not of a unit.
 NUMBER_STOPWORDS = {
     "of",
     "in",
@@ -150,10 +148,6 @@ NUMBER_STOPWORDS = {
 }
 
 CODE_SPAN = re.compile(r"`([^`]+)`")
-# A dispatch:// reference, read whole: its document, its block anchor after `#` and its
-# version after `@`, so `dispatch://INFRA-3134/spec#b-r-lands@v5` is one reference rather
-# than one cut off at the `#` or the `@`. The punctuation a sentence puts after it is no
-# part of it, and dispatch_refs takes it off.
 DISPATCH_REF = re.compile(r"dispatch://[A-Za-z0-9][A-Za-z0-9/_.#@-]*")
 TRAILING = ".,;:)"
 
@@ -165,8 +159,6 @@ def dispatch_refs(text: str) -> list[tuple[str, str]]:
 
 WEB_URL = re.compile(r"https?://[^\s)`\"'>]+")
 HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
-# A path: at least one dot in its last element, or a slash, and no space. A line or a
-# line range may ride after it, so the colon and the comma are part of the token.
 PATH_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./@+:,-]*$")
 LINES_SUFFIX = re.compile(r":(\d+(?:[-,]\d+)*)$")
 BARE_LINES = re.compile(r"^:(\d+(?:[-,]\d+)*)$")
@@ -175,9 +167,6 @@ DIGIT_NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(%?)")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 HEX40 = re.compile(r"\b[0-9a-f]{40}\b")
 HEX_SHORT = re.compile(r"\b[0-9a-f]{7,40}\b")
-# Reading Four: the words that open the record's sentence of the interview's measured
-# claims, which may break across a line, and the full stop, question mark or exclamation
-# mark, with any closing mark after it, before a space or the end, that ends a sentence.
 MEASURED_CLAIMS = re.compile(r"\bHis\s+measured\s+claims:")
 SENTENCE_END = re.compile(r"[.!?][\"')\]]*(?=\s|$)")
 
@@ -221,8 +210,6 @@ class Extractor:
         self.rows: dict[str, dict] = {}
         self.order: list[str] = []
         self.counter = 0
-        # The keys of the readings that are the interview's measurements (reading Four),
-        # numbered as any reading is and printed by no extract.
         self.measured: set[str] = set()
 
     def key(self, kind: str, text: str, measured: bool = False) -> str:
@@ -255,8 +242,6 @@ class Extractor:
         start = 0
         for line_no, line in enumerate(text.splitlines(keepends=True), start=1):
             raw = line.splitlines()[0]
-            # The stretches of this line that give the interview's measured claims, as
-            # columns of the line.
             measured = [(a - start, b - start) for a, b in spans if a < start + len(raw) and b > start]
             start += len(line)
             heading = HEADING.match(raw)
@@ -316,8 +301,6 @@ class Extractor:
             self.add("symbol", token, line_no, section, symbol=token)
 
     def read_numbers(self, text: str, line_no: int, section: str, measured: list[tuple[int, int]] = ()) -> None:
-        # measured: the columns of the line that give the interview's measured claims, each
-        # (from, to); a number that starts there is the interview's (reading Four).
         def inside(column: int) -> bool:
             return any(start <= column < end for start, end in measured)
 

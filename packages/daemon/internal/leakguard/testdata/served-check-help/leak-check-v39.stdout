@@ -1,0 +1,44 @@
+# Refuses credentials, customer names and private code in public writes and pushes.
+# Usage: check-public-text [--] FILE..., --commits [--] REV..., --tree [--] DIR, gh-guard [--] ARGS,
+# or REMOTE URL. A mode with one argument after its word writes `--` (README.md, "Modes").
+# Reads are checked for credentials; see README.md for decisions and limitations.
+# `--build-bytecode` and `--check-bytecode`, each alone, are this launcher's own: an install's
+# steps (README.md, "The bytecode").
+#
+# THE CHECK ITSELF IS public_leak_check.py, BESIDE THIS FILE. This is a launcher, and it stays at
+# this name because every caller calls it: the jj shim (shims/git, the jj gate),
+# shims/jj-push-hooks/pre-push, the wrapper install-prepush-hook.sh generates, and
+# scripts/public-text-gate. It runs no command from PATH before the interpreter
+# (`launcher_starts_no_command_before_the_interpreter`); the Python program `LAUNCH` resolves the
+# launcher's real path and finds the module beside it.
+#
+# /usr/bin/python3 -I, NEVER the python3 on PATH. This is security, not preference: PATH resolves
+# through ~/.mise/shims/python3, which picks its interpreter from the CHECKOUT's tool
+# configuration, and this check runs inside the repository being pushed -- so a mise shim would
+# let the thing being checked choose the interpreter that checks it. `-I` also ignores
+# PYTHONPATH, PYTHONHOME and the user site directory, so no module the checkout or the
+# environment supplies can be imported ahead of the standard library.
+#
+# IF THE INTERPRETER IS MISSING OR WILL NOT START, THIS REFUSES (exit 2) and the push is blocked.
+# A gate that cannot run is not a gate that passed.
+#
+# THE BYTECODE (dispatch://INFRA-5140). Python run on a file compiles it from source on every run
+# and keeps no bytecode, so an install builds it once, in place: `--build-bytecode` writes
+# __pycache__/public_leak_check.<cache tag>.pyc and, beside it, the hash file
+# public_leak_check.<cache tag>.sha256, two `sha256sum` lines: the module's and the bytecode's.
+# Where this interpreter has a hash file, the program below reads the module and the bytecode once
+# each, and runs the code object it loads from those same bytes only when both sha256 are the hash
+# file's, the magic number is this interpreter's, and the header is a checked hash-based one (PEP
+# 552) that names the source hash of the module's bytes. Anything else is refused with exit 2, by
+# name; a run never rebuilds. It never asks Python's import system for the module: that runs a pyc
+# from __pycache__ whose header matches the module's mtime and size, or its source hash, or, for an
+# unchecked hash-based pyc, nothing, and it reads no sha256. Where this interpreter has no hash file
+# (a checkout, the composite action, an install that did not build), it compiles the module from
+# source, as a script run does. Python 3.9 and 3.10 build other bytes each time, so under them no
+# pair could be checked: they build none and read none. `--check-bytecode` builds the bytecode again
+# in memory and compares it with the one on disk, byte for byte, so a bytecode and a hash file
+# written together by someone else are found (exit 1). Each install runs it on the pair the previous
+# install left, before it copies anything, and moves aside one it does not pass; then on the pair it
+# builds. Between installs, `devbox/example-devbox-check` in the owner's dotfiles runs it on example-devbox. A
+# refusal of the pair names its way out: delete the hash file. README.md, "The bytecode", says who
+# can write the hash file, what a forged one can do, and what finds it on each place.

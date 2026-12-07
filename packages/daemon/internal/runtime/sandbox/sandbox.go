@@ -90,6 +90,7 @@ type Runtime struct {
 	streamURL, daemonURL, envoyURL string
 	dispatchURL                    string
 	dispatch                       DispatchCredential
+	listenerBroker                 bool
 	natsURLs                       []string
 	tools                          Tools
 	pod                            Pod
@@ -455,6 +456,10 @@ func configureProber(opts Options) (*Runtime, error) {
 		return refuse("Dispatch.Transition is given without Dispatch.Broker: it is the shared token a launch into a pod built before the broker carries, which only Dispatch.Broker hands out")
 	case opts.Dispatch.Broker && (opts.AgentSecrets == nil || opts.AgentSecrets.ExchangeAudience == ""):
 		return refuse("Dispatch.Broker is set but AgentSecrets names no exchange audience: under the broker a launch carries no Dispatch token and its role trades its pod's exchange identity, which no pod carries without one")
+	case opts.ListenerBroker && (opts.AgentSecrets == nil || opts.AgentSecrets.ExchangeAudience == ""):
+		return refuse("ListenerBroker is set but AgentSecrets names no exchange audience: with no Envoy bearer a role reaches the listener only by trading its pod's exchange identity, which no pod carries without one")
+	case opts.ListenerBroker && slices.Contains(opts.LaunchSecrets, envoyTokenKey):
+		return refuse("ListenerBroker is set but LaunchSecrets names %s: a daemon that holds no Envoy bearer hands no launch one", envoyTokenKey)
 	case poolSet:
 		return refuse("scheduling node selector sets %s=%q: Legion's pods share the cluster's general nodes, and the retired Legion pool's label would set them apart on nodes of their own",
 			poolKey, pool)
@@ -546,7 +551,7 @@ func configureProber(opts Options) (*Runtime, error) {
 		namespace: opts.Namespace, project: opts.Project, image: opts.Image, storageClass: opts.StorageClass,
 		volumeSize: opts.IssueVolume, scheduling: opts.Scheduling, sandboxConfig: opts.Sandbox, resources: opts.Resources,
 		streamURL: opts.StreamURL, daemonURL: opts.DaemonURL, envoyURL: opts.EnvoyURL, dispatchURL: opts.DispatchURL,
-		dispatch: opts.Dispatch, natsURLs: opts.NATSURLs, tools: opts.Tools, agentSecrets: opts.AgentSecrets,
+		dispatch: opts.Dispatch, listenerBroker: opts.ListenerBroker, natsURLs: opts.NATSURLs, tools: opts.Tools, agentSecrets: opts.AgentSecrets,
 		pod: opts.Pod, issueRoles: issueRoles, deploymentApps: opts.DeploymentApps,
 		roleConfigFiles: opts.RoleConfigFiles, experimentVariants: opts.ExperimentVariants,
 		variantFiles: runtime.VariantOverlays(opts.ExperimentVariants),
@@ -1321,7 +1326,9 @@ var _ runtime.WorkspaceWorkReader = (*Runtime)(nil)
 
 // WorkspaceWork has role's shim read whether the issue workspace every role of the issue shares
 // holds work that no branch or tag on origin holds, over that claim's connection, within
-// Options.SlowCommandTimeout. The role named must be one whose process runs in the issue's own
+// Options.SlowCommandTimeout, leaving out mergedHeads, the final heads of the issue's merged pull
+// requests, and their ancestors (runtime.WorkspaceWorkReader), which the frame carries
+// (runtime.Conn.WorkspaceWork). The role named must be one whose process runs in the issue's own
 // running pod (runningRoleConn), since its shim reads the workspace it already works in, so a claim
 // with no locator, one whose pod is not the recorded one, and one with no connection are each a
 // refusal rather than an answer of no work.
@@ -1331,16 +1338,16 @@ var _ runtime.WorkspaceWorkReader = (*Runtime)(nil)
 // the other roles' working copy or local commits. A read through the reviewer — the idle
 // release's and a left pod's close in reviewing, whose phase worker it is, and a pod round's
 // through its process — is made by the launcher of the pod its process runs in, which reads the
-// issue workspace (launcherWorkspaceWork), and the answer names that pod.
-func (r *Runtime) WorkspaceWork(ctx context.Context, issue string, role claim.Role) (runtime.WorkspaceWork, error) {
+// issue workspace (launcherWorkspaceWork) with the same heads, and the answer names that pod.
+func (r *Runtime) WorkspaceWork(ctx context.Context, issue string, role claim.Role, mergedHeads []string) (runtime.WorkspaceWork, error) {
 	conn, loc, err := r.runningRoleConn(ctx, issue, role)
 	if err != nil {
 		return runtime.WorkspaceWork{}, err
 	}
 	if role == claim.RoleReviewer {
-		return r.launcherWorkspaceWork(ctx, issue, loc.Sandbox.PodUID, false)
+		return r.launcherWorkspaceWork(ctx, issue, loc.Sandbox.PodUID, false, mergedHeads)
 	}
-	work, err := conn.WorkspaceWork(ctx, issue, r.slowCommandTimeout)
+	work, err := conn.WorkspaceWork(ctx, issue, r.slowCommandTimeout, mergedHeads)
 	if err != nil {
 		return runtime.WorkspaceWork{}, fmt.Errorf("read %s's workspace over %s: %w", issue, loc.Claim, err)
 	}

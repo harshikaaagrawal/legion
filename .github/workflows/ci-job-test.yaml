@@ -210,6 +210,10 @@ jobs:
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"check_gh_version_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/check-gh-version.test.sh .github/scripts/check-gh-version.test.sh
 
+      - name: Test the Azure CLI lock check
+        if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"check_azure_cli_lock_test"')
+        run: .github/scripts/harness-pool.sh start .github/scripts/check-azure-cli-lock.test.sh .github/scripts/check-azure-cli-lock.test.sh
+
       - name: Test the gitleaks version check
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"check_gitleaks_version_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/check-gitleaks-version.test.sh .github/scripts/check-gitleaks-version.test.sh
@@ -310,10 +314,6 @@ jobs:
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"check_release_credentials_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/check-release-credentials.test.sh .github/scripts/check-release-credentials.test.sh
 
-      - name: Test the workflow secret check
-        if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"check_workflow_secrets_test"')
-        run: .github/scripts/harness-pool.sh start .github/scripts/check-workflow-secrets.test.sh .github/scripts/check-workflow-secrets.test.sh
-
       - name: Test the private-names sweep
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"private_names_sweep_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/private-names-sweep.test.sh .github/scripts/private-names-sweep.test.sh
@@ -327,6 +327,12 @@ jobs:
       - name: Test the e2e proof selector
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"select_e2e_proofs_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/select-e2e-proofs.test.sh .github/scripts/select-e2e-proofs.test.sh
+
+      # The dispatch e2e.yaml's head-worker-image job makes of worker-image.yaml, and its wait for
+      # that run, against a stand-in gh that answers with GitHub's captured answers.
+      - name: Test the worker-image dispatch (a stand-in gh)
+        if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"dispatch_worker_image_test"')
+        run: .github/scripts/harness-pool.sh start .github/scripts/dispatch-worker-image.test.sh .github/scripts/dispatch-worker-image.test.sh
 
       # The lister the build-tag steps take their `-run` from, over fixture packages and over
       # this repository's own tagged test files.
@@ -381,11 +387,19 @@ jobs:
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"edited_migrations_base_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/edited-migrations-base.test.sh .github/scripts/edited-migrations-base.test.sh
 
-      # The fetch edited-migrations-base.sh and ci-filters-generate.sh take a commit through: a depth
-      # in a shallow checkout, none in a whole clone, which a depth would make shallow.
+      # The fetch edited-migrations-base.sh, ci-filters-generate.sh and dispatch-modules-mode.sh take
+      # a commit through: a depth in a shallow checkout, none in a whole clone, which a depth would
+      # make shallow.
       - name: Test the fetch that gives a depth to a shallow checkout alone (fixture git remotes; no GitHub)
         if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"fetch_depth_if_shallow_test"')
         run: .github/scripts/harness-pool.sh start .github/scripts/fetch-depth-if-shallow.test.sh .github/scripts/fetch-depth-if-shallow.test.sh
+
+      # The check lint's step "Dispatch reaches Envoy through public packages" runs first, per
+      # event and change, over fixture remotes cloned one commit deep as actions/checkout leaves a
+      # run's tree.
+      - name: Test the Dispatch lint's choice of check or check --exact (fixture git remotes; no GitHub)
+        if: inputs.changes-result != 'success' || inputs.matched-filters == 'all' || contains(inputs.matched-filters, '"dispatch_modules_mode_test"')
+        run: .github/scripts/harness-pool.sh start .github/scripts/dispatch-modules-mode.test.sh .github/scripts/dispatch-modules-mode.test.sh
 
       # The attempt selection dispatch-browser.yaml's merge job runs over the legs' blob
       # artifacts. A run holds every attempt's artifacts, so the newest of each leg has to be

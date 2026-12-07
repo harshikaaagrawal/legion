@@ -3,7 +3,6 @@ package launcher
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/sjawhar/legion/daemon/internal/claudelaunch"
+	"github.com/sjawhar/legion/daemon/internal/lookpath"
 	"github.com/sjawhar/legion/daemon/internal/memoryguard"
 	"github.com/sjawhar/legion/daemon/internal/sessionproxy"
 	"github.com/sjawhar/legion/daemon/internal/shimwire"
@@ -150,53 +150,6 @@ func newSessionPeer(m *manager, command shimwire.LauncherStart, env []string) (*
 	return p, nil
 }
 
-// resolveSessionAgent takes the expected executable from the start command, not from the peer.
-// The installed OMP wrapper replaces itself with the sibling omp.real. A symlink resolution
-// alone still names the script, which is never the exec'd agent's /proc exe.
-func resolveSessionAgent(path string) (string, error) {
-	agent, err := filepath.EvalSymlinks(path)
-	if err != nil || filepath.Base(agent) != "omp" {
-		return agent, err
-	}
-	wrapper, err := os.Stat(agent)
-	if err != nil {
-		return "", err
-	}
-	if !wrapper.Mode().IsRegular() {
-		return "", fmt.Errorf("OMP entry %s is not a regular file", agent)
-	}
-	entry, err := os.Open(agent)
-	if err != nil {
-		return "", err
-	}
-	defer entry.Close()
-	const marker = "#!/bin/sh\n# agent-session omp wrapper:"
-	var header [len(marker)]byte
-	if _, err := io.ReadFull(entry, header[:]); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return agent, nil
-		}
-		return "", err
-	}
-	if string(header[:]) != marker {
-		return agent, nil
-	}
-
-	backing := agent + ".real"
-	binary, err := os.Lstat(backing)
-	if err != nil {
-		return "", err
-	}
-	wrapperStat, wrapperOK := wrapper.Sys().(*syscall.Stat_t)
-	binaryStat, binaryOK := binary.Sys().(*syscall.Stat_t)
-	if !wrapperOK || !binaryOK || wrapperStat.Uid != binaryStat.Uid ||
-		wrapper.Mode().Perm()&0o022 != 0 || binary.Mode().Perm()&0o022 != 0 ||
-		!binary.Mode().IsRegular() || binary.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("installed OMP wrapper %s must name a regular executable of the same owner at %s; neither file may be group- or world-writable", agent, backing)
-	}
-	return backing, nil
-}
-
 // resolveAgentExecutable returns the executable the start's Oh My Pi process runs after exec.
 // A Claude Code start, identified by claudelaunch.SessionVariable, returns "", nil.
 // An Oh My Pi start must name an absolute path in shimwire.LauncherStart.AgentExecutable.
@@ -210,7 +163,7 @@ func resolveAgentExecutable(command shimwire.LauncherStart, env []string) (strin
 	case !filepath.IsAbs(command.AgentExecutable):
 		return "", fmt.Errorf("the agent's executable %q is not an absolute path", command.AgentExecutable)
 	}
-	agent, err := resolveSessionAgent(command.AgentExecutable)
+	agent, err := lookpath.ResolveSessionAgent(command.AgentExecutable)
 	if err != nil {
 		return "", fmt.Errorf("resolve the agent's executable: %v", err)
 	}

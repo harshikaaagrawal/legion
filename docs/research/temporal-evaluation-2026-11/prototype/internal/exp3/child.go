@@ -16,9 +16,6 @@ import (
 // pidLine is what cmd/sessionworker prints once its worker is polling.
 var pidLine = regexp.MustCompile(`^sessionworker: pid=(\d+)$`)
 
-// child is one cmd/sessionworker process the driver started: the pid the driver got from
-// the operating system, the pid the process printed about itself, and the plumbing that
-// forwards the rest of its output to stderr and reaps it exactly once.
 type child struct {
 	name        string
 	cmd         *exec.Cmd
@@ -98,7 +95,6 @@ func startChild(ctx context.Context, name, binary, address, namespace, taskQueue
 	}
 }
 
-// alive reports whether the process still exists, by sending it the null signal.
 func (c *child) alive() bool {
 	return syscall.Kill(c.pid, 0) == nil
 }
@@ -113,8 +109,6 @@ func (c *child) signal(sig syscall.Signal) error {
 	return nil
 }
 
-// stop takes the process group down and reaps it. It is safe to call on a process that
-// is already gone, and safe to call more than once.
 func (c *child) stop() {
 	if c.cmd.Process != nil {
 		// Negative pid: the process group started by Setpgid, so nothing survives.

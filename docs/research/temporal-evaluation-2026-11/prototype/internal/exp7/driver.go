@@ -34,14 +34,6 @@ const (
 	OtherExecutorID = "exp7-other-host"
 )
 
-// Run is experiment 7. It starts a worker process, lets its workflow perform a side
-// effect and block inside the step, kills that process with SIGKILL, and then measures
-// what DBOS did: what its tables say at each stage, whether anything recovered the
-// workflow, and above all how many times the side effect happened.
-//
-// suppressKill is the run's control: with it the driver sends no signal, so nothing is
-// interrupted and nothing is recovered, and the experiment must report that it measured
-// nothing.
 func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -92,7 +84,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("workflow-id", workflowID)
 	harness.Fact("side-effect-file", sideEffects)
 
-	// 1. The process that will be killed.
 	first, err := startWorker(ctx, "worker1", worker, cfg, schema, workflowID, workDir, true)
 	if err != nil {
 		return err
@@ -121,7 +112,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	harness.Fact("sql-before-kill-operation_outputs", dbosx.StepNames(beforeSteps))
 	harness.Fact("sql-before-kill-recorded-step-count", len(beforeSteps))
 
-	// 3. The kill itself, by the exact pid the driver recorded.
 	killSent := false
 	killedAt := time.Now()
 	switch {
@@ -147,7 +137,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("killed-process-still-alive", first.Alive())
 	}
 
-	// 4. What the model holds about a step that ran and whose outcome nobody recorded.
 	afterKill, err := dbosx.ReadWorkflow(ctx, pool, schema, workflowID)
 	if err != nil {
 		return err
@@ -175,7 +164,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("other-executor-probe", "not measured: nothing was killed")
 	}
 
-	// 6. The replacement process, under the dead process's executor id.
 	if killSent {
 		second, err := startWorker(ctx, "worker2", worker, cfg, schema, workflowID, workDir, false)
 		if err != nil {
@@ -200,8 +188,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		}
 	}
 
-	// 7. Release the step, so the attempt that is running now can finish and record
-	// what it did. Nothing below is reached until the workflow is terminal.
 	if err := dbosx.Touch(release); err != nil {
 		return err
 	}
@@ -225,7 +211,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 		harness.Fact("sql-final-workflow-output-decoded", dbosx.Decode(observer, *final.Output, ""))
 	}
 
-	// 8. The number the experiment exists to produce.
 	lines, err = dbosx.ReadLines(sideEffects)
 	if err != nil {
 		return err
@@ -244,7 +229,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 			"nothing was interrupted, so this run saw only that an uninterrupted step runs once; what an interrupted one does is what the kill measures")
 	}
 
-	// 9. What binding the work to the dead process would mean.
 	harness.Fact("work-bound-to-the-dead-process-by", "workflow_status.executor_id, written at dispatch")
 	harness.Fact("binding-is-exclusive-until-a-process-of-that-id-returns",
 		"yes for recovery: launch recovers only its own executor id, so no other process picks the work up on its own")
@@ -253,7 +237,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 
 	harness.Fact("limit", "one workflow, one step, one kill, on one PostgreSQL: it shows what DBOS records and re-runs when the process inside a step dies, not how a fleet of executors behaves, nor what happens when the database rather than the process is the thing that fails")
 
-	// 10. The verdict. A run that killed nothing measured nothing, whatever else it saw.
 	switch {
 	case !killSent:
 		return fmt.Errorf("no process was killed, so this run measured nothing about what DBOS does to a step that was interrupted: the side effect happened %d time(s) and no recovery took place", effects)
@@ -267,7 +250,6 @@ func Run(ctx context.Context, cfg harness.Config, suppressKill bool) error {
 	return nil
 }
 
-// startWorker starts one cmd/dbosworker process in experiment 7's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, workflowID, workDir string, start bool) (*dbosx.Child, error) {
 	args := []string{
 		"-mode", "exp7",

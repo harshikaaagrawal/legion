@@ -1,0 +1,12 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose phase package has no Verifying, the phase a merged
+// issue waits in for its checks, and points the copied steps' phase.Verifying at
+// versionNewsVerifying, the same phase by its name. The base's daemon puts no issue in that phase,
+// so a step that waits for an issue to stand in it fails there at that wait.
+package daemon
+
+import "github.com/sjawhar/legion/daemon/internal/phase"
+
+const versionNewsVerifying = phase.Phase("verifying")

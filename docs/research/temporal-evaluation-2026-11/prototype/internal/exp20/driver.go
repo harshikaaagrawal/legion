@@ -77,9 +77,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return state.verdict()
 }
 
-// run is one execution of the experiment: the handout, the hold and the completion
-// share the server, the queues and the scratch directory, and each records what it
-// measured for the verdict.
 type run struct {
 	cfg           harness.Config
 	client        client.Client
@@ -91,14 +88,11 @@ type run struct {
 	params  exp19.Params
 	handout client.WorkflowRun
 
-	// bodyRanAt is the instant the activity's own line says its body ran, which is
-	// when the handout began.
 	bodyRanAt time.Time
 	// heldFrom is the instant the worker that took the activity was killed, from
 	// which nothing at all held the handout.
 	heldFrom time.Time
 
-	// What the verdict looks at: whether each reading could be taken at all.
 	bodyBeforeKill  int
 	stateBeforeKill string
 	killSent        bool
@@ -125,7 +119,6 @@ func (r *run) handOut(ctx context.Context) error {
 	harness.Fact("handout-heartbeat-timeout", "none: the activity is scheduled without one, so no heartbeat of this handout can expire")
 	harness.Fact("handout-maximum-attempts", r.params.MaxAttempts)
 
-	// 1. The worker that will be killed, in its own process.
 	first, err := exp19.StartWorkerChild(ctx, r.cfg, "worker1", r.workDir, r.activityQueue, workerStartWait)
 	if err != nil {
 		return err
@@ -133,7 +126,6 @@ func (r *run) handOut(ctx context.Context) error {
 	defer first.Stop()
 	harness.Fact("worker1-pid", first.PID)
 
-	// 2. The workflow, whose one activity is dispatched to that worker's queue.
 	handout, err := r.start(ctx)
 	if err != nil {
 		return err
@@ -142,7 +134,6 @@ func (r *run) handOut(ctx context.Context) error {
 	harness.Fact("handout-workflow-id", handout.GetID())
 	harness.Fact("handout-run-id", handout.GetRunID())
 
-	// 3. Wait until the body has run and handed its token out.
 	lines, err := exp19.WaitForLines(ctx, r.params.EffectFile, 1, bodyWait)
 	if err != nil {
 		return fmt.Errorf("the handout activity's body never ran: %w", err)
@@ -171,7 +162,6 @@ func (r *run) handOut(ctx context.Context) error {
 	harness.Fact("handout-activity-attempt-before-kill", before.Attempt)
 	harness.Fact("handout-workflow-status-before-kill", status)
 
-	// 4. The kill itself, by the exact pid the driver recorded.
 	if !first.Alive() {
 		harness.Fact("kill-sent", false)
 		harness.Fact("worker1-already-gone", true)
@@ -189,10 +179,6 @@ func (r *run) handOut(ctx context.Context) error {
 	return nil
 }
 
-// hold leaves the handed-out activity alone for the whole hold window and asks the
-// server what it holds every pollInterval. Nothing in this process touches the
-// activity while it runs: no worker polls its task queue, nothing heartbeats it and
-// nothing completes it, so whatever the series shows is the server's own doing.
 func (r *run) hold(ctx context.Context) error {
 	harness.Fact("hold-window", holdWindow)
 	harness.Fact("hold-poll-interval", pollInterval)
@@ -230,9 +216,6 @@ func (r *run) hold(ctx context.Context) error {
 	return nil
 }
 
-// complete completes the handout from a process holding only its task token, after
-// the five minutes, and reads what the server answered and what the workflow then
-// received.
 func (r *run) complete(ctx context.Context) error {
 	token, err := exp19.TokenForAttempt(r.params.TokenFile, 1)
 	if err != nil {
@@ -325,9 +308,6 @@ func (r *run) verdict() error {
 	return nil
 }
 
-// heldSentence is what this run observed, in one clause, for the reasoned line to
-// stand on: how long the handout was left with nobody at all, and what -- if anything
-// -- the server did to it in that time.
 func (r *run) heldSentence() string {
 	what := disturbed(r.polls)
 	if what == nothingHappened {
@@ -338,8 +318,6 @@ func (r *run) heldSentence() string {
 		r.heldFor.Round(time.Second), what)
 }
 
-// readPoll takes one reading of the handout: what the server holds for the activity,
-// what its history has recorded, and how many times its body has run.
 func (r *run) readPoll(ctx context.Context, n int) (poll, error) {
 	found, _, err := exp19.DescribeActivity(ctx, r.client, r.handout)
 	if err != nil {
@@ -369,7 +347,6 @@ func (r *run) file(name string) string {
 	return filepath.Join(r.workDir, fmt.Sprintf("exp20-%s-%d", name, r.stamp))
 }
 
-// start runs the handout workflow, which is experiment 19's.
 func (r *run) start(ctx context.Context) (client.WorkflowRun, error) {
 	run, err := r.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:                       fmt.Sprintf("exp20-handout-%d", r.stamp),
@@ -396,8 +373,6 @@ func (r *run) wait(ctx context.Context, timeout time.Duration) (exp19.Result, bo
 	return res, true, nil
 }
 
-// nothingHappened is what disturbed says when every reading of the series found the
-// handout exactly as the kill left it.
 const nothingHappened = "nothing"
 
 // disturbed names what the series shows happening to the handout while nobody held
@@ -443,8 +418,6 @@ func disturbed(polls []poll) string {
 	return strings.Join(found, "; ")
 }
 
-// startsAcrossTheHold is what the ActivityTaskStarted count did over the series: one
-// number when every reading agreed, and all of them in order when they did not.
 func startsAcrossTheHold(polls []poll) string {
 	if len(polls) == 0 {
 		return "nothing was read"
@@ -499,7 +472,6 @@ func bodyRanAt(line string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("the body's line %q holds no at= time, so this run cannot say when the handout began", line)
 }
 
-// sleep waits for d and reports that the context ended first.
 func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

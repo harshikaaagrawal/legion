@@ -19,7 +19,7 @@ import (
 // copied here, so this test applies the text that ships. The fill itself is no migration:
 // 20261101182501 creates the one row that records how far it has got, and
 // store.FillDocumentSearch runs it in committed batches at boot, after every migration and
-// before the server serves (cmd/dispatch/main.go).
+// before the server serves (cmd/dispatch/startup_database.go).
 const (
 	documentSearchTableMigration   = "20261101182447_document_search.up.sql"
 	documentSearchTriggerMigration = "20261101182454_artifact_versions_document_search_trigger.up.sql"

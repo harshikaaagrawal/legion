@@ -14,7 +14,6 @@ import { readTable } from "./lib/reference.ts";
  *  `legion-envoy` version), so the pages name it by the pull request it carries. */
 const V2_FIRST_RELEASE = "the first `legion-envoy` release that carries pull request #4274";
 
-/** Who may call a route, by the table's auth value (`routeAuth` in the source). */
 const CALLERS: Record<string, { label: string; meaning: string }> = {
   public: { label: "Anyone", meaning: "no credential is needed." },
   any: {
@@ -27,9 +26,6 @@ const CALLERS: Record<string, { label: string; meaning: string }> = {
   },
 };
 
-/** What each OAuth scope a Dispatch credential can hold lets it do (each route's `OAuthScopes` in
- *  the source, `model.ScopePerson`, `model.ScopeApprove` and `model.ScopeP0`). `satisfies` ties the entries to
- *  `DISPATCH_SCOPES`: a scope added there with no entry here fails the typecheck. */
 const SCOPES = {
   person:
     "this credential acts as its person. A browser sign-in holds it, so does a personal token unless its owner took it away, and so does a token the secrets broker issued that acts for its person, a Dispatch sign-in's only where its person approved it.",
@@ -38,8 +34,6 @@ const SCOPES = {
   p0: "opens no route. It lets a write make work P0. A priority of 0 on `POST /api/v2/issues` and `PATCH /api/v2/issues/{key}`, and on the same routes under `/api/v1`, needs it when the write makes the issue's own priority 0. An issue with no priority of its own takes the priority of the nearest issue above it that has one (`resolved_priority`). So a move under another parent (`parent` on `PATCH /api/v2/issues/{key}` and on `PATCH /api/v1/issues/{key}`) and a clear of the issue's own priority (`priority: null`) need `p0` where the issue, or an issue under it that takes its priority from it, goes from P1 to P3, or none, to P0. A new issue with no priority of its own under a parent that reads P0 needs `p0` too, unless the writer's session is the architect of that parent. The project's registered Legion controller can make all four writes in its own project without `p0`. Its broker credential must prove the registered session. A move that sets no parent needs no scope, and neither does `unlink_children` on `PATCH /api/v2/issues/{key}` or on `POST /api/v1/issues/{key}/status-change`: a detach makes no issue P0. Keeping P0, lowering it, priorities 1 to 3 and a move that leaves every priority as it was need no scope. A browser sign-in holds `p0`. A personal token holds it only where its maker gave it, and may hold it alone: no mint gives it by default. Of the tokens the secrets broker issues, only a Dispatch sign-in's holds `p0`, and only where its person ticked it on the machine-login page, which starts it unticked. No shared token or service-account token holds `p0`.",
 } satisfies Record<DispatchScope, string>;
 
-/** What a /api/v2 route serves, by its index entry's `kind` (`resourceKind` in the source,
- *  routes_versions.go). */
 const KINDS: Record<string, { label: string; meaning: string }> = {
   collection: {
     label: "a list",
@@ -176,7 +170,6 @@ function readRoutesV2(): RouteV2[] {
   });
 }
 
-/** Names as a sentence lists them, each a code span: `` `person` `` or `` `person` and `approve` ``. */
 function codeList(names: readonly string[]): string {
   const spans = names.map((name) => `\`${name}\``);
   return spans.length === 1 ? spans[0] : `${spans.slice(0, -1).join(", ")} and ${spans.at(-1)}`;
@@ -222,8 +215,6 @@ function callerSections(pastTime: string): string[] {
   ];
 }
 
-/** One route's heading, description and the lines a route has: who may call it, its scopes
- *  and its path parameters. */
 function routeLines(route: Route): string[] {
   const lines = [`### ${route.method} ${route.path}`, "", inline(route.description), ""];
   lines.push(`- **Who may call:** ${CALLERS[route.auth]?.label}`);
@@ -237,7 +228,6 @@ function routeLines(route: Route): string[] {
   return lines;
 }
 
-/** The lines a /api/v2 route adds: what it serves and how a client reads it. */
 function routeLinesV2(route: RouteV2): string[] {
   const lines: string[] = [];
   if (route.resource !== "" && route.kind !== "") {
@@ -247,7 +237,6 @@ function routeLinesV2(route: RouteV2): string[] {
   if (route.time_fields.length === 1) {
     lines.push(`- **Time window:** \`from\` and \`to\` on \`${route.time_fields[0]}\``);
   } else if (route.time_fields.length > 1) {
-    // Each window's keys are its field's name without `_at`: `updated_from` on `updated_at`.
     const fields = route.time_fields.map((field) => {
       const window = field.replace(/_at$/, "");
       return `\`${window}_from\` and \`${window}_to\` on \`${field}\``;
@@ -274,8 +263,6 @@ function routeLinesV2(route: RouteV2): string[] {
   return lines;
 }
 
-/** The routes of one version under a heading per resource: the path's segment after the version
- *  prefix (/api/v2/issues/{key}/asks is an issues route), and the index itself is "". */
 function groupedRoutes<R extends Route>(routes: R[], extra: (route: R) => string[]): string[] {
   const groups = Map.groupBy(routes, (route) => route.path.split("/")[3] ?? "");
   const lines: string[] = [];
@@ -290,7 +277,6 @@ function groupedRoutes<R extends Route>(routes: R[], extra: (route: R) => string
   return lines;
 }
 
-/** The paths of the routes that declare no kind. */
 function unboundPaths(routes: RouteV2[]): string {
   const paths = new Set(routes.filter((route) => route.kind === "").map((route) => route.path));
   return paths.size === 0 ? "" : codeList([...paths]);

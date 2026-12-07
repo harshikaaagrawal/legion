@@ -45,7 +45,6 @@ const (
 	ChangedVersion  = "exp9-code-v2"
 	PatchedVersion  = "exp9-code-v3-patched"
 
-	// PatchName is the name of the patch that guards the inserted step.
 	PatchName = "review-before-implement"
 
 	StepPlan      = "plan"
@@ -75,7 +74,6 @@ type Params struct {
 	Version        string        `json:"version"`
 }
 
-// RecordedWorkflow is the code as it stood before the change.
 func RecordedWorkflow(ctx dbos.Context, p Params) (string, error) {
 	if _, err := runStep(ctx, p, StepPlan); err != nil {
 		return "", err
@@ -86,8 +84,6 @@ func RecordedWorkflow(ctx dbos.Context, p Params) (string, error) {
 	return deliver(ctx, p)
 }
 
-// ChangedWorkflow is the ordinary change: one new step inserted in the middle, with
-// nothing said to DBOS about it.
 func ChangedWorkflow(ctx dbos.Context, p Params) (string, error) {
 	if _, err := runStep(ctx, p, StepPlan); err != nil {
 		return "", err
@@ -122,7 +118,6 @@ func PatchedWorkflow(ctx dbos.Context, p Params) (string, error) {
 	return deliver(ctx, p)
 }
 
-// runStep is one phase step: it writes its line and returns what it wrote.
 func runStep(ctx dbos.Context, p Params, name string) (string, error) {
 	workflowID, err := dbos.GetWorkflowID(ctx)
 	if err != nil {
@@ -158,7 +153,6 @@ func deliver(ctx dbos.Context, p Params) (string, error) {
 	}, dbos.WithStepName(StepDeliver))
 }
 
-// NewParams is the input every run of this experiment's workflow is given.
 func NewParams(workDir, version string) Params {
 	return Params{
 		SideEffectFile: SideEffectFile(workDir),

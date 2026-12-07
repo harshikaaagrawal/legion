@@ -402,8 +402,9 @@ func (kv KeyValue) NewestFromLeader(ctx context.Context, key string) (nats.KeyVa
 
 // leaderMessage sends one stream message get of the bucket's stream, which its leader alone
 // answers, through get, and answers the message: the read's bound (ctx, or RequestTimeout where
-// ctx carries no deadline), its refusal (refusedAfter) and its errors are the same for every read
-// from the leader. An error names key, and the revision read where revision is not 0, which reads
+// ctx carries no deadline, WithBucketReadTimeout's bound where the owning client set one), its
+// refusal (refusedAfter) and its errors are the same for every read from the leader. An error
+// names key, and the revision read where revision is not 0, which reads
 // the key's newest message; the name is formatted only on that path. A stream that holds no such
 // message is nats.ErrKeyNotFound.
 func (kv KeyValue) leaderMessage(ctx context.Context, key string, revision uint64, get func(js nats.JetStreamContext, stream string, opt nats.JSOpt) (*nats.RawStreamMsg, error)) (*nats.RawStreamMsg, error) {
@@ -415,7 +416,7 @@ func (kv KeyValue) leaderMessage(ctx context.Context, key string, revision uint6
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = clock.WithShownTimeout(kv.owner.ownClock(), ctx, RequestTimeout)
+		ctx, cancel = clock.WithShownTimeout(kv.owner.ownClock(), ctx, kv.owner.ownBucketReadTimeout())
 		defer cancel()
 	}
 	stream := "KV_" + kv.Bucket()

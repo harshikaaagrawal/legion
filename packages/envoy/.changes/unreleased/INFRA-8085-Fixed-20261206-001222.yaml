@@ -1,0 +1,14 @@
+kind: Fixed
+body: |-
+  An issue's read at a past time (`as_of`) no longer builds the state of every issue in the
+  database to answer three of its parts: the issue's children with their rollup, the count of
+  children in the issue's own row, and the issues whose `blocked_by` names it. Each of the three
+  first takes the issues whose state events at or before the cut name the issue as their parent,
+  or name it in `blocked_by`, and builds the state of those issues alone. Two indexes of `events`
+  serve that first read: `events_issue_parent`, a btree on the payload's parent and the event's
+  time (migration `20261205233000`), and `events_issue_blocked_by`, a GIN index of the payload's
+  `blocked_by` (migration `20261205233001`). Each is built concurrently as the server starts. The
+  answers do not change. Before, one such read cost up to 333,810 shared blocks in production.
+time: 2026-12-06T00:12:22Z
+custom:
+    Issue: INFRA-8085

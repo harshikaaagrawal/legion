@@ -1,0 +1,13 @@
+# The served-download proof: each report the served run's build events name, saved by bep.Bundle after a remote cache hit
+# with --remote_download_minimal --remote_download_regex=.*testlogs/.* --nozip_undeclared_test_outputs, against the executed run's copy.
+# label reference bytes executed-sha256 served-sha256 verdict
+//:pass_test test.log 174 4493367bf2912ffafdf13a59cd441529f415039e00005a941d96fcdba0572a33 4493367bf2912ffafdf13a59cd441529f415039e00005a941d96fcdba0572a33 same
+//:pass_test test.xml 527 e02ba61337741d72fa4cca8299e4b0d55fbd65cfb624c7874f944ab364284daf e02ba61337741d72fa4cca8299e4b0d55fbd65cfb624c7874f944ab364284daf same
+//:reports_test test.log 377 ac2cbfc68232ee70e2c92f63b57fa56ec912f92644cc4852bd064bd5d410f8d7 ac2cbfc68232ee70e2c92f63b57fa56ec912f92644cc4852bd064bd5d410f8d7 same
+//:reports_test test.outputs/playwright-report.json 222 de40f25c76a0338175366dd2f868ddc37b0351c3919222d169e2cbc9ddbd6e07 de40f25c76a0338175366dd2f868ddc37b0351c3919222d169e2cbc9ddbd6e07 same
+//:reports_test test.outputs/screens/note.txt 41 6386d0c020e60abf0ed7e0fd95a7e12e024d4e9dba19ac30d41d3072adb04ad9 6386d0c020e60abf0ed7e0fd95a7e12e024d4e9dba19ac30d41d3072adb04ad9 same
+//:reports_test test.outputs_manifest__MANIFEST 49 ccf1e71ec5a23713bb7a592366bfe9c7946823351e47a18dcec21b977a9204b9 ccf1e71ec5a23713bb7a592366bfe9c7946823351e47a18dcec21b977a9204b9 same
+//:reports_test test.xml 221 a85d5116547b0de3b8114dca3b2c1207fc540417998ede2a37b6de200e1ded93 a85d5116547b0de3b8114dca3b2c1207fc540417998ede2a37b6de200e1ded93 same
+@@ext+//:ext_test test.log 178 0895bf75acbdc0950a27de5551c982a8ea34eff953d4b7a4ff318e38038f8a11 0895bf75acbdc0950a27de5551c982a8ea34eff953d4b7a4ff318e38038f8a11 same
+@@ext+//:ext_test test.xml 539 df9810c4fbc3e126670d567d16a7bf66dd4bbe67fc6b28bde7a64e6cb04e2247 df9810c4fbc3e126670d567d16a7bf66dd4bbe67fc6b28bde7a64e6cb04e2247 same
+# 9 reports compared: all the same

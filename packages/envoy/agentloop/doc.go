@@ -23,8 +23,10 @@
 // systemone; and for azure-anthropic the token is handed to the Azure provider's own credential.
 // There is no Endpoint field for an auth scheme. The token is read again for every HTTP attempt,
 // the retry included, except on azure-anthropic: there the provider's credential middleware sets
-// the header above this package's HTTP client, so the token is read once per model call and the
-// retry below the middleware resends the first attempt's token. A redirect is never followed, in
+// the header above this package's HTTP client, so the token is read once per model call and a
+// retry after an outage, below the middleware, resends the first attempt's token. The resend
+// after a 401 reads the token again on every kind, and on azure-anthropic the transport sets the
+// bearer the middleware would. A redirect is never followed, in
 // a run or in a decision, so the token reaches the endpoint the caller named and no other
 // server: the client's redirect check fails the call, above the transport and its retry, with
 // an error naming the redirecting status and the host the Location points at, so the run ends
@@ -44,8 +46,11 @@
 // clock its Bounds.Time runs on: a run's Request.Clock, the wall clock where it is nil, and the
 // wall clock for a decision from any caller outside this package. The retry is made only where
 // both the end on that clock and any deadline of the caller's own context leave more than the
-// wait. A stream that breaks after its first byte is
-// FaultProviderError and is never retried, so a caller's OnText never sees the same text twice.
+// wait. It retries at once, too, on a 401 to the first attempt, with the endpoint's token read
+// again, so a token file rewritten since the first attempt read it is read. A call makes two
+// attempts at most: the retry's own answer, a second 401 or an outage, is the call's. No other
+// status is retried. A stream that breaks after its first byte is FaultProviderError and is never
+// retried, so a caller's OnText never sees the same text twice.
 //
 // # The provider's own chunks
 //

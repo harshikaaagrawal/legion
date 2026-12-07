@@ -55,7 +55,7 @@ func treeMember(key, tree, parent, rank string, generation uint64) record.Issue 
 // refused fact, so a second call under one id would be a duplicate and apply nothing.
 func releaseInto(t *testing.T, pool *pgxpool.Pool, admission *Admission, id, tree string, children ...intake.AdoptedChild) *intake.Refusal {
 	t.Helper()
-	result, err := intake.ApplyFact(context.Background(), pool, "api", id, intake.ChildAdoption{Tree: tree, Children: children}, admission.engine, admission)
+	result, err := applyRankedFact(t, context.Background(), pool, "api", id, intake.ChildAdoption{Tree: tree, Children: children}, admission.engine, admission)
 	if err != nil {
 		t.Fatalf("release %v into the tree of %s: %v", children, tree, err)
 	}
@@ -165,6 +165,7 @@ func seedClosedTreeAndItsTaker(t *testing.T, pool *pgxpool.Pool) string {
 // hand-over made a root of its own stays one, and a member holding an admission slot is work the
 // daemon started. Each refuses the whole wave it stands in, which writes nothing at all.
 func TestAClosedTreesMemberIsAdoptedByTheTreeThatTakesIt(t *testing.T) {
+	t.Parallel()
 	t.Run("the release takes the members the architect named", func(t *testing.T) {
 		const plain, blocked, deep, blocker = "LEGION-501", "LEGION-502", "LEGION-503", "LEGION-900"
 		pool := migratedPool(t)

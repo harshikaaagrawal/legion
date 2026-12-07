@@ -179,16 +179,23 @@ type rawField struct {
 }
 
 // rawFieldSchemas describes fields that hold raw JSON so a handler can distinguish
-// absence, null, and a value, or decide whether to parse the field.
+// absence, null, and a value, or decide whether to parse the field: the pre-mortem conversion's
+// prevented_by is read entry by entry.
 //
-// A field that always refuses absence, such as answerAskInput's expected_edited_at, uses
-// `required:"true"`, the tag jsonschema-go reads.
+// A field that always refuses absence, such as answerAskInput's expected_edited_at and
+// premortemConvertInput's prevented_by, uses `required:"true"`, the tag jsonschema-go reads.
 // An entry whose key names no field that a struct of any emitted object declares fails the emit.
 //
 // A row is keyed by the struct that declares the field, and serves every object that embeds that
 // struct (openAPIObjectFields): patchIssueV2Input reads updateIssueInput's rows, and
 // answerAskStateInput reads answerAskInput's.
 var rawFieldSchemas = map[rawFieldKeyOf]rawField{
+	// acceptDeliveryInput reads the pair for the request log only. An invalid pair is ignored.
+	{reflect.TypeOf(acceptDeliveryInput{}), "envoy_stored_at"}: rawField{Fragment: openAPITimestamp},
+	{reflect.TypeOf(acceptDeliveryInput{}), "plugin_receipt_to_accept_ms"}: rawField{Fragment: map[string]any{
+		"type": "number", "minimum": 0, "maximum": maxPluginReceiptToAcceptMS,
+		"description": "Elapsed milliseconds on the plugin's monotonic clock, from relay receipt to accept",
+	}},
 	// parseAnswerPrecondition (ask_transitions.go): absent is no precondition, null the
 	// precondition that the value is unset, a string the value it must hold.
 	{reflect.TypeOf(answerAskInput{}), "expected_answer_at"}: rawField{Fragment: openAPITimestamp, Nullable: true},
@@ -244,6 +251,10 @@ var rawFieldSchemas = map[rawFieldKeyOf]rawField{
 		"description": "refused whenever present (400 INVALID_JSON): a broadcast's idempotency " +
 			"key is the Idempotency-Key header and never a body member",
 	}},
+	// decodePremortemEntries (premortem_convert.go) reads prevented_by entry by entry, so an entry
+	// of the wrong shape or type is refused naming its position rather than failing the whole body
+	// as INVALID_JSON; the bytes are the list of entries, and an absent list is refused.
+	{reflect.TypeOf(premortemConvertInput{}), "prevented_by"}: rawField{GoType: []PremortemEntry{}},
 	// expectedValues (priorities.go): absent or null is no precondition on the attribute, a string
 	// the value the edit began from, and a list the values the write may go over.
 	{reflect.TypeOf(patchPriorityExpected{}), "title"}:       rawField{Fragment: openAPIExpectedValues, Nullable: true},

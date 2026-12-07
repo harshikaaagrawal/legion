@@ -14,15 +14,18 @@
 // unnests its columns as arrays. Inserting eighty thousand jobs one statement per row takes
 // minutes against a real Postgres database.
 //
-// Containment (delivery/containment.go) ships a pull request of the deploy repository with the
-// earliest-completing successful production job of a deploy run on main that GitHub created after
-// the merge. It reads the merge time, the run's creation time and the run's jobs, and no commit,
-// head or ancestry row, so the history writes none: the runs' creation times alone decide which
-// deploy ships which pull request. Deploy runs are created about twenty times a day, so most
-// merged pull requests ship within an hour or two, and many deploys ship none. In the last
-// outageSpan of the history every production job fails, so the pull requests merged then are
-// still waiting at its end. A pull request of the other two repositories is never tracked by a
-// deploy (ComputeDeployedStatus), as in production.
+// Each deploy run's production apply is a deploy, and a pull request of the deploy repository is
+// attributed (pull_request_deploys) to the first deploy whose commit holds its merge. The history
+// writes no commit, head or ancestry row: its main is linear, so the deploy that holds a merge is
+// the earliest-completing successful production job of a deploy run on main that GitHub created
+// after the merge, and the history writes that attribution, as the reconcile's attribution step
+// would store it (linearhistory.ShipLinearly, the one writer of a linear history's attribution,
+// which the fixtures of other histories and legionbench's load call too). Deploy runs are created
+// about twenty times a day, so most merged pull requests ship within an hour or two, and many
+// deploys ship none. In the last outageSpan of the history every production job fails, so the pull
+// requests merged then are still waiting at its end. A pull request of the other two repositories
+// is never tracked by a deploy (ComputeDeployedStatus), as in production, since neither has a
+// deploy.
 //
 // One database holds one such history: delivery_settings is a single row, so a second Write
 // replaces the first one's settings.
@@ -41,6 +44,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery/linearhistory"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
@@ -199,10 +203,15 @@ type Fixture struct {
 	Runs []delivery.DeliveryRun
 	Jobs map[int64][]delivery.DeliveryRunJob
 	// Applies is every deploy run's production apply (delivery.ProductionApplies over the deploy
-	// runs on main); Deployed and Waiting are the deploy repository's pull requests a deploy
-	// shipped by To and those still waiting at it (delivery.ContainingRun); ShippedNone is the
-	// applies that shipped no pull request.
+	// runs on main), each written as a deploy of the deploy repository. Shipped is the apply's run
+	// each deploy repository pull request is attributed to (pull_request_deploys), by its index
+	// in PullRequests: the history's main is linear, so the deploys whose commits hold a merge are
+	// those of the runs GitHub created after it, and the first of them, by completion, ships it
+	// (linearhistory.ShipLinearly, which answers both).
+	// Deployed and Waiting are the deploy repository's pull requests a deploy shipped by To and
+	// those still waiting at it; ShippedNone is the applies that shipped no pull request.
 	Applies                        []delivery.Apply
+	Shipped                        map[int]int64
 	Deployed, Waiting, ShippedNone int
 }
 
@@ -271,7 +280,6 @@ func Write(ctx context.Context, pool *store.Pool, spec Spec) (Fixture, error) {
 	if err := s.write(ctx, pool); err != nil {
 		return Fixture{}, err
 	}
-	s.judge()
 	return s.fixture, nil
 }
 
@@ -650,31 +658,35 @@ func (s *seeding) numberRuns() {
 	}
 }
 
-func (s *seeding) judge() {
-	var deploys []delivery.DeliveryRun
-	for _, run := range s.fixture.Runs {
-		if run.Kind == delivery.DeliveryRunKindDeploy {
-			deploys = append(deploys, run)
-		}
+// ship records the history's deploys and their attribution (linearhistory.ShipLinearly) and keeps
+// what it recorded in the answer: the applies, the run that ships each deploy repository pull
+// request, by its index in PullRequests (Fixture.Shipped), and the counts Summary names.
+func (s *seeding) ship(ctx context.Context, pool *store.Pool) error {
+	shipping, err := linearhistory.ShipLinearly(ctx, pool, s.fixture.Settings)
+	if err != nil {
+		return fmt.Errorf("ship the history of %s: %w", s.spec.Project, err)
 	}
-	s.fixture.Applies = delivery.ProductionApplies(deploys, s.fixture.Jobs, s.fixture.Settings.Production()).Applies
+	s.fixture.Applies, s.fixture.Shipped = shipping.Applies, map[int]int64{}
 	shipped := map[int64]int{}
-	for _, pr := range s.fixture.PullRequests {
+	for i, pr := range s.fixture.PullRequests {
 		if pr.Repo != s.fixture.DeployRepo {
 			continue
 		}
-		if apply := delivery.ContainingRun(pr, s.fixture.DeployRepo, s.fixture.Applies); apply != nil {
-			s.fixture.Deployed++
-			shipped[apply.RunID]++
+		run, held := shipping.Shipped[pr.Number]
+		if !held {
+			s.fixture.Waiting++
 			continue
 		}
-		s.fixture.Waiting++
+		s.fixture.Shipped[i] = run
+		s.fixture.Deployed++
+		shipped[run]++
 	}
 	for _, apply := range s.fixture.Applies {
 		if shipped[apply.RunID] == 0 {
 			s.fixture.ShippedNone++
 		}
 	}
+	return nil
 }
 
 // write stores the history, one statement per table: the settings through delivery.PutSettings,
@@ -684,7 +696,8 @@ func (s *seeding) judge() {
 // before their jobs. A project that has a row already keeps it, so the history can join a project
 // another history made first, and takes the history's default repository only where it has none.
 // A project it makes names alice as its default assignee, the column every project fills (store
-// migration 20261111210103); no delivery measure reads it.
+// migration 20261111210103); no delivery measure reads it. The deploys and their attribution
+// come last, once the runs and the pull requests they are read from are stored (ship).
 func (s *seeding) write(ctx context.Context, pool *store.Pool) error {
 	exec := func(what, statement string, args ...any) error {
 		if _, err := pool.Exec(ctx, statement, args...); err != nil {
@@ -713,7 +726,10 @@ func (s *seeding) write(ctx context.Context, pool *store.Pool) error {
 	if err := s.writePullRequests(exec); err != nil {
 		return err
 	}
-	return s.writeRuns(exec)
+	if err := s.writeRuns(exec); err != nil {
+		return err
+	}
+	return s.ship(ctx, pool)
 }
 
 // writeIssues stores every issue. An issue closes half an hour after the last pull request

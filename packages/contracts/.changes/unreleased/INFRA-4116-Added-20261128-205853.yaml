@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  State and issue records can carry `productionChecks`, an oldest-first list of open checks.
+  `closeWait.productionChecks` lists the production checks that still hold the close. Both
+  lists are optional so readers can still use daemons below entry `20261205161145`.
+time: 2026-11-28T20:58:53Z
+custom:
+    Issue: INFRA-4116

@@ -89,6 +89,7 @@ packages/daemon:
       - internal/termsafe
       - internal/bootprobe
       - internal/testtmp
+      - internal/testrank
       - internal/redact
       - internal/fleetalert
       - internal/timewords
@@ -293,7 +294,7 @@ packages/envoy:
       - internal/cipher/api/unreadablekeysettest
     # Dispatch's commands and the lighter half of its packages.
     3:
-      - internal/dispatch/legion                # 617 s (run 46059758378, its read-rule seeds beside each other)
+      - internal/dispatch/legion                # 28 s (run 46168591394, its tests beside each other on the module's clock)
       - cmd/dispatch                            # 316 s
       - internal/dispatch/specform              # 84 s (a dev box's run, not CI's)
       - cmd/dispatch-seed                       # 83 s
@@ -306,6 +307,8 @@ packages/envoy:
       - internal/dispatch/access                # 9 s
       - internal/dispatch/pmdoc/schemanodes     # 8 s
       - internal/dispatch/deliveryaudit         # 6 s
+      - internal/dispatch/tables
+      - cmd/dispatch-modules
       - internal/dispatch/cmd/seed-issue-shape  # 6 s (run 46413618134)
       - internal/dispatch/dashboard             # 5 s
       - internal/dispatch/legion/metrics        # 5 s
@@ -389,11 +392,17 @@ packages/envoy:
       - internal/cistore                        # 25 s
       - internal/dispatch/mergewindow/conflicts # 21 s (run 46279011553)
       - internal/dispatch/mergewindow           # 18 s (run 46279011553)
+      - internal/dispatch/deliveryrank          # 17 s (local Postgres run)
       - clitest                                 # 16 s
       - internal/pglisten                       # 14 s
       - internal/dispatch/asof                  # 10 s (run 46107251772)
+      - tlstimeout                              # 9 s (run 47450597182, the unlisted leg)
       - cmd/merge-window
       - internal/dispatch/mergewindow/mergewindowtest
+      - internal/dispatch/mergewindow/conflicts/conflictstest
+      - internal/nettimeout
+      - legiontasks
+      - tlstimeout/tlstimeouttest
       - cmd/dev-oidc-issuer                     # 5 s
       - internal/roles                          # 5 s
       - internal/legionagents                   # 4 s
@@ -422,6 +431,7 @@ packages/envoy:
       - internal/stacktest
       - internal/redact
       - natsgrant
+      - envoybus
       - awsbody
       - internal/oauthrefusal
       - internal/pgmigrate/pgmigratetest
@@ -503,7 +513,6 @@ packages/envoy:
       - internal/dispatch/legion/legionbench
       - internal/dispatch/legion/legionbench/cmd
       - modelreplay
-      - modelreplay/fixturelock
   # envoy-go-race (.github/workflows/ci-job-envoy-go-race.yaml, job envoy-go-race-legs): under the
   # race detector, the packages of ci_job_reads.py's ENVOY_RACE_LANE entry for envoy-go-race.
   envoy-go-race:
@@ -538,6 +547,7 @@ packages/envoy:
       - internal/dispatch/delivery/citebody     # 1 s
       - internal/dispatch/delivery/deliveryseed
       - internal/dispatch/delivery/deliverytest
+      - internal/dispatch/delivery/linearhistory
       - internal/dispatch/store/cmd/connections
       - internal/dispatch/store/searchtest
       - internal/dispatch/store/storetest/lockstep
@@ -558,9 +568,9 @@ packages/envoy:
   # why: .github/ci-notes/ci-job-envoy-go-race-api.md#why-the-apis-tests-run-in-three-legs
   envoy-go-race-api:
     1:
-      - internal/dispatch/api: 1                # 935 tests, 357 s modelled
+      - internal/dispatch/api: 1                # 934 tests, 357 s modelled
     2:
-      - internal/dispatch/api: 2                # 937 tests, 357 s modelled
+      - internal/dispatch/api: 2                # 939 tests, 364 s modelled (one at its issue pod time, the groups file says)
     3:
       - internal/dispatch/api: 3                # 1,028 tests, 357 s modelled
   # envoy-go-race-docs (job envoy-go-race-docs-legs): one package, internal/dispatch/docs, in
@@ -594,5 +604,6 @@ packages/envoy:
     listenerwire: envoy-go-build
     internal/wirecheck: envoy-go-build
     cmd/dispatch-route-adopt: envoy-go-skips
+    modelreplay/fixturelock: formal-models
   # The leg that runs a package no place names: envoy-go's last, the rest of the module.
   unlisted: envoy-go

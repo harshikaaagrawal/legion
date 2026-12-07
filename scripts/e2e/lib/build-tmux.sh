@@ -14,7 +14,7 @@
 # The pod has gcc and curl and no make, so GNU make comes first, through its own bootstrap, and
 # each later stage is built by the make this one installed:
 #   make 4.4.1     ./configure --prefix=$P --disable-dependency-tracking && sh build.sh && ./make install
-#   ncurses 6.5    ./configure --prefix=$P --without-shared --enable-widec --with-termlib
+#   ncurses 6.5    ./configure --prefix=$P --without-shared --enable-widec --with-termlib --without-cxx-binding
 #   byacc 20240109 tmux's configure requires a yacc, and the pod has none
 #   libevent 2.1.12-stable   ./configure --prefix=$P --disable-shared --disable-openssl
 #   tmux 3.5a      ./configure --prefix=$P with LIBEVENT_* and LIBNCURSES_* naming $P, PKG_CONFIG=/bin/false
@@ -213,7 +213,7 @@ if ! skip "$prefix/lib/libncursesw.a"; then
   fetch "ncurses-$ncurses_version.tar.gz" "$ncurses_sha256" "$ncurses_url"
   unpack "ncurses-$ncurses_version.tar.gz" "ncurses-$ncurses_version"
   cd "$build/ncurses-$ncurses_version"
-  run "configure" ./configure --prefix="$prefix" --without-shared --enable-widec --with-termlib
+  run "configure" ./configure --prefix="$prefix" --without-shared --enable-widec --with-termlib --without-cxx-binding
   run "make" make -j"$jobs"
   run "install" make install
   [ -f "$prefix/lib/libncursesw.a" ] && [ -f "$prefix/lib/libtinfow.a" ] ||

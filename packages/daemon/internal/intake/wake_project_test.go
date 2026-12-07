@@ -116,7 +116,7 @@ func TestAWakeReportForAnotherProjectIsNoFact(t *testing.T) {
 	roleReport := func(token string) string { return `{"kind":"role_message","role":"` + token + `","at":` + millis + `}` }
 	decode := func(t *testing.T, id, payload string) Fact {
 		t.Helper()
-		decoded, err := decodeMessage(legionWakeSubject, "INFRA", nil, envelopeJSON(t, id, "envoy", payload))
+		decoded, err := decodeMessage(legionWakeSubject, "INFRA", nil, envelopeJSON(t, id, "envoy", payload), nil)
 		if err != nil {
 			t.Fatalf("decode the wake report %s: %v", payload, err)
 		}
@@ -221,7 +221,7 @@ func TestAWakeReportForAnotherProjectIsNoFact(t *testing.T) {
 		payload := `{"kind":"followed_topic","session":"session-1","topic":"` + topic + `","at":` + millis + `}`
 		want := ListenerWake{Kind: ListenerWakeFollowed, Session: "session-1", Topic: topic, At: at, Report: "wake-followed"}
 		for _, project := range []string{"INFRA", "BET"} {
-			decoded, err := decodeMessage(legionWakeSubject, project, nil, envelopeJSON(t, want.Report, "envoy", payload))
+			decoded, err := decodeMessage(legionWakeSubject, project, nil, envelopeJSON(t, want.Report, "envoy", payload), nil)
 			if err != nil {
 				t.Fatalf("decode the followed report for %s: %v", project, err)
 			}

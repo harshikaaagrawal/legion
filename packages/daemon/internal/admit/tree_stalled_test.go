@@ -317,6 +317,7 @@ const (
 // The bound is the deployment's own: the number its legion.yaml names, and six hours where it
 // names none.
 func TestAQuietTreeIsToldToTheControllerOncePerStall(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	bound := deploymentBound(t, "")
 	if bound != 6*time.Hour {
@@ -474,6 +475,7 @@ func TestAQuietTreeIsToldToTheControllerOncePerStall(t *testing.T) {
 // silenced the project whole would fail on that root, and a rule that reads the merged root as
 // a tree at work on no slot — as it reads accepting, retro and merging — fails on the first.
 func TestAWaitForChecksIsAWaitByDesign(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	bound := deploymentBound(t, "")
 	admission := quiet(t, 4)
@@ -543,6 +545,7 @@ func TestAWaitForChecksIsAWaitByDesign(t *testing.T) {
 // a child stopped in implementing, it is told as well: the phase silences its own issue and never
 // the tree, so a stopped issue beneath a merged root still names that tree.
 func TestAWaitForChecksIsNeverToldWhateverTheLineDoes(t *testing.T) {
+	t.Parallel()
 	const root, child = loneRoot, loneChild
 
 	t.Run("verifying", func(t *testing.T) {
@@ -620,6 +623,7 @@ func TestAWaitForChecksIsNeverToldWhateverTheLineDoes(t *testing.T) {
 // line cannot move, and each member's phase silences that member. The control beside it is the
 // stopped child of TestAWaitForChecksIsNeverToldWhateverTheLineDoes, whose tree is told.
 func TestAQuietTreeWhoseRootWaitsForItsChildIsNoStall(t *testing.T) {
+	t.Parallel()
 	bound := deploymentBound(t, "")
 	pool, admission := loneTree(t, phase.Verifying, record.PullRequestMerged, phase.Verifying)
 	if lineMoves(t, pool, admission) {
@@ -770,6 +774,7 @@ func lineMoves(t *testing.T, pool *pgxpool.Pool, admission *Admission) bool {
 // an admission pass past the bound and reads what the controller is told, so a later rule that
 // narrows a wait again fails it however the narrowing is spelled.
 func TestAWaitByDesignIsNeverToldAsAStall(t *testing.T) {
+	t.Parallel()
 	bound := deploymentBound(t, "")
 	if bound != 6*time.Hour {
 		t.Fatalf("a deployment that sets no bound of its own gives %s, want the six hours the loader defaults to", bound)
@@ -784,12 +789,9 @@ func TestAWaitByDesignIsNeverToldAsAStall(t *testing.T) {
 	// scenario this test is named for, read from one project whose line can still move.
 	t.Run("waits", func(t *testing.T) {
 		pool := migratedPool(t)
-		// The cap is exactly the slots the fixture holds, so the two issues below that hold none —
-		// the one owing its worker a start and the one waiting for its first phase — wait behind a
-		// full cap, which is the fourth wait in each of its shapes. The two trees the daemon holds
-		// itself, below, each add a slotted root and no slot of their own members. The parent in
-		// awaiting_children and the mixed tree's unbound root in retro do not add slots.
-		admission := quiet(t, 10)
+		// Settle the fixture's slot releases before fixing the cap. The two subjects
+		// of the cap wait must remain in the line on later passes as well as the first.
+		admission := quiet(t, 0)
 		admission.UseStalledTreeNotice(bound)
 		registerController(t, pool)
 		records := claimStore(t, pool)
@@ -1044,6 +1046,19 @@ func TestAWaitByDesignIsNeverToldAsAStall(t *testing.T) {
 				gatedRoot, got, record.HeldDesignGate)
 		}
 
+		tick(t, pool, admission, "settle-before-measuring")
+		_, settledSlots := passFacts(t, pool)
+		admission.cap = len(settledSlots)
+		if admission.cap == 0 {
+			t.Fatal("the fixture holds no slots after the initial releases")
+		}
+		line = waitingLine(t, pool, testProject, nil)
+		for _, key := range []string{owedStart, firstSlot} {
+			if !slices.Contains(line, key) || holdsSlot(t, pool, key) {
+				t.Fatalf("%s is not waiting for the settled cap: line %v, slots %v", key, line, settledSlots)
+			}
+		}
+
 		settled := settleMovements(t, pool, awaiting, blockedRoot, blockedChild, childrenFirst, owedStart,
 			firstSlotRoot, firstSlot, stopped, working, held, awaitingMerge, suspended, mixedAwaiting,
 			mixedAwaitingChild, mixedBlocked, mixedBlockedChild, personRoot, personChild, gatedRoot, gatedChild)
@@ -1194,6 +1209,7 @@ func TestAWaitByDesignIsNeverToldAsAStall(t *testing.T) {
 		freeSettled := settleMovements(t, freePool, deadAwaiting, deadParent, deadChild)
 		freeAdmission.now = func() time.Time { return freeSettled.Add(7 * time.Hour) }
 
+		seedFixtureRank(t, freePool, freeAdmission)
 		tick(t, freePool, freeAdmission, "released-slot-moves-the-line")
 
 		if got := issue(t, freePool, deadParent); got.ReleasedForWaitAt == nil || holdsSlot(t, freePool, deadParent) {
@@ -1281,6 +1297,7 @@ func TestAWaitByDesignIsNeverToldAsAStall(t *testing.T) {
 // no work under way, so a tree whose only claim is that worker is named; the same tree with
 // that worker's last step inside the bound is working and is not.
 func TestAWorkingTreeIsNeverReportedStalled(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 9)
 	admission.UseStalledTreeNotice(deploymentBound(t, ""))
@@ -1388,6 +1405,7 @@ func TestAWorkingTreeIsNeverReportedStalled(t *testing.T) {
 // on a second pass seven hours later, so a release that marked a movement could not hide the
 // tree it released behind a quiet time inside the bound.
 func TestAStartedIssueThatGaveItsSlotBackForAWaitIsAWaitByDesign(t *testing.T) {
+	t.Parallel()
 	const (
 		released = "LEGION-701"
 		pastRev  = "LEGION-710"
@@ -1472,6 +1490,7 @@ func TestAStartedIssueThatGaveItsSlotBackForAWaitIsAWaitByDesign(t *testing.T) {
 // only tree waits, and the stopped tree alone, on every pass, for the two that hold one. The
 // first pass is the one that releases the waiter's row.
 func TestATreeThatWaitsOnABlockedByLinkIsNeverToldAsStopped(t *testing.T) {
+	t.Parallel()
 	const (
 		waiter     = "LEGION-901"
 		otherIssue = "OTHER-9"
@@ -1607,6 +1626,7 @@ func waitPasses(t *testing.T, pool *pgxpool.Pool, admission *Admission, waiters 
 // Each project is the root alone at admitted under a design gate that has opened, with its
 // architect idle, under a cap of four, measured over three passes past the bound.
 func TestAWaitOnAChildIsAWaitByDesignOnlyOnceTheChildIsReleased(t *testing.T) {
+	t.Parallel()
 	const (
 		root  = "LEGION-950"
 		child = "LEGION-951"
@@ -1710,6 +1730,7 @@ func TestAParentWaitingOnlyOnAChildOfAnotherProjectIsNoStall(t *testing.T) {
 // reads the line reads the project as unable to move on the very pass that opens the carried
 // root's tree, and the controller is told that LEGION-930's tree has stopped.
 func TestAFullCapWithAHandedOverRootPastItsReviewStillMoves(t *testing.T) {
+	t.Parallel()
 	const (
 		awaiting = "LEGION-930"
 		carried  = "LEGION-940"

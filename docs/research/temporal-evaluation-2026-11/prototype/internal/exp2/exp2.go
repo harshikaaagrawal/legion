@@ -22,7 +22,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// The registered names of this experiment's pieces.
 const (
 	WorkflowName            = "exp2GateWorkflow"
 	ConfirmActivityName     = "exp2ConfirmApproval"
@@ -37,9 +36,7 @@ const (
 	nextPhaseActivityWindow = 30 * time.Second
 )
 
-// Params is one gate.
 type Params struct {
-	// IssueID is the issue whose document the gate guards.
 	IssueID string
 	// ReleaseFile is the file the confirmation activity waits for. It is the
 	// experiment's hold on the step during which a new version may land: the driver
@@ -54,11 +51,9 @@ type Params struct {
 // returns it when it ends, so the driver can show the gate standing still after the
 // first approval.
 type State struct {
-	// Phase is where the issue stands: awaiting_person until the gate opens for good.
 	Phase string
 	// Document is the current version of the document under approval.
 	Document int
-	// Approved is the version the standing approval covers, 0 when none stands.
 	Approved int
 	// Approvals, Versions and Withdrawals count the signals the gate took and the
 	// approvals a new version took away.
@@ -74,9 +69,6 @@ type State struct {
 	NextPhaseStarted string
 }
 
-// GateWorkflow waits for an approval of the current document version, confirms it, and
-// moves the issue to the next phase -- unless a new version landed meanwhile, which
-// withdraws the approval and closes the gate again.
 func GateWorkflow(ctx workflow.Context, p Params) (*State, error) {
 	s := &State{Phase: PhaseAwaitingApproval, Document: 1}
 	if err := workflow.SetQueryHandler(ctx, StateQuery, func() (State, error) { return *s, nil }); err != nil {
@@ -167,7 +159,6 @@ func StartNextPhase(ctx context.Context, issueID, phase string) (string, error) 
 	return fmt.Sprintf("issue=%s phase=%s attempt=%d", issueID, phase, activity.GetInfo(ctx).Attempt), nil
 }
 
-// Register puts the gate and its activities on a worker.
 func Register(w worker.Worker) {
 	w.RegisterWorkflowWithOptions(GateWorkflow, workflow.RegisterOptions{Name: WorkflowName})
 	w.RegisterActivityWithOptions(ConfirmApproval, activity.RegisterOptions{Name: ConfirmActivityName})

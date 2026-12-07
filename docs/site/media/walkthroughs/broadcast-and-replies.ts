@@ -23,7 +23,6 @@ const EARLIER_REPLIES = {
 } as const;
 
 interface Seeded extends DispatchWorkspace {
-  /** The broadcast this walkthrough sends, once its send section has sent it. */
   sent?: string;
 }
 
@@ -58,7 +57,6 @@ const card = (page: Page, title: string) =>
 const answered = (page: Page, count: number) =>
   page.getByRole("region", { name: "Broadcast" }).getByText(`${count} of 3 answered`);
 
-/** Where the pointer rests as the replies section opens. */
 const RESTING = { x: 760, y: 300 } as const;
 
 const broadcastAndReplies: Walkthrough<Seeded> = {
@@ -188,7 +186,6 @@ const broadcastAndReplies: Walkthrough<Seeded> = {
         for (const [index, { reply, title }] of RECIPIENTS.entries()) {
           const recipient = recipients.find((one) => one.session_id === sessionOf(title).id);
           if (recipient === undefined) throw new Error(`${title} received no copy`);
-          // The line saying the replies appear starts as the first one is sent.
           if (index === 0) cue("first");
           await api.replyToMessageDelivery(
             recipient.message.id,
@@ -204,7 +201,6 @@ const broadcastAndReplies: Walkthrough<Seeded> = {
             await linger(page, 0.8);
           }
         }
-        // The last reply completes the count the pointer moves to.
         await pointTo(page, answered(page, 3));
         cue("all");
         // The clip ends just after the line.

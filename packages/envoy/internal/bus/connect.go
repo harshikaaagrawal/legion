@@ -97,7 +97,7 @@ const (
 )
 
 // promptRedialWait is a connection's wait, made WithPromptReconnect, in the pass'th round of an
-// outage's dials over the servers of its pool. It is the connection's CustomReconnectDelayCB:
+// outage's dials over the servers of its pool. The connection's CustomReconnectDelayCB draws it:
 // nats.go calls it once each round, with the round's number counted from 1 again in each outage,
 // so the waits start over at every connect (nats.go v1.55.0 doReconnect, :3413 and :3480-3528).
 // With one server it is the wait before each redial; a pool of n servers is dialled n times for
@@ -114,9 +114,19 @@ func promptRedialWait(pass int, draw func(n int64) int64) time.Duration {
 }
 
 // promptRedial is the nats.Option WithPromptReconnect adds to every connection of a client.
-func promptRedial(o *nats.Options) error {
-	o.CustomReconnectDelayCB = func(pass int) time.Duration { return promptRedialWait(pass, rand.Int64N) }
-	return nil
+// It draws each wait with promptRedialWait. When take (WithRedialWait) is set, it hands take
+// the pass and the drawn wait and waits what take returns.
+func promptRedial(take func(pass int, wait time.Duration) time.Duration) nats.Option {
+	return func(o *nats.Options) error {
+		o.CustomReconnectDelayCB = func(pass int) time.Duration {
+			wait := promptRedialWait(pass, rand.Int64N)
+			if take != nil {
+				return take(pass, wait)
+			}
+			return wait
+		}
+		return nil
+	}
 }
 
 // allOf applies each option that is not nil, in order.

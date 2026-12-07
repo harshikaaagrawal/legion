@@ -98,7 +98,7 @@ func (h *harness) rewriteAsTheOlderListener() {
 func TestBesideAnOlderListenerAHeadHeldOnARunIsReadAtEachPass(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.listHead()
 	settlements := h.subscribe()
 	h.putOlderListenerRecord(cistore.State{
@@ -106,7 +106,7 @@ func TestBesideAnOlderListenerAHeadHeldOnARunIsReadAtEachPass(t *testing.T) {
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 
@@ -147,7 +147,7 @@ func TestBesideAnOlderListenerAHeadHeldOnARunIsReadAtEachPass(t *testing.T) {
 func TestBesideAnOlderListenerAForkHeadWaitingForApprovalNeitherSettlesNorWaits(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.listHead()
 	settlements := h.subscribe()
 	h.putOlderListenerRecord(cistore.State{
@@ -159,7 +159,7 @@ func TestBesideAnOlderListenerAForkHeadWaitingForApprovalNeitherSettlesNorWaits(
 		Suites: map[string]cistore.Suite{
 			"900": {ID: "900", AppID: strconv.Itoa(githubActionsApp), Status: "completed", Conclusion: "action_required", ObservedAt: "2026-11-30T05:32:05Z"},
 		},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	waiting := checkSuite(900, "completed", "action_required", githubActionsApp, "2026-11-30T05:32:05Z")
 	waiting["latest_check_runs_count"] = 0
@@ -243,7 +243,7 @@ func (h *harness) besideAListenerThatMarksRecords() {
 func TestBesideAListenerThatMarksRecordsAnUnmarkedHeadWaitsAndNoOpenPullRequestIsListed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.besideAListenerThatMarksRecords()
 	h.listHead()
 	h.putOlderListenerRecord(cistore.State{
@@ -251,7 +251,7 @@ func TestBesideAListenerThatMarksRecordsAnUnmarkedHeadWaitsAndNoOpenPullRequestI
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 
@@ -299,14 +299,14 @@ func TestBesideAListenerThatMarksRecordsAnUnmarkedHeadWaitsAndNoOpenPullRequestI
 func TestThePassLineSaysWhetherThePassRunsBesideAListenerThatMarksRecords(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	h.listHead()
 	h.putOlderListenerRecord(cistore.State{
 		Checks: map[string]cistore.Check{
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 	marksOf := func(why string) any {
@@ -414,7 +414,7 @@ func TestANewProcessBesideAListenerThatMarkedARecordInTheLastHourClearsNoStamp(t
 		t.Fatalf("the pass read the check runs of the head whose marked record carries it %d times, want none", len(asked))
 	}
 
-	successor, _ := h.successorAt(time.Now().Add(30 * time.Minute))
+	successor, _ := h.successorAt(h.ciClock.Now().Add(30 * time.Minute))
 	successor.Pass(h.ctx)
 
 	if read := h.ciReadSHA(gitHubRepository, 7); read != headSHA {
@@ -450,7 +450,7 @@ func TestANewProcessBesideABucketWhoseNewestMarkIsOlderThanAnHourReadsEachHeldHe
 	h.post("check_run", webhookFor("check_run", running, marked.number), "restart-old-1")
 	h.github.setCheckRuns(gitHubRepository, marked.sha, running)
 	h.seedHead(gitHubRepository, marked.number, marked.sha, "open", longAgo)
-	marking := time.Now()
+	marking := h.ciClock.Now()
 	h.listHead()
 	settlements := h.subscribe()
 	h.putOlderListenerRecord(cistore.State{
@@ -458,7 +458,7 @@ func TestANewProcessBesideABucketWhoseNewestMarkIsOlderThanAnHourReadsEachHeldHe
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 
@@ -517,12 +517,12 @@ func (marksUnread) ReadMarks(context.Context, time.Time, time.Time, cistore.Mark
 func TestAProcessWhoseReadOfTheMarksFailsReadsEachHeldHeadAtEachPassAndClearsNoStamp(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	stamped := head(990)
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
 	h.post("check_run", webhookFor("check_run", atHead(gitHubRepository, stamped.sha, unfinished(checkRun(990, "build", "in_progress", "", otherApp, "2026-11-05T03:01:00Z"))), stamped.number), "unread-marks-1")
 	h.seedHead(gitHubRepository, stamped.number, stamped.sha, "open", longAgo)
-	earlier, _ := h.successorAt(time.Now())
+	earlier, _ := h.successorAt(h.ciClock.Now())
 	earlier.Pass(h.ctx)
 	if read := h.ciReadSHA(gitHubRepository, stamped.number); read != stamped.sha {
 		t.Fatalf("beside a listener that marks records the head whose marked record carries it is stamped read at %q, want %q", read, stamped.sha)
@@ -535,7 +535,7 @@ func TestAProcessWhoseReadOfTheMarksFailsReadsEachHeldHeadAtEachPassAndClearsNoS
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 	failingMarks(h.reconciler)
@@ -590,7 +590,7 @@ func TestAProcessWhoseReadOfTheMarksFailsReadsEachHeldHeadAtEachPassAndClearsNoS
 func TestAfterALeaseMoveThePassReadsTheHeadsAnotherProcessStampedBesideAMarkingListener(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	start := time.Now()
+	start := h.ciClock.Now()
 	advance := h.clockAt(start)
 	h.pass()
 	if line := h.passLine(); line["listener_marks"] != false || line["marks_read"] != true {
@@ -601,7 +601,7 @@ func TestAfterALeaseMoveThePassReadsTheHeadsAnotherProcessStampedBesideAMarkingL
 	h.listHead()
 	settlements := h.subscribe()
 	h.post("check_run", webhookBody("check_run", atHead(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))), "lease-1")
-	marked := time.Now()
+	marked := h.ciClock.Now()
 	a, _ := h.successorAt(start.Add(Interval))
 	a.Pass(h.ctx)
 	if read := h.ciReadSHA(gitHubRepository, 7); read != headSHA {
@@ -650,7 +650,7 @@ func TestAStaleMarkThatComesBackOnDispatchsOwnWriteKeepsTheOlderListenersRound(t
 	h.post("check_run", webhookBody("check_run", atHead(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))), "stale-clear-1")
 	h.github.setCheckRuns(gitHubRepository, headSHA, checkRun(1, "deploy", "completed", "success", otherApp, "2026-11-05T03:06:00Z"))
 
-	process, advance := h.successorAt(time.Now().Add(2 * time.Hour))
+	process, advance := h.successorAt(h.ciClock.Now().Add(2 * time.Hour))
 	process.Pass(h.ctx)
 	if asked := h.github.sincePath(0, checkRunsPath); len(asked) != 1 {
 		t.Fatalf("the first pass, which reads the bucket whole, read the held head's check runs %d times, want once", len(asked))
@@ -702,7 +702,7 @@ func TestAProcessBackFromALeaseGapWhoseReadOfTheMarksFailsClearsNoStamp(t *testi
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
 	h.post("check_run", webhookFor("check_run", atHead(gitHubRepository, stamped.sha, unfinished(checkRun(990, "build", "in_progress", "", otherApp, "2026-11-05T03:01:00Z"))), stamped.number), "gap-failed-1")
 	h.seedHead(gitHubRepository, stamped.number, stamped.sha, "open", longAgo)
-	p, advance := h.successorAt(time.Now())
+	p, advance := h.successorAt(h.ciClock.Now())
 	p.Pass(h.ctx)
 	if read := h.ciReadSHA(gitHubRepository, stamped.number); read != stamped.sha {
 		t.Fatalf("beside a listener that marks records P left the head whose marked record carries it at %q, want it stamped at %q", read, stamped.sha)
@@ -714,7 +714,7 @@ func TestAProcessBackFromALeaseGapWhoseReadOfTheMarksFailsClearsNoStamp(t *testi
 			"deploy": {Name: "deploy", CheckRunID: 1, Status: "in_progress", ObservedAt: "2026-11-05T03:01:00Z"},
 		},
 		Suites:      map[string]cistore.Suite{},
-		LastEventAt: time.Now().UnixMilli(),
+		LastEventAt: h.ciClock.Now().UnixMilli(),
 	})
 	h.github.setCheckRuns(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))
 	failingMarks(p)
@@ -829,7 +829,7 @@ func (h *harness) stampedThenEveryReadOfTheMarksFails(delivery string) (*Reconci
 	h.t.Helper()
 	h.listHead()
 	h.post("check_run", webhookBody("check_run", atHead(gitHubRepository, headSHA, unfinished(checkRun(1, "deploy", "in_progress", "", otherApp, "2026-11-05T03:01:00Z")))), delivery)
-	p, advance := h.successorAt(time.Now())
+	p, advance := h.successorAt(h.ciClock.Now())
 	p.Pass(h.ctx)
 	if read := h.ciReadSHA(gitHubRepository, 7); read != headSHA {
 		h.t.Fatalf("beside a listener that marks records P left the held head at %q, want it stamped at %q", read, headSHA)
@@ -847,7 +847,7 @@ func (h *harness) stampedThenEveryReadOfTheMarksFails(delivery string) (*Reconci
 // answers A's clock, at A's first pass, and the head's settlements.
 func (h *harness) stampedByAnotherProcessThenRolledBack(delivery string) (advance func(time.Duration), settlements *nats.Subscription) {
 	h.t.Helper()
-	start := time.Now()
+	start := h.ciClock.Now()
 	advance = h.clockAt(start)
 	h.pass()
 
@@ -951,7 +951,7 @@ func TestAfterALeaseMoveAndAFailedReadOfTheMarksThePassReadsAgainAHeadStampedBes
 func TestBesideAnOlderListenerAGivenUpHeadIsReadAgainInTheRoundAfterTheHeadsReadBeforeIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
-	advance := h.clockAt(time.Now())
+	advance := h.clockAt(h.ciClock.Now())
 	gaveUp, waiting := head(71), head(72)
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
 	h.seedHead(gitHubRepository, gaveUp.number, gaveUp.sha, "open", longAgo)

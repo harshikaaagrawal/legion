@@ -308,7 +308,7 @@ func TestOrdinaryNestedInlineMarksReadAndRenderUnchanged(t *testing.T) {
 func TestARunOfBracketsTheirClosersTurnBackIntoTextIsOneText(t *testing.T) {
 	t.Parallel()
 	source := []byte(strings.Repeat("[", 15_000) + strings.Repeat("]", 15_000))
-	pc, _ := readContext(false, NewWriteBudget(), 0, false)
+	pc, _ := blockReader.readContext(false, NewWriteBudget(), 0)
 	root := readSource(blockReader.md.Parser(), source, pc)
 	paragraph := root.FirstChild()
 	if paragraph == nil || paragraph.Kind() != ast.KindParagraph || paragraph.NextSibling() != nil {

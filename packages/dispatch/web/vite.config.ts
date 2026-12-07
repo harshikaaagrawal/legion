@@ -203,9 +203,35 @@ const precompressedAssets: Plugin = {
   },
 };
 
+// Use a native import for the optional SDK. Vite's required-chunk wrapper would ask the
+// dashboard to reload if this import failed. Bun follows the source loader's literal import
+// instead, so the image input check still reads the SDK entry and its dependencies.
+const rumSDKLoader = fileURLToPath(new URL("./src/lib/rum-sdk-loader.ts", import.meta.url));
+const rumSDK: Plugin = {
+  name: "dispatch-rum-sdk-loader",
+  apply: "build",
+  enforce: "pre",
+  transform(_source, id) {
+    if (id !== rumSDKLoader) return;
+    const entry = this.emitFile({
+      type: "chunk",
+      id: fileURLToPath(new URL("./src/lib/dispatch-rum-sdk.ts", import.meta.url)),
+      name: "dispatch-rum-sdk",
+      preserveSignature: "strict",
+    });
+    // The replacement maps to no line of the loader's source, which the build's source maps
+    // (`sourcemap: "hidden"`) then say rather than warn about a missing map.
+    return {
+      code: `const url = import.meta.ROLLUP_FILE_URL_${entry};
+export const importRumSDK = () => import(/* @vite-ignore */ url);`,
+      map: { mappings: "" },
+    };
+  },
+};
+
 export default defineConfig({
   root: "web",
-  plugins: [react(), tailwindcss(), notices.page, hiddenSourceMaps, precompressedAssets],
+  plugins: [react(), tailwindcss(), notices.page, hiddenSourceMaps, precompressedAssets, rumSDK],
   // The Mermaid worker (features/refs/mermaid-render.worker.ts) is created with
   // `{ type: "module" }`, so it is bundled as an ES module.
   worker: {

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/sjawhar/envoy/pgdsn"
 
@@ -29,7 +31,7 @@ type bootReads struct {
 	instructions                          []byte             // nil when the configuration names none
 	variantInstructions                   []variantInstructions
 	hookPrompts                           map[string]string // the words of each hook whose prompt_file names a file, by hook name; nil while no hook names one
-	rolePrompts                           []rolePrompt      // the words of each role of `roles`, in the file's order
+	rolePrompts                           []rolePrompt      // the words read for each role with a configured prompt file
 	tmux                                  tmuxReads         // runtime: tmux
 	sandbox                               sandboxReads      // runtime: kubernetes
 	// warnings are the lines of what the operator configured that the daemon takes and warns of
@@ -49,14 +51,13 @@ type variantInstructions struct {
 	contents   []byte
 }
 
-// rolePrompt is the prompt file of a role of `roles` as boot read it: the role and the file's words
-// (config.ReadRolePrompt). Boot writes one copy per entry under the state directory
-// (writeInstructionsCopies, config.RolePromptCopy), each launch reads the file again into that
-// copy (instructionsCopies.refresh), and a launch of the role reads the copy
-// (prompts.Composer.ComposeStep), never the operator's file.
+// rolePrompt records a role prompt boot read and how to read it again before a launch.
+// The source is the path as diagnostics may show it, not necessarily the actual path.
 type rolePrompt struct {
-	role  config.Role
-	words string
+	name   claim.Role
+	source string
+	words  []byte
+	read   func() ([]byte, error)
 }
 
 // readBoot is every refusal boot makes from the configuration, the daemon's environment (lookup,
@@ -70,10 +71,10 @@ type rolePrompt struct {
 // compiles (compilePrivateNameRules), the daemon's own NATS credential (natsauth.DaemonCredential:
 // its service token's file, else its own nkey seed, else the pane seed, with their refusals), the
 // instructions file, every declared variant's instructions file, the file of every hook that reads
-// its words from one (`hooks[].prompt_file`), the prompt file of every role of `roles`
-// (`roles.<name>.prompt_file`), the Dispatch bearer's file, or under dispatch_token_broker the
-// transition token's file where the configuration names one, and the runtime's own reads
-// (readTmux, readSandbox).
+// its words from one (`hooks[].prompt_file`), the configured role prompt files
+// (`roles.<name>.prompt_file` and `role_prompt_files`), the Dispatch bearer's file, or under
+// dispatch_token_broker the transition token's file where the configuration names one, and the
+// runtime's own reads (readTmux, readSandbox).
 // hostOMP is whether boot runs the host's Oh My Pi, false only for a test that replaced the
 // runtime. prepare runs it first; CheckStart is it for `legion config check`, so the check refuses
 // whatever boot refuses before its first write, with one exception: under dispatch_token_broker,
@@ -162,7 +163,21 @@ func readBoot(cfg config.Config, lookup func(string) (string, bool), getenv func
 		if err != nil {
 			return bootReads{}, err
 		}
-		r.rolePrompts = append(r.rolePrompts, rolePrompt{role: role, words: words})
+		r.rolePrompts = append(r.rolePrompts, rolePrompt{
+			name: role.Name, source: role.PromptFile, words: words,
+			read: func() ([]byte, error) { return config.ReadRolePrompt(role) },
+		})
+	}
+	for _, role := range slices.Sorted(maps.Keys(cfg.RolePromptFiles)) {
+		file := cfg.RolePromptFiles[role]
+		words, err := file.Read(role)
+		if err != nil {
+			return bootReads{}, err
+		}
+		r.rolePrompts = append(r.rolePrompts, rolePrompt{
+			name: role, source: file.PathShown(role), words: words,
+			read: func() ([]byte, error) { return file.Read(role) },
+		})
 	}
 	// Every declared variant's instructions, read as the deployment's are and refused the same
 	// way, in the order the project's file declares the experiments

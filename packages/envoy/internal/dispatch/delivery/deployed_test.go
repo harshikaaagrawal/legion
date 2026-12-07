@@ -55,7 +55,7 @@ func seedMergedPullRequest(t *testing.T, ctx context.Context, pool *store.Pool, 
 	created := merged.Add(-time.Hour)
 	if err := UpsertPullRequest(ctx, pool, DeliveryPullRequest{
 		Repo: repo, Number: number, Title: fmt.Sprintf("%s: a widget", issue), URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, number),
-		Author: "octocat", CreatedAt: &created, MergedAt: &merged, IssueKey: &issue,
+		Author: "octocat", CreatedAt: &created, MergedAt: &merged, IssueKey: &issue, MergeCommitSHA: new(fmt.Sprintf("%040x", number)),
 		Attribution: &AttributionInputs{TitleKeys: []string{issue}, CitedIssues: []string{}, BranchKeys: []string{}, CommitKeys: []string{}},
 	}); err != nil {
 		t.Fatalf("seed %s#%d: %v", repo, number, err)
@@ -154,8 +154,8 @@ func requireDeployedEvent(t *testing.T, ctx context.Context, pool *store.Pool, i
 }
 
 // TestDeployedEventWaitsForAShippingRun: a merged pull request attributed to an issue writes no
-// event while no deploy has shipped it: with no deploy run at all, with one created before its
-// merge, and with a failed one created after it.
+// event while no deploy is attributed to it: with no deploy run at all, with one created before
+// its merge, and with a failed one created after it.
 func TestDeployedEventWaitsForAShippingRun(t *testing.T) {
 	t.Parallel()
 	pool, ctx := deliveryTestPool(t)
@@ -183,16 +183,19 @@ func TestDeployedEventWaitsForAShippingRun(t *testing.T) {
 	}
 	pass("no deploy run")
 	seedDeployRun(t, ctx, pool, 899, merged.Add(-time.Hour), merged.Add(-30*time.Minute), DeliveryJobConclusionSuccess)
+	attributeLinearHistory(t, ctx, pool, "acme/widgets", settings.Production())
 	pass("a deploy created before the merge")
 	seedDeployRun(t, ctx, pool, 900, merged.Add(time.Hour), merged.Add(70*time.Minute), DeliveryJobConclusionFailure)
+	attributeLinearHistory(t, ctx, pool, "acme/widgets", settings.Production())
 	pass("a failed deploy created after the merge")
 }
 
-// TestDeployedEventIsWrittenOncePerPullRequest: a deploy run created after the merge whose
-// production job succeeded writes one issue.deployed on the pull request's issue, with the payload
-// the daemon decodes, and sets the marker to the database's now(), not the calling process's clock
-// (here two hours ahead of the database's); a second pass writes none and leaves the marker; a
-// pull request outside the deploy repository, attributed and merged before that run, writes none.
+// TestDeployedEventIsWrittenOncePerPullRequest: a pull request attributed to the deploy of a run
+// created after the merge whose production job succeeded writes one issue.deployed on its issue,
+// with the payload the daemon decodes, and sets the marker to the database's now(), not the
+// calling process's clock (here two hours ahead of the database's); a second pass writes none and
+// leaves the marker; a pull request outside the deploy repository, merged before that run, writes
+// none.
 func TestDeployedEventIsWrittenOncePerPullRequest(t *testing.T) {
 	t.Parallel()
 	pool, ctx := deliveryTestPool(t)
@@ -203,6 +206,7 @@ func TestDeployedEventIsWrittenOncePerPullRequest(t *testing.T) {
 	seedMergedPullRequest(t, ctx, pool, "acme/widgets", 501, merged, deployedIssue)
 	seedMergedPullRequest(t, ctx, pool, "acme/other", 77, merged, deployedOtherIssue)
 	seedDeployRun(t, ctx, pool, 900, merged.Add(time.Hour), merged.Add(70*time.Minute), DeliveryJobConclusionSuccess)
+	attributeLinearHistory(t, ctx, pool, "acme/widgets", settings.Production())
 	broker := events.NewBroker()
 
 	written, err := RecordDeployedEvents(ctx, pool, settings, broker)
@@ -239,8 +243,9 @@ func TestDeployedEventIsWrittenOncePerPullRequest(t *testing.T) {
 }
 
 // TestReconcileWritesTheDeployedEvent: a deploy run the reconcile catches (the deploy workflow's
-// run listing, as TestReconcileCatchesAMissedDeployRun) ships a pull request stored earlier, and
-// the same pass writes the issue's event.
+// run listing, as TestReconcileCatchesAMissedDeployRun) is recorded as a deploy, the same pass
+// attributes to it a pull request stored earlier, whose merge its commit holds (GitHub's compare
+// answers behind), and writes the issue's event.
 func TestReconcileWritesTheDeployedEvent(t *testing.T) {
 	t.Parallel()
 	pool, ctx := deliveryTestPool(t)
@@ -261,6 +266,12 @@ func TestReconcileWritesTheDeployedEvent(t *testing.T) {
 	fake.handle("GET /repos/acme/widgets/actions/runs/900/jobs", func(w http.ResponseWriter, r *http.Request) {
 		mustEncode(t, w, shippedRunJobs())
 	})
+	fake.handle("GET /repos/acme/widgets/compare/{spec}", func(w http.ResponseWriter, r *http.Request) {
+		if want := fmt.Sprintf("%040d...%040x", 900, 501); r.PathValue("spec") != want {
+			t.Errorf("the attribution compared %s, want %s", r.PathValue("spec"), want)
+		}
+		mustEncode(t, w, map[string]any{"status": "behind"})
+	})
 
 	NewReconcile(pool, fake.newTestClient(), events.NewBroker(), unrenamed()).runOnce(ctx)
 
@@ -275,8 +286,10 @@ func TestReconcileWritesTheDeployedEvent(t *testing.T) {
 }
 
 // TestIntakeWritesTheDeployedEvent: a deploy run's envelope the intake handles (route, as the
-// durable hands it over) stores the run and its jobs, and the same envelope ends with the issue's
-// event. The envelope names only the run; its facts come from GitHub, as intake.go requires.
+// durable hands it over) stores the run and its jobs and records its deploy. The pull request the
+// deploy ships writes no event until the reconcile's attribution step attributes it, and the next
+// envelope the intake handles then writes the issue's event. The envelope names only the run; its
+// facts come from GitHub, as intake.go requires.
 func TestIntakeWritesTheDeployedEvent(t *testing.T) {
 	t.Parallel()
 	pool, ctx := deliveryTestPool(t)
@@ -303,6 +316,20 @@ func TestIntakeWritesTheDeployedEvent(t *testing.T) {
 	handled, err := intake.route(ctx, &settings, string(envelope))
 	if err != nil || !handled {
 		t.Fatalf("route the deploy run's envelope = (%v, %v), want handled without error", handled, err)
+	}
+	var deploys int
+	if err := pool.QueryRow(ctx, `select count(*) from deploys where source = 'delivery_run' and run_id = 900`).Scan(&deploys); err != nil || deploys != 1 {
+		t.Fatalf("the envelope recorded %d deploys of run 900, %v: want 1", deploys, err)
+	}
+	if found := deployedEvents(t, ctx, pool, deployedIssue); len(found) != 0 {
+		t.Fatalf("%s carries %d issue.deployed events before its pull request is attributed, want none", deployedIssue, len(found))
+	}
+	if _, err := pool.Exec(ctx, `insert into pull_request_deploys (repo, number, merge_sha, deploy_id)
+		select 'acme/widgets', 501, $1, id from deploys where run_id = 900`, fmt.Sprintf("%040x", 501)); err != nil {
+		t.Fatalf("attribute acme/widgets#501: %v", err)
+	}
+	if handled, err := intake.route(ctx, &settings, string(envelope)); err != nil || !handled {
+		t.Fatalf("route the envelope again = (%v, %v), want handled without error", handled, err)
 	}
 
 	requireDeployedEvent(t, ctx, pool, deployedIssue, "acme/widgets", 501, 900, "2024-01-01T02:10:00Z")

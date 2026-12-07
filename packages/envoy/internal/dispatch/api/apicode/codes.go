@@ -227,6 +227,7 @@ var (
 	ExternalProjectMismatch    = both("EXTERNAL_PROJECT_MISMATCH", http.StatusBadRequest)
 	FeatureOff                 = both("FEATURE_OFF", http.StatusNotFound)
 	FileMissing                = both("FILE_MISSING", http.StatusInternalServerError)
+	FindCrossesSpan            = both("FIND_CROSSES_SPAN", http.StatusBadRequest)
 	FollowerForbidden          = both("FOLLOWER_FORBIDDEN", http.StatusForbidden)
 	FollowerInput              = both("FOLLOWER_INPUT", http.StatusBadRequest)
 	FollowerNotFound           = both("FOLLOWER_NOT_FOUND", http.StatusNotFound)
@@ -251,6 +252,7 @@ var (
 	HandoffIDInput       = both("HANDOFF_ID_INPUT", http.StatusBadRequest)
 	HandoffInput         = both("HANDOFF_INPUT", http.StatusBadRequest)
 	HandoffNotFound      = both("HANDOFF_NOT_FOUND", http.StatusNotFound)
+	InsertDoesNotFit     = both("INSERT_DOES_NOT_FIT", http.StatusBadRequest)
 	// InternalError is INTERNAL. It is not named after the code alone: the leak guard's
 	// private-host rule (.github/private-names.toml, private_host_rule) reads a selector of that
 	// name followed by a method call as a host under the internal domain, and refuses the push.
@@ -480,6 +482,16 @@ var (
 	// of at most 24 hours: from or to left out, or to more than 24 hours after from, so no read
 	// counts or scans more than one day of records.
 	SearchRecordsWindowOver24Hours = both("SEARCH_RECORDS_WINDOW_OVER_24_HOURS", http.StatusBadRequest)
+
+	// The refusals writeHandlerError answers from graphstore's write checks: both versions'
+	// write paths reach writeHandlerError, so both answer each code alike.
+	AuthorNamesNobody         = both("AUTHOR_NAMES_NOBODY", http.StatusForbidden)
+	InvalidAttributeValue     = both("INVALID_ATTRIBUTE_VALUE", http.StatusBadRequest)
+	InvalidPointer            = both("INVALID_POINTER", http.StatusBadRequest)
+	PointerAlreadyAsserted    = both("POINTER_ALREADY_ASSERTED", http.StatusConflict)
+	SupertagNotHeld           = both("SUPERTAG_NOT_HELD", http.StatusConflict)
+	VisibilityNotAdmitted     = both("VISIBILITY_NOT_ADMITTED", http.StatusBadRequest)
+	VisibilityWiderThanParent = both("VISIBILITY_WIDER_THAN_PARENT", http.StatusBadRequest)
 )
 
 // The codes the contracts package names for its clients, whose names are those constants, so a
@@ -859,4 +871,20 @@ var (
 	// ThreadRootless refuses a comment whose thread reaches no root comment within the replies the
 	// outbox walks up (maxThreadFollowDepth), which /api/v1 answers under the comment's code at 409.
 	ThreadRootless = v1Only("INVALID_COMMENT", http.StatusConflict)
+
+	// The refusals of the reasoning and node-state /api/v1 routes (#4193), which await their
+	// /api/v2 routes (testdata/v1-awaiting-v2-routes.txt), so only /api/v1 answers them until
+	// those routes land.
+	AskHoldsState        = v1Only("ASK_HOLDS_STATE", http.StatusConflict)
+	ConstraintInput      = v1Only("CONSTRAINT_INPUT", http.StatusBadRequest)
+	FindingInput         = v1Only("FINDING_INPUT", http.StatusBadRequest)
+	LensInput            = v1Only("LENS_INPUT", http.StatusBadRequest)
+	LensKindRequired     = v1Only("LENS_KIND_REQUIRED", http.StatusBadRequest)
+	NodeGone             = v1Only("NODE_GONE", http.StatusConflict)
+	NodeNotProposed      = v1Only("NODE_NOT_PROPOSED", http.StatusConflict)
+	NodeStateNotWritable = v1Only("NODE_STATE_NOT_WRITABLE", http.StatusConflict)
+	PointerInput         = v1Only("POINTER_INPUT", http.StatusBadRequest)
+	RiskInput            = v1Only("RISK_INPUT", http.StatusBadRequest)
+	SettleNotPermitted   = v1Only("SETTLE_NOT_PERMITTED", http.StatusForbidden)
+	StateNotPermitted    = v1Only("STATE_NOT_PERMITTED", http.StatusForbidden)
 )

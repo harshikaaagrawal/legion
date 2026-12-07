@@ -86,7 +86,7 @@ type Tool struct {
 
 // TokenSource hands HTTPClient a bearer token for each call. It is declared here, with the one
 // method, so this package forces no dependency on embed: *embed.EntraTokenSource satisfies it,
-// and caches, so calling Token once per Chat costs nothing between exchanges.
+// and caches, so calling Token for each send of a Chat costs nothing between exchanges.
 type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
@@ -299,8 +299,11 @@ func (c *HTTPClient) chatBody(request ChatRequest) chatWireRequest {
 // Chat posts one streaming completion and reads its frames as they arrive: each content delta
 // goes to onText before the next frame is read, so the answer reaches the reader while the model
 // is still writing, and the tool calls a turn ended with are assembled from the frames that
-// carried them. A failure names the HTTP status, the error code the service answered with, or the
-// token file's path, and never the credential, the messages or the body.
+// carried them. A 401 is sent once more at once, built again from the same body and signed with
+// the token the source hands back then, so a token file rewritten since the first send is read;
+// a second 401 fails the call as any other non-2xx answer does, and no other status is sent
+// again. A failure names the HTTP status, the error code the service answered with, or the token
+// file's path, and never the credential, the messages or the body.
 func (c *HTTPClient) Chat(ctx context.Context, request ChatRequest, onText func(string) error) ([]ToolCall, error) {
 	body, err := json.Marshal(c.chatBody(request))
 	if err != nil {
@@ -308,6 +311,27 @@ func (c *HTTPClient) Chat(ctx context.Context, request ChatRequest, onText func(
 	}
 	ctx, cancel := context.WithTimeout(ctx, chatRequestTimeout)
 	defer cancel()
+	response, err := c.send(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, chatErrorBodyLimit))
+		_ = response.Body.Close()
+		if response, err = c.send(ctx, body); err != nil {
+			return nil, err
+		}
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return nil, chatStatusError(response)
+	}
+	return readChatStream(response, onText)
+}
+
+// send posts body once, as a request built for this send and signed with the token the source
+// hands back now.
+func (c *HTTPClient) send(ctx context.Context, body []byte) (*http.Response, error) {
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("going: build chat request: %w", err)
@@ -328,11 +352,7 @@ func (c *HTTPClient) Chat(ctx context.Context, request ChatRequest, onText func(
 		// credential among them (boot refuses one).
 		return nil, fmt.Errorf("going: chat completions: %w", redact.CauseAt(err, c.endpoint, c.url))
 	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, chatStatusError(response)
-	}
-	return readChatStream(response, onText)
+	return response, nil
 }
 
 // token is the bearer one call presents, asked of the source on every call: a source hands back

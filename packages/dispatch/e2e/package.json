@@ -58,6 +58,7 @@
   },
   "dependencies": {
     "@axe-core/playwright": "^4.14.0",
+    "@datadog/browser-rum-slim": "7.19.0",
     "@legion/cipher-client": "workspace:*",
     "@playwright/test": "^1.64.1"
   }

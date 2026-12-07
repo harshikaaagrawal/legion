@@ -41,6 +41,7 @@ func appServiceAnnotations(t *testing.T, args *gcp.DispatchArgs) map[string]any 
 // allowedNamespaces rule stays beside them. Control: the same arguments with no ranges render no
 // such rule, so the rule is the input's.
 func TestDispatchAdmitsTheLoadBalancersRanges(t *testing.T) {
+	t.Parallel()
 	args := dispatchEntranceArgs()
 	args.AllowedNamespaces = []string{"legion"}
 	m, err := runDispatch(t, args, true)
@@ -72,6 +73,7 @@ func TestDispatchAdmitsTheLoadBalancersRanges(t *testing.T) {
 // it: the annotation is exactly that JSON, so a field GKE does not read cannot slip in. Control:
 // without the name it carries no annotation at all.
 func TestDispatchNamesItsNetworkEndpointGroup(t *testing.T) {
+	t.Parallel()
 	annotations := appServiceAnnotations(t, dispatchEntranceArgs())
 	require.Len(t, annotations, 1)
 	value := annotations["cloud.google.com/neg"].(string)
@@ -97,6 +99,7 @@ func TestDispatchNamesItsNetworkEndpointGroup(t *testing.T) {
 // too, and so is an oidcIssuer with an empty query or fragment. Control: the arguments every row
 // edits resolve.
 func TestDispatchRefusesAnEntranceItHasNoOriginFor(t *testing.T) {
+	t.Parallel()
 	needs := func(input string) string {
 		return input + " needs publicOrigin: it describes the deployment's own load balancer, which serves Dispatch at that origin, " +
 			"and a Dispatch reached through the tailnet front door or inside its cluster has none; set publicOrigin, or unset " + input
@@ -201,6 +204,7 @@ func TestDispatchRefusesAnEntranceItHasNoOriginFor(t *testing.T) {
 // policy has no rule, and its Service no annotation. Control: with both set the registrations
 // differ from that golden, so the comparison can see them.
 func TestDispatchRendersNoEntranceWithBothUnset(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchPublicOriginArgs(), true)
 	require.NoError(t, err)
 	require.Equal(t, dispatchSandboxGolden(t), dispatchRegistrations(m))

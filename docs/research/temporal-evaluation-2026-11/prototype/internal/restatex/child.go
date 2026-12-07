@@ -20,15 +20,11 @@ import (
 // readings of itself are; the driver sees the newest value.
 var FieldLine = regexp.MustCompile(`^restateservice: ([a-z0-9-]+)=(.*)$`)
 
-// Field prints one thing a service process's driver is waiting to hear.
 func Field(key string, value any) {
 	fmt.Printf("restateservice: %s=%v\n", key, value)
 	_ = os.Stdout.Sync()
 }
 
-// Service is one cmd/restateservice process the driver started: the endpoint it serves
-// on, the pid the operating system gave it, the fields it has printed so far, and the
-// plumbing that forwards the rest of its output to stderr and reaps it exactly once.
 type Service struct {
 	name    string
 	address string
@@ -149,7 +145,6 @@ func h2cTransport() *http.Transport {
 // identified: two processes serving the same URL are, to Restate, one deployment.
 func (s *Service) URL() string { return "http://" + s.address }
 
-// Address is the HOST:PORT the process listens on.
 func (s *Service) Address() string { return s.address }
 
 // PID is the process id the operating system gave the service, which is the pid the
@@ -167,8 +162,6 @@ func (s *Service) setField(key, value string) {
 	s.updated = make(chan struct{})
 }
 
-// Field waits until the service has printed key, and returns its newest value. It
-// fails when the process exits without printing it, or when timeout passes first.
 func (s *Service) Field(ctx context.Context, key string, timeout time.Duration) (string, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -198,10 +191,6 @@ func (s *Service) Field(ctx context.Context, key string, timeout time.Duration) 
 	}
 }
 
-// Latest is the newest value the service printed for key, without waiting. The second
-// result is false when the service has not printed that key at all. It is how a driver
-// reads a reading the service takes again and again -- how many goroutines it holds,
-// how many invocations it has in flight -- at the moment the driver cares about.
 func (s *Service) Latest(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -209,7 +198,6 @@ func (s *Service) Latest(key string) (string, bool) {
 	return value, ok
 }
 
-// Alive reports whether the process still exists, by sending it the null signal.
 func (s *Service) Alive() bool {
 	return syscall.Kill(s.pid, 0) == nil
 }

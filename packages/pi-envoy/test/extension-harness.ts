@@ -7,16 +7,7 @@
 // For the same reason this module registers no hook in its body: a hook here would take the scope
 // of whichever test file imported it first. Each file calls `useExtensionHarness()` at its own
 // module scope instead.
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  expect,
-  jest,
-  mock,
-  setSystemTime,
-} from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, jest, mock, setSystemTime } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,20 +22,30 @@ import type { TmuxPlaceReading } from "@legion/envoy-client/tmux-place";
 import { resetEnvoyPluginInterfaceForTests } from "@legion/pi-shared/interface";
 import { hostAgentRegistryMock, testAgentRoster } from "@legion/pi-shared/test/host-registry";
 import { bunCacheOff } from "@legion/test-fixtures/bun-child-environment";
+import { realTimeDeadline } from "@legion/test-fixtures/deadline";
 import { captureEnvironment, restoreEnvironment } from "@legion/test-fixtures/environment";
+import { settled, until } from "@legion/test-fixtures/wait";
 import type { UserInputBuiltinCommand } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/send-user-input-handler";
 import { logger, procmgr } from "@oh-my-pi/pi-utils";
 import type { z } from "zod";
 import type * as EnvoyEntry from "../extensions/envoy";
 import { resetEnvoySessionsForTests } from "../src/envoy-session";
 import {
+  advanceRowGeneration,
+  fromEndedRow,
   natsStandIn,
   originalFetch,
   resetNatsStandIn,
   responseWithRegistration,
-  startRow,
+  rowCheck,
+  stillOn,
 } from "./listener-stand-in";
-import { createStandInHost, type RegisteredTool, type SessionContext } from "./stand-in-host";
+import {
+  createStandInHost,
+  type EventHandler,
+  type RegisteredTool,
+  type SessionContext,
+} from "./stand-in-host";
 
 const clipboardState = {
   copiedSessionIDs: [] as string[],
@@ -122,6 +123,11 @@ mock.module("@legion/envoy-client/delivery-ledger", () => ({
   },
 }));
 
+// The originals of what a row may stand in for a while, which `resetFileState` puts back.
+const originalAbortTimeout = AbortSignal.timeout;
+const originalGlobalSetTimeout = globalThis.setTimeout;
+const originalConsoleWarn = console.warn;
+
 // The directory this process was started in. A row that chdirs elsewhere is put back in
 // `afterEach`, which a row aborted at Bun's own timeout reaches where its own `finally` does not.
 const originalStartCwd = process.cwd();
@@ -139,6 +145,8 @@ const originalDispatchTokenFile = process.env.DISPATCH_TOKEN_FILE;
 // hostname: a suite run from one must not see it, or every row that reads a machine id reads the
 // pod's instead of this process's own.
 const originalMachineID = process.env.ENVOY_MACHINE_ID;
+// The machine an agent box runs on, which `machineID` reports where ENVOY_MACHINE_ID is unset.
+const originalAgentboxHost = process.env.AGENTBOX_HOST;
 // Both of the variables a place reading consults: a suite run inside a pane would otherwise have
 // every registration carry the pane that started it (`@legion/envoy-client/tmux-place`).
 const originalTmux = process.env.TMUX;
@@ -148,6 +156,9 @@ const originalTmuxPane = process.env.TMUX_PANE;
 const originalDispatchSessionId = process.env.DISPATCH_SESSION_ID;
 const originalDispatchHost = process.env.DISPATCH_HOST;
 const originalDispatchStateDir = process.env.DISPATCH_STATE_DIR;
+// The state root a row points elsewhere, to see where the session's record goes: put back as HOME
+// is.
+const originalXdgStateHome = process.env.XDG_STATE_HOME;
 // What picks the envoy.json the extension reads, and the credentials a Legion pane carries beside
 // it: each test starts with none of them but a file that holds no section (`beforeEach`).
 const configVariables = [
@@ -159,14 +170,40 @@ const configVariables = [
   "ENVOY_TOKEN_FILE",
   "NATS_NKEY_SEED",
   "NATS_NKEY_SEED_FILE",
-  // A box's broker route and the NATS credential choice: a row that presents a broker token sets
-  // them, and every other row runs with none, whatever the box running the suite holds.
+  // A box's broker route and the Dispatch and NATS credential choices: a row that presents a
+  // broker token sets those it needs, and every other row runs with none, whatever the box
+  // running the suite holds.
   "NATS_AUTH",
   "AGENT_SECRETS_URL",
   "AGENT_SECRETS_MACHINE_IDENTITY",
   "AGENT_SECRETS_MACHINE_TOKEN_FILE",
+  "DISPATCH_TOKEN_BROKER",
+  "DISPATCH_TOKEN_BROKER_READ",
+  "DISPATCH_TOKEN_BROKER_AS_OF",
 ] as const;
 const originalConfigVariables = configVariables.map((name) => [name, process.env[name]] as const);
+// What a row sets for itself and the code under test reads: Envoy's timings (the context frame's
+// interval, the resubscribe delay, the subscribe flush's bound, a shell command's limit, the place
+// cache's lifetime, the heartbeat, the pass deadline and the self-check's bound), each read when
+// an extension instance is created, AskGate's mode, its review's limit and the project its
+// decision records go to, and slack_post's Web API. A row aborted at Bun's own timeout never runs
+// its `finally`, so a row that sets one must not decide a later row's: `resetFileState` deletes
+// each before and after every row (the place cache's lifetime is set again by `setUpRow`), and
+// `useExtensionHarness` puts each back to the caller's value after every row and after the file.
+const rowSetVariables = [
+  "ENVOY_CONTEXT_FRAME_INTERVAL_MS",
+  "ENVOY_RESUBSCRIBE_DELAY_MS",
+  "ENVOY_SUBSCRIBE_FLUSH_TIMEOUT_MS",
+  "ENVOY_SHELL_COMMAND_LIMIT_MS",
+  "ENVOY_TMUX_PLACE_CACHE_MS",
+  "ENVOY_HEARTBEAT_MS",
+  "ENVOY_PASS_DEADLINE_MS",
+  "ENVOY_SELF_CHECK_TIMEOUT_MS",
+  "OMP_ASKGATE",
+  "OMP_ASKGATE_TIMEOUT_MS",
+  "OMP_ASKGATE_RECORD_PROJECT",
+  "SLACK_POST_API_URL",
+] as const;
 /** The envoy.json every test starts with: no Dispatch or Envoy section, and AskGate off. */
 export const ASKGATE_OFF = { askgate: { enabled: false } };
 export let configDirectory = "";
@@ -184,16 +221,33 @@ const restoreEntryLoad = captureEnvironment(["PATH", "DISPATCH_HOST", "ENVOY_CON
 // TypeScript resolves no specifier that carries a query, so the import names it through a value
 // and the instance is typed as the entry it loads.
 const natsStandInEntry = "../extensions/envoy.ts?nats-stand-in";
-const { resetNatsConnectForTests, resetSessionRoleLoggedForTests, setNatsConnectForTests } =
-  (await import(natsStandInEntry)) as typeof EnvoyEntry;
+const {
+  resetNatsConnectForTests,
+  resetSessionRoleLoggedForTests,
+  setNatsConnectForTests: setNatsConnect,
+} = (await import(natsStandInEntry)) as typeof EnvoyEntry;
 restoreEntryLoad();
 
-// A row that dials with a plan of redials of its own, or with a dial of its own, sets it here,
-// and sets the stand-in back with the default plan when it ends.
-export { setNatsConnectForTests };
+/**
+ * Hands the entry's NATS dial seam (`setNatsConnect`) what it takes: the dial, and optionally its
+ * plan of redials and the waits between them. Every row and hook of the files that share this
+ * harness sets it through this one: a row that dials with a plan of redials of its own, or with a
+ * dial of its own, sets it here, and `resetFileState` gives the stand-in its own plan again before
+ * and after every row. A row body its guard abandoned in an ordinary await runs on inside the row
+ * after it, whose dial `setUpRow` has set by then: its write is dropped (`fromEndedRow`), so that
+ * row keeps its own.
+ */
+export function setNatsConnectForTests(...dialing: Parameters<typeof setNatsConnect>): void {
+  if (fromEndedRow()) return;
+  setNatsConnect(...dialing);
+}
 
+// Nothing here waits. The body removes and makes the row's scratch directories.
 function setUpRow(): void {
-  startRow();
+  advanceRowGeneration();
+  jest.useRealTimers();
+  contextTimers.length = 0;
+  resetFileState();
   // `bun test` runs every file in one process: a Legion suite's bootstrapped-session record on
   // the process-wide interface would otherwise make every transcript here look like a
   // subagent's, the top-level session one test publishes would be the reply address the next
@@ -228,9 +282,11 @@ function setUpRow(): void {
   // The place cache refreshes itself on a timer at its lifetime, and a case here boots sessions
   // it never shuts down: at the 30 s default each of them would read tmux again half a minute
   // later, inside whatever case is running by then. The ceiling keeps that from happening for a
-  // case that names no lifetime. The tmux-place cases of `envoy.test.ts` name a 30 s one
-  // (`withEnvoyTimings`), so each of them still leaves a 30 s timer running; no later case counts
-  // the readings such a timer makes.
+  // case that names no lifetime. Four of the tmux-place cases of `heartbeat-registration.test.ts`
+  // name a 30 s one, on the test's clock, where it passes only as the case moves that clock
+  // (`atPlaceLifetime`), and the other four run at this ceiling. None of them leaves its timer
+  // running: each shuts its session down at its end, and `tearDownRow` shuts down one a case left
+  // running, a case its guard abandoned included (`rowStops`).
   process.env.ENVOY_TMUX_PLACE_CACHE_MS = "2147483647";
   process.env.DISPATCH_STATE_DIR = mkdtempSync(join(tmpdir(), "envoy-dispatch-state-"));
   delete process.env.DISPATCH_SESSION_ID;
@@ -245,13 +301,88 @@ function setUpRow(): void {
   writeFileSync(process.env.ENVOY_CONFIG_FILE, `${JSON.stringify(ASKGATE_OFF)}\n`);
 }
 
-async function tearDownRow(): Promise<void> {
-  // A managed-timer callback that rejects fails the test that scheduled it.
-  await Promise.all(contextTimers.splice(0));
-  // A row that runs on Bun's fake clock (`jest.useFakeTimers`) leaves it to this hook to put the
-  // real clock back, so a row aborted at Bun's own timeout cannot leave it on for the next.
-  setSystemTime();
-  jest.useRealTimers();
+/**
+ * What stops each thing a row started that would run on past it: a log sink the row registered
+ * (`rowLogSink`), so a row its guard abandoned collects nothing from the rows after it, and
+ * something the row started that must end with it (a session's shutdown, a stall proxy's close:
+ * `rowShutdown`). A session left running would act inside whatever row runs then. A placed
+ * session's place cache reads tmux on a real `setInterval` at its lifetime, which would add a
+ * reading to `tmuxPlaceState.calls`. A session whose background confirmation asks every few
+ * milliseconds would add to the shared `natsState.flushes`. `tearDownRow` runs every stop left
+ * here, a row its guard abandoned included, while that row's fetch still answers a session's
+ * deregistration, and `resetFileState` runs the ones an `afterEach` bun skipped left
+ * (`runRowStops`).
+ */
+const rowStops = new Set<() => unknown>();
+
+/**
+ * Runs every stop left in `rowStops`, and answers once all have settled. A session's shutdown
+ * stops its place cache before its first await, so the timer is stopped when this returns,
+ * whether or not the caller waits for the rest (the deregistration and the drain).
+ */
+function runRowStops(): Promise<unknown> {
+  const left = [...rowStops];
+  rowStops.clear();
+  return Promise.all(left.map((stop) => stop()));
+}
+
+/**
+ * Registers `sink` for the row running now, and answers what stops it. The harness's hooks stop
+ * every sink a row registered (`rowStops`). A stop removes only its own sink, so a second run of
+ * it does nothing. A body its guard abandoned that gets here only after its row ended throws, so
+ * it registers no sink inside the row after it.
+ */
+export function rowLogSink(sink: logger.LogSink): () => void {
+  stillOn(rowCheck(), "registering a log sink");
+  const stop = logger.registerLogSink(sink);
+  rowStops.add(stop);
+  return stop;
+}
+
+/**
+ * Registers `shutdown` in `rowStops`, the end of something the row running now started that must
+ * end with it (a session's shutdown, a stall proxy's close), and answers what runs it. It runs
+ * once: the first call starts it, and every later call answers that same run. The row's own
+ * `finally` calls it. `tearDownRow` calls it too, a row its guard abandoned included, while that
+ * row's fetch still answers a session's deregistration, and waits for it before it puts shared
+ * state back. So a `finally` the abandoned body reaches late starts no shutdown inside the row
+ * after its own, and what it ends is not left running, as a `finally` guarded by `ownRow()` alone
+ * would leave it. A body its guard abandoned that gets here only after its row ended throws, so
+ * it starts nothing more inside the row after it.
+ */
+export function rowShutdown(shutdown: () => unknown): () => Promise<unknown> {
+  stillOn(rowCheck(), "registering the end of something the row started that must end with it");
+  let running: Promise<unknown> | undefined;
+  const stop = () => {
+    running ??= Promise.resolve(shutdown());
+    return running;
+  };
+  rowStops.add(stop);
+  return stop;
+}
+
+/**
+ * Registers the shutdown of the session `fixture`'s extension runs, as `rowShutdown` does, and
+ * answers what runs it: the extension's `session_shutdown` handler, handed `context`, or what
+ * `context()` answers when it runs, for a row that moves its session on after this call. An
+ * extension that registered no such handler fails here, naming it, rather than leave a session
+ * running past its row with nothing to say so.
+ */
+export function rowSessionShutdown(
+  fixture: { readonly handlers: ReadonlyMap<string, EventHandler> },
+  context: SessionContext | (() => SessionContext)
+): () => Promise<unknown> {
+  const shutdown = fixture.handlers.get("session_shutdown");
+  if (shutdown === undefined) throw new Error("session_shutdown handler was not registered");
+  return rowShutdown(async () => shutdown({}, typeof context === "function" ? context() : context));
+}
+
+/**
+ * Puts back the state of this harness a row may have changed. `tearDownRow` runs it, and so does
+ * `setUpRow`, because bun skips the hooks after one that fails, the `afterEach` that runs
+ * `tearDownRow` among them, and the next row must not start from the failed row's state.
+ */
+function resetFileState(): void {
   process.chdir(originalStartCwd);
   if (originalNatsUrl === undefined) delete process.env.ENVOY_NATS_URL;
   else process.env.ENVOY_NATS_URL = originalNatsUrl;
@@ -262,6 +393,15 @@ async function tearDownRow(): Promise<void> {
   // closed with it: one whose trades were failing would go on trading, and logging, into the
   // rows after it.
   forgetBrokerClients();
+  // What a row stands in for a while and puts back in its own `finally` (`rowCheck`): the
+  // `AbortSignal.timeout`, `setTimeout` and `console.warn` it replaced, the system time it moved,
+  // and the NATS dial it gave a plan of its own (the stand-in's own plan dials once). The
+  // stand-in carries only the part of a connection the extension uses.
+  AbortSignal.timeout = originalAbortTimeout;
+  globalThis.setTimeout = originalGlobalSetTimeout;
+  console.warn = originalConsoleWarn;
+  setSystemTime();
+  setNatsConnectForTests(natsStandIn);
   if (originalDispatchUrl === undefined) delete process.env.DISPATCH_URL;
   else process.env.DISPATCH_URL = originalDispatchUrl;
   if (originalDispatchToken === undefined) delete process.env.DISPATCH_TOKEN;
@@ -278,13 +418,19 @@ async function tearDownRow(): Promise<void> {
   else process.env.TMUX = originalTmux;
   if (originalTmuxPane === undefined) delete process.env.TMUX_PANE;
   else process.env.TMUX_PANE = originalTmuxPane;
-  if (process.env.DISPATCH_STATE_DIR !== undefined) {
+  // Only a row's own scratch directory: once put back, the name holds the caller's own.
+  if (
+    process.env.DISPATCH_STATE_DIR !== undefined &&
+    process.env.DISPATCH_STATE_DIR !== originalDispatchStateDir
+  ) {
     rmSync(process.env.DISPATCH_STATE_DIR, { recursive: true, force: true });
   }
   for (const [name, value] of [
     ["DISPATCH_SESSION_ID", originalDispatchSessionId],
     ["DISPATCH_HOST", originalDispatchHost],
     ["DISPATCH_STATE_DIR", originalDispatchStateDir],
+    ["AGENTBOX_HOST", originalAgentboxHost],
+    ["XDG_STATE_HOME", originalXdgStateHome],
   ] as const) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -293,23 +439,43 @@ async function tearDownRow(): Promise<void> {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
-  rmSync(configDirectory, { recursive: true, force: true });
+  if (configDirectory !== "") rmSync(configDirectory, { recursive: true, force: true });
   procmgr.__resetShellConfigCacheForTests();
   clipboardState.copiedSessionIDs.length = 0;
   clipboardState.error = undefined;
+  // What a row left running that an `afterEach` bun skipped did not stop: a log sink stops at
+  // once, and a placed session's place cache's timer is stopped before this returns
+  // (`runRowStops`), while the rest of its shutdown goes on without it.
+  void runRowStops();
   tmuxPlaceState.calls.length = 0;
   tmuxPlaceState.reading = refusedPlace;
-  // Each is read when an extension instance is created, and a row aborted at Bun's own timeout
-  // never runs its `finally`, so a row that sets one must not decide a later row's timings; the
-  // place cache's lifetime is set again by the hook above.
-  delete process.env.ENVOY_CONTEXT_FRAME_INTERVAL_MS;
-  delete process.env.ENVOY_RESUBSCRIBE_DELAY_MS;
-  delete process.env.ENVOY_SUBSCRIBE_FLUSH_TIMEOUT_MS;
-  delete process.env.ENVOY_SHELL_COMMAND_LIMIT_MS;
-  delete process.env.ENVOY_TMUX_PLACE_CACHE_MS;
+  for (const name of rowSetVariables) delete process.env[name];
   resetNatsStandIn();
   hostBuiltins.length = 0;
   ledgerSeam.beforeFailureNotice = undefined;
+}
+
+// What can hang is a managed-timer callback a row scheduled that never settles, which the first
+// `await` below waits for; the second, a session's shutdown (`rowStops`), ends at that shutdown's
+// own 1 s deadline (`SHUTDOWN_DEADLINE_MS` in `extensions/envoy.ts`).
+async function tearDownRow(): Promise<void> {
+  advanceRowGeneration();
+  // A row abandoned at its guard while it held the test's clock would otherwise leave fake timers
+  // on for every row after it (`onTestClock` says what that costs), so the clock is put back first.
+  jest.useRealTimers();
+  // A managed-timer callback that rejects fails the test that scheduled it. The stops and the
+  // reset below run whether or not one did, so a rejection leaves no row's state to the next.
+  try {
+    await Promise.all(contextTimers.splice(0));
+  } finally {
+    try {
+      // What its row left running, at its guard included, is stopped while that row's fetch
+      // still answers a session's deregistration (`rowStops`).
+      await runRowStops();
+    } finally {
+      resetFileState();
+    }
+  }
 }
 
 /**
@@ -318,27 +484,29 @@ async function tearDownRow(): Promise<void> {
  * with. A test file calls it once, at its own module scope, before anything sets those names.
  */
 export function useExtensionHarness(): void {
-  // Both are read when an extension instance is created, and ENVOY_MACHINE_ID is what
-  // `machineID()` reports: a row aborted at Bun's own timeout never runs its `finally`, so a row
-  // that sets one must not decide a later row's timings or identity — and the next file in this
-  // bun process must read what its caller set, never what a row here left.
+  // Names a row sets for itself and the code under test reads, and the one `setUpRow` sets for
+  // every Bun process a row or the extension starts (`bunCacheOff`, which turns Bun's runtime
+  // transpiler cache off). A row's names are `rowSetVariables` (Envoy's timings and AskGate's and
+  // slack_post's settings), its identity (`machineID()` reports ENVOY_MACHINE_ID, else
+  // AGENTBOX_HOST) and the session role. This puts each back to the caller's value after every row
+  // and after the file, so the next file in this bun process reads what its caller set, never what
+  // a row here left. `setUpRow` gives each its starting value again before every row, most of them
+  // in `resetFileState`, since bun skips this `afterEach` once an `afterEach` of a `describe`,
+  // which it runs first, has failed.
   restoreEnvironment([
-    "ENVOY_RESUBSCRIBE_DELAY_MS",
-    "ENVOY_SUBSCRIBE_FLUSH_TIMEOUT_MS",
+    ...rowSetVariables,
     "ENVOY_MACHINE_ID",
     "AGENTBOX_HOST",
-    "ENVOY_TMUX_PLACE_CACHE_MS",
     "ENVOY_SESSION_ROLE",
     "ENVOY_SESSION_ROLE_SESSION",
     "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
   ]);
-  // The slot the setter writes is the process's, not the calling file's, so the set and the reset
-  // are one pair of hooks: a `bun test -t <pattern>` that selects no row of that file runs
-  // neither, where a set at module scope would run and leave the next file of the same run
-  // dialling this stand-in. No pane starts before this `beforeAll`: every row builds its own
-  // instance in its own body.
-  // The stand-in carries only the part of a connection the extension uses.
-  beforeAll(() => setNatsConnectForTests(natsStandIn));
+  // The slot the setter writes is the process's, not the calling file's, so it is set in a hook
+  // and cleared in one: a `bun test -t <pattern>` that selects no row of that file runs neither,
+  // where a set at module scope would run and leave the next file of the same run dialling this
+  // stand-in. `setUpRow` sets it before every row, with the stand-in's own plan
+  // (`resetFileState`), so a row that gave it a plan of its own decides no later row's dial.
+  // Every row builds its own instance in its own body.
   afterAll(() => resetNatsConnectForTests());
   beforeEach(setUpRow);
   afterEach(tearDownRow);
@@ -476,6 +644,84 @@ export async function settle(): Promise<void> {
   }
 }
 
+/**
+ * The probe of a wait (`until`, `@legion/test-fixtures/wait`) that reads `condition` while the
+ * caller's row runs: a row waits for what the code under test does on real turns or real timers,
+ * such as the resubscribe path's (`ENVOY_RESUBSCRIBE_DELAY_MS`, 10 ms in these tests), which a
+ * busy machine runs later than any fixed sleep allows. The row is the one this call is made in
+ * (`rowCheck`). Once it has ended, the harness's `tearDownRow` advances `rowGeneration` and the
+ * probe throws (`stillOn`), which ends the wait at once, as every helper of this harness does
+ * then, so an abandoned body goes no further than its wait. A wait refuses under
+ * `jest.useFakeTimers()`, so a row on the test's clock (`onPassClock`) waits with its clock's own
+ * `hold`, `run`, `wait` and `waitOn` instead.
+ */
+export function rowProbe<T>(condition: () => T): () => T {
+  const ownRow = rowCheck();
+  return () => {
+    stillOn(ownRow, "waiting");
+    return condition();
+  };
+}
+
+/**
+ * Drives a session's heartbeat by hand (`intervals[0]`) and counts the registrations the
+ * listener stand-in accepts: the stand-in's fetch calls `accept()` for each one. Each wait
+ * answers with the count the listener reached, and ends at its row's deadline, naming what it
+ * waited for (`@legion/test-fixtures/wait`). Once its row has ended, each wait throws
+ * (`stillOn`) before its next tick and in place of its answer: it ticks no dead extension into
+ * the rows after it, and it answers no count once its row has ended.
+ */
+export function heartbeatTicks(intervals: readonly (() => void)[]) {
+  let registrations = 0;
+  /** Told of the next registration the listener accepts, while `registered` waits for one. */
+  let told: (() => void) | undefined;
+  return {
+    /** The listener accepted a registration: the stand-in's fetch calls this for each one. */
+    accept: (): void => {
+      registrations += 1;
+      told?.();
+    },
+    /** How many registrations the listener has accepted. */
+    registrations: (): number => registrations,
+    /**
+     * Ticks once, and waits for the listener to accept the next registration. It is for a tick
+     * no pass is running at: that tick starts a pass, and the pass registers. It never ticks
+     * again. A tick while that pass runs, once a whole refresh interval has passed since the
+     * last registration, meets a stall, and the heartbeat says so.
+     */
+    registered: async (): Promise<number> => {
+      const ownRow = rowCheck();
+      stillOn(ownRow, "waiting for a tick's registration");
+      const accepted = Promise.withResolvers<void>();
+      told = accepted.resolve;
+      try {
+        intervals[0]?.();
+        await settled("the tick's registration", accepted.promise);
+      } finally {
+        told = undefined;
+      }
+      stillOn(ownRow, "waiting for a tick's registration");
+      return registrations;
+    },
+    /**
+     * Ticks until the listener has accepted one more registration, and answers the count. A
+     * tick that lands inside the refresh interval posts nothing, so the wait's probe ticks
+     * again, at the wait's own pace, until the count moves: a refresh is awaited where it
+     * shows, at the listener.
+     */
+    refreshed: (): Promise<number> => {
+      const ownRow = rowCheck();
+      const seen = registrations;
+      return until("a tick's refresh of the registration", () => {
+        stillOn(ownRow, "ticking for a refresh");
+        if (registrations !== seen) return registrations;
+        intervals[0]?.();
+        return undefined;
+      });
+    },
+  };
+}
+
 /** nats.js's own default server, the one it dials when a connect is handed none. */
 export const NATS_DEFAULT_PORT = 4222;
 
@@ -515,40 +761,336 @@ const realSetImmediate = globalThis.setImmediate;
 const realTurn = () => new Promise<void>((resolve) => realSetImmediate(() => resolve()));
 
 /**
- * Settles `pending` on the test's clock (`jest.useFakeTimers`, on for the call), moving it a
- * second at a time: a write Dispatch keeps failing is asked again under its key until the
- * accept's 10 s bound, and those pauses and that bound pass at once rather than in real time.
- * The clock stands still until `waiting` says the work is waiting on it: before its first
- * request, the accept reads the session's envoy.json, which is real I/O, while the accept's bound
- * (an `AbortSignal.timeout`, on the test's clock) already runs, and a second moved then would be
- * one the code under test never waited.
+ * Waits with the test's clock held until `done()` holds, running `turn` between reads, and ends
+ * at the row's deadline, read in real time (`realTimeDeadline`), since the shared wait refuses to
+ * start on the test's clock: one whose `done()` does not hold by then fails here, naming `what`
+ * and that deadline, before the command's guard would end the row. `turn` is handed the moment
+ * that deadline is reached, for a wait that parks on a promise rather than running turns.
+ * `caller` names the wait to `realTimeDeadline`. The caller checks its own row (`stillOn`).
  */
-export async function onTestClock<T>(
-  pending: () => Promise<T>,
-  waiting: () => boolean
-): Promise<T> {
-  jest.useFakeTimers();
-  try {
-    let settled = false;
-    const watched = pending().finally(() => {
-      settled = true;
-    });
-    while (!settled && !waiting()) await realTurn();
-    for (let second = 0; second < 60 && !settled; second++) {
-      for (let flush = 0; flush < 50 && !settled; flush++) await Promise.resolve();
-      jest.advanceTimersByTime(1_000);
+async function heldUntil(
+  caller: string,
+  what: string,
+  done: () => boolean,
+  turn: (deadlineReached: Promise<void>) => Promise<unknown>
+): Promise<void> {
+  const deadline = realTimeDeadline(`${caller} for ${what}`);
+  while (!done()) {
+    if (deadline.passed()) {
+      throw new Error(
+        `${what} did not come by the row's deadline, ${deadline.source}, with the test's clock held`
+      );
     }
-    return await watched;
-  } finally {
-    jest.useRealTimers();
+    await turn(deadline.reached);
   }
 }
 
 /**
- * Runs `body` with the Envoy timings it names, and restores whatever the process had. The
- * extension factory reads them when it runs (`envoySettings`), so a test sets them before its
- * own `envoyExtension(...)` call; every test of the files that share this harness runs in one
- * process, so none may leak.
+ * Runs `body` with fake timers on (`jest.useFakeTimers`), and answers what it answered. Real
+ * timers come back however `body` ends while its row runs (`rowCheck`). Once the row has ended,
+ * at its guard included, `setUpRow` has put real timers back, and the row after it may hold a
+ * fake clock of its own. So a call made after its row ended throws, saying so, before it touches
+ * the timers, and a body that ends after its row leaves them as they are.
+ */
+export async function onFakeTimers<T>(body: () => Promise<T>): Promise<T> {
+  const ownRow = rowCheck();
+  stillOn(ownRow, "starting the test's clock");
+  jest.useFakeTimers();
+  try {
+    return await body();
+  } finally {
+    if (ownRow()) jest.useRealTimers();
+  }
+}
+
+/** Watches `pending` to its end: `settled()` holds once it has settled, either way, and `promise`
+ *  settles as it does. The watch handles a rejection itself, so one that comes before the caller
+ *  awaits `promise` is not reported as unhandled. */
+function watchSettled<T>(pending: Promise<T> | T): {
+  readonly promise: Promise<T>;
+  readonly settled: () => boolean;
+} {
+  let settled = false;
+  const promise = Promise.resolve(pending).finally(() => {
+    settled = true;
+  });
+  promise.catch(() => undefined);
+  return { promise, settled: () => settled };
+}
+
+/**
+ * Waits for `pending` to settle, and answers what it settled to, on the real clock or with the
+ * test's clock held (`onFakeTimers`): for a helper a row calls on either. The shared wait
+ * (`settled`, `@legion/test-fixtures/wait`) refuses to start on the test's clock, so this one runs
+ * real turns (`realTurn`), which move no clock, and ends at the row's deadline, read in real time
+ * (`realTimeDeadline`): a `pending` that has not settled by then fails here, naming `what` and that
+ * deadline, before the command's guard would end the row. It stops once its row has ended too
+ * (`stillOn`).
+ */
+export async function settledOnEitherClock<T>(what: string, pending: Promise<T>): Promise<T> {
+  const ownRow = rowCheck();
+  const watch = watchSettled(pending);
+  await heldUntil(
+    "settledOnEitherClock's wait",
+    what,
+    () => {
+      if (watch.settled()) return true;
+      stillOn(ownRow, `waiting for ${what}`);
+      return false;
+    },
+    realTurn
+  );
+  return await watch.promise;
+}
+
+/**
+ * Settles `pending` on the test's clock (`onFakeTimers`), moving it a second at a time for at
+ * most a minute, and answers with what it settled to. A write Dispatch keeps failing is asked
+ * again under its key until the accept's 10 s bound: those pauses and that bound pass at once
+ * rather than in real time. The clock stands still until `waiting` says the work is waiting on
+ * it: before its first request, the accept reads the session's envoy.json, which is real I/O,
+ * while the accept's bound (an `AbortSignal.timeout`, on the test's clock) already runs, and a
+ * second moved then would be one the code under test never waited. That wait is on real turns,
+ * and it ends at the row's deadline, read in real time (`realTimeDeadline`), since the shared
+ * wait refuses to start on the test's clock: work that has not waited on the clock by then fails
+ * here, naming what the row waited for and that deadline, with real timers restored, before the
+ * command's guard would end the row. It stops once its row has ended too (`stillOn`).
+ *
+ * A pending that has not settled when the minute runs out fails here, at once and with real
+ * timers already restored. Left to the command's guard instead, Bun abandons the row with fake
+ * timers still on, and every later row's `setTimeout` and `Bun.sleep` stop with them: measured on
+ * bun 1.4.4, one such defect in the `session_shutdown` row failed six correct rows after it and
+ * cost `envoy.test.ts` about 145 s more. Each move of the clock throws instead once the row has
+ * ended (`stillOn`), as `onFakeTimers` does at the start.
+ */
+export function onTestClock<T>(pending: () => Promise<T>, waiting: () => boolean): Promise<T> {
+  const stepMs = 1_000;
+  const steps = 60;
+  const ownRow = rowCheck();
+  return onFakeTimers(async () => {
+    const watch = watchSettled(pending());
+    const what = "the work to wait on the test's clock";
+    await heldUntil(
+      "onTestClock's wait",
+      what,
+      () => {
+        if (watch.settled() || waiting()) return true;
+        stillOn(ownRow, `waiting for ${what}`);
+        return false;
+      },
+      realTurn
+    );
+    for (let step = 0; step < steps && !watch.settled(); step++) {
+      for (let flush = 0; flush < 50 && !watch.settled(); flush++) await Promise.resolve();
+      if (!watch.settled()) {
+        stillOn(ownRow, "moving the test's clock");
+        jest.advanceTimersByTime(stepMs);
+      }
+    }
+    for (let flush = 0; flush < 50 && !watch.settled(); flush++) await Promise.resolve();
+    if (!watch.settled()) {
+      throw new Error(`did not settle within ${steps * stepMs} ms of the test's clock`);
+    }
+    return await watch.promise;
+  });
+}
+
+/** What a row on `onPassClock` holds and moves the test's clock with. Once the row has ended, at
+ *  its guard included, every hold, wait and move throws, naming what it was at, and `waitOn` does
+ *  so once its promise settles (`onPassClock`). */
+export interface PassClock {
+  /** Lets the code's own work run on real turns (`settle`), which move no clock, until `done()`
+   *  holds: for a row that relies on it. One that still does not hold once 10_000 turns have run
+   *  fails here, naming `what`, the fact the row waited for. */
+  readonly hold: (what: string, done: () => boolean) => Promise<void>;
+  /** Lets `count` real turns run with the clock held, as `hold` does, for the reason `why`, and
+   *  fails on nothing: a span, for a row that holds to see a thing not happen, or one that ends
+   *  the span early once `done()` holds and reads afterwards, by a check of its own, whether it
+   *  did. */
+  readonly turns: (count: number, why: string, done?: () => boolean) => Promise<void>;
+  /** Holds as `hold` does until `pending` settles, and answers what it settled to; one that has
+   *  not settled when the turns run out fails here, naming `what`. */
+  readonly run: <T>(what: string, pending: Promise<T> | T, turns?: number) => Promise<T>;
+  /** Holds as `hold` does until `done()` holds, with no bound of turns: for work that reads a file
+   *  or waits on another process, whose speed no count of turns measures. It ends at the row's
+   *  deadline instead, read in real time (`realTimeDeadline`), since the shared wait refuses to
+   *  start on the test's clock: one whose `done()` does not hold by then fails here, naming `what`
+   *  and that deadline, before the command's guard would end the row. It ends with its row too,
+   *  as every hold and move does: once the row has ended, the harness's hooks advance
+   *  `rowGeneration`, and the wait throws, naming `what`, rather than spinning on beside the rows
+   *  after it. */
+  readonly wait: (what: string, done: () => boolean) => Promise<void>;
+  /** Holds the clock until `pending` settles, then lets one `settle` of real turns run, and
+   *  answers what `pending` settled to: for work that reads a file or waits on another process,
+   *  such as a trade, which first reads the pod's token from disk (`projectedToken`'s `readFile`).
+   *  It runs no turns while it waits, so it takes no core from that work. It ends at the row's
+   *  deadline, as `wait` does: a `pending` that has not settled by then fails here, naming `what`
+   *  and that deadline. Once its row has ended, a body parked here throws when `pending` settles,
+   *  naming `what`, and stays parked if `pending` never settles, since the next mark of the
+   *  row-deadline preload retires the ended row's deadline unreached. */
+  readonly waitOn: <T>(what: string, pending: Promise<T> | T) => Promise<T>;
+  /** Each `AbortSignal.timeout` the code armed since the clock was installed, in order, by its
+   *  length: where a bound the row reads starts. */
+  readonly armed: readonly number[];
+  /** Moves the clock and lets what it ended run on real turns. */
+  readonly advance: (ms: number) => Promise<void>;
+  /** Moves the clock `ms` in steps of `stepMs` (10 by default), each step held on real turns as
+   *  `advance` holds it: for a span the row spends on this process's own short timers (a
+   *  listener call's retry, a pass's deadline), which then end in the order the code gives them,
+   *  each with its work done before the next step. */
+  readonly steps: (ms: number, stepMs?: number) => Promise<void>;
+  /** Steps the clock as `steps` does until `pending` settles, and answers what it settled to:
+   *  for a call whose work waits on such a timer. One that has not settled once `withinMs` of the
+   *  test's clock has passed fails here, naming `what`. */
+  readonly stepping: <T>(
+    what: string,
+    pending: Promise<T> | T,
+    withinMs: number,
+    stepMs?: number
+  ) => Promise<T>;
+  /** The test's clock. */
+  readonly now: () => number;
+}
+
+/**
+ * Runs `body` on the test's clock, for a row that reads how this process's own timers end its
+ * work: a pass's deadline, a start's or a follow's bound and its trade's share, or a token's
+ * renewal. On the test's clock they end at the times the code gives them, whatever the host's
+ * speed, while the work between them (restores, dials, requests, reports, in-process here, or a
+ * shell a row starts) runs on real turns, which move no clock. `AbortSignal.timeout`,
+ * which bun 1.4.4's fake clock holds as it holds `setTimeout`, is watched for the bounds the code
+ * arms, because a pass that reaches its `ready` makes no request a row could wait for. `Bun.sleep`
+ * is held too, so a row on this clock waits with `hold`, `run`, `wait` or `waitOn`, never with
+ * `until`. Real timers and `AbortSignal.timeout` come back however `body` ends inside its row, so
+ * a hold that runs out fails there, naming what it waited for. Each hold, and each run unless it
+ * names more, is bounded by 10_000 turns of `settle`, a hang guard: what can hang is work that
+ * never finishes; the most the switch-follow row's pass took was 105 of them idle and 58 at the
+ * 96 rung. A span (`turns`) runs the turns it names and fails on nothing. A wait for work that
+ * reads a file or waits on another process (`wait`, `waitOn`) has no such bound, since no count of
+ * turns measures that work: it ends at the row's deadline, read in real time
+ * (`realTimeDeadline`), and fails there, naming what it waited for and that deadline, before the
+ * command's guard would end the row. Once its row has ended, at its guard included, every hold,
+ * wait and move of the clock throws, naming what it was waiting for and saying the row ended, and
+ * so does this call: a row its guard abandoned is over, and `setUpRow` has put real timers and
+ * `AbortSignal.timeout` back for the row after it, which may hold a fake clock of its own by
+ * then. A body parked in `waitOn` throws so once its promise settles, and stays parked if the
+ * promise never settles. So the abandoned body stops at its next wait rather than move that
+ * clock, and its end leaves the timers and `AbortSignal.timeout` as that row has them.
+ */
+export async function onPassClock<T>(body: (clock: PassClock) => Promise<T>): Promise<T> {
+  const ownRow = rowCheck();
+  /** One `settle`, then a throw, saying what the caller was at, once the row has ended. Each
+   *  caller checks the row itself before it calls this. */
+  const settleFor = async (what: string): Promise<void> => {
+    await settle();
+    stillOn(ownRow, what);
+  };
+  const timeout = AbortSignal.timeout;
+  const armed: number[] = [];
+  const holdFor = async (what: string, done: () => boolean, turns: number): Promise<void> => {
+    stillOn(ownRow, what);
+    for (let turn = 0; turn < turns && !done(); turn += 1) await settleFor(what);
+  };
+  const watchedTimeout = (ms: number) => {
+    armed.push(ms);
+    return timeout.call(AbortSignal, ms);
+  };
+  const advanceFor = async (what: string, ms: number): Promise<void> => {
+    stillOn(ownRow, what);
+    jest.advanceTimersByTime(ms);
+    await settleFor(what);
+  };
+  const clock: PassClock = {
+    hold: async (what, done) => {
+      const turns = 10_000;
+      await holdFor(`waiting for ${what}`, done, turns);
+      if (!done()) {
+        throw new Error(`${what} did not come in ${turns} turns with the test's clock held`);
+      }
+    },
+    turns: (count, why, done = () => false) =>
+      holdFor(`holding the test's clock for ${why}`, done, count),
+    run: async (what, pending, turns = 10_000) => {
+      const watch = watchSettled(pending);
+      await holdFor(`waiting for ${what}`, watch.settled, turns);
+      if (!watch.settled()) throw new Error(`${what} did not settle with the test's clock held`);
+      return await watch.promise;
+    },
+    wait: async (what, done) => {
+      const at = `waiting for ${what}`;
+      stillOn(ownRow, at);
+      await heldUntil("onPassClock's wait", what, done, () => settleFor(at));
+    },
+    waitOn: async (what, pending) => {
+      const at = `waiting for ${what}`;
+      const watched = Promise.resolve(pending);
+      let settled = false;
+      // Handled before the row's check, so a `pending` that rejects after that check threw, or
+      // after the deadline below has passed, is not left unhandled.
+      const settling = watched.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      stillOn(ownRow, at);
+      await heldUntil(
+        "onPassClock's waitOn",
+        what,
+        () => settled,
+        (deadlineReached) => Promise.race([settling, deadlineReached])
+      );
+      await settleFor(at);
+      return await watched;
+    },
+    armed,
+    advance: (ms) => advanceFor(`moving the test's clock ${ms} ms`, ms),
+    steps: async (ms, stepMs = 10) => {
+      const what = `stepping the test's clock ${ms} ms`;
+      stillOn(ownRow, what);
+      for (let moved = 0; moved < ms; moved += stepMs) await advanceFor(what, stepMs);
+    },
+    stepping: async (what, pending, withinMs, stepMs = 10) => {
+      const at = `stepping the test's clock for ${what}`;
+      const watch = watchSettled(pending);
+      stillOn(ownRow, at);
+      await settleFor(at);
+      for (let moved = 0; !watch.settled() && moved < withinMs; moved += stepMs) {
+        await advanceFor(at, stepMs);
+      }
+      if (!watch.settled()) {
+        throw new Error(`${what} did not settle within ${withinMs} ms of the test's clock`);
+      }
+      return await watch.promise;
+    },
+    now: () => Date.now(),
+  };
+  const ofBody = "waiting for the body on the test's clock";
+  const value = await onFakeTimers(async () => {
+    AbortSignal.timeout = watchedTimeout;
+    try {
+      return await body(clock);
+    } catch (error) {
+      if (ownRow()) throw error;
+      // The row ended before its body did, and its guard failed it: what the body met since goes
+      // out as the cause of an error that says so, which bun reports between the rows.
+      throw new Error(`stopped ${ofBody}: the row ended`, { cause: error });
+    } finally {
+      // Once the row has ended, `setUpRow` has put it back for the row after it.
+      if (ownRow()) AbortSignal.timeout = timeout;
+    }
+  });
+  stillOn(ownRow, ofBody);
+  return value;
+}
+
+/**
+ * Runs `body` with the Envoy timings it names, and restores whatever the process had while its
+ * row still runs (`rowCheck`). The extension factory reads them when it runs (`envoySettings`),
+ * so a test sets them before its own `envoyExtension(...)` call; every test of the files that
+ * share this harness runs in one process, so none may leak.
  */
 export async function withEnvoyTimings<T>(
   timings: {
@@ -558,11 +1100,14 @@ export async function withEnvoyTimings<T>(
   },
   body: () => Promise<T>
 ): Promise<T> {
-  const before = [
-    ["ENVOY_HEARTBEAT_MS", process.env.ENVOY_HEARTBEAT_MS],
-    ["ENVOY_PASS_DEADLINE_MS", process.env.ENVOY_PASS_DEADLINE_MS],
-    ["ENVOY_TMUX_PLACE_CACHE_MS", process.env.ENVOY_TMUX_PLACE_CACHE_MS],
-  ] as const;
+  const ownRow = rowCheck();
+  // A body its guard abandoned that only now gets here sets nothing for the row after it.
+  stillOn(ownRow, "setting the Envoy timings");
+  const restore = captureEnvironment([
+    "ENVOY_HEARTBEAT_MS",
+    "ENVOY_PASS_DEADLINE_MS",
+    "ENVOY_TMUX_PLACE_CACHE_MS",
+  ]);
   if (timings.heartbeatMs !== undefined) {
     process.env.ENVOY_HEARTBEAT_MS = String(timings.heartbeatMs);
   }
@@ -575,12 +1120,28 @@ export async function withEnvoyTimings<T>(
   try {
     return await body();
   } finally {
-    for (const [name, value] of before) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
+    if (ownRow()) restore();
   }
 }
+
+/**
+ * The `ENVOY_PASS_DEADLINE_MS` of the rows that must not lose a pass to its deadline: the three
+ * rows of `heartbeat-registration.test.ts` that wedge a pass, a role move or a stall until the row
+ * answers it, and the card-age row of `consumer-delivery-cards.test.ts` whose host moves to another
+ * session, each of which sets it through `withEnvoyTimings`. An hour, past the command's guard
+ * that each of those rows runs under. Each pass and role move is abandoned at its deadline, a
+ * real `setTimeout` of the extension (`createRegistrationState`,
+ * `src/registration-state.ts`), and at the deadline it has otherwise (the heartbeat's interval,
+ * 90 s by default, or 30 s where that interval is shorter, as the heartbeat rows' 25 ms is) a host
+ * slow enough could abandon a pass the row did not mean to. With an hour no deadline ends a
+ * correct row's pass, however slow the host, and a pass that hangs ends at the command's guard,
+ * which names the row. Each of those rows runs on the real clock and waits with `until`, and none
+ * comes near an hour.
+ * `envoySettings` takes any finite number above zero and holds it under 2 147 483 647 ms, so the
+ * hour stands. The harness's reset deletes the variable before and after every row
+ * (`resetFileState`), so it reaches no other row.
+ */
+export const UNRACED_PASS_DEADLINE_MS = 3_600_000;
 
 /**
  * Every `envoy: ENVOY_SESSION_ROLE …` line the extension logs from now on, which is the line a
@@ -589,7 +1150,7 @@ export async function withEnvoyTimings<T>(
  */
 export function sessionRoleLines(): { readonly lines: string[]; readonly stop: () => void } {
   const lines: string[] = [];
-  const stop = logger.registerLogSink((entry) => {
+  const stop = rowLogSink((entry) => {
     if (entry.level === "warn" && entry.message.startsWith("envoy: ENVOY_SESSION_ROLE ")) {
       lines.push(entry.message);
     }

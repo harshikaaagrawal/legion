@@ -1,0 +1,5 @@
+kind: Fixed
+body: 'A reference written after inline raw HTML that holds a backtick, such as ``Note <!-- ` --> dispatch://CORE-1``, is now delivered: the reader of code spans reads an HTML tag, comment, processing instruction, declaration, CDATA section or autolink as CommonMark does, the construct that starts first hiding what it holds, so a backtick inside one opens no code span. Before, it paired that backtick with a later one and read the text between as code, which muted the reference. The dashboard reads code the same way.'
+time: 2026-12-01T14:51:43.248787037Z
+custom:
+    Issue: pr6579

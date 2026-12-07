@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
-	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/pgmigrate"
@@ -26,8 +24,8 @@ const reportedDifferences = 20
 //
 // rows is a select of (row_label, node_kind, node_address, digest): one row per projection row,
 // naming the node that row says it projects and digesting the fields the row and its node
-// share. nodes is a select of (id, digest): one row per node of the kind, at any state,
-// digesting the same fields as the store holds them; the census reads those not gone
+// share. nodes is a select of (id, digest): one row per node of the kind, digesting the same
+// fields as the store holds them, of which the census compares those the store holds present
 // (presentNodes). The census holds the two against each other in both directions, so a row with
 // no node and a node with no row are each a difference.
 //
@@ -54,7 +52,7 @@ type projection struct {
 	// tuples, where it is set, holds the kind triple by triple, over the triple of holding node,
 	// tuple kind and far end, and nodes is unused. It is a
 	// select of (from_kind, from_id, kind, to_kind, to_id): one row per relation of the kind a
-	// live node states now (heldTuples). rows then answers (row_label, node_kind, node_address,
+	// present node states now (heldTuples). rows then answers (row_label, node_kind, node_address,
 	// kind, to_kind, to_id): one row per relation a projection row states, of the node it names.
 	// A row no tuple states is a difference named at the row, and a tuple no row projects one
 	// named at the tuple, so a tuple moved to the wrong far end reads as the row it left and the
@@ -71,13 +69,10 @@ type projection struct {
 	// each kind's names once: its arms read the store's log, the largest table, and the person and
 	// session kinds would otherwise each read them in their own names.
 	authored bool
-	// linked says rows and nodes read as $1 the tuple kinds a block's link is held under: the
-	// pointer attributes the installed block schema declares and `mentions` (blockLinkKinds).
-	linked bool
 	// pastBound counts the addresses this kind's row side names that are past the store's bound
 	// (graphstore.MaxAddressBytes), which the writers left unprojected on purpose: it is a full
-	// `select count(*)`, reads $1 where names is set or linked, and is empty for a kind no
-	// address of which can pass the bound. The census reports the count as a class of its own and
+	// `select count(*)`, reads $1 where names is set, and is empty for a kind no address of which
+	// can pass the bound. The census reports the count as a class of its own and
 	// excludes those addresses from both comparisons, so a row no store entry answers by design
 	// is no difference.
 	pastBound string
@@ -91,7 +86,7 @@ type projection struct {
 	// own, which the handoff's list for the root names as the test of the three old arms. Empty
 	// for a kind whose row names no node only by a defect.
 	unmarked string
-	// owed is a predicate over node.id, a live node of the kind (for a kind held triple by
+	// owed is a predicate over node.id, a present node of the kind (for a kind held triple by
 	// triple, the node holding the tuple), that holds where the node's row is owed by a writer
 	// that has not run yet rather than missing: such a node is no node-side difference. Empty for
 	// a kind whose every node has its row from the write that stated it.
@@ -102,15 +97,20 @@ type projection struct {
 	// row-side difference. Empty for a kind every writer of whose rows deletes a row in the write
 	// that ends its node.
 	rowOwed string
-	// emptyAgrees says a kind that holds no row, no live node and no unmarked row is no refusal:
+	// emptyAgrees says a kind that holds no row, no present node and no unmarked row is no refusal:
 	// one of the tie kinds, a decision's, a reading's and an answered or
 	// followed ask's, which a deployment holds none of until an agent writes a decision or a
 	// person answers an ask. Every other kind is one every store holds rows of, and checking
 	// none of it refuses.
 	emptyAgrees bool
+	// mayBeEmpty says a deployment can hold no row of this kind - no run of the command bar, no
+	// lens - so a census that checked zero rows of it proves nothing of it and refuses nothing for
+	// it either (Unpopulated leaves it out). The run and frame kinds and the visibility and state
+	// kinds of a run, a lens, a finding, a risk, a constraint and a lens kind are such kinds.
+	mayBeEmpty bool
 }
 
-// KindReport is one kind's census: how many rows and how many nodes not gone it read, and what
+// KindReport is one kind's census: how many rows and how many present nodes it read, and what
 // the two said about each other.
 type KindReport struct {
 	Kind, NodeKind, Table, Note string
@@ -131,12 +131,14 @@ type KindReport struct {
 	// own, and Unmarked is how many there are, none of them a difference (projection.unmarked).
 	CountsUnmarked bool
 	Unmarked       int64
-	// EmptyAgrees says a kind that read no row, no live node and no unmarked row is no refusal
+	// EmptyAgrees says a kind that read no row, no present node and no unmarked row is no refusal
 	// (projection.emptyAgrees).
 	EmptyAgrees bool
+	// MayBeEmpty is the kind's projection.mayBeEmpty: zero rows of it refuse nothing.
+	MayBeEmpty bool
 }
 
-// Empty reports whether the kind read no row, no live node and no unmarked row, and so holds
+// Empty reports whether the kind read no row, no present node and no unmarked row, and so holds
 // nothing to compare. A table whose rows all name no node yet holds rows still: they are the
 // earlier release's, which the census cannot hold to a node until the backfill marks them.
 func (k KindReport) Empty() bool { return k.Rows == 0 && k.Nodes == 0 && k.Unmarked == 0 }
@@ -236,11 +238,12 @@ func (r *StoreReport) Differences() int64 {
 }
 
 // Unpopulated is every kind the census checked no row of, in the order it read them, but a kind
-// that may be empty (KindReport.EmptyAgrees) and is: no row, no live node and no unmarked row.
+// that may be empty (KindReport.EmptyAgrees) and is: no row, no present node and no unmarked row;
+// and but a kind a deployment may hold none of (KindReport.MayBeEmpty).
 func (r *StoreReport) Unpopulated() []string {
 	var empty []string
 	for _, kind := range r.Kinds {
-		if kind.Rows == 0 && !(kind.EmptyAgrees && kind.Empty()) {
+		if kind.Rows == 0 && !kind.MayBeEmpty && !(kind.EmptyAgrees && kind.Empty()) {
 			empty = append(empty, kind.Kind)
 		}
 	}
@@ -252,10 +255,14 @@ func (r *StoreReport) Unpopulated() []string {
 // far end of a kind no table projects resolves. A total over the kinds is no such proof: two
 // empty sides of one kind agree, and one kind's rows say nothing about another's, so a census
 // whose comments carried every row would pass while it proved nothing of the blocks, the roles or
-// the sessions. One of the tie kinds is the one exception: no row, no node and no
+// the sessions. One of the tie kinds is one exception: no row, no node and no
 // unmarked row of it is a store nothing of that kind was written to yet, and is no refusal
 // (projection.emptyAgrees). A table of the earlier release whose rows no backfill has marked yet
-// is not that store: its kind checked no row while rows stand, and it refuses.
+// is not that store: its kind checked no row while rows stand, and it refuses. A kind a
+// deployment may hold none of - a run and its frames, and the visibility and state of a run, a
+// lens, a finding, a risk, a constraint and a lens kind - is the other: it
+// refuses nothing on zero rows alone (projection.mayBeEmpty); a driver over a corpus that holds
+// them still reads the count.
 //
 // A database the store does not exist in yet (Absent) has nothing to census. The sizing is taken
 // on just such a database (R4 reads before the first migration), and the sizing refuses nothing
@@ -276,7 +283,8 @@ func (r *StoreReport) Refused() bool {
 //
 // A difference is reported by its cause and by the row it was found at, in both directions: a
 // projection row naming no node, naming a node the store does not hold or naming one it holds
-// gone; a row whose shared fields disagree with its node's; and a node not gone no row projects.
+// gone; a row whose shared fields disagree with its node's; and a node the store holds present
+// that no row projects, named with its state.
 //
 // Two writes can state one fact twice by design and nothing here reads wrong for it: a tuple at
 // the source_event sentinel is outside both repeat keys, and the backfill writes every fact it
@@ -412,7 +420,7 @@ func currentOutOfNodes(name string, nearKinds, kinds []string) string {
 			` + graphstore.CurrentTupleRead(`t.kind, t.to_kind, t.to_id`,
 		`t.from_kind, t.from_id, t.kind, t.to_kind, t.to_id, t.asserted`,
 		`t.from_kind = near.from_kind and t.from_id = near.from_id
-			  and t.kind in ('`+strings.Join(kinds, `', '`)+`') and t.to_kind <> '`+graphstore.KindValue+`'`) + `
+			  and `+kindIn("t.kind", kinds)+` and t.to_kind <> '`+graphstore.KindValue+`'`) + `
 		) held
 		where held.asserted
 	)`
@@ -434,7 +442,7 @@ func statedOutOfNodes(name string, nearKinds, kinds []string) string {
 		cross join lateral (
 			select 1 from graph_tuples t
 			where t.from_kind = near.from_kind and t.from_id = near.from_id
-			  and t.kind in ('` + strings.Join(kinds, `', '`) + `') and t.to_kind <> '` + graphstore.KindValue + `'
+			  and ` + kindIn("t.kind", kinds) + ` and t.to_kind <> '` + graphstore.KindValue + `'
 			limit 1
 		) stated
 	)`
@@ -474,15 +482,18 @@ func relationNodes(name string, nearKinds []string) string {
 // storeOnlyRead counts, in one statement, every relation of the three kinds no table projects
 // that the store states now - the newest tuple of each (near end, far end), kept while it asserts
 // - and those of them whose far end does not resolve: a copied_from (a copy's block to the ask it
-// was copied from, graphstore.TupleCopiedFrom) resolves to a live ask node; a moved_to
-// (graphstore.TupleMovedTo) to a block that stands, which is one a document_blocks row holds,
-// reached at once or through more moved_to tuples, a cycle reaching none, or to a live ask node,
-// as a copied_from does, which ends a chain (the heading of a section that cites an answered ask
-// a person removed from its spec); and a removed_by (graphstore.TupleRemovedBy, an ask's node to
-// the person who took its block out) to a person node of the store. A far end is followed through
-// one tuple fewer than graphstore.MovedToHops, since the tuple that names it is the first of the
-// chain a citation of its near end is read through (graphstore.MovedTo), so a far end that
-// resolves here is one every resolver reaches from that near end.
+// was copied from, graphstore.TupleCopiedFrom) resolves to an ask node that is not gone; a
+// moved_to (graphstore.TupleMovedTo) to a block that stands, which is one a document_blocks row
+// holds, reached at once or through more moved_to tuples, a cycle reaching none, or to an ask
+// node that is not gone, as a copied_from does, which ends a chain (the heading of a section that
+// cites an answered ask a person removed from its spec); and a removed_by
+// (graphstore.TupleRemovedBy, an ask's node to the person who took its block out) to a person node
+// of the store. A far end is followed through one tuple fewer than graphstore.MovedToHops, since
+// the tuple that names it is the first of the chain a citation of its near end is read through
+// (graphstore.MovedTo), so a far end that resolves here is one every resolver reaches from that
+// near end. A moved_to from a document's address - the pre-mortem conversion's, from the document
+// it retires to the lens it wrote in its place - resolves to that lens where it is not gone, as
+// graphstore.MovedTo reads it, and moves no further.
 //
 // A moved_to whose chain reaches no block that stands but reaches an address in a document that
 // still owes its block index (document_block_versions.version null, as typedNodeOwed reads it) is
@@ -490,14 +501,14 @@ func relationNodes(name string, nearKinds []string) string {
 // a block its latest version holds - one past the deferral bound, or one a build before wrote
 // during the roll - and the block-index reconciliation writes it.
 //
-// The read takes the three kinds' tuples out of every block and ask node the log holds
+// The read takes the three kinds' tuples out of every block, ask and document node the log holds
 // (currentOutOfNodes), the near ends their writers state them out of - a copied_from and a
-// moved_to out of a block, a removed_by out of an ask's node - through graph_tuples_current, one
-// probe per node, and a store that holds none of them reads three zero counts. It states that
-// index's to_kind predicate, which leaves out no tuple of any of them, since none of their far
-// ends is a value.
+// moved_to out of a block, a moved_to out of a document's address, a removed_by out of an ask's
+// node - through graph_tuples_current, one probe per node, and a store that holds none of them
+// reads three zero counts. It states that index's to_kind predicate, which leaves out no tuple of
+// any of them, since none of their far ends is a value.
 var storeOnlyRead = `
-	with recursive ` + currentOutOfNodes("stated", []string{refs.BlockNodeKind, graphstore.KindAsk},
+	with recursive ` + currentOutOfNodes("stated", []string{refs.BlockNodeKind, graphstore.KindAsk, graphstore.KindArtifact},
 	[]string{graphstore.TupleCopiedFrom, graphstore.TupleMovedTo, graphstore.TupleRemovedBy}) + `,
 	followed (start, kind, address, hops, path) as (
 		select far.to_id, far.to_kind, far.to_id, 0, array[far.to_id]
@@ -514,7 +525,7 @@ var storeOnlyRead = `
 		where f.kind = '` + refs.BlockNodeKind + `' and exists (select 1 from document_blocks d where d.node_id = f.address)
 		   or f.kind = '` + graphstore.KindAsk + `' and exists (
 			select 1 from graph_nodes ask where ask.kind = '` + graphstore.KindAsk + `' and ask.id = f.address
-			  and ask.state = '` + graphstore.StateLive + `')
+			  and ask.state <> '` + graphstore.StateGone + `')
 	),
 	owing as (
 		select distinct f.start from followed f
@@ -527,11 +538,14 @@ var storeOnlyRead = `
 		select s.kind, case s.kind
 			when '` + graphstore.TupleCopiedFrom + `' then s.to_kind = '` + graphstore.KindAsk + `' and exists (
 				select 1 from graph_nodes ask where ask.kind = '` + graphstore.KindAsk + `' and ask.id = s.to_id
-				  and ask.state = '` + graphstore.StateLive + `')
+				  and ask.state <> '` + graphstore.StateGone + `')
 			when '` + graphstore.TupleRemovedBy + `' then s.to_kind = '` + graphstore.KindPerson + `' and exists (
 				select 1 from graph_nodes person where person.kind = '` + graphstore.KindPerson + `' and person.id = s.to_id)
-			else s.to_kind in ('` + refs.BlockNodeKind + `', '` + graphstore.KindAsk + `')
-			  and exists (select 1 from standing where standing.start = s.to_id)
+			else (s.to_kind in ('` + refs.BlockNodeKind + `', '` + graphstore.KindAsk + `')
+			  and exists (select 1 from standing where standing.start = s.to_id))
+			  or (s.from_kind = '` + graphstore.KindArtifact + `' and s.to_kind = '` + graphstore.KindLens + `' and exists (
+				select 1 from graph_nodes lens where lens.kind = '` + graphstore.KindLens + `' and lens.id = s.to_id
+				  and lens.state <> '` + graphstore.StateGone + `'))
 		end as resolves,
 		s.kind = '` + graphstore.TupleMovedTo + `' and s.to_kind = '` + refs.BlockNodeKind + `'
 		  and exists (select 1 from owing where owing.start = s.to_id) as left_out
@@ -590,9 +604,6 @@ func censusOfKinds(ctx context.Context, tx pgx.Tx, afterKind func(ctx context.Co
 			}
 			args = []any{names}
 		}
-		if held.linked {
-			args = []any{blockLinkKinds()}
-		}
 		kind, err := censusOfKind(ctx, tx, held, args)
 		if err != nil {
 			return nil, err
@@ -607,29 +618,17 @@ func censusOfKinds(ctx context.Context, tx pgx.Tx, afterKind func(ctx context.Co
 	return kinds, nil
 }
 
-// blockLinkKinds is the tuple kinds a block's link is held under, which the block_ref kind holds
-// its rows and its nodes to: each pointer attribute the installed block schema declares
-// (pmdoc.LinkKinds) and `mentions`, but the ties of a decision a kind of their own holds triple
-// by triple (tieProjection): a decision's shaped is a pointer of its block, and held here as well
-// it would read a correct row of a drifted decision as a difference, every row of that block
-// sharing one digest.
-func blockLinkKinds() []string {
-	return slices.DeleteFunc(append(pmdoc.LinkKinds(), "mentions"), func(kind string) bool {
-		return kind == refs.TupleShaped || kind == refs.TupleFromAsk || kind == graphstore.TupleDecidedBy
-	})
-}
-
-// censusOfKind reads one kind: how many rows and nodes not gone there are, and the differences in
+// censusOfKind reads one kind: how many rows and present nodes there are, and the differences in
 // each direction with the first reportedDifferences of them. args are what the kind's rows bind,
-// none but for a kind that binds its names (projection.names) or its link kinds
-// (projection.linked).
+// none but for a kind that binds its names (projection.names).
 //
 // The four counts are four scalar subqueries of one statement rather than four round trips, so
-// a census of seven kinds costs seven reads here and not twenty-eight. Each subquery is the
-// statement it was on its own, so each is planned and streamed exactly as before.
+// a census costs one read a kind here and not four. Each subquery is the statement it was on its
+// own, so each is planned and streamed exactly as before.
 func censusOfKind(ctx context.Context, tx pgx.Tx, held projection, args []any) (KindReport, error) {
 	kind := KindReport{Kind: held.name, NodeKind: held.nodeKind, Table: held.table, Note: held.note,
-		Triples: held.tuples != "", CountsUnmarked: held.unmarked != "", EmptyAgrees: held.emptyAgrees}
+		Triples: held.tuples != "", CountsUnmarked: held.unmarked != "", EmptyAgrees: held.emptyAgrees,
+		MayBeEmpty: held.mayBeEmpty}
 	read := sidesOf(held)
 	// pastBound and unmarked are each a scalar `select count(*)`, so each is read directly rather
 	// than wrapped in a count of its own row; a kind without the class reads zero.
@@ -784,7 +783,7 @@ func tripleRowDifferences(held projection) string {
 		select case
 			when row.node_kind is null or row.node_address is null then 'the row names no node'
 			when node.kind is null then 'the row names a node the store does not hold'
-			when node.state <> '` + graphstore.StateLive + `'
+			when node.state = '` + graphstore.StateGone + `'
 				then 'the row names a node the store holds ' || node.state
 			else 'a row no tuple states'
 		end,
@@ -792,7 +791,7 @@ func tripleRowDifferences(held projection) string {
 		from (` + held.rows + `) row (row_label, node_kind, node_address, kind, to_kind, to_id)
 		left join graph_nodes node on node.kind = row.node_kind and node.id = row.node_address
 		where (row.node_kind is null or row.node_address is null or node.kind is null
-		   or node.state <> '` + graphstore.StateLive + `'
+		   or node.state = '` + graphstore.StateGone + `'
 		   or not exists (
 			select 1 from (` + held.tuples + `) stated (from_kind, from_id, kind, to_kind, to_id)
 			where stated.from_kind = row.node_kind and stated.from_id = row.node_address
@@ -867,6 +866,8 @@ func (r *StoreReport) write(w io.Writer, verbose bool) {
 		switch {
 		case kind.EmptyAgrees && kind.Empty():
 			fmt.Fprintf(w, "census: store kind=%s holds no row and no %s: nothing of it is written yet, which is no refusal\n", kind.Kind, side)
+		case kind.Rows == 0 && kind.MayBeEmpty:
+			fmt.Fprintf(w, "census: store kind=%s checked no row, so the census proves nothing of it; a deployment may hold none, so it refuses nothing\n", kind.Kind)
 		case kind.Rows == 0:
 			fmt.Fprintf(w, "census: store kind=%s checked no row, so the census proves nothing of it\n", kind.Kind)
 		}

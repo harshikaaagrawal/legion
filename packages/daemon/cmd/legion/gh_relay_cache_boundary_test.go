@@ -51,6 +51,18 @@ func ghCacheBoundaryStore(t *testing.T, cache *ghRelayCache, uri, body string) s
 	return filepath.Join(cache.dir, ghCacheKey(request))
 }
 
+// ghCacheBoundaryPublished stores another call's answer for uri and returns the entry's path and
+// its sealed bytes. The other call seals its answer under the same token, beside this cache.
+func ghCacheBoundaryPublished(t *testing.T, uri, body string) (published string, sealed []byte) {
+	t.Helper()
+	published = ghCacheBoundaryStore(t, ghCacheBoundary(t), uri, body)
+	sealed, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return published, sealed
+}
+
 func ghCacheBoundaryHit(t *testing.T, cache *ghRelayCache, uri, body string) {
 	t.Helper()
 	request := ghCacheBoundaryRequest(t, uri)
@@ -602,6 +614,109 @@ func TestConcurrentCacheStoresKeepTheirRecordedTotalAndBound(t *testing.T) {
 	}
 	stores.Wait()
 	ghCacheBoundaryTotal(t, cache)
+}
+
+// A lookup tells a miss from a refused entry by its open's answer alone. Another call of the pod
+// may publish the key just after that open. The lookup must not count an absent key as a cache
+// error, and must not remove the entry published after its open, whether the open found the key
+// absent or refused what was there. The cache's openEntry publishes it right after the real open
+// answers: no timing decides.
+func TestALookupKeepsAnEntryPublishedAfterItsOpen(t *testing.T) {
+	t.Parallel()
+	for _, found := range []string{"absent", "refused"} {
+		t.Run(found, func(t *testing.T) {
+			t.Parallel()
+			const uri = "/repos/acme/widgets/pulls"
+			published, sealed := ghCacheBoundaryPublished(t, uri, ghRelayBody)
+			cache := ghCacheBoundary(t)
+			request := ghCacheBoundaryRequest(t, uri)
+			path := filepath.Join(cache.dir, ghCacheKey(request))
+			wantErrors := 0
+			if found == "refused" {
+				if !ghStateDir(cache.dir, cache.uid) {
+					t.Fatal("cache directory")
+				}
+				if err := os.WriteFile(path, []byte("not a cache entry"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				wantErrors = 1
+			}
+			opened := false
+			cache.openEntry = func(dir, name string, uid int) (*os.File, os.FileInfo, error) {
+				file, info, err := ghOpenPrivate(dir, name, uid)
+				if opened {
+					return file, info, err
+				}
+				opened = true
+				answered := os.IsNotExist(err)
+				if found == "refused" {
+					answered = err != nil && !os.IsNotExist(err) && info != nil
+				}
+				if !answered {
+					t.Fatalf("the open answered file=%t info=%v error=%v, want the key %s", file != nil, info, err, found)
+				}
+				// The other call renames its answer in, as ghReplaceFile publishes one.
+				if err := os.Rename(published, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+				return file, info, err
+			}
+			var cacheErrors int
+			read := cache.request(request, func() { cacheErrors++ })
+			if !opened {
+				t.Fatal("the lookup never opened its entry")
+			}
+			if read == nil || read.entry != nil || request.Header.Get("If-None-Match") != "" || cacheErrors != wantErrors {
+				t.Errorf("the lookup was no miss with %d cache errors: errors=%d validator=%q", wantErrors, cacheErrors, request.Header.Get("If-None-Match"))
+			}
+			if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, sealed) {
+				t.Fatalf("the lookup removed the entry published after its open: %v", err)
+			}
+			ghCacheBoundaryHit(t, cache, uri, ghRelayBody)
+		})
+	}
+}
+
+// A lookup that opens an entry another call then replaces, renaming its own answer over the key
+// before the open's check reads the path, is a miss: it counts no cache error and leaves the new
+// answer at the key, as for a key another call publishes after the open found it absent.
+func TestALookupMissesAnEntryReplacedAfterItsOpen(t *testing.T) {
+	// Not parallel: it replaces ghOpenAt to rename another answer over the entry it opens.
+	const uri = "/repos/acme/widgets/pulls"
+	const replacedBody = `{"replaced":true}`
+	cache := ghCacheBoundary(t)
+	path := ghCacheBoundaryStore(t, cache, uri, ghRelayBody)
+	published, sealed := ghCacheBoundaryPublished(t, uri, replacedBody)
+	openAt := ghOpenAt
+	t.Cleanup(func() { ghOpenAt = openAt })
+	replaced := false
+	ghOpenAt = func(parent int, name string) (int, error) {
+		fd, err := openAt(parent, name)
+		if err == nil && name == filepath.Base(path) && !replaced {
+			replaced = true
+			// The other call renames its answer in, as ghReplaceFile publishes one.
+			if err := os.Rename(published, path); err != nil {
+				t.Error(err)
+			}
+		}
+		return fd, err
+	}
+	var cacheErrors int
+	request := ghCacheBoundaryRequest(t, uri)
+	read := cache.request(request, func() { cacheErrors++ })
+	if !replaced {
+		t.Fatal("the lookup never opened the stored entry")
+	}
+	if read == nil || read.entry != nil || request.Header.Get("If-None-Match") != "" || cacheErrors != 0 {
+		t.Errorf("the replaced entry was no miss without cache errors: errors=%d validator=%q", cacheErrors, request.Header.Get("If-None-Match"))
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, sealed) {
+		t.Fatalf("the lookup did not leave the answer renamed over its entry: %v", err)
+	}
+	ghCacheBoundaryHit(t, cache, uri, replacedBody)
 }
 
 func TestTheCachePreservesOpaqueHeaderAndBodyBytes(t *testing.T) {

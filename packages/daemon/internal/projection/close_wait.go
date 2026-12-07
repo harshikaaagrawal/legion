@@ -58,8 +58,13 @@ func closeWaitView(issue record.Issue) (*api.CloseWaitView, error) {
 		}
 	}
 	if production := stored.Production; production != nil {
-		view.Production = &api.CloseWaitProductionView{State: production.State, Generation: production.Generation, Merge: production.MergeSHA,
-			Outcome: string(production.Outcome), NextLookAt: production.NextLookAt, Since: production.Since}
+		v := closeWaitProduction(*production)
+		view.Production = &v
+	}
+	for _, production := range stored.ProductionChecks {
+		v := closeWaitProduction(production)
+		v.OpenedAt = production.OpenedAt
+		view.ProductionChecks = append(view.ProductionChecks, v)
 	}
 	if unapproved := stored.Unapproved; unapproved != nil {
 		view.Unapproved = &api.CloseWaitUnapprovedView{Checks: unapproved.Checks, Since: unapproved.Since}
@@ -68,6 +73,11 @@ func closeWaitView(issue record.Issue) (*api.CloseWaitView, error) {
 		view.Unread = &api.CloseWaitUnreadView{Cause: unread.Cause, Since: unread.Since}
 	}
 	return view, nil
+}
+
+func closeWaitProduction(production record.WaitProduction) api.CloseWaitProductionView {
+	return api.CloseWaitProductionView{State: production.State, Generation: production.Generation, Merge: production.MergeSHA,
+		Outcome: string(production.Outcome), NextLookAt: production.NextLookAt, Since: production.Since}
 }
 
 // closeWaitIssues is the issues of a stored wait as the state shows them.

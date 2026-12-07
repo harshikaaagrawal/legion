@@ -1,14 +1,13 @@
 name: CI job claude-envoy
 
-# The steps of `.github/workflows/ci.yaml#claude-envoy` job, in a file of its own, and the private-name check of
-# the plugin it packs in a job after it (private-names, below).
+# The steps of `.github/workflows/ci.yaml#claude-envoy` job, in a file of its own.
 # ci.yaml's job of the same id calls this file, and that caller keeps `needs: changes` and the
 # whole `if:` that decides whether these steps run, so this file carries no `if:` of its own.
 #
 # The split is for the filters. This job's filter names this file beside ci.yaml, so a change to
 # these steps selects this job alone, where a change to ci.yaml selects every job.
 #
-# Each job's last step reports ci-ok for the caller: on a merge-group run its own result decides,
+# The job's last step reports ci-ok for the caller: on a merge-group run its own result decides,
 # it posts the failing ci-ok at once (.github/actions/ci-ok-report), as every job of ci.yaml ends.
 # `ci-ok-changes` carries `.github/workflows/ci.yaml#toJSON(needs.changes)` for it.
 on:
@@ -84,6 +83,20 @@ jobs:
             | jq -e --argjson contract "$contract" '.legion.daemonApiVersion == $contract' > /dev/null \
             || { echo "::error::the Claude Envoy tarball's package.json does not declare legion.daemonApiVersion $contract"; exit 1; }
         working-directory: packages/claude-envoy
+      # The packed plugin's dist/ and legion/ name nothing private: the private-name check that
+      # packages/claude-envoy/scripts/verify-build.sh leaves out, over the very bytes it tarred,
+      # which an earlier step put into the package (release-push.sh extract-built) and the step
+      # above packed. .github/actions/private-names-packed-plugin lays the tarball out in a
+      # directory of its own and runs the check there, so it reads the tarball, not this
+      # checkout's build tree. This file is a pull request's own, so the check holds no secret
+      # and runs public-only; release.yaml's claude_envoy_names runs the same action, with the
+      # deployment's term list from the release Environment, over the tarball the release
+      # publishes.
+      - name: Check the packed plugin's dist/ and legion/ name nothing private
+        uses: ./.github/actions/private-names-packed-plugin
+        with:
+          directory: ${{ github.workspace }}/out/pr-artifacts
+          public-only: 'yes'
       # The Codex plugin's package, built from the checked dist/ and packed and checked as
       # release.yaml's claude_envoy_build does, into the same artifact.
       - name: Build, pack and check the Codex plugin as the release does
@@ -92,9 +105,8 @@ jobs:
           (cd "$RUNNER_TEMP/codex-envoy" && bun pm pack --destination "$GITHUB_WORKSPACE/out/pr-artifacts")
           scripts/check-packed-skills.sh "$GITHUB_WORKSPACE"/out/pr-artifacts/sjawhar-codex-envoy-*.tgz
         working-directory: packages/claude-envoy
-      # `overwrite` lets a re-run of this job replace its first attempt's copy, which the
-      # private-names job below reads (the Claude Code plugin's tarball; the action says why the
-      # Codex one beside it is passed over).
+      # Both plugins' tarballs, for a person to download; nothing in CI reads them. `overwrite`
+      # lets a re-run of this job replace its first attempt's copy.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: claude-envoy-pr
@@ -107,37 +119,6 @@ jobs:
         with:
           check-run-id: ${{ job.check_run_id }}
 
-      - name: Report ci-ok when this job decides a merge-group run
-        if: always()
-        uses: ./.github/actions/ci-ok-report
-        with:
-          job: claude-envoy
-          changes: ${{ inputs.ci-ok-changes }}
-          job-status: ${{ job.status }}
-
-  # The packed plugin's dist/ and legion/ name nothing private: the private-name check that
-  # packages/claude-envoy/scripts/verify-build.sh leaves out, over the very bytes it tarred, which
-  # the job above put into the package (release-push.sh extract-built) and packed. A job of its
-  # own, which checks out the .github cone and runs .github/actions/private-names-packed-plugin,
-  # which downloads the tarball, lays its two directories out and runs the check, and nothing
-  # else. This file is a pull request's own, so the check holds no secret and runs public-only;
-  # release.yaml's claude_envoy_names runs the same action, with the deployment's term list from
-  # the release Environment, over the tarball the release publishes.
-  private-names:
-    needs: claude-envoy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      JOB_TIMEOUT_MINUTES: 10 # this job's timeout-minutes, for gh-read.sh's wait (check-workflow-files.sh holds the two equal)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github
-          persist-credentials: false
-      - uses: ./.github/actions/private-names-packed-plugin
-        with:
-          artifact: claude-envoy-pr
-          public-only: 'yes'
       - name: Report ci-ok when this job decides a merge-group run
         if: always()
         uses: ./.github/actions/ci-ok-report

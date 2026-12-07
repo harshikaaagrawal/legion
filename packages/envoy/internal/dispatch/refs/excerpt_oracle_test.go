@@ -21,7 +21,7 @@ import (
 
 // This file keeps main's excerpt statements, the writes and reads of the excerpt columns of refs
 // (excerpt_version, excerpt_block_id, excerpt_text) as refs/excerpts.go held them at commit
-// 6fe28d84be4f4a4ccd6f4fb80383bc728cd6e6c1, the base of dispatch://INFRA-7790: RecordExcerpts,
+// 6fe28d84be4f4a4ccd6f4fb80383bc728cd6e6c1, the base of this build's change: RecordExcerpts,
 // QueueRecordExcerpts, ExcerptsMoved, StoredExcerpts, driftedExcerptsAtQuery with the
 // DriftedExcerptsAt that runs it, ClearExcerpts and MarkStaleExcerpts, each under the name main
 // plus its own, with excerptColumns, which they bind their excerpts with. The bodies are copied as
@@ -253,15 +253,20 @@ func mainMarkStaleExcerpts(ctx context.Context, q Execer) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// The statement oracle of dispatch://INFRA-7790. The helpers below write and read databases through
-// one build's excerpt statements each, this build's (excerpts.go) or main's above. A test holds two
-// databases that took the same writes, one through main's statements alone and one through this
-// build's, to the same answers after every step: the excerpts StoredExcerpts serves, for a reader
-// who sees all and for one who may not see one document and one block, the owed mentions, the
-// documents, versions and backoff the drift lists, and the targets each write names
+// The statement oracle. The helpers below write and read databases through one build's excerpt
+// statements each, this build's (excerpts.go) or main's above, and hold this build to one rule:
+// each read of excerpts answers as main answers it, except in two classes of history in which the
+// previous build writes the one database both builds share, during the roll or after a rollback -
+// class (a), where main's answer depends on the timing of its unlocked reconciliation or marking,
+// and class (b), where a write of main's stores the cut of the text that writer read. A test holds
+// two databases that took the same writes, one through main's statements alone and one through
+// this build's, to the same answers after every step: the excerpts StoredExcerpts serves, for a
+// reader who sees all and for one who may not see one document and one block, the owed mentions,
+// the documents, versions and backoff the drift lists, and the targets each write names
 // (requireAlike). A test of one database that both builds write, as during a roll, holds every
-// stamped row of it to invariant I (requireInvariant). Where R3 lets an answer of this build differ
-// from main's, in its class (a) or (b), the test asserts that one difference (requireDifference).
+// stamped row of it to invariant I (requireInvariant). Where a history of class (a) or (b) lets an
+// answer of this build differ from main's, the test asserts that one difference
+// (requireDifference).
 
 // excerptBuild is one build's excerpt statements: those its version writes, block-index pass,
 // forms drain and reconciliation record and owe with, and those its route and reconciliation read
@@ -307,7 +312,7 @@ const excerptPassBatch = 20
 // oracleDriftLimit is the limit the oracle reads the drift with: above the number of documents any
 // of its tests holds, so that it reads the whole set of documents the reconciliation owes, not the
 // schedule of its passes, which depends on how many documents sort before each one and owe too and
-// is no answer of R3 (dispatch://INFRA-7790/artifact/plan-md).
+// is no answer the oracle holds alike.
 const oracleDriftLimit = 1000
 
 // oracleReaders are the readers the oracle reads every excerpt as: the author of the document and
@@ -956,7 +961,7 @@ func (o *excerptOracle) drift(s excerptSide) []string {
 	return lines
 }
 
-// reading is every answer of s that R3 holds alike: what its StoredExcerpts serves, the owed
+// reading is every answer of s that the oracle holds alike: what its StoredExcerpts serves, the owed
 // mentions, and what its drift lists, each a line opening with its document's name.
 func (o *excerptOracle) reading(s excerptSide) []string {
 	o.t.Helper()
@@ -1175,29 +1180,29 @@ func (o *excerptOracle) requireInvariant(step string, database *store.Store) {
 	}
 }
 
-// R3 over every state of its table: two databases holding the same documents under the same ids,
-// one written through main's statements alone and the other through this build's, each version's
-// edges through Replacement.Queue on both, answer alike after every step (each): what
-// StoredExcerpts serves of every target, to the author of a document and of a block reserved for
-// them and to another person, who may see neither; the owed mentions; the documents, versions and
-// backoff the drift lists; the targets each write's ExcerptsMoved or RecordExcerpts names; and what
-// MarkStaleExcerpts counts. Each mention is a document's own `mentions` edge, the one the route
-// lists wherever no block of the document holds the link, and one is recorded with no excerpt,
-// its reference sitting in no block.
+// The oracle's rule over every state listed below: two databases holding the same documents under
+// the same ids, one written through main's statements alone and the other through this build's,
+// each version's edges through Replacement.Queue on both, answer alike after every step (each):
+// what StoredExcerpts serves of every target, to the author of a document and of a block reserved
+// for them and to another person, who may see neither; the owed mentions; the documents, versions
+// and backoff the drift lists; the targets each write's ExcerptsMoved or RecordExcerpts names; and
+// what MarkStaleExcerpts counts. Each mention is a document's own `mentions` edge, the one the
+// route lists wherever no block of the document holds the link, and one is recorded with no
+// excerpt, its reference sitting in no block.
 //
-// The states are the rows of the plan's table: a document with mentions, and one without; a
-// version that changes no excerpt, and one that changes one; an upload of more than 2,000 blocks,
-// before its pass, after it and after a replay; an edit of that size, which records in its request
-// and owes nothing; an upload whose replacement changes nothing, before and after its pass, and a
-// document whose next version drops a mention while it is owed; a block another document cites,
-// deleted from its document; documents behind their latest version - a version written with no
-// record, documents with no freshness row as main's writers leave them, one partly behind, three
-// citing one target, the last two past the marking's first batches - read before
-// MarkStaleExcerpts, between two of its batches (each document as main's single update leaves it
-// before that update or after it), right after it and after the reconciliation records them, and a
-// document whose version 2, written with no record, changed a cut its rendered version 3 restores,
-// served at every read, never owed and counted by neither marking; and a mention rebuild-refs
-// inserts owed into a recorded document, before its record and after it.
+// The states are these: a document with mentions, and one without; a version that changes no
+// excerpt, and one that changes one; an upload of more than 2,000 blocks, before its pass, after it
+// and after a replay; an edit of that size, which records in its request and owes nothing; an
+// upload whose replacement changes nothing, before and after its pass, and a document whose next
+// version drops a mention while it is owed; a block another document cites, deleted from its
+// document; documents behind their latest version - a version written with no record, documents
+// with no freshness row as main's writers leave them, one partly behind, three citing one target,
+// the last two past the marking's first batches - read before MarkStaleExcerpts, between two of its
+// batches (each document as main's single update leaves it before that update or after it), right
+// after it and after the reconciliation records them, and a document whose version 2, written with
+// no record, changed a cut its rendered version 3 restores, served at every read, never owed and
+// counted by neither marking; and a mention rebuild-refs inserts owed into a recorded document,
+// before its record and after it.
 func TestTheExcerptStatementsAnswerAsMainOverEveryState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2117,6 +2122,108 @@ func TestMainsOwnRaceAnswersAsMainAloneAndTheBlockIndexPassRepairsIt(t *testing.
 			}
 			if row := stampedRows(t, database.Pool, document)[mention]; row != stamped(2, cutB) {
 				t.Errorf("after the block-index pass at version 2, the mention holds %+v; want version 2's cut %+v", row, stamped(2, cutB))
+			}
+		})
+	}
+}
+
+// A restart of this build during main's own race, in two orders, against a twin database written
+// by main's statements alone. A process of main, the previous build, writes two uploads too large
+// to cut during the roll: version 1, whose cut of a mention main's reconciliation reads as A, and
+// version 2, which changes the cut to B. Main's write of each sets every mention row null and
+// writes no owed row (reference_excerpt_owed), a table main does not know, so the document is owed
+// by its mention rows alone and holds no freshness row. A process of this build starts - in the
+// first order after the upload of version 2, in the second before it, while version 1 is the
+// latest - and its MarkStaleExcerpts lists the document and owes no row, the mention being owed
+// already, as main's marking on the twin owes none. main then records A at version 1, its race,
+// and this build's block-index pass at version 2 writes B stamped 2, as main's pass does on the
+// twin, whose guard writes every row stamped below its version. The pass writes that row by rule 3
+// alone, which the freshness keeps on while it is below 2: a marking that moved a document's
+// freshness to its latest version while a mention row of the document was owed would, in the first
+// order, leave the pass writing only the rows still owed, and the row serving A until the next
+// version write, where the twin serves B. After each step, what StoredExcerpts, the owed mentions
+// and the drift answer equals what the twin answers, and every stamped row meets I
+// (requireInvariant); right after main's record both serve A, the exception to I; after the pass
+// each mention row holds B stamped 2 on both databases.
+//
+// The uploads are main's because an upload too large to cut that this build writes owes its
+// document whole at its version (OweExcerpts), and the marking leaves such a document as it is,
+// whatever its mention rows hold. In both orders the marking falls between main's read and main's
+// record, which a roll reaches only where a pass outlived the session holding its lease, as when
+// its lease connection broke while the pass went on: both builds run each reconciliation pass - its
+// read, its record, and in a process's first pass the marking - under one lease
+// (docs.ReferenceExcerptLease), which a pass holds on a connection of its own until it returns.
+// The test's statements take no lease, so it drives the history such a pass makes.
+func TestARestartDuringMainsRaceLeavesTheBlockIndexPassToRepairIt(t *testing.T) {
+	t.Parallel()
+	mention := issueTarget("CORE-1")
+	textOf := func(body string) oracleText {
+		return oracleText{parts: []part{{"mention", "paragraph", body}}}.large()
+	}
+	first := textOf("The mention, as version 1 has it, cites dispatch://CORE-1.")
+	second := textOf("The mention, as version 2 has it, cites dispatch://CORE-1.")
+	for _, run := range []struct {
+		name             string
+		startBeforeLarge bool
+	}{
+		{"this build starts between main's upload of version 2 and main's record", false},
+		{"this build starts between main's read and main's upload of version 2", true},
+	} {
+		t.Run(run.name, func(t *testing.T) {
+			database := storetest.Open(t)
+			ours := excerptSide{"this build", thisBuild, database}
+			mainsOnFirst := excerptSide{"main during the roll", mainBuild, database}
+			twin := excerptSide{"main alone", mainBuild, storetest.Open(t)}
+			o := newExcerptOracle(t, ours, twin)
+			document := o.create("raced", 1, false)
+			step := func(name string) {
+				t.Helper()
+				o.requireAlike(name)
+				o.requireInvariant(name, database)
+			}
+			o.version(mainsOnFirst, document, 1, first, false)
+			o.version(twin, document, 1, first, false)
+			step("version 1, main's upload too large to cut")
+			read, twinRead := o.read(mainsOnFirst, document), o.read(twin, document)
+			start := func() {
+				t.Helper()
+				if counts := []int64{o.mark(ours, nil), o.mark(twin, nil)}; !slices.Equal(counts, []int64{0, 0}) {
+					t.Errorf("the markings at the process start owed %v mentions on this build and on the twin; want none, the mention being owed already", counts)
+				}
+				step("the process start's marking")
+			}
+			upload := func() {
+				t.Helper()
+				o.version(mainsOnFirst, document, 2, second, false)
+				o.version(twin, document, 2, second, false)
+				step("version 2, main's upload too large to cut that changes the mention's cut")
+			}
+			if run.startBeforeLarge {
+				start()
+				upload()
+			} else {
+				upload()
+				start()
+			}
+			cutA := read.excerpts[mention]
+			o.record(read)
+			o.record(twinRead)
+			step("main's record of its read of version 1")
+			for _, s := range o.sides {
+				if got, served := o.excerptOf(s, mention, document); !served || got != cutA {
+					t.Errorf("right after main's raced record, %s serves %+v (%t); want version 1's cut %+v, main's own race", s.name, got, served, cutA)
+				}
+			}
+			o.replay(ours, document)
+			o.replay(twin, document)
+			step("the block-index pass at version 2")
+			for _, s := range o.sides {
+				cutB := o.cut(s.database, document, second).excerpts
+				for target, row := range stampedRows(t, s.database.Pool, document) {
+					if want := stamped(2, cutB[target]); row != want {
+						t.Errorf("after the block-index pass at version 2, %s's mention of %s/%s holds %+v; want version 2's cut %+v", s.name, target.Kind, target.ID, row, want)
+					}
+				}
 			}
 		})
 	}

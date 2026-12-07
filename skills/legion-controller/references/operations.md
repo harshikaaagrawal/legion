@@ -26,7 +26,7 @@ These are the actions on an agent (stop, retry, suspend, resume_agent, compact a
 
 1. Run the operation, read its answer, then read the claim in `read_state`.
 2. After a refusal, ask again later: the refusal says what the claim does now. For a root with no architect claim, `compact` and `fresh_session` answer `NO_CLAIM`.
-3. While a wave runs (the summary's `wakes waiting` count is above 0), a start you raised waits its turn: ask for nothing again.
+3. While a wave runs (the summary's `wakes waiting` count is above 0), a start you raised waits its turn: ask for nothing again. A `wakes waiting unknown:` line is no count, and never 0: before you conclude that nothing waits, take the steps in `skill://legion-controller/references/operations-steps.md#a-wakes-waiting-unknown-line`.
 
 While your project is paused (the summary's `paused:` line), the daemon refuses `resume_agent`, `retry`, `compact`, `fresh_session` and `replace_pod` with `409 PROJECT_PAUSED`. Only the project's resume lifts the pause: your `resume` operation or the operator's `legion project resume`; `resume_agent` lifts none. `stop` and `suspend` still run. On `409 SUSPENDED_BY_OPERATOR`, see [An agent the operator holds](#an-agent-the-operator-holds).
 
@@ -34,10 +34,7 @@ While your project is paused (the summary's `paused:` line), the daemon refuses 
 
 Restart it only when a person asks, your deployment instructions name the case, or a change your work waits on reaches the daemon only at its boot. Never restart it to reach one agent, and never while a wave runs. `<daemon label>` is the daemon pod's label your deployment instructions give; with none, delete nothing and name the operation you lack in the day's report.
 
-1. `kubectl -n <namespace> get pods -l '<daemon label>' -o wide` lists one pod: note its name. With no pod or several, delete nothing and name it in the day's report.
-2. `kubectl -n <namespace> delete pod -l '<daemon label>'`. The daemon's Deployment makes a new pod.
-3. Read again each minute until a new pod reads `Running` with every container ready, or five minutes pass.
-4. When no new pod is `Running` five minutes after the delete, open a finding ask that names the pod and its status.
+The four steps, the pod before the delete, the delete, the read after it and the ask, are in `skill://legion-controller/references/operations-steps.md#a-restart-of-your-projects-daemon`: read them before every restart.
 
 Publish to no role topic while the restart runs: a message starts a turn that the wake pacing does not count.
 

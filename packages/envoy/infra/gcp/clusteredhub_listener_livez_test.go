@@ -19,6 +19,7 @@ import (
 // through the gauge sample the listener writes only once /v1 serves. The three probes are
 // counted, so a pod that rendered none fails here rather than passing on an empty read.
 func TestClusteredNatsHubListenerProbesReadLivezAndMetricsNeverHealthz(t *testing.T) {
+	t.Parallel()
 	template := deploymentPodTemplate(t, runClusteredHub(t, clusteredArgs()), clusteredListenerName)
 	listener := podContainer(t, template, "listener")
 

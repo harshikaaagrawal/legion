@@ -11,12 +11,17 @@
 # A fixture holds every file CI's reach names, because the check fails on a reach file that is
 # gone.
 #
-# NO CASE REACHES THE NETWORK. The check reads the package through CI_IMAGES_MANIFEST_HEAD:
-# when that variable is set, it runs the command it names once per row and reads what the
-# command prints — the HTTP status code of the manifest HEAD, and after it the
-# legion.browser-image.source-sha256 label of the image at that digest, where the stand-in
-# answers for one. Every case here sets it to `head.sh` below, which answers 200 for every
-# digest but the ones MISSING names, 404 for those, and the label LABELS pairs with a digest.
+# NO CASE REACHES THE NETWORK. Every case but one reads the package through
+# CI_IMAGES_MANIFEST_HEAD: when that variable is set, the check runs the command it names once
+# per try of each row's read and reads what the command prints — the HTTP status code of the
+# manifest HEAD, and after it the legion.browser-image.source-sha256 label of the image at that
+# digest, where the stand-in answers for one, or else a line naming the transport error that
+# try ended in. Most cases set it to `head.sh` below, which answers 200 for every digest but the
+# ones MISSING names, 404 for those, and the label LABELS pairs with a digest; the mode case and
+# the transport cases set it to `spy.sh`, which logs each digest it is asked about and answers
+# each try of a digest from a list where SPY_ANSWERS gives one. The proxy case leaves the
+# variable unset, so the check reads through urllib as it does in CI, behind an https_proxy
+# naming `proxy.py` below on 127.0.0.1, which answers for ghcr.io itself and forwards nothing.
 # So the two checks that read ghcr.io are driven by a case, and nothing is pulled.
 #
 # EVERY CASE NAMES ITS MODE. The check takes one mode: `tree` runs the checks that read the
@@ -80,14 +85,24 @@ echo "$status$label"
 SH
 chmod +x "$head_script"
 
-# The spy the mode case drives the check with: it answers 200 for every digest and writes each
-# one it was asked about to $SPY_LOG. The check reads ghcr.io through this seam alone, so a run
-# that leaves the log empty made no network read.
+# The spy the mode case and the transport cases drive the check with. It writes each digest it
+# was asked about to $SPY_LOG, which is how a case counts the reads the check made: the check
+# reads ghcr.io through this seam alone, so a run that leaves the log empty made no network
+# read. It answers 200, unless $SPY_ANSWERS holds a file named for the digest: then the digest's
+# Nth try gets that file's Nth line, and every try after its last line gets the last line. A
+# line is what the seam reads: an HTTP status code, or the name of a transport error.
 spy_script="$work/spy.sh"
 cat > "$spy_script" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "${SPY_LOG:?}"
-echo 200
+answers="${SPY_ANSWERS:-}/$1"
+if [ -z "${SPY_ANSWERS:-}" ] || [ ! -f "$answers" ]; then
+  echo 200
+  exit 0
+fi
+try=$(grep -cxF -- "$1" "$SPY_LOG")
+line=$(sed -n "${try}p" "$answers")
+echo "${line:-$(sed -n '$p' "$answers")}"
 SH
 chmod +x "$spy_script"
 
@@ -282,6 +297,25 @@ run_check() {
     "$root/.github/scripts/check-ci-images.sh" "$mode" 2>&1)
   status=$?
   set -e
+}
+
+# run_flaky <root> <digest> <answer>...: runs the package mode against that tree with spy.sh as
+# the stand-in, answering the digest's Nth try with the Nth answer and every try after them with
+# the last. Sets `out` and `status` as run_check does, and `tries` to how many times the check
+# asked the stand-in about the digest.
+run_flaky() {
+  local root=$1 digest=$2
+  shift 2
+  rm -rf "$work/answers"
+  mkdir "$work/answers"
+  printf '%s\n' "$@" > "$work/answers/$digest"
+  : > "$work/spy.log"
+  set +e
+  out=$(CI_IMAGES_MANIFEST_HEAD="$spy_script" SPY_ANSWERS="$work/answers" \
+    SPY_LOG="$work/spy.log" "$root/.github/scripts/check-ci-images.sh" package 2>&1)
+  status=$?
+  set -e
+  tries=$(grep -cxF -- "$digest" "$work/spy.log" || true)
 }
 
 # golang_next_row <root>: appends the row a Go bump's first commit lands, the next release
@@ -806,6 +840,195 @@ check "and says what copies it" "$(contains "$out" "ci.yaml's ci-images job copi
 root=$(fixture published)
 MISSING=$UNKNOWN run_check package "$root"
 check "a 404 on a digest no row holds changes nothing" "$(is "$status" 0)"
+
+echo "case: a matrix flag can select one literal service image or no service"
+for variant in pinned unpinned opaque; do
+  root=$(fixture "conditional-service-$variant")
+  case "$variant" in
+    pinned) expr="\${{ matrix.model.postgres && '$REGISTRY@$NATS' || '' }}" ;;
+    unpinned) expr="\${{ matrix.model.postgres && '$REGISTRY@$UNKNOWN' || '' }}" ;;
+    opaque) expr="\${{ matrix.model.postgres && matrix.model.image || '' }}" ;;
+  esac
+  sed -i "s~image: $REGISTRY@$NATS~image: ${expr//&/\\&}~" "$root/.github/workflows/ci.yaml"
+  run_check tree "$root"
+  case "$variant" in
+    pinned) check "the pinned literal passes" "$(is "$status" 0)" ;;
+    unpinned)
+      check "an unlisted digest fails" "$(is "$status" 1)"
+      check "the service literal is checked against the image rows" \
+        "$(contains "$out" "the nats service's image names a digest no row of .github/ci-images.yaml holds")"
+      ;;
+    opaque)
+      check "any other expression fails" "$(is "$status" 1)"
+      check "it names the unreadable service image" "$(contains "$out" "the nats service's image is .*which this check cannot read")"
+      ;;
+  esac
+done
+
+echo "case: rule 9 — a read that ends in a transport error is tried again"
+# A timeout, a refused or reset connection, an HTTP 429 or a 5xx says ghcr.io did not answer
+# that try, not what the package holds. The check tries such a read again, up to three tries,
+# and a row whose every try ended that way is refused as a row it could not read, never as one
+# the package lacks. A 404 is the package's answer, and is refused at the first try.
+root=$(fixture transport)
+run_flaky "$root" "$GOLANG" 'TimeoutError: The read operation timed out' 200
+check "a timeout and then 200 passes" "$(is "$status" 0)"
+check "at the second try" "$(is "$tries" 2)"
+check "with the row in the package" "$(contains "$out" 'holds 4 row(s), 4 of them in the package')"
+
+run_flaky "$root" "$GOLANG" 503 200
+check "an HTTP 503 and then 200 passes" "$(is "$status" 0)"
+check "at the second try" "$(is "$tries" 2)"
+
+run_flaky "$root" "$GOLANG" 'TimeoutError: The read operation timed out'
+check "a timeout at every try is refused" "$(is "$status" 1)"
+check "after three tries and no more" "$(is "$tries" 3)"
+check "naming the transport error and the tries" \
+  "$(contains "$out" "(golang-1.25.0-alpine-3d4e5f60) could not be read: a manifest HEAD ended in a transport error at each of its 3 tries (TimeoutError: The read operation timed out)")"
+check "and never as a row the package lacks" "$(is "$(contains "$out" 'is not in the package')" false)"
+
+run_flaky "$root" "$GOLANG" 404
+check "a 404 is refused" "$(is "$status" 1)"
+check "at the first try" "$(is "$tries" 1)"
+check "as a row the package lacks" "$(contains "$out" 'is not in the package: a manifest HEAD answered 404')"
+
+echo "case: rule 9 — every try of a read behind an HTTPS proxy goes through a TLS tunnel"
+# urllib's proxy handler rewrites the request object it is handed, so a try that reused the
+# object of an earlier try would reach the proxy as a plain request, its bearer token in
+# cleartext, and anyone on that path could answer 200 for the package. This case leaves
+# CI_IMAGES_MANIFEST_HEAD unset and sets https_proxy to proxy.py, which answers a CONNECT to
+# ghcr.io:443 with TLS under a certificate this case's own CA signs, the one CA SSL_CERT_FILE
+# lets the check trust. Inside the tunnel it gives out a token, answers 200 for every manifest
+# but the golang row's, and closes that one unanswered, so that HEAD is tried three times.
+root=$(fixture proxy)
+tls="$work/tls"
+mkdir "$tls"
+cat > "$tls/openssl.cnf" <<'CNF'
+[req]
+distinguished_name = name
+prompt = no
+[name]
+CN = check-ci-images.test.sh
+[ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign
+subjectKeyIdentifier = hash
+[ghcr]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:ghcr.io
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+CNF
+# openssl writes a line of dashes to stderr on success, so its stderr reaches the log only when
+# it fails.
+openssl req -x509 -config "$tls/openssl.cnf" -extensions ca -newkey ec \
+  -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 1 -subj '/CN=check-ci-images.test.sh CA' \
+  -keyout "$tls/ca.key" -out "$tls/ca.pem" 2> "$tls/openssl.err" \
+  || { cat "$tls/openssl.err" >&2; exit 1; }
+openssl req -x509 -config "$tls/openssl.cnf" -extensions ghcr -newkey ec \
+  -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 1 -subj /CN=ghcr.io \
+  -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -keyout "$tls/ghcr.key" -out "$tls/ghcr.pem" \
+  2> "$tls/openssl.err" || { cat "$tls/openssl.err" >&2; exit 1; }
+# proxy.py <check> <ca> <cert> <key> <log> <dropped digest>: runs the check's package mode
+# with that proxy on an ephemeral port of 127.0.0.1, prints what the check printed and exits
+# with its status. The proxy lives in this process, so it ends with the run. It appends to the
+# log each line it reads in the clear, and each request line it reads inside a TLS tunnel after
+# `tls `.
+cat > "$work/proxy.py" <<'PY'
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+
+check, ca, cert, key, log_path, dropped = sys.argv[1:]
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(cert, key)
+server = socket.create_server(("127.0.0.1", 0))
+written = threading.Lock()
+
+
+def log(line):
+    with written, open(log_path, "a") as out:
+        out.write(line + "\n")
+
+
+def request_line(stream):
+    line = stream.readline().decode("latin-1").rstrip("\r\n")
+    while stream.readline() not in (b"\r\n", b"\n", b""):
+        pass
+    return line
+
+
+def serve(conn):
+    conn.settimeout(10)
+    with conn:
+        first = request_line(conn.makefile("rb"))
+        log(first)
+        if not first.startswith("CONNECT "):
+            return
+        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        if first.split()[1] != "ghcr.io:443":
+            # A tunnel to anything but ghcr.io's TLS port carries its request in the clear.
+            log(request_line(conn.makefile("rb")))
+            return
+        with context.wrap_socket(conn, server_side=True) as tls:
+            inner = request_line(tls.makefile("rb"))
+            log(f"tls {inner}")
+            if inner.startswith("GET /token"):
+                body = b'{"token":"fixture-token"}'
+                head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                tls.sendall(head.encode() + body)
+            elif dropped not in inner:
+                tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            # A close_notify, so the check reads the end of the answer rather than a cut TLS stream.
+            try:
+                tls.unwrap()
+            except OSError:
+                pass
+
+
+def accept():
+    while True:
+        conn, _ = server.accept()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+
+threading.Thread(target=accept, daemon=True).start()
+proxy = f"http://127.0.0.1:{server.getsockname()[1]}"
+env = {
+    name: value
+    for name, value in os.environ.items()
+    if not name.lower().endswith("_proxy")
+    and name not in ("CI_IMAGES_MANIFEST_HEAD", "SSL_CERT_DIR")
+}
+env.update(https_proxy=proxy, HTTPS_PROXY=proxy, SSL_CERT_FILE=ca)
+done = subprocess.run([check, "package"], env=env, capture_output=True, text=True, check=False)
+sys.stdout.write(done.stdout + done.stderr)
+sys.exit(done.returncode)
+PY
+proxy_log="$work/proxy.log"
+set +e
+out=$(python3 "$work/proxy.py" "$root/.github/scripts/check-ci-images.sh" "$tls/ca.pem" \
+  "$tls/ghcr.pem" "$tls/ghcr.key" "$proxy_log" "$GOLANG" 2>&1)
+status=$?
+set -e
+proxied=$(cat "$proxy_log")
+check "a HEAD whose every try ghcr.io leaves unanswered is refused" "$(is "$status" 1)"
+check "naming the transport error and the tries" \
+  "$(contains "$out" "(golang-1.25.0-alpine-3d4e5f60) could not be read: a manifest HEAD ended in a transport error at each of its 3 tries (RemoteDisconnected: Remote end closed connection without response)")"
+check "the token was read inside a TLS tunnel" "$(contains "$proxied" '^tls GET /token?')"
+check "each of the three tries of that HEAD was read inside a TLS tunnel" \
+  "$(is "$(grep -c "^tls HEAD .*$GOLANG" "$proxy_log" || true)" 3)"
+# The property and not the whole line: the HTTP version a CONNECT names is the client's own.
+check "every line the proxy read in the clear is a CONNECT to ghcr.io:443" \
+  "$(is "$(grep -vc -e '^tls ' -e '^CONNECT ghcr\.io:443 ' "$proxy_log" || true)" 0)"
+check "no plain HEAD or GET reached the proxy" \
+  "$(is "$(contains "$proxied" '^\(HEAD\|GET\) ')" false)"
+check "and no line names port 80" "$(is "$(contains "$proxied" ':80\([ /]\|$\)')" false)"
 
 echo "case: a docker command whose image this check cannot read"
 root=$(fixture opaque-docker)

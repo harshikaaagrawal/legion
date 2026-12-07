@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -18,7 +19,36 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/pmdoc"
 )
 
-const duplicateHeadlineOptions = "StartSel=" + markStart + ", StopSel=" + markEnd + ", HighlightAll=true"
+// duplicateTitleWordsSQL is the lateral, words, that reads a candidate's title as the issues
+// trigger has the default parser read it, through search_text (0056): the parser's tokens of it,
+// numbered in the order ts_parse answers them, and for each whether its lexemes share one with
+// c.shared_lex, the statement's shared lexemes (candidateSnippet). A token's lexemes are the
+// english configuration's, as ts_debug takes them: the first dictionary of its token type that
+// knows it. ts_debug itself is not read, because it joins ts_parse to ts_token_type with no
+// order, so the order of its rows is the plan's.
+const duplicateTitleWordsSQL = `  cross join lateral (
+    select array_agg(p.token order by p.at) as tokens,
+           array_agg(coalesce((
+             select ts_lexize(m.mapdict::regdictionary, p.token)
+               from pg_ts_config_map m
+              where m.mapcfg = 'english'::regconfig and m.maptokentype = p.tokid
+              order by ts_lexize(m.mapdict::regdictionary, p.token) is null, m.mapseqno
+              limit 1) && c.shared_lex, false) order by p.at) as marked
+      from ts_parse('default', search_text(c.title)) with ordinality as p(tokid, token, at)
+  ) words`
+
+// duplicateCandidatesSQL is the select both near-copy statements end with. candidates is the
+// statement's own select of key, title, status, shared, score, shared_lex and updated_at, ordered
+// by score and then by the newest update; its first duplicateCandidateLimit rows are answered in
+// that order, each with its title's words (duplicateTitleWordsSQL), so the parser reads those
+// titles alone.
+func duplicateCandidatesSQL(candidates string) string {
+	return `select c.key, c.title, c.status, c.shared, c.score, words.tokens, words.marked
+  from (` + candidates + `
+ limit ` + strconv.Itoa(duplicateCandidateLimit) + `) c
+` + duplicateTitleWordsSQL + `
+ order by c.score desc, c.updated_at desc`
+}
 
 // duplicateCandidateLimit is how many candidates the gate names: the five a 409 has always named.
 const duplicateCandidateLimit = 5
@@ -106,10 +136,13 @@ func duplicateNamesAnotherIssue(newTitle string) string {
                  where candidate.key = named.key))`
 }
 
-// duplicateGateRollback bounds the gate's own rollback, which runs after the read whatever
-// happened to it. It is not the read's bound: it ends a rollback the database will not take,
-// so the handler is never held by one.
-const duplicateGateRollback = 2 * time.Second
+// readRollbackBound bounds the rollback of a read transaction that is rolled back on a context of
+// its own, after the read whatever happened to it: the near-copy gate's read
+// (readDuplicateCandidates), whose context is expired exactly when its bound ended the read, and
+// each read inJITOffRead runs - the issue references read, whose context can have expired at its
+// bound, and the references list read. It is not the bound of any of those reads: it ends a
+// rollback the database will not take, so the handler is never held by one.
+const readRollbackBound = 2 * time.Second
 
 // duplicateKeyLexemesQuery is what the issues trigger makes of a key of project $1
 // (0057_issues_search_trigger): the compound lexeme, the project's own word and the number.
@@ -162,14 +195,16 @@ func duplicateKeyLexemes(ctx context.Context, q queryer, project string) (map[st
 // with `union`, which takes distinct (key, lexeme, idf) before the sum, and idf is a function of
 // the lexeme.
 //
-// A candidate's headline marks the words of its title the new text shares: its query is the
-// shared lexemes, as the title rule it replaces built it.
+// A candidate's snippet is its title as written, with a word marked where its lexemes, or the
+// lexemes of one of its parts, are among the terms the check matched against that candidate: the
+// title's tokens, each with whether its lexemes hold one of the candidate's shared lexemes
+// (duplicateCandidatesSQL), read into the title as written (candidateSnippet).
 //
 // A candidate is left out when the new title names other issues than the candidate is about
 // (duplicateNamesAnotherIssue).
 //
 // Parameters: $1 project, $2 the picked lexemes, $3 their idf, $4 the new issue's ancestors,
-// $5 the lowest score to return, $6 the headline options, $7 the new title.
+// $5 the lowest score to return, $6 the new title.
 var duplicateScoreQuery = `
 with term_weights as (
   select quote_literal(w.lexeme)::tsquery as tq, w.lexeme, w.idf
@@ -195,14 +230,11 @@ scored as (
     from hits h
    group by h.key
 )
-select s.key, i.title, i.status, s.shared, s.score,
-       ts_headline('english', search_text(i.title),
-         to_tsquery('simple', (select string_agg(quote_literal(x), ' | ') from unnest(s.shared_lex) x)), $6) as headline
-  from scored s join issues i on i.key = s.key
- where s.score >= $5
-   and not (` + duplicateNamesAnotherIssue("$7") + `)
- order by s.score desc, i.updated_at desc
- limit ` + strconv.Itoa(duplicateCandidateLimit) + `
+` + duplicateCandidatesSQL(`select s.key, i.title, i.status, s.shared, s.score, s.shared_lex, i.updated_at
+    from scored s join issues i on i.key = s.key
+   where s.score >= $5
+     and not (`+duplicateNamesAnotherIssue("$6")+`)
+   order by s.score desc, i.updated_at desc`) + `
 `
 
 // duplicateEqualLexemesQuery finds the project's open issues, other than the new issue's
@@ -236,26 +268,28 @@ select s.key, i.title, i.status, s.shared, s.score,
 // a title's lexemes hold each key it names as a compound lexeme (`infra-431`), so two titles that
 // name different keys hold the same lexemes only when each also writes the other's key.
 //
+// A candidate's snippet is its title as written, with a word marked where its lexemes, or the
+// lexemes of one of its parts, are among the terms the check matched against that candidate, read
+// as duplicateScoreQuery's are (duplicateCandidatesSQL).
+//
 // Parameters: $1 project, $2 the new title, $3 the new spec as it would be stored, $4 the new
-// issue's ancestors, $5 the headline options.
+// issue's ancestors.
 var duplicateEqualLexemesQuery = `
 with new_text as (
   select title_lexemes($2) as title_lex,
          tsvector_to_array(search_vector('', search_document_text($3))) as spec_lex
 )
-select i.key, i.title, i.status, cardinality(n.title_lex)::int as shared, 1::float8 as score,
-       ts_headline('english', search_text(i.title),
-         to_tsquery('simple', (select string_agg(quote_literal(x), ' | ') from unnest(n.title_lex) x)), $5) as headline
-  from new_text n
-  join issues i
-    on i.project_key = $1 and i.status <> 'done' and i.key <> all($4::text[])
-   and i.title_lexemes = n.title_lex
-  left join artifacts a on a.issue_key = i.key and a.kind = 'doc' and a.is_primary
-  left join document_search d on d.artifact_id = a.id
- where cardinality(n.title_lex) > 0
-   and coalesce(tsvector_to_array(d.search), '{}') = n.spec_lex
- order by i.updated_at desc
- limit ` + strconv.Itoa(duplicateCandidateLimit) + `
+` + duplicateCandidatesSQL(`select i.key, i.title, i.status, cardinality(n.title_lex)::int as shared, 1::float8 as score,
+         n.title_lex as shared_lex, i.updated_at
+    from new_text n
+    join issues i
+      on i.project_key = $1 and i.status <> 'done' and i.key <> all($4::text[])
+     and i.title_lexemes = n.title_lex
+    left join artifacts a on a.issue_key = i.key and a.kind = 'doc' and a.is_primary
+    left join document_search d on d.artifact_id = a.id
+   where cardinality(n.title_lex) > 0
+     and coalesce(tsvector_to_array(d.search), '{}') = n.spec_lex
+   order by i.updated_at desc`) + `
 `
 
 // storedMarkdown is text as the store would hold it: the parse and the render every write of a
@@ -462,7 +496,7 @@ func (s *server) readDuplicateCandidates(
 	// for as long as the server lives. A read held past the bound is the ordinary case here, not
 	// the rare one, since the bound is what ends a slow one.
 	defer func() {
-		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), duplicateGateRollback)
+		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), readRollbackBound)
 		defer cancel()
 		_ = tx.Rollback(rollback)
 	}()
@@ -494,14 +528,14 @@ func (s *server) readDuplicateCandidates(
 		// whose spec mentions a stopped one. Its answer is an equality rather than a score, so
 		// floor does not apply to it - a match is 1 and nothing else is answered.
 		rows, err := tx.Query(ctx, duplicateEqualLexemesQuery,
-			project, title, storedMarkdown(spec), ancestors, duplicateHeadlineOptions)
+			project, title, storedMarkdown(spec), ancestors)
 		if err != nil {
 			return nil, err
 		}
 		return scanDuplicateCandidates(rows)
 	}
 	rows, err := tx.Query(ctx, duplicateScoreQuery,
-		project, lexemes, weights, ancestors, floor, duplicateHeadlineOptions, title)
+		project, lexemes, weights, ancestors, floor, title)
 	if err != nil {
 		return nil, err
 	}
@@ -509,19 +543,22 @@ func (s *server) readDuplicateCandidates(
 }
 
 // scanDuplicateCandidates reads the near-copy check's rows, (key, title, status, shared, score,
-// headline), and closes them.
+// the title's tokens and whether each is marked), and closes them, with each candidate's snippet
+// (candidateSnippet).
 func scanDuplicateCandidates(rows pgx.Rows) ([]scoredDuplicate, error) {
 	defer rows.Close()
 	candidates := []scoredDuplicate{}
 	for rows.Next() {
 		var candidate scoredDuplicate
-		var headline string
+		var tokens []string
+		var marked []bool
 		if err := rows.Scan(
-			&candidate.Key, &candidate.Title, &candidate.Status, &candidate.SharedTerms, &candidate.Score, &headline,
+			&candidate.Key, &candidate.Title, &candidate.Status, &candidate.SharedTerms, &candidate.Score,
+			&tokens, &marked,
 		); err != nil {
 			return nil, err
 		}
-		candidate.Snippet = markSnippet(headline)
+		candidate.Snippet = candidateSnippet(candidate.Title, tokens, marked)
 		candidate.Href = "/issues/" + candidate.Key
 		candidates = append(candidates, candidate)
 	}
@@ -529,6 +566,76 @@ func scanDuplicateCandidates(rows pgx.Rows) ([]scoredDuplicate, error) {
 		return nil, err
 	}
 	return candidates, nil
+}
+
+// candidateSnippet is a candidate's snippet: title, every byte as written and HTML-escaped, with a
+// word marked where its lexemes, or the lexemes of one of its parts (titleWords), are among the
+// terms the check matched against that candidate, each such word in a <mark>. A title is never cut
+// and never balanced. Where the title's words do not write it byte for byte (titleWords), the
+// snippet is the escaped title with no mark.
+func candidateSnippet(title string, tokens []string, marked []bool) string {
+	words, ok := titleWords(title, tokens, marked)
+	if !ok {
+		return html.EscapeString(title)
+	}
+	var snippet strings.Builder
+	for _, word := range words {
+		if word.marked {
+			snippet.WriteString("<mark>" + html.EscapeString(word.text) + "</mark>")
+		} else {
+			snippet.WriteString(html.EscapeString(word.text))
+		}
+	}
+	return snippet.String()
+}
+
+// titleWord is a word of a candidate's title, or a run of the text between two words: its text
+// and whether the snippet marks it.
+type titleWord struct {
+	text   string
+	marked bool
+}
+
+// titleWords reads title's words from tokens, the default parser's tokens of search_text(title) in
+// order, and marked, whether each token's lexemes share one with the statement's shared lexemes
+// (duplicateTitleWordsSQL). Each word is its token as title writes it: a space search_text added
+// after a sixteenth underscore-joined segment, which title does not hold, is left out. The parser
+// writes a compound (`near-copy`, an address) and then its parts, which start where the compound
+// does and write it again (`near`, `-`, `copy`), so a token is kept only where it starts where
+// the last kept token ended: the two or more tokens after a kept token that write it again are
+// its parts, skipped, and the kept token is marked where one of them is. ok is false where a
+// token stands anywhere else, or the kept tokens do not write title to its end.
+func titleWords(title string, tokens []string, marked []bool) (words []titleWord, ok bool) {
+	if len(tokens) != len(marked) {
+		return nil, false
+	}
+	at := 0
+	for index := 0; index < len(tokens); {
+		token, from := tokens[index], at
+		for offset := range len(token) {
+			switch {
+			case at < len(title) && title[at] == token[offset]:
+				at++
+			case token[offset] != ' ':
+				return nil, false
+			}
+		}
+		word := titleWord{title[from:at], marked[index]}
+		index++
+		parts, written := index, 0
+		for parts < len(tokens) && written < len(token) && strings.HasPrefix(token[written:], tokens[parts]) {
+			written += len(tokens[parts])
+			parts++
+		}
+		if written == len(token) && parts-index >= 2 {
+			for _, part := range marked[index:parts] {
+				word.marked = word.marked || part
+			}
+			index = parts
+		}
+		words = append(words, word)
+	}
+	return words, at == len(title)
 }
 
 // nearCopyScoreTerms is duplicateScoreQuery's $2 and $3: the picked lexemes and their idf, with

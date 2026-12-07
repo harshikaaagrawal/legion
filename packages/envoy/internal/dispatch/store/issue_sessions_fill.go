@@ -87,7 +87,7 @@ const fillIssueSessionsBatchTail = `pairs as (
 // FillIssueSessions fills 20261204124950's issue_sessions for the events stored before
 // 20261204124951's triggers went live, and answers how many rows it wrote (dispatch://INFRA-7766,
 // R5). Boot runs it after the migrations and before any caller of the two statements that read
-// issue_sessions starts (cmd/dispatch/main.go).
+// issue_sessions starts (cmd/dispatch/startup_database.go).
 //
 // Each batch runs in its own committed transaction under WithTransactionTracking, reading at most
 // Store.IssueSessionsFillRows rows of events (IssueSessionsFillBatch where zero) by the keyset
@@ -96,8 +96,8 @@ const fillIssueSessionsBatchTail = `pairs as (
 //   - No lock on events blocks a write: each batch takes `lock table events in access share mode
 //     nowait` (conflicting only with ACCESS EXCLUSIVE, which keeps the fill out of a deadlock cycle
 //     with a test's truncate of events), then `lock table issue_sessions in exclusive mode nowait`.
-//     On SQLSTATE 55P03 (lock_not_available), the batch rolls back, waits 10 ms honouring ctx, and
-//     tries again.
+//     On SQLSTATE 55P03 (lock_not_available), the batch rolls back, pauses 10 ms on the store's
+//     clock (Store.clk) honouring ctx, and tries again.
 //   - A write of events waits for at most one batch: a writer touches issue_sessions only in its
 //     deferred triggers at commit, taking ROW EXCLUSIVE on issue_sessions. If a batch holds
 //     EXCLUSIVE, the writer waits for that batch; when the batch commits, Postgres grants ROW
@@ -168,12 +168,8 @@ func (s *Store) fillIssueSessionsBatch(ctx context.Context, batchSize int) (int6
 			lastWaitLog = now
 			slog.Info(issueSessionsFillWaitLogLine, "retries", retries)
 		}
-		timer := time.NewTimer(issueSessionsFillLockRetry)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return 0, false, retries, ctx.Err()
-		case <-timer.C:
+		if err := s.clk().Sleep(ctx, issueSessionsFillLockRetry); err != nil {
+			return 0, false, retries, err
 		}
 	}
 }

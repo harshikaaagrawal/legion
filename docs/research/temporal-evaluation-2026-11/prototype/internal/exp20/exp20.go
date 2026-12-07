@@ -61,9 +61,6 @@ const (
 	workflowWait    = 60 * time.Second
 )
 
-// poll is one reading of the handed-out activity, taken while nobody holds it: what
-// the server says about the activity, what its history has recorded, and how many
-// times the activity's body has run.
 type poll struct {
 	n       int
 	elapsed time.Duration

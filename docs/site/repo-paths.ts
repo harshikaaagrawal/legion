@@ -20,7 +20,6 @@ type RepoPathKey = (typeof repoPathKeys)[number];
 
 const script = fileURLToPath(new URL("../../.github/scripts/repo-paths.sh", import.meta.url));
 
-/** Each `key=value` line the script printed, for this build's $GITHUB_REPOSITORY. */
 const parsed = Object.fromEntries(
   execFileSync(script, { encoding: "utf8" })
     .split("\n")
@@ -40,5 +39,4 @@ for (const key of repoPathKeys) {
   }
 }
 
-/** Every path the script derives for this build's $GITHUB_REPOSITORY. */
 export const repoPaths = parsed as Record<RepoPathKey, string>;

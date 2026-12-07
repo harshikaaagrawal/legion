@@ -25,9 +25,10 @@ type dpopTransport struct {
 
 // NewDPoPTransport is a RoundTripper that sends each request through base with a DPoP header: a
 // proof of key (typ dpop+jwt, ES256, the public key embedded) naming a fresh jti, the request's
-// method (htm), its URL without query or fragment (htu) and the time (iat), plus the server's most
-// recent nonce once it has sent one. A 400 use_dpop_nonce answer that carries a DPoP-Nonce is
-// retried once with that nonce. The helper carries no proof on the device authorization request.
+// method (htm), its URL without user info, query or fragment (htu) and the time (iat), plus the
+// server's most recent nonce once it has sent one. A 400 use_dpop_nonce answer that carries a
+// DPoP-Nonce is retried once with that nonce. The helper carries no proof on the device
+// authorization request.
 //
 // Only the public half of key ever leaves the process: the proof embeds the public JWK and
 // nothing else of the key, whether the key is one this process made, a person's box key or a pod
@@ -75,8 +76,10 @@ func (d *dpopTransport) send(r *http.Request) (*http.Response, error) {
 	d.mu.Lock()
 	nonce := d.nonce
 	d.mu.Unlock()
+	// htu is the target URI: no query and no fragment (RFC 9449 Section 4.2), and no user info,
+	// which an http(s) target URI never carries (RFC 9110 Section 4.2.4).
 	htu := *r.URL
-	htu.RawQuery, htu.Fragment = "", ""
+	htu.User, htu.RawQuery, htu.Fragment = nil, "", ""
 	compact, err := d.proof(r.Method, htu.String(), nonce, accessTokenHash(r.Header))
 	if err != nil {
 		return nil, err

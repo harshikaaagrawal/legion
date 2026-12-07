@@ -1,0 +1,6 @@
+{"type":"control_response","response":{"subtype":"success","request_id":"int-1","response":{"still_queued":[]}}}
+{"type":"system","subtype":"init","model":"claude-haiku-4-5"}
+{"type":"user","isReplay":true}
+{"type":"user","message":{"content":[{"type":"tool_result","is_error":true}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","is_error":false}]}}
+{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed"}

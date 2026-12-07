@@ -52,8 +52,6 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rawDir = process.env.WALKTHROUGH_RAW_DIR ?? join(here, "walkthrough/raw");
-/** Every file a take writes into rawDir: its sections' footage, sections.json, and the scratch
- *  directory Playwright records into. */
 const takeFiles = [
   "t1-login.cast",
   "b1-machine.webm",
@@ -135,7 +133,6 @@ async function waitForScreen(
   throw new Error(`the agent's terminal never showed ${what}:\n${screen()}`);
 }
 
-/** Types text into the agent's shell a character at a time, at a person's pace. */
 async function type(text: string): Promise<void> {
   for (const character of text) {
     tmux("send-keys", "-t", shell, "-l", character);
@@ -148,7 +145,6 @@ async function enter(): Promise<void> {
   tmux("send-keys", "-t", shell, "Enter");
 }
 
-/** The time of a cast's last event, in its own seconds. */
 function castEnd(cast: string): number {
   const lines = readFileSync(cast, "utf8").trimEnd().split("\n");
   if (lines.length < 2) throw new Error(`${cast} recorded no event`);
@@ -217,7 +213,6 @@ function hasSession(name: string): boolean {
   }
 }
 
-/** Waits for the recorder's client to attach to the agent's shell. */
 async function waitForAttached(): Promise<void> {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -307,7 +302,6 @@ async function holdOnResult(
     steps: 12,
   });
   await sleep(400);
-  // A box inside the viewport, a few pixels around the text, where the comparison looks.
   const x = Math.max(0, Math.floor(text.x) - 4);
   const y = Math.max(0, Math.floor(text.y) - 4);
   const clip = {
@@ -427,14 +421,12 @@ async function browserSection(
   }
 }
 
-/** Moves the pointer to a locator's centre in visible steps. */
 async function pointAt(page: Page, locator: Locator): Promise<void> {
   const box = await locator.boundingBox();
   if (box === null) throw new Error("pointAt: the target has no box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 25 });
 }
 
-/** Moves the pointer to a locator's centre in visible steps, then clicks it. */
 async function clickVisibly(page: Page, locator: Locator): Promise<void> {
   await pointAt(page, locator);
   await sleep(400);
@@ -446,11 +438,9 @@ async function clickVisibly(page: Page, locator: Locator): Promise<void> {
 test("record the broker walkthrough's raw footage", async ({ browser }) => {
   test.setTimeout(900_000);
   const rig = rigState();
-  // A new take replaces the files a take writes and nothing else, whatever WALKTHROUGH_RAW_DIR names.
   for (const file of takeFiles) rmSync(join(rawDir, file), { force: true, recursive: true });
   mkdirSync(rawDir, { recursive: true });
 
-  // One persistent shell on the agent machine, which every terminal section attaches to.
   tmux(
     "new-session",
     "-d",
@@ -504,7 +494,6 @@ test("record the broker walkthrough's raw footage", async ({ browser }) => {
       await hold(dispatch.machineLoginApproved(page));
     });
 
-    // T2: the login returned; a session registers with the helper and reads its enrollment.
     await waitForScreen(
       new RegExp(
         `approve only if the code matches this terminal\\n(?:.*\\n)*?${agentHost}:~/demo[#$] $`,
@@ -532,7 +521,6 @@ test("record the broker walkthrough's raw footage", async ({ browser }) => {
       await sleep(6_500);
     });
 
-    // T3: the session asks for DEMO_API_KEY; the request waits on a person.
     tmux("send-keys", "-t", shell, "clear", "Enter");
     await sleep(500);
     let requestId = "";
@@ -598,7 +586,6 @@ test("record the broker walkthrough's raw footage", async ({ browser }) => {
       await sleep(3_500);
     });
 
-    // B3: from the Inbox to Settings, where the grant is listed with its approver.
     await browserSection(browser, "b3-grants.webm", rig.dispatchUrl, async (page, hold, mark) => {
       await page.goto("/");
       await expect(dispatch.settings(page)).toBeVisible();

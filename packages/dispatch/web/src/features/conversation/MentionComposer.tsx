@@ -36,6 +36,9 @@ import { RefusableButton } from "../../components/RefusableButton";
 import { inputMethodKey } from "../../hooks/inputMethodKey";
 import { submitOnModifiedEnter } from "../../hooks/submitOnModifiedEnter";
 import { useFootInset } from "../../hooks/useFootInset";
+import { beginNamedPress, registerNamedWrite } from "../../lib/browser-timings";
+import { TIMING_ACTION, TIMING_MARK } from "../../lib/timing-contract";
+import { usePressCapture } from "../../lib/usePressCapture";
 import {
   dangerHoverBorder,
   hoverToDangerText,
@@ -565,6 +568,25 @@ export function keepFocusOnPress(event: MouseEvent<HTMLElement>): void {
     event.preventDefault();
   }
 }
+
+function isIssueComment(
+  owner: ComposerOwner,
+  kind: ComposerKind,
+  edit: unknown,
+  replyTo: SentRequest["replyTo"]
+): owner is Extract<ComposerOwner, { kind: "issue" }> {
+  return (
+    owner.kind === "issue" &&
+    kind === "comment" &&
+    edit === undefined &&
+    replyTo?.parentKind !== "message"
+  );
+}
+
+const ISSUE_COMMENT_ACTION = {
+  "data-dd-action-name": TIMING_ACTION.issueComment,
+  "data-timing-submit": "",
+};
 
 /** A refusal on the line of the issue page's box, of a send or of a file uploading into the
  *  draft, in the page's colour, as `QueryError` draws one on every other surface, and its Retry,
@@ -1188,13 +1210,17 @@ export function MentionComposer({
     outgoing,
     outlined,
   });
+  const commentAction = isIssueComment(owner, kind, edit ?? outline?.editing, replyTo)
+    ? ISSUE_COMMENT_ACTION
+    : undefined;
+  const submitPress = usePressCapture(commentAction !== undefined);
   /** Sends the draft as it stands, its whole request frozen here (`sentRequestOf`), so nothing
    *  done after this call can change where it goes. Until the server answers, one fieldset holds
    *  every control that could change or discard the draft; the held send covers that hold in this
    *  task before React draws the fieldset held. From here on the held send keeps the draft, so the
    *  unsent copy under the send name goes. A comment its host prepares goes as prepared, and not
    *  at all while the host refuses it; the field's own text is what a refusal gives back. */
-  const send = () => {
+  const send = (press: Event | undefined) => {
     const visible = readBody();
     const prepared = visible === body ? preparedComment : prepareComment(visible);
     if (prepared !== undefined && prepared.refusal !== null) return;
@@ -1204,18 +1230,29 @@ export function MentionComposer({
         dismissDiscardPrompt();
         closePicker();
         forgetUnsent();
-        return sentRequestOf(
+        const request = sentRequestOf(
           hosted,
           refused,
           composedRequest(prepared?.body ?? visible, readReplacement())
         );
+        if (
+          isIssueComment(request.owner, request.kind, request.edit, request.replyTo) &&
+          request.sendKey !== refused?.request.sendKey
+        ) {
+          registerNamedWrite(
+            request.sendKey,
+            beginNamedPress(TIMING_MARK.issueComment, press, request.owner.issueKey)
+          );
+        }
+        return request;
       },
       prepared === undefined ? undefined : { body: visible, replacement }
     );
   };
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    const press = submitPress.take(event);
     event.preventDefault();
-    if (canSubmit) send();
+    if (canSubmit) send(press);
     // Enter on the issue page's line is a press of its Send (`sendOnEnter`).
     else refusedPress();
   };
@@ -1301,7 +1338,7 @@ export function MentionComposer({
       quietTone={quietTone}
       refusal={refusal}
       refusedKind={refusedKind}
-      send={send}
+      send={() => send(undefined)}
       sending={sending}
     />
   );
@@ -1336,6 +1373,7 @@ export function MentionComposer({
     pickerIssue,
     pickerProject,
     sendBusy,
+    sendMark: commentAction,
     sending,
     sendState,
     setPickerOpen,
@@ -1381,6 +1419,7 @@ export function MentionComposer({
       frameRef={frameRef}
       heldSend={heldSend}
       outlined={outlined}
+      pressCapture={submitPress}
       submit={submit}
     >
       {outlined ? (
@@ -1596,6 +1635,8 @@ interface SharedControls {
   readonly pickerIssue: string | undefined;
   readonly pickerProject: string | undefined;
   readonly sendBusy: string | undefined;
+  /** The marks a timed issue comment's Send carries (`ISSUE_COMMENT_ACTION`), else none. */
+  readonly sendMark: typeof ISSUE_COMMENT_ACTION | undefined;
   readonly sending: boolean;
   readonly sendState: ReactNode;
   readonly setPickerOpen: (open: boolean) => void;
@@ -1731,6 +1772,7 @@ function OutlineControls({
                 : pressedReasonId
             }
             type="submit"
+            wordsMark={controls.sendMark}
           >
             {outline.send}
           </RefusableButton>
@@ -2043,6 +2085,7 @@ function ComposerControls({
         }
         pills={pills}
         sendBusy={controls.sendBusy}
+        sendMark={controls.sendMark}
         submitReason={submitReason}
         title={title}
       >

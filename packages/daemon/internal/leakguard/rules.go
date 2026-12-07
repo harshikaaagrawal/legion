@@ -249,7 +249,7 @@ func (r *RuleSet) Check(ctx context.Context, what string, records ...Record) err
 // read: it scans each record as it arrives and keeps nothing of it but its report, so its memory is
 // the record in hand, the detector's own cost of scanning it, and the report (shownReport): at most
 // maxLinesShown lines and a count of the rest. Whatever reads the records holds its own share
-// beside that, a line of a merge's diff or one file of a commit's (Guard.fileLines). None of the
+// beside that, one file of a commit's or a merge's (Guard.fileLines, Guard.mergeLines). None of the
 // pass's own memory grows with the size of the push's files.
 type pass struct {
 	ctx    context.Context

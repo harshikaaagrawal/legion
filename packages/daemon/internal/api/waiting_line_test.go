@@ -45,9 +45,9 @@ func waitingLineState() State {
 		"LEGION-40": {Part: "returned", Kind: "answered", PartPlace: 1, PartLength: 1,
 			HoldsSlot: &holds, Since: &answeredAt},
 		"LEGION-20": {Part: "starting", Kind: "queued_root", PartPlace: 1, PartLength: 2,
-			HoldsSlot: &waits, RootRank: "C", OwnRank: "C", RootKey: "LEGION-20"},
+			HoldsSlot: &waits, OwnRank: "C", RootKey: "LEGION-20"},
 		"LEGION-30": {Part: "starting", Kind: "queued_root", PartPlace: 2, PartLength: 2,
-			HoldsSlot: &waits, RootRank: "E", OwnRank: "E", RootKey: "LEGION-30"},
+			HoldsSlot: &waits, OwnRank: "E", RootKey: "LEGION-30"},
 	}
 	issues := map[string]Issue{
 		"LEGION-10": {Key: "LEGION-10", Phase: phase.Implementing, Status: "in_progress",

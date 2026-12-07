@@ -165,9 +165,7 @@ func carriedChildStops(t *testing.T, rootKey, childKey string, carry func(apply 
 
 	carry(func(id string, fact intake.Fact) {
 		t.Helper()
-		if _, err := intake.ApplyFact(ctx, pool, "dispatch", id, fact, engine, admission); err != nil {
-			t.Fatalf("apply %s: %v", id, err)
-		}
+		applyFact(t, pool, "dispatch", id, fact, engine, admission)
 	})
 	var carried *record.Issue
 	if err := store.Transact(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {

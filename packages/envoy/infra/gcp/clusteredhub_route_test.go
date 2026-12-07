@@ -40,6 +40,7 @@ func wantRouteEnv() map[string]any {
 // a secretKeyRef, and nats.conf names only the variables. The control is the hub without
 // routeAuthorization, whose values are TestClusteredNatsHubChartValues' whole.
 func TestClusteredNatsHubRouteStagesRenderInOrder(t *testing.T) {
+	t.Parallel()
 	s, err := gcp.ResolveClusteredNatsHub(clusteredArgs())
 	require.NoError(t, err)
 	require.Equal(t, wantChartValues(s.AuthConf), chartValues(t, runClusteredHub(t, clusteredArgs())),
@@ -77,6 +78,7 @@ func TestClusteredNatsHubRouteStagesRenderInOrder(t *testing.T) {
 // Beside a callout, the cluster block's merge holds the routes' ping pin and the stage's route
 // entries together, so neither replaces the other.
 func TestClusteredNatsHubRouteAuthorizationKeepsTheCalloutsRoutePing(t *testing.T) {
+	t.Parallel()
 	args := withoutTailnet(clusteredArgs())
 	args.Users = append(args.Users, authServiceUser())
 	args.AuthCallout = authCallout()
@@ -94,6 +96,7 @@ func TestClusteredNatsHubRouteAuthorizationKeepsTheCalloutsRoutePing(t *testing.
 // value, so this row gives the hub a client Service of another name: a URL built from serviceName
 // names pods that do not exist, and every route would fail to resolve.
 func TestClusteredNatsHubRouteURLsNameTheStatefulSetsPods(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	args.ServiceName = "envoy-hub-client"
 	args.RouteAuthorization = routeAuthorization("env")
@@ -109,6 +112,7 @@ func TestClusteredNatsHubRouteURLsNameTheStatefulSetsPods(t *testing.T) {
 // named <name>-headless, which would be sent the route password. The hub's namespace is in each
 // name; the row runs in two namespaces, so a name fixed to one fails the other.
 func TestClusteredNatsHubRouteURLsAreAbsolute(t *testing.T) {
+	t.Parallel()
 	for _, namespace := range []string{"envoy", "hubs"} {
 		t.Run(namespace, func(t *testing.T) {
 			args := clusteredArgs()
@@ -136,6 +140,7 @@ func TestClusteredNatsHubRouteURLsAreAbsolute(t *testing.T) {
 // by its name, once each, and no other variable. TestClusteredNatsHubRouteAuthorizationRendersAndRuns
 // reads the order in the rendered StatefulSet.
 func TestClusteredNatsHubRouteEnvKeepsThePasswordFirst(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	args.RouteAuthorization = routeAuthorization("env")
 	env := chartValues(t, runClusteredHub(t, args))["container"].(map[string]any)["env"].(map[string]any)

@@ -35,6 +35,7 @@ func TestXidWindowDeployedEventRecorded(t *testing.T) {
 	merged := time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC)
 	seedMergedPullRequest(t, ctx, traced, "acme/widgets", 601, merged, deployedIssue)
 	seedDeployRun(t, ctx, traced, 910, merged.Add(time.Hour), merged.Add(70*time.Minute), DeliveryJobConclusionSuccess)
+	attributeLinearHistory(t, ctx, traced, "acme/widgets", settings.Production())
 	broker := events.NewBroker()
 
 	var written int

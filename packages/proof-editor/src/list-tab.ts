@@ -1,5 +1,6 @@
 import { schemaCtx } from "@milkdown/core";
 import type { Ctx } from "@milkdown/kit/ctx";
+import { closeHistory } from "@milkdown/kit/prose/history";
 import { type Node, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import {
   AllSelection,
@@ -14,8 +15,11 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { listItemKeymap } from "@milkdown/preset-commonmark";
 import { liftListItem, sinkListItem } from "@milkdown/prose/schema-list";
+import { yUndoPluginKey } from "y-prosemirror";
 import { maxBlockNesting } from "./block-nesting";
+import { armListTabExit, armsListTabExit, cancelListTabExit, isListTabExit } from "./list-tab-exit";
 import { readThePage } from "./progressive-build";
+import { closeSharedUndoStep } from "./shared-undo";
 
 function withoutShortcut(shortcuts: string | string[], key: string): string | string[] {
   if (typeof shortcuts === "string") return shortcuts === key ? [] : shortcuts;
@@ -94,6 +98,7 @@ function moveSelectedItems(
   const command = outdent ? lift : sink;
   const tr = state.tr;
   let relocated: Mapping | undefined;
+  let inList = false;
 
   function appendSteps(move: Transaction): void {
     for (const step of move.steps) {
@@ -114,9 +119,27 @@ function moveSelectedItems(
     const group = EditorState.create({ doc: tr.doc, selection: new TextSelection($first, $last) });
     if (!outdent) return command(group, appendSteps);
     const itemDepth = depth - 1;
+    const list = $last.node(depth);
+    const appendLift = (lifted: Transaction) => {
+      // Native lift copies the old list's start; a newly formed sublist starts at 1.
+      // An existing sublist that receives the later items keeps its own numbering.
+      if (
+        list.type.name === "ordered_list" &&
+        list.attrs.order !== 1 &&
+        $last.indexAfter(depth) < list.childCount &&
+        $last.node(depth + 1).lastChild?.type !== list.type
+      ) {
+        const $to = lifted.selection.$to;
+        const adopted = $to.node(itemDepth).lastChild;
+        if (adopted) {
+          lifted.setNodeAttribute($to.end(itemDepth) - adopted.nodeSize, "order", 1);
+        }
+      }
+      appendSteps(lifted);
+    };
     const start = $first.after(depth);
     const end = $first.end(itemDepth);
-    if (start === end) return command(group, appendSteps);
+    if (start === end) return command(group, appendLift);
 
     // Native lift would leave following blocks in a new item, or refuse if they cannot
     // start an item. Lift with the list as the last child, then reattach the original blocks.
@@ -130,7 +153,7 @@ function moveSelectedItems(
       }
       const removed = tr.steps.length;
       appendSteps(trim);
-      appendSteps(lifted);
+      appendLift(lifted);
       const at = lifted.selection.$to.end(itemDepth);
       tr.step(new ReplaceStep(at, at, following));
       // Pair the deletion and insertion so anchors inside those blocks keep their offsets.
@@ -155,11 +178,9 @@ function moveSelectedItems(
       left,
       right,
       (item, pos, _parent, index) => {
-        if (
-          (outdent || index > 0) &&
-          touchesParagraph(item, pos, from, to) &&
-          (outdent || subtreeFits(item, indent))
-        ) {
+        const touched = touchesParagraph(item, pos, from, to);
+        if (touched) inList = true;
+        if ((outdent || index > 0) && touched && (outdent || subtreeFits(item, indent))) {
           if (first === -1) first = pos;
           last = pos;
           end = pos + item.nodeSize;
@@ -207,10 +228,21 @@ function moveSelectedItems(
   }
 
   visitBlocks(state.doc, 0, 0);
-  if (!tr.docChanged) return undefined;
+  if (!tr.docChanged) return inList ? tr : undefined;
   if (relocated) tr.setSelection(selection.map(tr.doc, relocated));
   // ProseMirror shows the selection just moved by the reader, not the page's saved location.
   return tr.scrollIntoView();
+}
+
+/** No input method is composing the key, and the editor is editable and focused. */
+function editorTakesKey(view: EditorView, event: KeyboardEvent): boolean {
+  return (
+    event.keyCode !== 229 &&
+    !event.isComposing &&
+    view.editable &&
+    !view.composing &&
+    view.hasFocus()
+  );
 }
 
 function canHandleTab(view: EditorView, event: KeyboardEvent): boolean {
@@ -219,10 +251,7 @@ function canHandleTab(view: EditorView, event: KeyboardEvent): boolean {
     !event.altKey &&
     !event.ctrlKey &&
     !event.metaKey &&
-    !event.isComposing &&
-    view.editable &&
-    !view.composing &&
-    view.hasFocus()
+    editorTakesKey(view, event)
   );
 }
 
@@ -234,6 +263,7 @@ export const listTabPlugin = $prose((ctx) => {
     props: {
       handleDOMEvents: {
         keydown(view, event) {
+          if (isListTabExit(event)) return true;
           // The DOM caret can move before selectionchange reaches ProseMirror. Read it
           // before any keymap reads the selection, including the table's cell navigation.
           if (canHandleTab(view, event)) {
@@ -243,6 +273,10 @@ export const listTabPlugin = $prose((ctx) => {
         },
       },
       handleKeyDown(view, event) {
+        if (armsListTabExit(event) && editorTakesKey(view, event)) {
+          armListTabExit(view.dom);
+          return true;
+        }
         if (!canHandleTab(view, event)) return false;
         const { state } = view;
         const { selection } = state;
@@ -251,9 +285,22 @@ export const listTabPlugin = $prose((ctx) => {
         }
         const tr = moveSelectedItems(state, selection, commands, event.shiftKey);
         if (!tr) return false;
-        view.dispatch(tr);
+        if (!tr.docChanged) return true;
+        // A description is imported just before the first edit. Never merge that import or
+        // another list key into this key's undo step, in either of the editor's undo managers.
+        // A document's shared manager ignores `stopCapturing` outside an undo, and
+        // `closeSharedUndoStep` closes its step instead (./shared-undo.ts).
+        const undo = yUndoPluginKey.getState(state)?.undoManager;
+        undo?.stopCapturing();
+        closeSharedUndoStep(view);
+        view.dispatch(closeHistory(tr));
+        undo?.stopCapturing();
+        closeSharedUndoStep(view);
         return true;
       },
     },
+    view: (view) => ({
+      destroy: () => cancelListTabExit(view.dom),
+    }),
   });
 });

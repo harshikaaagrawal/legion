@@ -26,10 +26,7 @@ import (
 	sdklog "go.temporal.io/sdk/log"
 )
 
-// Config is the command line of cmd/experiments, shared by every experiment. An
-// experiment reads only the fields its own run needs.
 type Config struct {
-	// Experiment is the number given to -experiment, 1..21.
 	Experiment int
 	// Address is the server's gRPC host:port.
 	Address string
@@ -72,15 +69,9 @@ type Config struct {
 	// experiment 13 starts as a second process so there is a process to kill.
 	// Empty means "the gwworker next to the running binary".
 	GWWorker string
-	// DTWorker is the absolute path of the built cmd/dtworker binary, which
-	// experiments 16 and 17 start as a second process. Empty means "the dtworker
-	// next to the running binary".
 	DTWorker string
 }
 
-// WorkDir is the scratch directory the experiment may write in: what -work-dir named,
-// or the system temporary directory when it named nothing. The directory exists when
-// WorkDir returns without an error.
 func WorkDir(cfg Config) (string, error) {
 	dir := cfg.WorkDir
 	if dir == "" {
@@ -92,9 +83,6 @@ func WorkDir(cfg Config) (string, error) {
 	return dir, nil
 }
 
-// RequirePostgresDSN refuses an experiment that was given no database. Experiments 7
-// to 9 and 13 to 18 measure libraries that keep their workflow state in PostgreSQL,
-// so without one there is nothing at all to measure.
 func RequirePostgresDSN(cfg Config) error {
 	if strings.TrimSpace(cfg.PostgresDSN) == "" {
 		return fmt.Errorf("experiment %d measures a library that keeps its workflow state in PostgreSQL: pass -postgres-dsn, or set LEGION_TEST_PG_DSN, to a PostgreSQL URL this process may create a database in", cfg.Experiment)
@@ -109,8 +97,6 @@ func GWWorker(cfg Config) (string, error) {
 	return executable(cfg.GWWorker, "-gw-worker", "gwworker", "go build -o %s ./cmd/gwworker")
 }
 
-// DTWorker is the cmd/dtworker binary experiments 16 and 17 start as a second
-// process: what -dt-worker named, or the dtworker beside the running binary.
 func DTWorker(cfg Config) (string, error) {
 	return executable(cfg.DTWorker, "-dt-worker", "dtworker", "go build -o %s ./cmd/dtworker")
 }
@@ -148,9 +134,6 @@ func RestateServer(cfg Config) (string, error) {
 	return executable(cfg.RestateServer, "-restate-server", "restate-server", "")
 }
 
-// executable resolves one binary flag: an absolute path that exists and can be run,
-// defaulting to a name beside the running binary. build, when it is not empty, is the
-// command that produces it, named in the error so a failed run says what to do.
 func executable(path, flag, beside, build string) (string, error) {
 	if path == "" {
 		self, err := os.Executable()
@@ -209,7 +192,6 @@ func Dial(ctx context.Context, cfg Config, timeout time.Duration) (client.Client
 	}
 }
 
-// WaitForNamespace blocks until DescribeNamespace answers for namespace, or timeout passes.
 func WaitForNamespace(ctx context.Context, c client.Client, namespace string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -226,8 +208,6 @@ func WaitForNamespace(ctx context.Context, c client.Client, namespace string, ti
 	}
 }
 
-// sleep waits for d, and reports why it stopped early: the context ended, or the
-// deadline passed.
 func sleep(ctx context.Context, deadline time.Time, d time.Duration) error {
 	if !time.Now().Add(d).Before(deadline) {
 		return fmt.Errorf("timed out")
@@ -240,7 +220,6 @@ func sleep(ctx context.Context, deadline time.Time, d time.Duration) error {
 	}
 }
 
-// Fact prints one measured value as a plain line of the experiment's output.
 func Fact(name string, value any) {
 	fmt.Printf("%s: %v\n", name, value)
 }

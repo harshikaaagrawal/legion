@@ -1,0 +1,5 @@
+exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //:flaky_test
+-----------------------------------------------------------------------------
+flaky_test: first try fails
+external/bazel_tools/tools/test/test-setup.sh: line 411: file: command not found

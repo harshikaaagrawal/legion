@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -458,9 +460,9 @@ func TestAReadOnlyResultsReadAnswersAsAWriterInEveryState(t *testing.T) {
 		first := pair.read(t, issue, "the first read")
 		standsAtBasis(t, first.writer, "k1", pair.writer.ids[0], atHead)
 		derived := checkOf(t, first.writer, "c1")
-		assertCI(t, derived, ciCheckRun, model.CIStatePass, ciConclusionSuccess,
+		assertCI(t, derived, ciCheckRun, model.CIStatePass, "success",
 			ciVerdictLineOf("c1", ciCheckRun, model.CIStatePass, headCommit))
-		assertDerived(t, derived, 11, ciCheckRun, ciConclusionSuccess, model.CIStatePass, headCommit)
+		assertDerived(t, derived, 11, ciCheckRun, "success", model.CIStatePass, headCommit)
 		first.calls(t, parityPulls, 1)
 		first.calls(t, parityCheckRuns, 1)
 	})
@@ -626,6 +628,28 @@ func TestAReadOnlyResultsReadAnswersAsAWriterInEveryState(t *testing.T) {
 		if held := parityRows(t, pair.writer.rig.database); !maps.Equal(held, want) {
 			t.Errorf("the writer's read left the rows %v, want %v", slices.Sorted(maps.Keys(held)), slices.Sorted(maps.Keys(want)))
 		}
+	})
+
+	t.Run("22 a default_branch check, nothing stored, the compare read answered GitHub's 422 not_available", func(t *testing.T) {
+		t.Parallel()
+		// GitHub answers not_available only where the branch does not carry the commit, since a
+		// branch that carries it leaves an empty diff (githubapp.Client.CommitOnBranch). So the result
+		// is at another commit, as at a compare that answers ahead, where row 10's failed read leaves
+		// it unknown.
+		notAvailable, err := os.ReadFile(filepath.Join("..", "githubapp", "testdata", "compare-not-available.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair := newParityPair(t, appKey)
+		issue := pair.issue(t, "ROR", parityDefaultBranchCheck)
+		pair.github.answersCompare(func(string, string) (int, string) {
+			return http.StatusUnprocessableEntity, string(notAvailable)
+		})
+		pair.record(t, issue, "d1", mergeCommit)
+		read := pair.read(t, issue, "the first read")
+		standsAt(t, read.writer, "d1", pair.writer.ids[0], "the writer's result off the trunk GitHub built no diff for",
+			model.CommitOtherCommit, false)
+		read.calls(t, parityCompare, 1)
 	})
 }
 
@@ -799,9 +823,9 @@ func TestACheckCIProvesIsAnsweredFromTheHeadItsFirstReadLearned(t *testing.T) {
 			t.Logf("%s answered %s, with the GitHub calls %v", stack.who, stack.summary(read), calls)
 
 			ci := checkOf(t, read, "c1")
-			assertCI(t, ci, ciCheckRun, model.CIStatePass, ciConclusionSuccess,
+			assertCI(t, ci, ciCheckRun, model.CIStatePass, "success",
 				ciVerdictLineOf("c1", ciCheckRun, model.CIStatePass, headCommit))
-			derived := assertDerived(t, ci, 11, ciCheckRun, ciConclusionSuccess, model.CIStatePass, headCommit)
+			derived := assertDerived(t, ci, 11, ciCheckRun, "success", model.CIStatePass, headCommit)
 			if basis := derived.CommitStands.Basis; basis == nil || parityBasisName(basis) != atHead {
 				t.Errorf("%s stands c1's derived result at %+v, want %s", stack.who, basis, atHead)
 			}
@@ -905,11 +929,12 @@ func (c *parityClock) set(at time.Time) {
 
 // parityGitHub is the script one stack's stand-in GitHub answers from: whether the App can read
 // parityRepo, the pull requests GitHub names for a commit of it (none until the test sets any), a
-// compare read's HTTP status and status field (200 and diverged until the test sets them), the
-// pull requests of it whose commits GitHub refuses to list for a rate limit (limitsCommitsOf),
-// the check runs it lists at each of its commits (listsRuns), and parityLinkedRepo, which the
-// stand-in holds only once the test gives it one (linksTo). A row changes it through
-// parityScript, which makes each change on the script of every stack.
+// compare read's HTTP status and status field, or for a status other than 200 the body GitHub sends
+// with it (200 and diverged until the test sets them), the pull requests of it whose commits GitHub
+// refuses to list for a rate limit (limitsCommitsOf), the check runs it lists at each of its commits
+// (listsRuns), and parityLinkedRepo, which the stand-in holds only once the test gives it one
+// (linksTo). A row changes it through parityScript, which makes each change on the script of every
+// stack.
 type parityGitHub struct {
 	mu         sync.Mutex
 	unreadable bool
@@ -1236,6 +1261,10 @@ func parityStandIn(t *testing.T, script *parityGitHub, calls *parityCalls) strin
 		}
 		if status != http.StatusOK {
 			w.WriteHeader(status)
+			if comparison != "" {
+				_, _ = fmt.Fprint(w, comparison)
+				return
+			}
 			fmt.Fprintf(w, `{"message":%q}`, http.StatusText(status))
 			return
 		}

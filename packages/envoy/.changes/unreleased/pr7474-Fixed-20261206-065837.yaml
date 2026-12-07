@@ -1,0 +1,6 @@
+kind: Fixed
+body: |-
+  A Dispatch document that holds a task item whose words were deleted and that holds another block after it loads again for every reader. Tab that moves an item under such a task and Backspace over the words of a task that holds a sublist make that item, and a paste can. The document store refused it with `409 DOC_SCHEMA`, so the document's text route, its blocks and every browser page refused the whole document. The store now writes the item as the plain item, the same list with the emptied item's box removed: the emptied item loses its checkbox, checked or not, and each block under it and each sibling keeps its text and its own checkbox. A document that already holds such an item loads with no repair. Every other list shape stores the same bytes as before.
+time: 2026-12-06T06:58:37Z
+custom:
+    Issue: pr7474

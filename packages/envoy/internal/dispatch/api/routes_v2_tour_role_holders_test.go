@@ -29,7 +29,7 @@ func roleHoldersTourSteps() []tourStep {
 		{
 			Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-set", Status: http.StatusOK,
 			Setup: func(t *testing.T, tour *routeTour) tourRequest {
-				return roleHoldersPublication(tour.issue(t), tourHolders)
+				return roleHolderPublication(tour.issue(t), tourHolders)
 			},
 			Missing: issueMissing,
 		},
@@ -39,7 +39,33 @@ func roleHoldersTourSteps() []tourStep {
 			Setup: func(t *testing.T, tour *routeTour) tourRequest {
 				issue := tour.issue(t)
 				tour.publishRoleHolders(t, issue, tourHolders)
-				return roleHoldersPublication(issue, reversed(tourHolders))
+				return roleHolderPublication(issue, reversedTour(tourHolders))
+			},
+			Missing: issueMissing,
+		},
+		{
+			Method: http.MethodGet, Pattern: "/issues/{key}/role-holder-session-set", Status: http.StatusOK,
+			Setup: func(t *testing.T, tour *routeTour) tourRequest {
+				return tourRequest{Path: map[string]string{"key": tour.issue(t).Key}, As: tourPerson("alice")}
+			},
+			Missing: issueMissing,
+		},
+		{
+			Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-session-set", Status: http.StatusOK,
+			Setup: func(t *testing.T, tour *routeTour) tourRequest {
+				issue := tour.issue(t)
+				return roleHolderPublication(issue, tourSessionHolders(issue))
+			},
+			Missing: issueMissing,
+		},
+		{
+			Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-session-set", Name: "the set it holds, in another order",
+			Status: http.StatusOK,
+			Setup: func(t *testing.T, tour *routeTour) tourRequest {
+				issue := tour.issue(t)
+				holders := tourSessionHolders(issue)
+				tour.publishRoleHolderSessionSet(t, issue, holders)
+				return roleHolderPublication(issue, reversedTour(holders))
 			},
 			Missing: issueMissing,
 		},
@@ -52,18 +78,29 @@ var tourHolders = []issueRoleHolder{
 	{Role: "tester", Session: "ses-tour-tester"},
 }
 
-// reversed is holders in the opposite order, holders itself left as it was.
-func reversed(holders []issueRoleHolder) []issueRoleHolder {
-	turned := make([]issueRoleHolder, len(holders))
-	for index, holder := range holders {
-		turned[len(holders)-1-index] = holder
+// tourSessionHolders is the by-session set the tour publishes to issue's session-set route. Two
+// sessions hold the tester: ses-tour-tester-a works the step by its claim, so the fold names it
+// over ses-tour-tester-z, which wins the session tie-break; the lock-held test asserts the fold
+// names the works-step session.
+func tourSessionHolders(issue tourIssue) []issueRoleHolderSetEntry {
+	return []issueRoleHolderSetEntry{
+		{Role: "implementer", Session: "ses-tour-implementer"},
+		{Role: "tester", Session: "ses-tour-tester-a", Claim: claimTokenOf(issue.Key, "tester"), WorksStep: true},
+		{Role: "tester", Session: "ses-tour-tester-z"},
 	}
+}
+
+// reversedTour is holders in the opposite order, holders itself left as it was.
+func reversedTour[T any](holders []T) []T {
+	turned := slices.Clone(holders)
+	slices.Reverse(turned)
 	return turned
 }
 
-// roleHoldersPublication is the publication of holders on issue as its project's Legion daemon
-// sends it: the shared token, naming the daemon's session in actor.
-func roleHoldersPublication(issue tourIssue, holders []issueRoleHolder) tourRequest {
+// roleHolderPublication is the publication of holders on issue as its project's Legion daemon sends
+// it: the shared token, naming the daemon's session in actor. holders is a v1 set or a by-session
+// set, whichever the route takes.
+func roleHolderPublication[T any](issue tourIssue, holders []T) tourRequest {
 	return tourRequest{
 		Path: map[string]string{"key": issue.Key},
 		Body: map[string]any{
@@ -79,18 +116,45 @@ func roleHoldersPublication(issue tourIssue, holders []issueRoleHolder) tourRequ
 func (tour *routeTour) publishRoleHolders(t *testing.T, issue tourIssue, holders []issueRoleHolder) issueRoleHolders {
 	t.Helper()
 	published := tour.send(t, tour.stepRoute(t, tourStep{Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-set"}),
-		roleHoldersPublication(issue, holders), "")
+		roleHolderPublication(issue, holders), "")
 	if published.Code != http.StatusOK {
 		t.Fatalf("publish the role holders of %s: %d %s", issue.Key, published.Code, published.Body.String())
 	}
 	return decodeBody[issueRoleHolders](t, published)
 }
 
+// answersWhileTheIssueLockIsHeld serves republished while another transaction holds issue's owner
+// lock, the lock a role-holder write takes before it reads the set (store.LockOwnerAndRead), and
+// answers the recorder. A no-op publication answers at once; one that would write waits on the
+// lock, which the 10 s timeout catches as a failure. The caller decodes and compares the answer.
+func (tour *routeTour) answersWhileTheIssueLockIsHeld(t *testing.T, issueKey string, republished *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	holding, err := tour.database.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin the transaction that holds the issue: %v", err)
+	}
+	defer holding.Rollback(t.Context())
+	if err := store.LockOwner(t.Context(), holding, store.IssueOwner(issueKey)); err != nil {
+		t.Fatalf("take the issue's owner lock: %v", err)
+	}
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answered <- tour.serve(republished) }()
+	select {
+	case again := <-answered:
+		return again
+	case <-time.After(10 * time.Second):
+		_ = holding.Rollback(t.Context())
+		<-answered
+		t.Fatal("the publication waited on the issue's owner lock: it wrote, where an equal publication writes nothing")
+		return nil
+	}
+}
+
 // TestV2RoleHoldersPublicationOfTheStoredSetWritesNothing: a publication naming the set an issue
-// already holds, in any order, is the no-op PUT of decision 8. It answers the stored set as it
-// stands, each pair's recorded_at kept, and makes no write: it answers while another transaction
-// holds the issue's row, which a write's lock would wait on. A publication that moves one role
-// to another session is a change, and stores it.
+// already holds, in any order, is the no-op PUT. It answers the stored set as it stands, each
+// pair's recorded_at kept, and makes no write: it answers while another transaction holds the
+// issue's owner lock, which a write takes before it reads the set (store.LockOwnerAndRead). A
+// publication that moves one role to another session is a change, and stores it.
 func TestV2RoleHoldersPublicationOfTheStoredSetWritesNothing(t *testing.T) {
 	t.Parallel()
 	tour := newRouteTour(t)
@@ -98,32 +162,13 @@ func TestV2RoleHoldersPublicationOfTheStoredSetWritesNothing(t *testing.T) {
 	issue := tour.issue(t)
 	stored := tour.publishRoleHolders(t, issue, tourHolders)
 
-	holding, err := tour.database.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin the transaction that holds the issue: %v", err)
+	republished := tour.request(t, route, roleHolderPublication(issue, reversedTour(tourHolders)), "")
+	again := tour.answersWhileTheIssueLockIsHeld(t, issue.Key, republished)
+	if again.Code != http.StatusOK {
+		t.Fatalf("the stored set again, in another order: %d %s, want 200 with the set", again.Code, again.Body.String())
 	}
-	defer holding.Rollback(t.Context())
-	if _, err := holding.Exec(t.Context(), `select key from issues where key = $1 for update`, issue.Key); err != nil {
-		t.Fatalf("lock the issue row: %v", err)
-	}
-	answered := make(chan *httptest.ResponseRecorder, 1)
-	republished := tour.request(t, route, roleHoldersPublication(issue, reversed(tourHolders)), "")
-	go func() { answered <- tour.serve(republished) }()
-	select {
-	case again := <-answered:
-		if again.Code != http.StatusOK {
-			t.Fatalf("the stored set again, in another order: %d %s, want 200 with the set", again.Code, again.Body.String())
-		}
-		if answer := decodeBody[issueRoleHolders](t, again); !sameRoleHolderAnswer(answer, stored) {
-			t.Fatalf("the stored set again answered %+v, want the set as it was stored, %+v", answer, stored)
-		}
-	case <-time.After(10 * time.Second):
-		_ = holding.Rollback(t.Context())
-		<-answered
-		t.Fatal("the stored set again waited on the lock of the issue's row: it wrote, where an equal publication writes nothing")
-	}
-	if err := holding.Rollback(t.Context()); err != nil {
-		t.Fatalf("release the issue row: %v", err)
+	if answer := decodeBody[issueRoleHolders](t, again); !sameRoleHolderAnswer(answer, stored) {
+		t.Fatalf("the stored set again answered %+v, want the set as it was stored, %+v", answer, stored)
 	}
 
 	moved := tour.publishRoleHolders(t, issue, []issueRoleHolder{tourHolders[0], {Role: "tester", Session: "ses-tour-tester-2"}})
@@ -153,30 +198,67 @@ func TestV2RoleHoldersPublicationOfAStoredSetWithDeploymentRolesWritesNothing(t 
 	}
 	stored := tour.publishRoleHolders(t, issue, holders)
 
-	holding, err := tour.database.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin the transaction that holds the issue: %v", err)
+	republished := tour.request(t, route, roleHolderPublication(issue, reversedTour(holders)), "")
+	again := tour.answersWhileTheIssueLockIsHeld(t, issue.Key, republished)
+	if again.Code != http.StatusOK {
+		t.Fatalf("the stored set again, in another order: %d %s, want 200 with the set", again.Code, again.Body.String())
 	}
-	defer holding.Rollback(t.Context())
-	if err := store.LockOwner(t.Context(), holding, store.IssueOwner(issue.Key)); err != nil {
-		t.Fatalf("take the issue's owner lock: %v", err)
+	if answer := decodeBody[issueRoleHolders](t, again); !sameRoleHolderAnswer(answer, stored) {
+		t.Fatalf("the stored set again answered %+v, want the set as it was stored, %+v", answer, stored)
 	}
-	answered := make(chan *httptest.ResponseRecorder, 1)
-	republished := tour.request(t, route, roleHoldersPublication(issue, reversed(holders)), "")
-	go func() { answered <- tour.serve(republished) }()
-	select {
-	case again := <-answered:
-		if again.Code != http.StatusOK {
-			t.Fatalf("the stored set again, in another order: %d %s, want 200 with the set", again.Code, again.Body.String())
-		}
-		if answer := decodeBody[issueRoleHolders](t, again); !sameRoleHolderAnswer(answer, stored) {
-			t.Fatalf("the stored set again answered %+v, want the set as it was stored, %+v", answer, stored)
-		}
-	case <-time.After(10 * time.Second):
-		_ = holding.Rollback(t.Context())
-		<-answered
-		t.Fatal("the stored set again waited on the issue's owner lock: it wrote, where an equal publication writes nothing")
+}
+
+// publishRoleHolderSessionSet stores holders as issue's by-session set through the role-holder-
+// session-set route, answering the set stored.
+func (tour *routeTour) publishRoleHolderSessionSet(t *testing.T, issue tourIssue, holders []issueRoleHolderSetEntry) issueRoleHolderSet {
+	t.Helper()
+	published := tour.send(t, tour.stepRoute(t, tourStep{Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-session-set"}),
+		roleHolderPublication(issue, holders), "")
+	if published.Code != http.StatusOK {
+		t.Fatalf("publish the by-session set of %s: %d %s", issue.Key, published.Code, published.Body.String())
 	}
+	return decodeBody[issueRoleHolderSet](t, published)
+}
+
+// TestV2RoleHolderSessionSetPublicationOfTheStoredSetWritesNothing: a by-session publication naming
+// the set an issue already holds, in another order, is the no-op PUT. It answers the stored set and
+// makes no write: it answers while another transaction holds the issue's owner lock, which a write
+// takes before it reads the set (store.LockOwnerAndRead). A putChangesNothing that always answered
+// false would take the lock and block.
+func TestV2RoleHolderSessionSetPublicationOfTheStoredSetWritesNothing(t *testing.T) {
+	t.Parallel()
+	tour := newRouteTour(t)
+	route := tour.stepRoute(t, tourStep{Method: http.MethodPut, Pattern: "/issues/{key}/role-holder-session-set"})
+	issue := tour.issue(t)
+	holders := tourSessionHolders(issue)
+	stored := tour.publishRoleHolderSessionSet(t, issue, holders)
+	// The assertion below guards that the fold names the tester's works-step session, ses-tour-tester-a,
+	// over ses-tour-tester-z, which wins the session tie-break. The write and the no-op check both
+	// compute the fold with foldRoleHolders, so they agree and the republication writes nothing; a
+	// check whose fold differed from the write's, naming a session the stored fold does not, would
+	// read the stored fold as drifted and block on the held lock below.
+	if fold := readRoleHolders(t, tour.handler, issue.Key); len(fold.Holders) != 2 ||
+		fold.Holders[1].Role != "tester" || fold.Holders[1].Session != "ses-tour-tester-a" {
+		t.Fatalf("the fold names %+v, want implementer and the tester's works-step session ses-tour-tester-a", fold.Holders)
+	}
+
+	republished := tour.request(t, route, roleHolderPublication(issue, reversedTour(holders)), "")
+	again := tour.answersWhileTheIssueLockIsHeld(t, issue.Key, republished)
+	if again.Code != http.StatusOK {
+		t.Fatalf("the stored by-session set again, in another order: %d %s, want 200 with the set", again.Code, again.Body.String())
+	}
+	if answer := decodeBody[issueRoleHolderSet](t, again); !sameRoleHolderSetAnswer(answer, stored) {
+		t.Fatalf("the stored by-session set again answered %+v, want the set as it was stored, %+v", answer, stored)
+	}
+}
+
+// sameRoleHolderSetAnswer reports whether two by-session answers name one issue and one set, each
+// pair recorded at one instant, with its claim and works_step (the members putChangesNothing, the
+// no-op check, compares).
+func sameRoleHolderSetAnswer(left, right issueRoleHolderSet) bool {
+	return left.Issue == right.Issue && slices.EqualFunc(left.Holders, right.Holders, func(a, b issueRoleHolderSetRecord) bool {
+		return a.Role == b.Role && a.Session == b.Session && a.Claim == b.Claim && a.WorksStep == b.WorksStep && a.RecordedAt.Equal(b.RecordedAt)
+	})
 }
 
 // sameRoleHolderAnswer reports whether two answers name one issue and one set, each pair recorded

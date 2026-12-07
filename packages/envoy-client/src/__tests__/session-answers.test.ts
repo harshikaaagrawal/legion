@@ -24,6 +24,7 @@ import { bearerCredential } from "../bearer";
 import type { ActiveDispatchConfig } from "../dispatch-config";
 import type * as SessionAnswersModule from "../session-answers";
 import {
+  decodeSessionAnswerWord,
   NO_ANSWERS_ROUTE_REASON,
   readSessionAnswers,
   renderSessionAnswerItem,
@@ -34,6 +35,8 @@ import {
   sessionAnswersChanged,
   sessionAnswersFailureLine,
   sessionAnswersSettled,
+  sessionAnswersWindow,
+  sessionAnswersWithinWindow,
   sessionAnswersWords,
 } from "../session-answers";
 
@@ -110,7 +113,7 @@ function sizedItem(id: string, target: number, after = 0): SessionAnswer {
 
 describe("renderSessionAnswers", () => {
   test("prints each item's time, person, relation, reference and owner, question, choices and words", () => {
-    expect(renderSessionAnswers([answer, comment, direct], { now: NOW })).toBe(
+    expect(renderSessionAnswers([answer, comment, direct], { now: NOW }).text).toBe(
       [
         SESSION_ANSWERS_MARKER,
         "",
@@ -225,23 +228,23 @@ describe("renderSessionAnswers", () => {
   test("a list of 7,998 or 7,999 characters is whole; at 8,000 its one item is left out", () => {
     for (const target of [7_998, 7_999]) {
       const item = sizedItem("fits", target);
-      const rendered = renderSessionAnswers([item], { now: NOW });
+      const rendered = renderSessionAnswers([item], { now: NOW }).text;
       expect(rendered).toBe(`${SESSION_ANSWERS_MARKER}\n\n${renderSessionAnswerItem(item)}`);
       expect(rendered?.length).toBe(target);
     }
-    const over = renderSessionAnswers([sizedItem("over", 8_000)], { now: NOW });
+    const over = renderSessionAnswers([sizedItem("over", 8_000)], { now: NOW }).text;
     expect(over).toBe(`${SESSION_ANSWERS_MARKER}\n\n${leftOut(1)}`);
   });
 
   test("the left-out line counts in the cap: an item fits only with the line its older items need", () => {
     const older = message("older", hoursAgo(2), "older words");
     const exact = sizedItem("exact", 7_999, 1);
-    const rendered = renderSessionAnswers([exact, older], { now: NOW });
+    const rendered = renderSessionAnswers([exact, older], { now: NOW }).text;
     expect(rendered).toBe(
       `${SESSION_ANSWERS_MARKER}\n\n${renderSessionAnswerItem(exact)}\n\n${leftOut(1)}`
     );
     expect(rendered?.length).toBe(7_999);
-    expect(renderSessionAnswers([sizedItem("past", 8_000, 1), older], { now: NOW })).toBe(
+    expect(renderSessionAnswers([sizedItem("past", 8_000, 1), older], { now: NOW }).text).toBe(
       `${SESSION_ANSWERS_MARKER}\n\n${leftOut(2)}`
     );
   });
@@ -254,7 +257,7 @@ describe("renderSessionAnswers", () => {
         message("small-2", hoursAgo(3), "small two"),
       ],
       { now: NOW }
-    );
+    ).text;
     expect(rendered).toBe(`${SESSION_ANSWERS_MARKER}\n\n${leftOut(3)}`);
   });
 
@@ -262,7 +265,7 @@ describe("renderSessionAnswers", () => {
     const items = Array.from({ length: 12 }, (_, index) =>
       message(`item-${index}`, hoursAgo(index + 1), `${index}:${"w".repeat(1_000)}`)
     );
-    const rendered = renderSessionAnswers(items, { now: NOW }) ?? "";
+    const rendered = renderSessionAnswers(items, { now: NOW }).text ?? "";
     const shown = items.filter((item) => rendered.includes(`Direct message ${item.id},`));
     expect(shown.length).toBeGreaterThan(0);
     expect(shown.length).toBeLessThan(items.length);
@@ -276,7 +279,7 @@ describe("renderSessionAnswers", () => {
     const items = Array.from({ length: 12 }, (_, index) =>
       message(`item-${index}`, hoursAgo(index + 1), `${index}:${"w".repeat(1_000)}`)
     );
-    const rendered = renderSessionAnswers(items, { now: NOW, withoutCommand: true }) ?? "";
+    const rendered = renderSessionAnswers(items, { now: NOW, withoutCommand: true }).text ?? "";
     const shown = items.filter((item) => rendered.includes(`Direct message ${item.id},`));
     expect(shown).toEqual(items.slice(0, shown.length));
     expect(rendered.length).toBeLessThan(8_000);
@@ -288,37 +291,37 @@ describe("renderSessionAnswers", () => {
         now: NOW,
         total: 2,
         withoutCommand: true,
-      })
+      }).text
     ).toEndWith("\n\n1 older item left out to stay under 8,000 characters.");
   });
 
   test("prints no left-out line when everything fits, and nothing at all when there is nothing", () => {
-    const rendered = renderSessionAnswers([answer, direct], { now: NOW });
+    const rendered = renderSessionAnswers([answer, direct], { now: NOW }).text;
     expect(rendered).not.toContain("left out");
-    expect(renderSessionAnswers([], { now: NOW })).toBeUndefined();
+    expect(renderSessionAnswers([], { now: NOW }).text).toBeUndefined();
   });
 
   test("counts the items a server's max_chars did not send, unless the window has moved past them", () => {
     const items = [message("a", hoursAgo(1), "one"), message("b", hoursAgo(2), "two")];
-    expect(renderSessionAnswers(items, { now: NOW, total: 9 })).toEndWith(`\n\n${leftOut(7)}`);
+    expect(renderSessionAnswers(items, { now: NOW, total: 9 }).text).toEndWith(`\n\n${leftOut(7)}`);
     // Once a sent item is past 72 hours, every unsent one, older still, is too.
     const aged = [message("a", hoursAgo(1), "one"), message("b", hoursAgo(73), "two")];
-    expect(renderSessionAnswers(aged, { now: NOW, total: 9 })).not.toContain("left out");
+    expect(renderSessionAnswers(aged, { now: NOW, total: 9 }).text).not.toContain("left out");
   });
 
   test("filters a cached item by the 72 hours again at render", () => {
     const items = [message("recent", hoursAgo(71), "recent"), message("old", hoursAgo(73), "old")];
-    const rendered = renderSessionAnswers(items, { now: NOW }) ?? "";
+    const rendered = renderSessionAnswers(items, { now: NOW }).text ?? "";
     expect(rendered).toContain("Direct message recent,");
     expect(rendered).not.toContain("Direct message old,");
-    expect(renderSessionAnswers(items, { now: NOW + 2 * 3_600_000 })).toBeUndefined();
+    expect(renderSessionAnswers(items, { now: NOW + 2 * 3_600_000 }).text).toBeUndefined();
   });
 
   test("a cached list keeps the first line and names its read time and why this read failed on the second", () => {
     const rendered = renderSessionAnswers([direct], {
       now: NOW,
       cached: { readAt: "2026-10-27T11:59:00.000Z", reason: "token\n  revoked" },
-    });
+    }).text;
     expect(rendered?.split("\n").slice(0, 2)).toEqual([
       SESSION_ANSWERS_MARKER,
       "As read at 2026-10-27T11:59:00.000Z; this read failed: token revoked.",
@@ -330,13 +333,72 @@ describe("renderSessionAnswers", () => {
       renderSessionAnswers([direct], {
         now: NOW,
         cached: { readAt: "2026-10-27T11:59:00.000Z", reason },
-      })?.split("\n")[1];
+      }).text?.split("\n")[1];
     expect(secondLine("Dispatch is restarting, so a retry may succeed.")).toBe(
       "As read at 2026-10-27T11:59:00.000Z; this read failed: Dispatch is restarting, so a retry may succeed."
     );
     expect(secondLine("Is the computer able to access the url?")).toBe(
       "As read at 2026-10-27T11:59:00.000Z; this read failed: Is the computer able to access the url?"
     );
+  });
+});
+
+test("the renderer returns actual kind/id identities and none for expired or capped items", () => {
+  const old = message("old", hoursAgo(73), "Expired.");
+  const sameId = { ...comment, id: direct.id };
+  const tooBig = message("too-big", hoursAgo(1), "x".repeat(9_000));
+  const rendered = renderSessionAnswers([old, direct, sameId, tooBig, answer], { now: NOW });
+  expect(rendered.shown).toEqual([
+    { kind: "message", id: direct.id },
+    { kind: "comment", id: direct.id },
+  ]);
+  expect(rendered.text).toBe(
+    [
+      SESSION_ANSWERS_MARKER,
+      renderSessionAnswerItem(direct),
+      renderSessionAnswerItem(sameId),
+      leftOut(2),
+    ].join("\n\n")
+  );
+  expect(renderSessionAnswers([old], { now: NOW })).toEqual({ text: undefined, shown: [] });
+  expect(renderSessionAnswers([tooBig, direct], { now: NOW }).shown).toEqual([]);
+});
+
+describe("session answers window and word helpers", () => {
+  test("the window includes its exact boundary and rejects invalid item times", () => {
+    const boundary = message("boundary", SINCE, "At the boundary.");
+    const before = message("before", new Date(Date.parse(SINCE) - 1).toISOString(), "Too old.");
+    const invalid = message("invalid", "not a time", "No readable time.");
+    const items = [direct, boundary, before, invalid];
+    expect(sessionAnswersWithinWindow(items, NOW)).toEqual([direct, boundary]);
+    expect(sessionAnswersWindow(items, NOW)).toEqual({
+      words: sessionAnswersWords([direct, boundary]),
+      since: SINCE,
+    });
+  });
+
+  test("word decoding exposes identities and keeps time-only and invalid-word comparison behavior", () => {
+    const [word] = sessionAnswersWords([direct]);
+    expect(decodeSessionAnswerWord(word ?? "")).toEqual({
+      kind: direct.kind,
+      id: direct.id,
+      at: Date.parse(direct.at),
+    });
+    const timeOnly = JSON.stringify([null, null, null, hoursAgo(73)]);
+    expect(decodeSessionAnswerWord(timeOnly)).toEqual({
+      kind: undefined,
+      id: undefined,
+      at: Date.parse(hoursAgo(73)),
+    });
+    expect(sessionAnswersChanged([timeOnly], [], SINCE)).toBe(false);
+    for (const invalid of ["not JSON", "{}", "null"]) {
+      expect(decodeSessionAnswerWord(invalid)).toBeUndefined();
+      expect(sessionAnswersChanged([invalid], [], SINCE)).toBe(true);
+    }
+    for (const invalidTime of ['["message","m"]', '["message","m",null,"not a time"]']) {
+      expect(decodeSessionAnswerWord(invalidTime)?.at).toBeNaN();
+      expect(sessionAnswersChanged([invalidTime], [], SINCE)).toBe(true);
+    }
   });
 });
 
@@ -711,7 +773,7 @@ describe("readSessionAnswers", () => {
       now: () => NOW,
     });
     expect(read).toEqual({
-      text: renderSessionAnswers(recent, { now: NOW }),
+      text: renderSessionAnswers(recent, { now: NOW }).text,
       source: "fresh",
       readAt: new Date(NOW).toISOString(),
       words: sessionAnswersWords(recent),
@@ -727,6 +789,66 @@ describe("readSessionAnswers", () => {
       total: 2,
       items: recent,
     });
+  });
+
+  test("opt-in snapshots retain structured fresh and cached items without changing ordinary reads or stored history", async () => {
+    const root = stateDir();
+    const session = newSession();
+    const dispatch = dispatchAt();
+    let failing = false;
+    const { fetchImpl } = fakeDispatchFetch({
+      handler: () => (failing ? json({}) : listed([answer, comment, direct])),
+    });
+    const options = { session, dispatch, env: envAt(root), fetchImpl, now: () => NOW };
+    const fresh = await readSessionAnswers({ ...options, includeSnapshot: true });
+    expect(fresh.snapshot).toEqual({
+      items: [answer, comment, direct],
+      options: { now: NOW, total: 3, asOf: undefined },
+      shown: [
+        { kind: answer.kind, id: answer.id },
+        { kind: comment.kind, id: comment.id },
+        { kind: direct.kind, id: direct.id },
+      ],
+    });
+    failing = true;
+    const cached = await readSessionAnswers({ ...options, includeSnapshot: true });
+    expect(cached.source).toBe("cache");
+    expect(cached.snapshot).toEqual({
+      items: [answer, comment, direct],
+      options: {
+        now: NOW,
+        total: 3,
+        cached: {
+          readAt: new Date(NOW).toISOString(),
+          reason: "Dispatch answered with something that is not an answers list",
+        },
+        withoutCommand: false,
+        asOf: undefined,
+      },
+      shown: [
+        { kind: answer.kind, id: answer.id },
+        { kind: comment.kind, id: comment.id },
+        { kind: direct.kind, id: direct.id },
+      ],
+    });
+    const ordinary = await readSessionAnswers(options);
+    expect(ordinary.snapshot).toBeUndefined();
+    expect(ordinary.text).toBe(cached.text);
+    expect(JSON.parse(readFileSync(cacheFile(root, session), "utf8")).items).toEqual([
+      answer,
+      comment,
+      direct,
+    ]);
+    const reopened = newSession();
+    mkdirSync(join(root, "sessions", reopened), { recursive: true });
+    writeFileSync(cacheFile(root, reopened), readFileSync(cacheFile(root, session)));
+    const fromDisk = await readSessionAnswers({
+      ...options,
+      session: reopened,
+      includeSnapshot: true,
+    });
+    expect(fromDisk.source).toBe("cache");
+    expect(fromDisk.snapshot).toEqual(cached.snapshot);
   });
 
   test("with no list ever read, a failed read carries the failure line naming why", async () => {
@@ -810,7 +932,7 @@ describe("readSessionAnswers", () => {
       else expect(read.reason).toMatch(reason);
       const failed = read.reason ?? "";
       expect(read).toEqual({
-        text: renderSessionAnswers(recent, { now: later, cached: { readAt, reason: failed } }),
+        text: renderSessionAnswers(recent, { now: later, cached: { readAt, reason: failed } }).text,
         source: "cache",
         readAt,
         words: expect.any(Array),
@@ -955,7 +1077,7 @@ describe("readSessionAnswers", () => {
         now: NOW,
         cached: { readAt, reason: NO_ANSWERS_ROUTE_REASON },
         withoutCommand: true,
-      })
+      }).text
     );
     expect(read.text?.split("\n").at(-1)).toMatch(
       /^\d+ older items left out to stay under 8,000 characters\.$/
@@ -1015,7 +1137,7 @@ describe("readSessionAnswers", () => {
           readAt,
           reason: `Dispatch at ${dispatch.url} is unreachable: TypeError (message withheld). If the Dispatch URL changed, restart this agent process so it picks up the new configuration.`,
         },
-      })
+      }).text
     );
   });
 
@@ -1070,7 +1192,7 @@ describe("readSessionAnswers", () => {
     const fromA = readSessionAnswers({ ...options, dispatch: a });
     const fromB = await readSessionAnswers({ ...options, dispatch: b });
     expect(fromB).toEqual({
-      text: renderSessionAnswers([direct], { now: NOW }),
+      text: renderSessionAnswers([direct], { now: NOW }).text,
       source: "fresh",
       readAt: new Date(NOW).toISOString(),
       words: sessionAnswersWords([direct]),
@@ -1078,7 +1200,7 @@ describe("readSessionAnswers", () => {
     });
     expect(calls.map((call) => call.url.host)).toEqual([hostOf(a), hostOf(b)]);
     pendingA.resolve(listed(recent));
-    expect((await fromA).text).toBe(renderSessionAnswers(recent, { now: NOW }));
+    expect((await fromA).text).toBe(renderSessionAnswers(recent, { now: NOW }).text);
   });
 
   test("a session id that is not one plain path segment keeps its list in memory only", async () => {
@@ -1158,7 +1280,7 @@ describe("readSessionAnswers", () => {
       renderSessionAnswers(recent, {
         now: NOW,
         cached: { readAt: new Date(NOW).toISOString(), reason: "INTERNAL: database is down" },
-      })
+      }).text
     );
   });
 
@@ -1313,7 +1435,7 @@ describe("readSessionAnswers", () => {
         now: NOW,
         cached: { readAt, reason: NO_ANSWERS_ROUTE_REASON },
         withoutCommand: true,
-      }),
+      }).text,
       source: "cache",
       readAt,
       words: expect.any(Array),
@@ -1380,7 +1502,7 @@ describe("readSessionAnswers", () => {
     const off = { enabled: false, notice: null, error: notRun } as const;
     const readAt = new Date(NOW).toISOString();
     const fromA: SessionAnswersRead = {
-      text: renderSessionAnswers(recent, { now: NOW, cached: { readAt, reason: notRun } }),
+      text: renderSessionAnswers(recent, { now: NOW, cached: { readAt, reason: notRun } }).text,
       source: "cache",
       readAt,
       words: expect.any(Array),
@@ -1649,7 +1771,7 @@ describe("readSessionAnswers under a token that carries a cut", () => {
     });
     const options = { session, dispatch: dispatchAt(), env: envAt(stateDir()), fetchImpl };
     const atCut: SessionAnswersRead = {
-      text: renderSessionAnswers([written], { now: cutAt, asOf: cut }),
+      text: renderSessionAnswers([written], { now: cutAt, asOf: cut }).text,
       source: "fresh",
       readAt: expect.any(String),
       words: sessionAnswersWords([written]),

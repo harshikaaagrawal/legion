@@ -40,44 +40,59 @@ const (
 // before the handling has begun, not while it is held, and, once it is released, with the three
 // lines already logged. Both ways a start's client fails are here: a start check that fails, which
 // closes a client that was the constructor's to return (checkedStart), and an ensure of the stream
-// the grant refuses, which closes the connection before it is the client's (startClient).
+// the grant refuses, which closes the connection before it is the client's (startClient). Each
+// row's client writes its lines to a logger of the row's own (WithLogger) and reads its credential
+// from an environment of the row's own (WithEnvironment), so the rows run in parallel.
 func TestAFailedStartTryHasFinishedClosingWhenItReturns(t *testing.T) {
-	// Not parallel: it calls t.Setenv (NATS_NKEY_SEED) and swaps the default logger
-	// (logtest.SetDefault), both of which the whole process shares.
+	t.Parallel()
 	errCheck := errors.New("the start check failed")
 	for _, row := range []struct {
 		name string
-		// server starts the row's server and answers its URL, on the test's goroutine.
-		server func(t *testing.T) string
-		// connect is the constructor under test, run on a goroutine of its own.
-		connect func(urls []string, options ...ConnectOption) (*Client, error)
+		// server starts the row's server and answers its URL and the environment the constructor
+		// reads its credential from (WithEnvironment), on the test's goroutine.
+		server func(t *testing.T) (url string, environment func(string) (string, bool))
+		// connect is the constructor under test, run on a goroutine of its own. It takes the row's
+		// t, for a client whose JetStream requests wait to the row's give-up (answered).
+		connect func(t *testing.T, urls []string, options ...ConnectOption) (*Client, error)
 		want    error
 	}{
 		{
-			name:   "a start check that fails",
-			server: func(t *testing.T) string { return testnats.URL(t) },
-			connect: func(urls []string, options ...ConnectOption) (*Client, error) {
+			name: "a start check that fails",
+			// The URL names the user of the test's own account, so the environment holds nothing.
+			server: func(t *testing.T) (string, func(string) (string, bool)) {
+				return testnats.URL(t), testnats.SeedOnly("")
+			},
+			// Its one JetStream request, the start's read of the deployed stream's subjects, waits
+			// its own firstStreamSubjectsRead (readDeployedSubjects), and no verdict reads it.
+			connect: func(_ *testing.T, urls []string, options ...ConnectOption) (*Client, error) {
 				return Connect(urls, append(options, WithStartCheck(func(*Client) error { return errCheck }))...)
 			},
 			want: errCheck,
 		},
 		{
 			name: "an ensure of the stream the grant refuses",
-			server: func(t *testing.T) string {
+			server: func(t *testing.T) (string, func(string) (string, bool)) {
 				seed, public := testnats.User(t)
 				grant := testnats.StartNkeyGranted(t, public, "_INBOX.>", jsAPI("INFO"), jsAPI("STREAM.CREATE", Stream))
-				t.Setenv("NATS_NKEY_SEED", seed)
-				return grant.URL
+				return grant.URL, testnats.SeedOnly(seed)
 			},
-			connect: ConnectOwningStream,
-			want:    ErrPublishDenied,
+			// The ensure's read of the stream is the request the grant refuses, and the row needs
+			// that refusal as its answer, so the client's requests wait to the test's give-up.
+			connect: func(t *testing.T, urls []string, options ...ConnectOption) (*Client, error) {
+				return ConnectOwningStream(urls, answered(t, options...)...)
+			},
+			want: ErrPublishDenied,
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			// records is the handler of the client's own logger (WithLogger): nats.go's callbacks
+			// for the connection (options) and the recovery (c.log) write the three lines through it
+			// on both rows' paths, the start that fails before the connection is the client's
+			// (startClient) among them.
 			var records logtest.Recorder
-			logtest.SetDefault(t, &records)
 			name := "failed-start-" + t.Name()
-			url := row.server(t)
+			url, environment := row.server(t)
 
 			entered, release := make(chan struct{}), make(chan struct{})
 			var enter, releasing sync.Once
@@ -95,7 +110,7 @@ func TestAFailedStartTryHasFinishedClosingWhenItReturns(t *testing.T) {
 			}
 			returned := make(chan outcome, 1)
 			go func() {
-				client, err := row.connect([]string{url}, WithName(name), WithClosedHook(hold), WithCloseSettleBound(closeHeldBound))
+				client, err := row.connect(t, []string{url}, WithEnvironment(environment), WithName(name), WithLogger(slog.New(&records)), WithClosedHook(hold), WithCloseSettleBound(closeHeldBound))
 				returned <- outcome{client, err}
 			}()
 			fail := func(got outcome, when string) {
@@ -113,12 +128,15 @@ func TestAFailedStartTryHasFinishedClosingWhenItReturns(t *testing.T) {
 			case <-testwait.Context(t).Done():
 				t.Fatal("the client's handling of the failed start's close had not begun by the test's deadline")
 			}
-			// A window, not a wait: the constructor must not return while the close's handling is
-			// held, and closeHeldWindow is how long the test holds it to show that.
+			// The constructor must not return while the close's handling is held, so the test holds
+			// it for closeHeldWindow and then reads, without waiting, whether the constructor
+			// returned. A Span and that read rather than Quiet, so a client the constructor returned
+			// inside the span is closed (fail).
+			testwait.Span(t, closeHeldWindow, "no state reaches a return while the close is held, since the client the constructor waits on is not the test's until it returns; no later action does, since the one left is the release, which ends the hold; synctest.Wait does not, since the constructor dials a real NATS server, whose network I/O a bubble does not wait for")
 			select {
 			case got := <-returned:
 				fail(got, "while the client's handling of its close was held")
-			case <-time.After(closeHeldWindow):
+			default:
 			}
 			releaseClose()
 			got := testwait.Receive(t, "the constructor to return once the close it held was released", returned)

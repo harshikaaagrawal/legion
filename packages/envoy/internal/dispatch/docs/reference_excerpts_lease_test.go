@@ -66,9 +66,9 @@ func TestTwoExcerptReconciliationRunnersNeverPassAtOnceAndBothPass(t *testing.T)
 	runExcerpts(t, func(ctx context.Context) { other.RunReferenceExcerptReconciliation(ctx, secondLeases, nil) })
 	// The second runner's boot attempt and at least one retry find the lease held.
 	waitFor(t, 30*time.Second, "the second runner to find the lease held twice", func() bool {
-		return countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass skipped", referenceExcerptLease) >= 2
+		return countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass skipped", ReferenceExcerptLease) >= 2
 	})
-	if ran := countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass ran", referenceExcerptLease); ran != 0 {
+	if ran := countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass ran", ReferenceExcerptLease); ran != 0 {
 		t.Fatalf("%d passes ran while the first one was held inside its pass; want none:\n%s", ran, logs.Lines("lease="))
 	}
 
@@ -76,7 +76,7 @@ func TestTwoExcerptReconciliationRunnersNeverPassAtOnceAndBothPass(t *testing.T)
 		t.Fatalf("release reference_excerpt_freshness: %v", err)
 	}
 	waitFor(t, 30*time.Second, "both runners to run a pass of their own", func() bool {
-		return countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass ran", referenceExcerptLease) == 2
+		return countExcerptLeaseLines(logs.String(), "dispatch duty: leased pass ran", ReferenceExcerptLease) == 2
 	})
 	if isOwed(t, database, document) {
 		t.Fatal("the document's mention is still owed after both passes")

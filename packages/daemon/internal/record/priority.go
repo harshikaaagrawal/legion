@@ -73,15 +73,6 @@ func (p Priority) String() string {
 	return ""
 }
 
-// band is where p's band stands in the waiting line, lower first: P0 to P3 in their order, and
-// NoPriority, an entry with no priority (PriorityOf), after P3 (Waiting).
-func (p Priority) band() uint8 {
-	if p == NoPriority {
-		return uint8(P3) + 1
-	}
-	return uint8(p)
-}
-
 // Resolved is the priority Dispatch resolves an issue to (`resolved_priority`, J1 of
 // dispatch://INFRA-5793): the issue's own where it has one, else that of the nearest issue above it
 // on its Dispatch parent chain that has one, in any project. It is the priority admission reads (C1
@@ -112,25 +103,9 @@ func (i Issue) AdmissionPriority() Priority {
 	return i.Priority
 }
 
-// PriorityOf is the priority that places issue in the waiting line: the one Dispatch resolves it
-// to where Dispatch sent one (Issue.AdmissionPriority), else, for a Dispatch release that resolves
-// none, its own, else its tree root's, else NoPriority. root is the record of issue's tree root,
-// the issue itself for a root, and the zero Issue where the root has no record. The root's
-// priority is read from the root's record each time, never copied onto its members, so a person's
-// change of a root's priority reaches every member that has none of its own at the daemon's next
-// read of the root, with no event of theirs. The tree root's stands for an older Dispatch's order
-// of the line alone: it never makes an issue P0 for a start (Issue.StartsNow).
-func PriorityOf(issue, root Issue) Priority {
-	if issue.Resolved.Known || issue.Priority != NoPriority {
-		return issue.AdmissionPriority()
-	}
-	return root.Priority
-}
-
 // StartsNow says whether issue starts outside the admission cap (R10 of dispatch://INFRA-3199, C2
 // of dispatch://INFRA-5636): whether admission reads it as P0 (Issue.AdmissionPriority), directly
-// or by Dispatch's inheritance. It never reads PriorityOf's tree root: a P0 Legion tree root makes
-// none of its children P0.
+// or by Dispatch's inheritance. A delivery rank band never changes this exception.
 func (i Issue) StartsNow() bool { return i.AdmissionPriority() == P0 }
 
 // SlotHolders is a project's holders of an admission slot as the cap and the P0 bound count them:

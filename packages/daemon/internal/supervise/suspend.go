@@ -162,7 +162,9 @@ func holdSuspension(m *Machine, ctx context.Context, ev Event) error {
 // running and no ready will ever arrive to run a hold. The caller is answered that the claim is
 // suspended, which is what it asked for, rather than a hold nothing would ever end. A launch
 // waiting to be tried again (relaunchLater), which this suspension did not stop, keeps the hold:
-// its retry runs it.
+// its retry runs it — but for the launch held for the hour of its claim's failed launches
+// (waitOutLaunchFailures), whose retry is up to an hour out and which is decided here, as the
+// paced wake below is and for its reasons.
 //
 // One claim here does not wait: the one whose paced wake is still waiting over no process at all,
 // which the gate wrote launching and parked before it had launched anything (reserveWake,
@@ -190,6 +192,11 @@ func holdSuspension(m *Machine, ctx context.Context, ev Event) error {
 // never waits (dispatch://INFRA-5297). It is decided where it arrives by the same branch, and the
 // suspension takes its start out of the pod's gate as a suspension at the end of its decision
 // (suspended, endPodPark), where the launch writes that it was cut short.
+//
+// Nor does a claim whose launch waits out the hour of its failed launches with no process
+// (waitOutLaunchFailures): it has no turn and no process for a hold to
+// protect, and its retry is up to an hour out, so the suspension is decided where it arrives, and
+// its let-go takes that retry with it (letGo).
 //
 // A claim whose process still runs is untouched by any of this. The gate left such a claim exactly
 // as it stood (waitOnMachine), so its suspend is decided by the row of the state it still holds —
@@ -234,6 +241,11 @@ func holdSuspendUntilReady(m *Machine, ctx context.Context, ev Event) error {
 			m.log.Info("supervise: a suspension reached a claim whose paced wake waits over no process; deciding it here",
 				"reason", request.Reason, "by", request.By, "kind", m.wake.kind, "due", m.wake.due())
 		}
+		return m.suspendedFor(ctx, request, true, stopOwed)
+	}
+	if m.waitsOutLaunchFailures() && m.claim.Locator == nil {
+		m.log.Info("supervise: a suspension reached a claim whose launch waits out the hour of its failed launches with no process; deciding it here",
+			"reason", request.Reason, "by", request.By, "until", m.relaunch.until)
 		return m.suspendedFor(ctx, request, true, stopOwed)
 	}
 	if m.wake != nil && request.Pause != 0 {

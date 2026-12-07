@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  `envoy-infra:gcp:Dispatch` refuses an `appId` above 9223372036854775807, the largest ID Dispatch
+  reads from `DISPATCH_APP_ID` at boot, which it reads as an int64. Before, such an ID passed the
+  preview and the app's pods failed at boot. The refusal is a `core.InputError` naming `appId`; it
+  states the range, digits only from 1 to 9223372036854775807, and does not echo the value.
+time: 2026-12-06T10:34:35Z
+custom:
+    Issue: INFRA-7879

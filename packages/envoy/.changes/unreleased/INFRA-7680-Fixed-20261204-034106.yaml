@@ -4,8 +4,10 @@ body: |-
   them by, held to those rules by shared tables (dispatch://INFRA-7680). Each repository box (an
   issue's repository, a project's default repository, an architecture source and the deploy
   repository) refuses every name the server refuses: before, the Settings boxes took
-  `-owner/name` and `owner/.`, which the server then refused. An architecture source's requests
-  name its repository in the form the server stores. An issue's GitHub links and the reference
+  `-owner/name` and `owner/.`, which the server then refused. Each request of an architecture source
+  reaches the source the server stores: before, a source typed `owner/x.git.git` was stored as
+  `owner/x.git`, but its refresh and delete went to `owner/x`, so the refresh answered 404 and the
+  delete could remove another source stored as `owner/x`. An issue's GitHub links and the reference
   card under a body read a GitHub issue or pull-request address by one parser, so `http://`, a
   trailing slash, a query, a `#fragment` and the host in capitals read alike in both: before,
   `https://github.com/o/r/pull/7/` was a pull request in the issue's links and no card under a

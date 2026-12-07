@@ -132,7 +132,7 @@ func TestTheDaemonsAgentSecretsLoginClientRecordsATLSHandshakeTimeout(t *testing
 	checkBrokerCallRecorded(t, stderr, tlstimeouttest.Silent(t), recorded, &bare)
 }
 
-// The daemon's Dispatch credential trade: Token on the client daemonBrokerClient makes for the
+// The daemon's broker credential trade: Token on the client daemonBrokerClient makes for the
 // daemon's pod identity, against a broker that takes the connection and never answers TLS, fails
 // after http.DefaultTransport's 10 s with net/http's TLS handshake timeout, and the record under it
 // (tlsTimeouts, put there by RecordBrokerTLSTimeouts) writes one line naming legion, the host and
@@ -144,7 +144,7 @@ func TestTheDaemonsBrokerTradeRecordsATLSHandshakeTimeout(t *testing.T) {
 	t.Cleanup(func() { cipherclient.SetTransport(nil) })
 	host := tlstimeouttest.Silent(t)
 	cfg := config.Config{Project: "EXAMPLE", DispatchTokenBroker: true}
-	client, _, err := daemonBrokerClient(cfg, getenvOf(podIdentity(t, "https://"+host)), quietLogger())
+	client, _, err := daemonBrokerClient(cfg, brokerReason(cfg), getenvOf(podIdentity(t, "https://"+host)), quietLogger())
 	if err != nil {
 		t.Fatalf("daemonBrokerClient: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestTheDaemonsMachineIdentityExchangeRecordsATLSHandshakeTimeout(t *testing
 		cipherclient.MachineAudienceVar:            audience,
 	}
 	cfg := config.Config{Project: "EXAMPLE", DispatchTokenBroker: true}
-	client, _, err := daemonBrokerClient(cfg, getenvOf(env), quietLogger())
+	client, _, err := daemonBrokerClient(cfg, brokerReason(cfg), getenvOf(env), quietLogger())
 	if err != nil {
 		t.Fatalf("daemonBrokerClient: %v", err)
 	}

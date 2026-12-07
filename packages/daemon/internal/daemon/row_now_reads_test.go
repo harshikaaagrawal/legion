@@ -110,34 +110,43 @@ func TestAMissingPullRequestIsToldAtItsOwnTasksImplementerWhileAnotherTasksRowIs
 	}
 }
 
-// A conflicting head's read weighs the reviewer's row now (record.PhaseRowOf), the row with the
-// highest entry, and no other row of the role: the whole answer is needed where that row reviewed
-// the head, and not where only another row did.
+// A conflicting head's read reads the head's checks wherever the decision on the conflict reads
+// them (classify.ConflictReadsHeadChecks), on the issue as it stands for
+// the pull request's task (workflow.StandingOfPullRequest): in implementing whatever the
+// reviewer's rows hold, and in reviewing where the reviewer's row now (record.PhaseRowOf), the row
+// with the highest entry, reviewed the head, and not where only another row of the role did. In
+// testing it reads none, whatever the reviewer's rows hold.
 func TestAConflictingHeadIsWeighedAgainstTheReviewersRowNow(t *testing.T) {
 	t.Parallel()
-	pool := isolatedOutboxPool(t)
-	seedCapture(t, pool, phase.Reviewing, "needs_review")
 	reviewer := func(entry int64, head string) record.PhaseRow {
 		return record.PhaseRow{Issue: "CAPTURE-1", Role: claim.RoleReviewer, StepTask: "a", StepPlace: int(entry), Entry: entry,
 			HandoffRecord: "review", HandoffVersion: 1, HandoffCommit: head}
 	}
+	rowNowReviewed := []record.PhaseRow{reviewer(1, "earlier"), reviewer(3, "conflicting"), reviewer(2, "older")}
+	anotherReviewed := []record.PhaseRow{reviewer(1, "conflicting"), reviewer(3, "earlier"), reviewer(2, "conflicting")}
 	pr := record.PullRequest{Issue: "CAPTURE-1", Repo: "acme/widgets", Number: 86, State: record.PullRequestOpen, HeadSHA: "conflicting"}
 	for _, tc := range []struct {
 		name   string
+		from   phase.Phase
+		status string
 		rows   []record.PhaseRow
-		needed bool
+		reads  bool
 	}{
-		{"the row now reviewed the head", []record.PhaseRow{reviewer(1, "earlier"), reviewer(3, "conflicting"), reviewer(2, "older")}, true},
-		{"only another row reviewed the head", []record.PhaseRow{reviewer(1, "conflicting"), reviewer(3, "earlier"), reviewer(2, "conflicting")}, false},
+		{"reviewing, the row now reviewed the head", phase.Reviewing, "needs_review", rowNowReviewed, true},
+		{"reviewing, only another row reviewed the head", phase.Reviewing, "needs_review", anotherReviewed, false},
+		{"implementing, only another row reviewed the head", phase.Implementing, "in_progress", anotherReviewed, true},
+		{"testing, the row now reviewed the head", phase.Testing, "testing", rowNowReviewed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			pool := isolatedOutboxPool(t)
+			seedCapture(t, pool, tc.from, tc.status)
 			w := &workflowRuntime{pool: pool, records: phaseRowsRecords{Store: record.NewStore(), rows: tc.rows}}
-			needed, err := w.conflictingReviewNeedsRollup(context.Background(), pr)
+			reads, err := w.conflictReadsHeadChecks(context.Background(), pr)
 			if err != nil {
 				t.Fatalf("weigh the conflicting head: %v", err)
 			}
-			if needed != tc.needed {
-				t.Fatalf("the whole answer is needed: %t, want %t", needed, tc.needed)
+			if reads != tc.reads {
+				t.Fatalf("the read reads the head's checks: %t, want %t", reads, tc.reads)
 			}
 		})
 	}

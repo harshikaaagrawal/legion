@@ -22,8 +22,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/exp1"
 )
 
-// LintActivityName is the step the change adds: one more prompt per phase, of the kind
-// an ordinary Legion change would add.
 const LintActivityName = "exp6LintPrompt"
 
 // VersionChangeID names the change in the workflow's own history, which is what lets an

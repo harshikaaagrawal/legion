@@ -627,6 +627,7 @@ function Turn({
       className={`${ENTRY} flex min-w-0 flex-col ${marked ? `rounded-r-md ${pageMarkBg}` : ""}`}
       data-history-item={turn.id}
       data-history-kind={turn.kind}
+      data-issue-comment-result={turn.kind === "comment" ? turn.id : undefined}
     >
       <p className="min-w-0 break-words">
         <Link

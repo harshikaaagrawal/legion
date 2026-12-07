@@ -34,8 +34,8 @@ type routeAnswer struct {
 // the richer one: writeAdvice holds every field documentWriteAdvice and suggestionsOnlyAdvice
 // hold, so a document write with an issue and one without differ by which of its fields are
 // present, not by which type describes them. And a route whose success answer is an object this
-// server does not model - a relay's bytes, a pre-rendered schema, an event stream, a file's
-// bytes - carries no Response and says why in Opaque.
+// server does not model - a relay's bytes, an event stream, a file's bytes - carries no Response
+// and says why in Opaque.
 //
 // A third: a route names the shape its handler writes, trees and all. A read that shows a stored
 // text answers a shaped read whose fields carry that text's tree (display_trees.go), and the

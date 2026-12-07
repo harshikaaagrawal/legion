@@ -20,9 +20,9 @@
 # any other. When the tree holds the admitted call, a pass names it, so the line claims no more
 # than the check found.
 #
-# It holds one more rule, about one action: every step that uses actions/setup-go carries
-# `go-download-base-url: https://go.dev/dl` and `token: ''` under `with:`. Without them, setup-go
-# reads its list of Go versions through the GitHub REST API (a tree and a blob of
+# It holds two more rules, each about one action's inputs. Every step that uses actions/setup-go
+# carries `go-download-base-url: https://go.dev/dl` and `token: ''` under `with:`. Without them,
+# setup-go reads its list of Go versions through the GitHub REST API (a tree and a blob of
 # actions/go-versions, two calls) with the job's GITHUB_TOKEN. Every workflow run of this
 # repository draws on that token's one budget of 15,000 calls an hour. On 2026-11-21 CI spent all
 # of it between 16:24:15Z and 17:19:51Z, 1,712 setup-go runs made 3,424 of those calls, and the
@@ -32,9 +32,18 @@
 # empty token is needed too: setup-go sends its token with every download, so with the base URL
 # alone the job's GITHUB_TOKEN would go to go.dev.
 #
+# Every docker/setup-buildx-action step carries `cleanup: false` under `with:`.
+# The check accepts YAML 1.2 false literals and the strings 'false', 'False' and 'FALSE',
+# with surrounding whitespace trimmed, matching core.getBooleanInput's false values.
+# Missing cleanup, true and other values, including no and off, are refused.
+# A refusal names the workflow job. An aliased step is checked in every job that runs it.
+# A pass counts the buildx steps checked and adds no buildx clause when there are none.
+# why: .github/ci-notes/ci-job-lint.md#why-every-buildx-step-skips-the-builders-teardown
+#
 # Scope: every workflow (.github/workflows/*.yml, *.yaml) and every composite action
 # (**/action.yml, **/action.yaml), read as YAML, every step's `uses:` and every job's `uses:`
-# (a reusable-workflow call), and the `with:` of every step that uses actions/setup-go. Files are
+# (a reusable-workflow call), and the `with:` of every step that uses actions/setup-go or
+# docker/setup-buildx-action, an alias read as the step it names. Files are
 # discovered by walking the tree, not by asking git, so an unsnapshotted change cannot read green
 # locally. The walk skips only what holds no workflow or action of this repository: the version
 # control metadata (.git, .jj) and node_modules, which .gitignore keeps out of every checkout, so
@@ -56,7 +65,19 @@ import yaml
 
 
 class LineLoader(yaml.SafeLoader):
-    """SafeLoader that records each mapping's line, so a problem names where to edit."""
+    """SafeLoader that records mapping lines and resolves booleans using YAML 1.2 literals."""
+
+
+# YAML 1.1 would collapse no/off to False before cleanup validation could reject them.
+# Give this loader its own YAML 1.2 boolean resolver without changing yaml.SafeLoader.
+BOOL_TAG = "tag:yaml.org,2002:bool"
+LineLoader.yaml_implicit_resolvers = {
+    first: [(tag, regexp) for tag, regexp in resolvers if tag != BOOL_TAG]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+LineLoader.add_implicit_resolver(
+    BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
 
 
 class Mapping(dict):
@@ -110,6 +131,14 @@ setup_go_steps = 0
 # The action the second rule is about, and the two inputs it must carry, as the header says.
 SETUP_GO = "actions/setup-go"
 GO_DEV = "https://go.dev/dl"
+# The buildx rule's refusals and the number of buildx steps read, kept apart the same way, and the
+# action that third rule is about, which must carry cleanup: false, as the header says.
+buildx_problems: list[str] = []
+buildx_steps = 0
+BUILDX = "docker/setup-buildx-action"
+# The strings core.getBooleanInput reads as false, once getInput has trimmed them: YAML 1.2's false
+# reaches the action as 'false', and a quoted one as the string it quotes.
+FALSE_INPUTS = {"false", "False", "FALSE"}
 # The one job-level call admitted at a ref that is no commit SHA, in the one file, as the header
 # says: compared exactly, as rule 27 (p) compares it.
 MAIN_CALL_FILE = Path(".github/workflows/ci-results-push.yaml")
@@ -137,15 +166,19 @@ def check_uses(path: Path, line: int, uses: str) -> None:
         )
 
 
+def uses_action(uses: object, action: str) -> bool:
+    """Whether a step's `uses:` names <action>, at any ref. The owner and name are compared without
+    regard to case, as GitHub resolves them (`Actions/Setup-Go@<sha>` runs the same action) and as
+    check-release-credentials.sh and check-bun-version.sh compare theirs."""
+    return isinstance(uses, str) and uses.split("@", 1)[0].strip().lower() == action
+
+
 def check_setup_go(path: Path, step: Mapping) -> None:
-    """A step of actions/setup-go reads Go from go.dev and sends no token. The action's owner and
-    name are compared without regard to case, as GitHub resolves them (`Actions/Setup-Go@<sha>`
-    runs the same action) and as check-release-credentials.sh and check-bun-version.sh compare
-    theirs. The input values are not printed: a YAML value can hold a newline, which would start a
-    workflow command of its own."""
+    """A step of actions/setup-go reads Go from go.dev and sends no token. The input values are not
+    printed: a YAML value can hold a newline, which would start a workflow command of its own."""
     global setup_go_steps
     uses = step["uses"]
-    if not isinstance(uses, str) or uses.split("@", 1)[0].strip().lower() != SETUP_GO:
+    if not uses_action(uses, SETUP_GO):
         return
     setup_go_steps += 1
     inputs = step.get("with")
@@ -166,13 +199,38 @@ def check_setup_go(path: Path, step: Mapping) -> None:
         )
 
 
-def walk_steps(path: Path, steps: object) -> None:
+def check_buildx(path: Path, job: str | None, step: Mapping) -> None:
+    """A step of docker/setup-buildx-action carries cleanup: false, as YAML 1.2's false, the one
+    false LineLoader reads (a plain no or off stays a string), or as one of FALSE_INPUTS, so its
+    Post step leaves the builder to go with the runner. <job> is the workflow's job that runs the
+    step, None for a composite action's step. The input's value is not printed, as setup-go's are
+    not."""
+    global buildx_steps
+    uses = step["uses"]
+    if not uses_action(uses, BUILDX):
+        return
+    buildx_steps += 1
+    inputs = step.get("with")
+    cleanup = inputs.get("cleanup") if isinstance(inputs, Mapping) else None
+    if cleanup is False or (isinstance(cleanup, str) and cleanup.strip() in FALSE_INPUTS):
+        return
+    in_job = f" in job {job}" if job is not None else ""
+    buildx_problems.append(
+        f"{path}:{step.lines.get('uses', 0)}: '{uses}'{in_job} lacks cleanup: false under with: "
+        f"(required for discarded runners). Set it to false to omit the Post step's builder teardown."
+    )
+
+
+def walk_steps(path: Path, steps: object, job: str | None = None) -> None:
+    """Reads the steps of one job, or of a composite action where <job> is None. A step written as
+    a YAML alias is the anchored step itself, so it is read again in each job that runs it."""
     if not isinstance(steps, list):
         return
     for step in steps:
         if isinstance(step, Mapping) and "uses" in step:
             check_uses(path, step.lines.get("uses", 0), step["uses"])
             check_setup_go(path, step)
+            check_buildx(path, job, step)
 
 
 for path in targets:
@@ -193,7 +251,7 @@ for path in targets:
     jobs = doc.get("jobs")
     if not isinstance(jobs, Mapping):
         continue
-    for job in jobs.values():
+    for job_id, job in jobs.items():
         if not isinstance(job, Mapping):
             continue
         if "uses" in job:
@@ -201,14 +259,16 @@ for path in targets:
                 admitted_main_call = True
             else:
                 check_uses(path, job.lines.get("uses", 0), job["uses"])
-        walk_steps(path, job.get("steps"))
+        walk_steps(path, job.get("steps"), str(job_id))
 
-if problems or setup_go_problems:
-    for problem in problems + setup_go_problems:
+if problems or setup_go_problems or buildx_problems:
+    for problem in problems + setup_go_problems + buildx_problems:
         print(f"::error::{problem}")
     print(
-        f"{len(problems)} remote action(s) not pinned to a commit SHA, and "
-        f"{len(setup_go_problems)} of {setup_go_steps} {SETUP_GO} step(s) not reading Go from go.dev",
+        f"{len(problems)} remote action(s) not pinned to a commit SHA, "
+        f"{len(setup_go_problems)} of {setup_go_steps} {SETUP_GO} step(s) not reading Go from "
+        f"go.dev, and {len(buildx_problems)} of {buildx_steps} {BUILDX} step(s) not setting "
+        f"cleanup: false",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -223,5 +283,9 @@ pinned = (
     if admitted_main_call
     else "is pinned to a commit SHA"
 )
-print(f"every remote action across {len(targets)} files {pinned}, and {setup_go_summary}")
+clauses = [f"every remote action across {len(targets)} files {pinned}", setup_go_summary]
+# The buildx rule's clause only where the tree holds a buildx step, as the header says.
+if buildx_steps:
+    clauses.append(f"all {buildx_steps} {BUILDX} steps set cleanup: false")
+print(", ".join(clauses[:-1]) + ", and " + clauses[-1])
 PY

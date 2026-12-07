@@ -26,7 +26,7 @@ func TestAMergeCarriesWhenGitHubMergedIt(t *testing.T) {
 			fields[key] = value
 		}
 		decoded, err := decodeMessage("notifications.github.sjawhar.legion.pr.42", "CAPTURE", capturedRepositories,
-			githubEventEnvelope(t, "merged-"+tc.name, fields))
+			githubEventEnvelope(t, "merged-"+tc.name, fields), nil)
 		want := PullRequestMerged{Repo: "sjawhar/legion", Number: 42, MergeSHA: "merge-1", HeadSHA: "head-2", Base: "main", MergedAt: tc.want}
 		if err != nil || !reflect.DeepEqual(decoded.Fact, want) {
 			t.Errorf("a merge with %s decoded to %#v (%v), want %#v", tc.name, decoded.Fact, err, want)
@@ -43,7 +43,7 @@ func TestDecodeMergedCarriesItsBase(t *testing.T) {
 			"kind": "pr", "action": "closed", "number": "42", "merged": "true",
 			"head_ref": "legion/ACME-1", "head_repo": "sjawhar/legion", "head_sha": "head-1", "base_ref": base, "merge_commit_sha": "merge-1",
 			"merged_at": mergedAt, "updated_at": "2026-11-30T10:05:00Z",
-		}))
+		}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

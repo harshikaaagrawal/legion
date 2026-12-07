@@ -557,6 +557,15 @@ func (h *Horizon) Proven() int64 {
 	return h.safe
 }
 
+// ProvenEvent returns H and its event's created_at as one coherent pair, without observing.
+// Both are zero before a proof or after Reset. A reader can validate the pair against events
+// while holding the log's ACCESS SHARE lock, even after a peer has repaired a shared cursor.
+func (h *Horizon) ProvenEvent() (int64, time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.safe, h.safeAt
+}
+
 // HeldBack reports whether a reader that read the log up to safe, the H a Safe, Await or
 // SafeOrAwait of this Horizon answered it, may have left an event unread: one that committed
 // while a lower id was still open, which the reader's pages stopped below. Such a reader asks for

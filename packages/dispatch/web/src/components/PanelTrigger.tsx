@@ -29,6 +29,7 @@ export type PanelTriggerAppearance =
   | { readonly kind: "class"; readonly className: string };
 
 export interface PanelTriggerProps {
+  readonly actionName?: string;
   readonly align?: "left" | "right";
   /** How the trigger is drawn (`PanelTriggerAppearance`): its own look where none is given, as a
    *  trigger outside any bar is drawn. */
@@ -113,6 +114,7 @@ export interface PanelTriggerProps {
  * search box. A focus lost with the panel or list, as its trigger goes, is this panel's.
  */
 export function PanelTrigger({
+  actionName,
   align = "left",
   appearance,
   ariaDisabled = false,
@@ -201,6 +203,7 @@ export function PanelTrigger({
         aria-label={name}
         className={className}
         data-control={control}
+        data-dd-action-name={actionName}
         onClick={open ? pressWhileOpen : press.onClick}
         onKeyDown={
           openOnArrow && !open

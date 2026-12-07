@@ -19,6 +19,7 @@ import (
 // test fails naming her. withHold answering a passed deadline *oauth.HoldUncheckableError, as it
 // did; the last row fails.
 func TestIntrospectionCarriesTheGatesDeadline(t *testing.T) {
+	t.Parallel()
 	d := newHoldDispatch(t, nil, person, servedBob, otherPerson)
 	f := newExchangeFixture(t, d.configure)
 	// The deadline is set before the tokens are minted, since each machine login's redemption asks

@@ -102,6 +102,7 @@ func tickNotice(t *testing.T, pool *pgxpool.Pool) record.Notice {
 // record with nothing silent carries no list at all, as a tick with nothing blocked carries
 // none.
 func TestControllerTickNamesTheSilentIssues(t *testing.T) {
+	t.Parallel()
 	silentStep := fixedNow.Add(-2 * time.Hour)
 	healthyStep := fixedNow.Add(-5 * time.Minute)
 	t.Run("a silent worker beside a healthy one", func(t *testing.T) {

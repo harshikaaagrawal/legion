@@ -262,7 +262,7 @@ type RacedKeyValue struct {
 // bucket's leader without a route (MoveStreamLeader), the key holds a record (a Create of a key
 // that has none cannot lose this way), and the write names a revision (an unconditional one would
 // wait for the frozen routes). A hold that fails calls t.Fatalf, which ends the test from the
-// test's goroutine and panics the test binary from any other (a caller's bus.Bounded).
+// test's goroutine and panics the test binary from any other (a caller's bus.BoundedOn).
 func (c *Cluster) RaceKeyValue(t testing.TB, kv natsgo.KeyValue, losses int) *RacedKeyValue {
 	raced := &RacedKeyValue{KeyValue: kv, cluster: c, t: t, losses: losses}
 	t.Cleanup(func() {

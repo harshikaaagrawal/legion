@@ -1,6 +1,3 @@
-// The one narration voice every docs video uses, and the call that speaks a section's text in it.
-// A section's own video imports `NARRATION_VOICE` (or runs through `walkthrough.ts`, which does)
-// rather than restating the values.
 import { writeFileSync } from "node:fs";
 
 /** ElevenLabs voice Daniel, at the settings every docs video is narrated with. */

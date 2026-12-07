@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/testpg/testdb"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // The inputs of TestSessionTitlesBootScale, which only scripts/session-titles-scale.sh sets:
@@ -24,7 +25,8 @@ import (
 //     DISPATCH_TEST_DATABASE_URL's is.
 //   - sessionTitlesScaleNewestEnv is production's newest event id on the day of the run, read
 //     through GET /api/v1/events/log. The floor of events each run loads is the larger of
-//     sessionTitlesScaleMinEvents and 1.25 times it (dispatch://INFRA-5573, R4).
+//     sessionTitlesScaleMinEvents and 1.25 times it (R4 of the scale contract of the release
+//     that carries session_titles).
 //   - sessionTitlesScaleSessionsEnv lists the session counts of the runs, space-separated; one
 //     run for each, the events spread evenly over that many sessions.
 //   - sessionTitlesScaleLoadEnv is the negative control's alone: each run loads this many events
@@ -53,29 +55,35 @@ const (
 	sessionTitlesScaleBatch = 100_000
 )
 
-// sessionTitlesSliceVersions are the four migrations of dispatch://INFRA-5573: each run migrates
-// its database with every other migration of the shipped set first, as a deployed database stands
-// before the release that carries the four, and the boot's Migrate then applies these alone.
+// sessionTitlesSliceVersions are the four migrations of the release that carries session_titles,
+// the release whose last migration is 20261117100016: 20261117100008 creates session_titles,
+// 20261117100010 builds issues_open_p0, 20261117100015 adds the trigger on events that keeps the
+// table, and 20261117100016 creates the row that stands for the boot's fill. Each run's setup
+// applies every shipped migration up to 20261117100016 but these four, as a deployed database
+// stands before that release. The measured span applies these alone with MigrateThrough, which
+// runs the same internal runner as Migrate, stopped at the given version. No migration of a later
+// release runs before the four it may build on.
 var sessionTitlesSliceVersions = []int{20261117100008, 20261117100010, 20261117100015, 20261117100016}
 
 // TestSessionTitlesBootScale times what the first boot of the release that carries
 // session_titles does before it listens, on a store larger than production's
-// (dispatch://INFRA-5573, R4): the four migrations of the slice, applied by Migrate as the boot
-// applies them, and FillSessionTitles, timed together as one span. For each session count of
+// (R4): the four migrations of the slice, applied by MigrateThrough at the slice's last version,
+// and FillSessionTitles, timed together as one span. MigrateThrough runs the same internal runner
+// as the boot's Migrate, stopped at that version. For each session count of
 // DISPATCH_SESSION_TITLES_SCALE_SESSIONS it makes a database of its own and:
 //
-//  1. migrates it with every shipped migration but the four;
+//  1. migrates it with every shipped migration up to the slice's last version but the four;
 //  2. writes sessionTitlesScaleIssues issues, and the floor of events, every one by a session
 //     actor that stamps a title, spread over that many sessions, each with a payload of about
 //     1.7 KB of JSON that does not compress (production's mean, in a read of 500 events after id
 //     1,072,000, is about 2 KB), as wide as a row of the heap holds whole
 //     (writeSessionTitlesScaleStore);
 //  3. vacuums and analyzes events and issues, as autovacuum has production's, and checkpoints;
-//  4. applies the four migrations with Migrate, and runs FillSessionTitles once, timing the two
-//     as one span.
+//  4. applies the four migrations with MigrateThrough at that version, and runs FillSessionTitles
+//     once, timing the two as one span. No migration of a later release runs in either.
 //
-// A run fails when it loaded fewer events than the floor, when Migrate applied anything but the
-// four, when the fill left a session without its title, or when the span is longer than
+// A run fails when it loaded fewer events than the floor, when the runner applied anything but
+// the four, when the fill left a session without its title, or when the span is longer than
 // sessionTitlesScaleBound. Each run prints one line that starts `session-titles-scale:` and names
 // every number its verdict rests on, on standard output, so a reader of the Job's log judges the
 // run from that line.
@@ -129,31 +137,15 @@ func runSessionTitlesBootScale(t *testing.T, admin url.URL, newest, floor, load 
 	if err != nil {
 		t.Fatalf("open %s: %v", name, err)
 	}
-	t.Cleanup(database.Pool.Close)
+	t.Cleanup(func() {
+		testwait.Returns(t, "every connection of "+name+"'s pool to come back, so the pool closes", database.Pool.Close)
+	})
 
-	// 1. Every shipped migration but the four, in version order, as the runner applies them.
-	started := time.Now()
-	migrations := shippedMigrations(t)
-	if _, err := database.prepareVersionTable(ctx, migrations); err != nil {
-		t.Fatalf("prepare the version table: %v", err)
-	}
-	left := 0
-	for _, migration := range migrations {
-		if slices.Contains(sessionTitlesSliceVersions, migration.Version) {
-			left++
-			continue
-		}
-		if err := database.applyMigration(ctx, migrations, migration); err != nil {
-			t.Fatalf("apply %s: %v", migration.Name, err)
-		}
-	}
-	if left != len(sessionTitlesSliceVersions) {
-		t.Fatalf("the shipped set holds %d of the slice's %d migrations %v", left, len(sessionTitlesSliceVersions), sessionTitlesSliceVersions)
-	}
-	t.Logf("migrated every shipped migration but the slice's four in %s", time.Since(started).Round(time.Millisecond))
+	// 1. Every shipped migration up to the slice's last version but the four, in version order.
+	lastVersion := migrateSessionTitlesScaleFixture(t, database)
 
 	// 2. The issues and the events.
-	started = time.Now()
+	started := time.Now()
 	writeSessionTitlesScaleStore(t, database, load, sessions)
 	t.Logf("wrote %d issues and %d events over %d sessions in %s", sessionTitlesScaleIssues, load, sessions, time.Since(started).Round(time.Millisecond))
 
@@ -182,9 +174,10 @@ func runSessionTitlesBootScale(t *testing.T, admin url.URL, newest, floor, load 
 		t.Fatalf("%d of the slice's migrations are applied before the span; want none", applied)
 	}
 
-	// 4. The span: the boot's Migrate, which finds the four alone unapplied, then the fill.
+	// 4. The span: MigrateThrough at the slice's last version, which runs Migrate's internal runner
+	// up to that version and finds the four alone unapplied, then the fill.
 	spanStart := time.Now()
-	if err := database.Migrate(ctx); err != nil {
+	if err := database.MigrateThrough(ctx, lastVersion); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	migrated := time.Since(spanStart)
@@ -234,6 +227,40 @@ func runSessionTitlesBootScale(t *testing.T, admin url.URL, newest, floor, load 
 	for _, failure := range failures {
 		t.Error(failure)
 	}
+}
+
+// migrateSessionTitlesScaleFixture applies, in version order, every shipped migration up to the
+// slice's last version but the slice's four, and returns that version. It applies no migration
+// above it: a later release's migration can depend on the four, as
+// 20261206010101_priority_members_fields_trigger replaces the function that
+// 20261117100015_events_session_titles creates, so applying it first would make the four fail.
+func migrateSessionTitlesScaleFixture(t *testing.T, database *Store) int {
+	t.Helper()
+	ctx := context.Background()
+	started := time.Now()
+	migrations := shippedMigrations(t)
+	lastVersion := slices.Max(sessionTitlesSliceVersions)
+	if _, err := database.prepareVersionTable(ctx, migrations); err != nil {
+		t.Fatalf("prepare the version table: %v", err)
+	}
+	left := 0
+	for _, migration := range migrations {
+		if migration.Version > lastVersion {
+			break
+		}
+		if slices.Contains(sessionTitlesSliceVersions, migration.Version) {
+			left++
+			continue
+		}
+		if err := database.applyMigration(ctx, migrations, migration); err != nil {
+			t.Fatalf("apply %s: %v", migration.Name, err)
+		}
+	}
+	if left != len(sessionTitlesSliceVersions) {
+		t.Fatalf("the shipped set holds %d of the slice's %d migrations %v", left, len(sessionTitlesSliceVersions), sessionTitlesSliceVersions)
+	}
+	t.Logf("migrated every shipped migration up to %d but the slice's four in %s", lastVersion, time.Since(started).Round(time.Millisecond))
+	return lastVersion
 }
 
 // sliceVersionsApplied is how many of the slice's four migrations schema_migrations records.

@@ -12,10 +12,13 @@ group's are against its base, and a newer dispatch of a branch cancels that bran
 (.github/ci-notes/ci.md#what-a-dispatched-run-of-a-branch-selects-and-when-to-ask-for-every-job);
 it holds a scheduled run to selecting every job, in a group keyed on its own run id
 (.github/ci-notes/ci.md#the-daily-run-every-job-a-merge-group-can-run-at-mains-tip);
-and it reads, with --steps, whether each step a called workflow gates on what the changes job
+it reads, with --steps, whether each step a called workflow gates on what the changes job
 hands it runs: the harness holds each test-job step gated on the one list of matched filters to
 running exactly when its own filter matched
-(.github/ci-notes/ci.md#one-list-for-the-test-jobs-step-gates).
+(.github/ci-notes/ci.md#one-list-for-the-test-jobs-step-gates);
+and it reads, with --job-if, whether one job of the workflow runs: the harness holds the
+worker-image job to running on a merge group's first attempt alone, whose paths reach its build,
+and ci-ok's verdict on each run to that job's result.
 
 It reads the expressions themselves rather than a copy of them, so a change to an output's text
 is what the harness tests. It runs the `changes` job's steps in order the way the runner would:
@@ -27,16 +30,16 @@ instead of running: the `filter` step's outputs are the verdicts given and the l
 `base` step's `sha` is the --base given, since that step fetches main's history to find it; and
 the `generate` step writes nothing, as ci-filters-generate.sh writes to its outputs only when it
 falls open (--step-outputs gives what it wrote then). One reader, runs(), decides whether each
-job and step runs, here and under --steps. It evaluates the subset of GitHub's expression
-language those use:
+job and step runs, here and under --steps and --job-if. It evaluates the subset of GitHub's
+expression language those use:
 string, boolean, number and null literals; the contexts `github.event_name`, `github.ref`,
-`github.sha`, `github.run_id`, `github.event.pull_request.number`,
+`github.sha`, `github.run_id`, `github.run_attempt`, `github.event.pull_request.number`,
 `github.event.pull_request.labels.*.name`, `github.event.pull_request.base.sha`,
 `github.event.merge_group.base_sha`, `runner.temp` (the
 runner's temporary directory, /home/runner/work/_temp, which the generation step's env names the
 directory of its base's cached filters in), `inputs.<name>` (a
 workflow_dispatch input this workflow declares, and under --steps an input of the called
-workflow), `steps.<id>.outputs.<name>` and `steps.<id>.outputs`, and under --steps
+workflow), `steps.<id>.outputs.<name>` and `steps.<id>.outputs`, and under --steps and --job-if
 `needs.changes.result`, `needs.changes.outputs.<name>` and `needs.changes`; `!`, `==`, `!=`, `&&`,
 `||` and parentheses; and the functions `contains`, `toJSON` and `format`. `&&` and `||` yield
 an operand, as GitHub's do (a non-empty string such as 'false' is truthy), `==` and `!=` compare
@@ -52,11 +55,11 @@ unknown function or a context it does not model, is refused by name with exit 2,
 false.
 
 Usage: ci_router_outputs.py <workflow> --filters <file> --event <name> [--ref <ref>] [--sha <sha>]
-  [--run-id <id>] [--base <sha>] [--pull-base <sha>] [--group-base <sha>]
+  [--run-id <id>] [--run-attempt <n>] [--base <sha>] [--pull-base <sha>] [--group-base <sha>]
   [--input <name>=<value>]... [--label <name>]...
   [--verdict <filter>=<value>]... [--verdicts <true|false>] [--step-outputs <id>=<file>]...
   [--filter-step | --generate-step | --concurrency | --step-env <step name>
-   | --steps <job> [--changes-result <result>]]
+   | --steps <job> [--changes-result <result>] | --job-if <job> [--changes-result <result>]]
        ci_router_outputs.py <workflow> --held-back
 Prints `<output>=<value>` for each output of the `changes` job, in the file's order. --filters is
 the changes job's filters, which it computes when it runs (.github/scripts/ci-filters-generate.sh)
@@ -64,7 +67,7 @@ and no file of the repository holds; the filter names are its keys. --verdicts s
 verdict (default true); --verdict overrides one. --ref defaults to a pull request's merge ref (on
 pull_request and pull_request_review, whose payload carries the pull request as well), the
 queue's branch, or refs/heads/main for any other event; --sha to forty 1s; --run-id, the run's
-`github.run_id`, to eleven 1s. --base is the commit
+`github.run_id`, to eleven 1s; --run-attempt, its `github.run_attempt`, to 1. --base is the commit
 the run is measured against, forty 3s by default: the commit the `base` step finds - the first
 parent of a pull request's merge commit, the merge base with main on a merge group and on a
 dispatch. --pull-base is the pull request event's own base.sha, --base by default, which is older
@@ -82,7 +85,13 @@ name, evaluated when it starts, and refuses a step that is skipped; --concurrenc
 `cancel-in-progress`. --steps <job> prints instead, for the workflow that job of <workflow>
 calls, `<step>=<true|false>` for each step whose `if:` reads an input the job fills from the
 changes job, with that job's `with:` evaluated over those outputs and needs.changes.result
-(default success). --held-back prints, one per line, the outputs a pull request holds back without
+(default success). --job-if <job> prints instead `runs=<true|false>`: whether that job of
+<workflow> runs, its `if:` read as GitHub reads a job's, over the `github` context above, the
+workflow_dispatch inputs and needs.changes, its outputs and needs.changes.result (default
+success). An `if:` that calls no status function holds GitHub's implied success(), so the job
+runs only when every job it needs succeeded; a job that needs any job but changes, whose result
+this reader does not hold, and an `if:` that calls a status function, which it does not model,
+are refused. --held-back prints, one per line, the outputs a pull request holds back without
 a label, the slow suites'. It finds each by the label read in its expression's text rather than by
 evaluating it, so a broken term cannot drop one from that list.
 Run from anywhere; ci.yaml's test job runs its harness."""
@@ -112,14 +121,14 @@ class Refused(Exception):
     pass
 
 
-# The contexts an expression may read, whole: the event's name, the run's ref, commit and id, the
-# pull request's number, label names and base commit, the merge group's base commit, the runner's
-# temporary directory, an input, and a
-# step's outputs or one of them; and under --steps the changes job's result and outputs, which only
-# that mode's context holds. A read of anything else, `github.event.pull_request` or `github.event`
-# as a whole among them, is refused, so an output can read the labels only through that explicit
-# path, the one held_back looks for in its text.
-MODELLED = re.compile(r"github\.event_name|github\.ref|github\.sha|github\.run_id"
+# The contexts an expression may read, whole: the event's name, the run's ref, commit, id and
+# attempt, the pull request's number, label names and base commit, the merge group's base commit,
+# the runner's temporary directory, an input, and a
+# step's outputs or one of them; and under --steps and --job-if the changes job's result and
+# outputs, which only those modes' contexts hold. A read of anything else,
+# `github.event.pull_request` or `github.event` as a whole among them, is refused, so an output can
+# read the labels only through that explicit path, the one held_back looks for in its text.
+MODELLED = re.compile(r"github\.event_name|github\.ref|github\.sha|github\.run_id|github\.run_attempt"
                       r"|github\.event\.pull_request\.number|github\.event\.pull_request\.labels\.\*\.name"
                       r"|github\.event\.pull_request\.base\.sha|github\.event\.merge_group\.base_sha"
                       r"|runner\.temp|inputs\.[A-Za-z0-9_-]+"
@@ -471,6 +480,34 @@ def steps_of(workflow, document, job_id, outputs, context, result):
     return out
 
 
+# The status functions GitHub reads in a job's `if:`: one that calls none of them holds an implied
+# success(), and this reader models none of them.
+STATUS_FUNCTION = re.compile(r"\b(?:success|always|failure|cancelled)\s*\(", re.I)
+
+
+def job_runs(document, job_id, outputs, context, result):
+    """Whether a top-level job of the workflow runs (--job-if): its `if:` read by runs() over the
+    contexts GitHub hands a job's `if:` - the `github` context, the workflow_dispatch inputs and
+    needs.changes, its `outputs` and its `result` - and GitHub's implied success(), which a job's
+    `if:` that calls no status function holds: the job runs only when every job it needs succeeded.
+    The one result this reader holds is the changes job's, so a job that needs another is refused,
+    and so is an `if:` that calls a status function."""
+    job = (document.get("jobs") or {}).get(job_id)
+    if not isinstance(job, dict):
+        raise Refused(f"the workflow has no job {job_id}")
+    needs = job.get("needs") or []
+    needs = [str(need) for need in ([needs] if isinstance(needs, str) else needs)]
+    others = [need for need in needs if need != "changes"]
+    if others:
+        raise Refused(f"it needs {', '.join(others)}, whose results this reader does not hold")
+    status = STATUS_FUNCTION.search(str(job.get("if", "")))
+    if status:
+        raise Refused(f"its if: calls {status.group(0).rstrip('( ')}(), a status function this reader does not model")
+    needed = {"changes": {"result": result, "outputs": outputs}} if needs else {}
+    evaluator = Evaluator({"github": context["github"], "inputs": context["inputs"], "needs": needed})
+    return runs(job, evaluator, f"job {job_id}") and (not needs or result == "success")
+
+
 def held_back(document, read):
     """The outputs of the changes job that a pull request holds back without a label: the slow
     suites'. Each reads the pull request's labels, found in its text rather than by evaluating it,
@@ -492,6 +529,7 @@ def main():
     parser.add_argument("--ref")
     parser.add_argument("--sha", default="1" * 40)
     parser.add_argument("--run-id", default="1" * 11)
+    parser.add_argument("--run-attempt", default="1")
     parser.add_argument("--base", default="3" * 40)
     parser.add_argument("--pull-base")
     parser.add_argument("--group-base")
@@ -504,6 +542,7 @@ def main():
     parser.add_argument("--verdict", action="append", default=[])
     parser.add_argument("--verdicts", default="true", choices=["true", "false"])
     parser.add_argument("--steps")
+    parser.add_argument("--job-if")
     parser.add_argument("--changes-result", default="success")
     parser.add_argument("--step-outputs", action="append", default=[])
     parser.add_argument("--step-env")
@@ -555,6 +594,7 @@ def main():
         context = {
             "runner": {"temp": "/home/runner/work/_temp"},
             "github": {"event_name": args.event, "ref": ref, "sha": args.sha, "run_id": args.run_id,
+                       "run_attempt": args.run_attempt,
                        "event": {"pull_request": {"number": 1 if pull_request else None,
                                                   "labels": [{"name": label} for label in args.label],
                                                   "base": {"sha": (args.pull_base or args.base) if pull_request else None}},
@@ -604,6 +644,13 @@ def main():
                 print(f"{name}={'true' if runs else 'false'}")
         except Refused as refusal:
             print(f"ci_router_outputs: --steps {args.steps}: {refusal}", file=sys.stderr)
+            return 2
+        return 0
+    if args.job_if:
+        try:
+            print(f"runs={text_of(job_runs(document, args.job_if, values, context, args.changes_result))}")
+        except Refused as refusal:
+            print(f"ci_router_outputs: --job-if {args.job_if}: {refusal}", file=sys.stderr)
             return 2
         return 0
     for name, value in values.items():

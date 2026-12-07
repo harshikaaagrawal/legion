@@ -348,25 +348,26 @@ func claimsLeftToRefresh(t *testing.T, d *daemon, what string) int {
 	return 0
 }
 
-// awaitLaunchAtItsTurn moves the clock to the moment the state named for the claim's wake, and on
-// from there to each next timer until the claim's next launch runs (advanceToLaunch's reading of
-// that moment), and requires the launch at that moment or after it, never before. before is how
-// many launches of that claim the runtime had already been asked for, since a claim of a fleet's
-// wave can be launched more than once. Before the place-based pacing the state named the very
-// moment the limiter handed the wake, and this read the launch run at it exactly.
-func awaitLaunchAtItsTurn(t *testing.T, clock *waveClock, rt *waveRuntime, wake api.WakeWaiting, before int) {
+// awaitLaunchAtItsTurn moves the clock on from timer to timer until the claim's next launch runs
+// (advanceUntil), and requires the launch no earlier than the pace allows from the turn of head,
+// the wake at the head of the same read of the queue (turnSpread). before is how many launches of
+// that claim the runtime had already been asked for, since a claim of a fleet's wave can be
+// launched more than once.
+func awaitLaunchAtItsTurn(t *testing.T, clock *waveClock, rt *waveRuntime, wake, head api.WakeWaiting, before int) {
 	t.Helper()
-	clock.advanceUntil(wake.DueAt, func() bool { return rt.launchesOf(wake.Claim) > before })
-	testwait.Eventually(t, fmt.Sprintf("the launch of %s at its turn, from %s", wake.Claim, wake.DueAt), func() bool {
+	clock.advanceUntil(func() bool { return rt.launchesOf(wake.Claim) > before })
+	testwait.Eventually(t, fmt.Sprintf("the launch of %s at its turn, estimated at %s", wake.Claim, wake.DueAt), func() bool {
 		return rt.launchesOf(wake.Claim) > before
 	})
+	earliest := wake.DueAt.Add(-turnSpread(wake.DueAt, head.DueAt))
 	launches := rt.launches()
 	for i := len(launches) - 1; i >= 0; i-- {
 		if launches[i].claim != wake.Claim {
 			continue
 		}
-		if launches[i].at.Before(wake.DueAt) {
-			t.Fatalf("the launch of %s ran at %s, want it no earlier than the turn the state named, %s", wake.Claim, launches[i].at, wake.DueAt)
+		if launches[i].at.Before(earliest) {
+			t.Fatalf("the launch of %s ran at %s, want it no earlier than %s, turnSpread before the turn the state named, %s",
+				wake.Claim, launches[i].at, earliest, wake.DueAt)
 		}
 		return
 	}
@@ -674,13 +675,15 @@ func TestTheRefreshLaneHoldsOneMinuteOfThePacingWhileAWholeFleetsWaveDrains(t *t
 		admitted += len(waiting)
 
 		// The turns of the round: every wake the pacing holds now, of whatever lane, each at its
-		// own turn, no earlier than the moment the state named for it. The whole queue rather than
-		// this lane's own share of it, because what check c-bound reads of the roots is when their
-		// launches ran, and a clock advanced straight from one refresh's turn to the next would run
-		// every launch between them at the moment of the jump rather than at its own.
-		for _, wake := range waitingWakes(t, d) {
+		// own turn, no earlier than the pace allows from the head's turn (turnSpread). The whole
+		// queue rather than this lane's own share of it, because what this test reads of the
+		// roots is when their launches ran, and a clock advanced straight from one refresh's turn
+		// to the next would run every launch between them at the moment of the jump rather than at
+		// its own.
+		queue := waitingWakes(t, d)
+		for _, wake := range queue {
 			before := rt.launchesOf(wake.Claim)
-			awaitLaunchAtItsTurn(t, clock, rt, wake, before)
+			awaitLaunchAtItsTurn(t, clock, rt, wake, queue[0], before)
 			if wake.Kind == supervise.WakePluginRefresh {
 				refreshed[wake.Claim] = true
 			}
@@ -920,7 +923,7 @@ func TestNoMinuteOfAFleetsRefreshWaveHoldsMoreThanTheRateAndTheBurst(t *testing.
 		}
 		for _, wake := range waiting {
 			before := rt.launchesOf(wake.Claim)
-			awaitLaunchAtItsTurn(t, clock, rt, wake, before)
+			awaitLaunchAtItsTurn(t, clock, rt, wake, waiting[0], before)
 		}
 	}
 	if done := launched(); done != len(wave) {

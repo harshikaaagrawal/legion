@@ -230,8 +230,8 @@ func (k *ghHelpKeep) fileName(path []string) string {
 // kept is the help the copy name holds for path, and whether it answers: a file ghOpenPrivate
 // opens for k.uid, holding path's help under exactly k's inputs.
 func (k *ghHelpKeep) kept(name string, path []string) (string, bool) {
-	file, ok := ghOpenPrivate(k.dir, name, k.uid)
-	if !ok {
+	file, _, err := ghOpenPrivate(k.dir, name, k.uid)
+	if err != nil {
 		return "", false
 	}
 	defer file.Close()

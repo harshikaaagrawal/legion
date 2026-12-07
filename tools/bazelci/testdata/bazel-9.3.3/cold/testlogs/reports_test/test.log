@@ -1,0 +1,6 @@
+exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from //:reports_test
+-----------------------------------------------------------------------------
+reports_test: wrote test.xml and playwright-report.json
+external/bazel_tools/tools/test/test-setup.sh: line 331: file: command not found
+external/bazel_tools/tools/test/test-setup.sh: line 331: file: command not found

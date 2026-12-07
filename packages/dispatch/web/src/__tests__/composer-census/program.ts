@@ -256,11 +256,13 @@ function lazyTarget(program: Program, mod: Mod, decl: ts.Node): string | undefin
   return undefined;
 }
 
-function resolveExport(
+/** The declaration that the export `name` of `mod` stands for, by its id (`<module>#<name>`),
+ *  followed through re-exports, and through a `lazy()` constant to the component it loads. */
+export function resolveExport(
   program: Program,
   mod: Mod,
   name: string,
-  depth: number
+  depth = 0
 ): string | undefined {
   if (depth > 8) return undefined;
   const decl = mod.decls.get(name);

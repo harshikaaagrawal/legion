@@ -290,28 +290,62 @@ interface SearchHighlightSupport {
   readonly Highlight?: new (...ranges: Range[]) => unknown;
 }
 
-function setSearchHighlights(root: HTMLElement, query: string): void {
+function setSearchHighlights(root: HTMLElement, query: string): boolean {
   const { CSS, Highlight } = window as unknown as SearchHighlightSupport;
   if (CSS?.highlights === undefined || Highlight === undefined) {
-    return;
+    return false;
   }
   const ranges: Range[] = [];
   if (query !== "") {
     const lowerQuery = query.toLowerCase();
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const text = node.nodeValue ?? "";
+    const nodes: Text[] = [];
+    let text = "";
+    const markRun = () => {
       const lowerText = text.toLowerCase();
+      let index = 0;
+      let offset = 0;
       for (let start = lowerText.indexOf(lowerQuery); start !== -1; ) {
+        while (offset + nodes[index].length <= start) {
+          offset += nodes[index].length;
+          index += 1;
+        }
         const range = document.createRange();
-        range.setStart(node, start);
-        range.setEnd(node, start + query.length);
+        range.setStart(nodes[index], start - offset);
+        const end = start + query.length;
+        while (offset + nodes[index].length < end) {
+          offset += nodes[index].length;
+          index += 1;
+        }
+        range.setEnd(nodes[index], end - offset);
         ranges.push(range);
-        start = lowerText.indexOf(lowerQuery, start + query.length);
+        start = lowerText.indexOf(lowerQuery, end);
+      }
+      nodes.length = 0;
+      text = "";
+    };
+    // Inline formatting shares a text run; blocks and hard breaks separate runs.
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let block: Element | undefined;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.nodeName === "BR") {
+        markRun();
+      } else if (node.nodeType === Node.TEXT_NODE) {
+        const owner =
+          node.parentElement?.closest(
+            "p, pre, h1, h2, h3, h4, h5, h6, li, td, th, div, section, article, blockquote"
+          ) ?? root;
+        if (owner !== block) {
+          markRun();
+          block = owner;
+        }
+        nodes.push(node as Text);
+        text += node.nodeValue ?? "";
       }
     }
+    markRun();
   }
   CSS.highlights.set("dispatch-search", new Highlight(...ranges));
+  return true;
 }
 
 export function ProofDocument({
@@ -353,7 +387,6 @@ export function ProofDocument({
   const wasClosedRef = useRef(isClosed);
   const schemaReadOnlyRef = useRef(false);
   const userRef = useRef(user);
-  const highlightTermRef = useRef(highlightTerm);
   // The thread the host draws below one block, and the mark it highlights: both are read through
   // refs by the editor's own effects, so a host that re-renders rebuilds nothing.
   const [anchoredHost, setAnchoredHost] = useState<AnchoredBlockHost | undefined>(undefined);
@@ -392,7 +425,6 @@ export function ProofDocument({
   // rather than listing them as dependencies, so a margin re-render never rebuilds the editor.
   const marginRef = useRef(margin);
   marginRef.current = margin;
-  highlightTermRef.current = highlightTerm;
   const queryClient = useQueryClient();
   // Where a `#id` in this document's text resolves: this document, whose question blocks
   // declare the asks it names (`refs.ScopeOf` of a document version is the document).
@@ -858,7 +890,7 @@ export function ProofDocument({
       editor = undefined;
       document = undefined;
     };
-    // The editor's place in the page - the margin, search highlights, a block link - for as long
+    // The editor's place in the page - the margin and a block link - for as long
     // as it is this effect's editor. It returns what undoes it. The typed-block node views are
     // installed by `createEditor`, with the editor library they are written against.
     const bindEditor = (handle: EditorHandle, connection: DocumentConnection) => {
@@ -876,10 +908,8 @@ export function ProofDocument({
         followedHashRef.current = undefined;
         followBlockHash(handle);
       }
-      // `CSS.highlights["dispatch-search"]` and the margin's open document are one apiece for the
-      // whole page; a pane writes neither.
+      // The margin's open document is one for the whole page; a pane does not register it.
       if (page) {
-        setSearchHighlights(handle.view.dom, highlightTermRef.current);
         marginRef.current.registerDocument({
           artifactId: artifact.id,
           focusBlock: (blockId) => {
@@ -902,17 +932,6 @@ export function ProofDocument({
       }
       const unbindRemoteMarks = bindRemoteMarks(connection.doc, handle);
       const fragment = connection.doc.getXmlFragment(FRAGMENT_NAME);
-      let searchFrame = 0;
-      const refreshSearchHighlights = () => {
-        cancelAnimationFrame(searchFrame);
-        searchFrame = requestAnimationFrame(() => {
-          setSearchHighlights(handle.view.dom, highlightTermRef.current);
-        });
-      };
-      if (page) {
-        refreshSearchHighlights();
-        fragment.observeDeep(refreshSearchHighlights);
-      }
       let frame = 0;
       const publishPlacements = () => {
         cancelAnimationFrame(frame);
@@ -940,12 +959,10 @@ export function ProofDocument({
         disposeRefocusRef.current?.();
         disposeRefocusRef.current = undefined;
         cancelAnimationFrame(frame);
-        cancelAnimationFrame(searchFrame);
         resizeObserver.disconnect();
         unbindRemoteMarks();
         fragment.unobserveDeep(publishPlacements);
         if (page) {
-          fragment.unobserveDeep(refreshSearchHighlights);
           marginRef.current.registerDocument(undefined);
         }
       };
@@ -1249,11 +1266,23 @@ export function ProofDocument({
   }, [activeMarkId]);
 
   useEffect(() => {
-    const editor = editorRef.current;
-    if (editor !== undefined && page) {
-      setSearchHighlights(editor.view.dom, highlightTerm);
-    }
-  }, [highlightTerm, page]);
+    if (editorHandle === undefined || !page) return;
+    const root = editorHandle.view.dom;
+    const refresh = () => setSearchHighlights(root, highlightTerm);
+    if (!refresh() || highlightTerm === "") return;
+    let frame = 0;
+    // Decorations can replace text nodes without changing the shared document.
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(refresh);
+    });
+    observer.observe(root, { characterData: true, childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      setSearchHighlights(root, "");
+    };
+  }, [editorHandle, highlightTerm, page]);
 
   return (
     <section aria-label="Document editor" className="space-y-4">
@@ -1484,7 +1513,7 @@ export function ProofDocument({
                     <li key={block.id}>
                       <button
                         aria-label={`${count} references on block`}
-                        className={`pointer-events-auto absolute right-0 min-h-11 min-w-11 rounded-full text-xs font-semibold ${countChip}`}
+                        className={`pointer-events-auto absolute right-0 flex min-h-11 min-w-11 items-center justify-center rounded-full text-xs font-semibold ${countChip}${tooltips ? "" : " border"}`}
                         data-block-references={block.id}
                         onClick={() => {
                           marginRef.current.filterToBlock(block.id);

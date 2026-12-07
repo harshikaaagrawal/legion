@@ -18,8 +18,9 @@ const attributionReadingVersion = 20261130131127
 // issue the body cites by URL or by #n each give a key. A commit subject that starts with
 // `dispatch:` is no trailer, and an issue path on another host cites nothing.
 func TestTheTextsTriggerReadsTheKeysFromTheTexts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	store := migratedThrough(t, attributionReadingVersion)
+	store := openMigratedTestStore(t, attributionReadingVersion)
 	if _, err := store.Pool.Exec(ctx, `
 		insert into pull_request_heads (repo, number, head_sha, head_ref, state)
 		values ('acme/widgets', 7, 'aaaa', 'legion/acme-2-fix', 'open');

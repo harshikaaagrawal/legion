@@ -279,6 +279,7 @@ func installProofPlugins(t *testing.T, root, work, home, profile, omp string) {
 	if err := os.MkdirAll(filepath.Join(home, ".omp"), 0o700); err != nil {
 		t.Fatalf("make the run's Oh My Pi home %s: %v", home, err)
 	}
+	t.Cleanup(func() { takeDownOmpHome(t, home) })
 	testbin.OMPHome(t, omp, home)
 	for _, pkg := range []string{"pi-envoy", "pi-legion"} {
 		packed := filepath.Join(work, "pack-"+pkg)

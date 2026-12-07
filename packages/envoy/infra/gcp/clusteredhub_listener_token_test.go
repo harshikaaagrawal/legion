@@ -50,6 +50,7 @@ func tokenClusteredHub(placement func(*gcp.ClusteredNatsHubArgs)) *gcp.Clustered
 // prints how many objects the hub rendered and how many containers that pod holds, as the seeded
 // pod's golden test does.
 func TestAClusteredHubsTokenListenerPodMatchesGolden(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	args.Users = append(args.Users, authServiceUser())
 	args.AuthCallout = authCallout()
@@ -67,6 +68,7 @@ func TestAClusteredHubsTokenListenerPodMatchesGolden(t *testing.T) {
 // /var/run/secrets/envoy, with no Secret and no nats-seed mount; and the ServiceAccount still
 // automounts no token, since the listener calls no Kubernetes API.
 func TestAClusteredHubsTokenListenerPresentsItsProjectedToken(t *testing.T) {
+	t.Parallel()
 	for _, placement := range clusteredListenerPlacements() {
 		t.Run(placement.name, func(t *testing.T) {
 			m := runClusteredHub(t, tokenClusteredHub(placement.edit))
@@ -92,6 +94,7 @@ func TestAClusteredHubsTokenListenerPresentsItsProjectedToken(t *testing.T) {
 // machine id is refused, naming it, as beside the seeded listener, since two listeners would share
 // one durable.
 func TestAClusteredHubsTokenListenerHasNoStaticUser(t *testing.T) {
+	t.Parallel()
 	without, err := gcp.ResolveClusteredNatsHub(calloutClusteredHub())
 	require.NoError(t, err)
 	for _, placement := range clusteredListenerPlacements() {
@@ -117,6 +120,7 @@ func TestAClusteredHubsTokenListenerHasNoStaticUser(t *testing.T) {
 // the listener's key to that of one that lists none, and rolls its pods, as every callout change
 // does: nats-server refuses to reload one (TestClusteredNatsHubReloadRefusesACalloutChange).
 func TestAClusteredHubsTokenListenerRollsTheHubOnTheSwitch(t *testing.T) {
+	t.Parallel()
 	annotation := func(t *testing.T, args *gcp.ClusteredNatsHubArgs) any {
 		t.Helper()
 		return podAnnotations(chartValues(t, runClusteredHub(t, args)))["envoy-infra.sjawhar.dev/auth-callout"]
@@ -148,6 +152,7 @@ func TestAClusteredHubsTokenListenerRollsTheHubOnTheSwitch(t *testing.T) {
 // which core takes, is refused naming <path>.machineId. Each want holds %[1]s for the listener's
 // path.
 func TestAClusteredHubsListenerAudienceRefusals(t *testing.T) {
+	t.Parallel()
 	type (
 		A = gcp.ClusteredNatsHubArgs
 		L = gcp.ClusteredHubListenerArgs
@@ -219,6 +224,7 @@ func TestAClusteredHubsListenerAudienceRefusals(t *testing.T) {
 // same id in the seeded mode names the listener's user, which core refuses, naming the listener,
 // as TestClusteredNatsHubResolverRefusesInvalidInputs' row of the dotted machine id holds.
 func TestAClusteredHubsTokenListenerTakesADottedMachineID(t *testing.T) {
+	t.Parallel()
 	for _, placement := range clusteredListenerPlacements() {
 		t.Run(placement.name, func(t *testing.T) {
 			args := tokenClusteredHub(placement.edit)

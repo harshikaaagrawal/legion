@@ -80,6 +80,10 @@ func TestAFailedSubArchitectIsRetriedWithFreshBudgetsAtTheChildsNextPhaseStart(t
 		t.Fatalf("the child's architect before its child's next phase start = %s, want still failed", again.State)
 	}
 
+	// The death and the refused relaunch filled the architect's hour of failed launches, and the
+	// workflow's start of the next phase does not clear it, so that
+	// phase starts after the hour.
+	rig.sup.deps.Clock.(*hourClock).pass(time.Hour)
 	called := len(rig.rt.Calls())
 	child := readIssue(t, rig.pool, doorChild)
 	rig.apply("planned", intake.HandoffComplete{Issue: doorChild, Role: claim.RolePlanner, Claim: mustClaimToken(t, doorChild, claim.RolePlanner),

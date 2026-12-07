@@ -16,8 +16,8 @@ const releaseHoldsVersion = 20261205174728
 
 // runTheReleaseHoldsWayBack runs this migration's way back, which deletes its version row alone,
 // on conn: a test that walks the way backs of every migration above an older one down to that one
-// runs it first, before the way back of 20261204000500_stacked_merge_snapshots, since the ways
-// back of a rollback run newest first.
+// runs it after the way back of 20261205212853_claim_launch_failure_times and before that of
+// 20261205154717_claim_starting_since, since the ways back of a rollback run newest first.
 func runTheReleaseHoldsWayBack(t *testing.T, conn *wayBackConn) {
 	t.Helper()
 	const release = "the release that holds claims for OpenAI's cyber-policy refusal"

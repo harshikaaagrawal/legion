@@ -98,7 +98,7 @@ func TestHashGateDecodesDigestEvents(t *testing.T) {
 				t.Fatalf("fact from the event log = %#v, want %#v", fact, tc.want)
 			}
 			envelope := envelopeJSON(t, fmt.Sprintf("dispatch-%d", tc.want.Mark.Seq), "dispatch", string(tc.event))
-			delivered, err := decodeMessage(subjectPrefix+tc.eventType, "ACME", capturedRepositories, envelope)
+			delivered, err := decodeMessage(subjectPrefix+tc.eventType, "ACME", capturedRepositories, envelope, nil)
 			if err != nil || delivered.LegacyName || !reflect.DeepEqual(delivered.Fact, tc.want) {
 				t.Fatalf("fact from the envelope on %s = %#v (legacy name %t), %v; want %#v", subjectPrefix+tc.eventType, delivered.Fact, delivered.LegacyName, err, tc.want)
 			}
@@ -115,7 +115,7 @@ func TestHashGateDecodesDigestEvents(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the captured envelope %s: %v", captured.file, err)
 			}
-			decoded, err := decodeMessage(captured.subject, "CAPTURE", capturedRepositories, data)
+			decoded, err := decodeMessage(captured.subject, "CAPTURE", capturedRepositories, data, nil)
 			if err != nil {
 				t.Fatalf("decode the captured envelope %s: %v", captured.file, err)
 			}

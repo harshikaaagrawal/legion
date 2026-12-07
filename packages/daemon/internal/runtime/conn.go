@@ -172,14 +172,18 @@ type Conn interface {
 	// error is transport.
 	Compact(ctx context.Context, customInstructions string, bound time.Duration) error
 	// WorkspaceWork has the agent's side read whether the workspace every role of issue shares
-	// holds work that no branch or tag on origin holds, within timeout. The read snapshots the
+	// holds work that no branch or tag on origin holds, within timeout, leaving out mergedHeads,
+	// the final heads of the issue's merged pull requests, and their ancestors
+	// (WorkspaceWorkReader). A frame with more heads than shimwire.MaxWorkspaceWorkMergedHeads, or
+	// with a head that is not a commit id, is refused before it is sent
+	// (shimwire.WorkspaceWork.Validate). The read snapshots the
 	// working copy, as every jj command that reads it does: jj records an operation and, where
 	// files changed, a new working-copy commit and the git ref jj keeps for it (refs/jj/keep). It
 	// changes no file of the working copy, moves no bookmark and pushes nothing. A shim that
 	// cannot read it refuses with its reason, and a shim built before the read is refused by Oh
 	// My Pi as an unknown command; both are refusals that carry their words (RefusalReason), and
-	// neither is an answer of no work.
-	WorkspaceWork(ctx context.Context, issue string, timeout time.Duration) (WorkspaceWork, error)
+	// neither is an answer of no work. A shim built before the merged heads ignores them.
+	WorkspaceWork(ctx context.Context, issue string, timeout time.Duration, mergedHeads []string) (WorkspaceWork, error)
 	// AgentSecretsEnrollment hands the agent's shim the secrets broker's enrollment id for its
 	// process, which the shim keeps beside the key it generated.
 	AgentSecretsEnrollment(ctx context.Context, enrollmentID string) error

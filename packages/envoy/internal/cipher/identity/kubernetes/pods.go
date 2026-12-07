@@ -232,8 +232,9 @@ func (p *Provider) podEntry(account, uid string) (podListing, error) {
 }
 
 // Registration refuses what a pod-session registration must refuse before it is written: a token
-// bound to no pod, an account no entry lists, and an entry that fixes a session, which needs no
-// registration because its name is the configuration's. A read entry is always that last: it
+// bound to no pod, an account no entry lists, an entry that fixes a session, which needs no
+// registration because its name is the configuration's, and a Legion daemon's session, which only
+// that daemon's own entry fixes (exchange.DaemonNamed). A read entry is always the third: it
 // fixes the session its token names. The first two refusals are podEntry, the one reading of a
 // pod's identity the exchange's decision makes too, so a registrar and the exchange that reads
 // its row refuse the same pods for the same reasons; what it does not decide is whether the name
@@ -249,6 +250,9 @@ func (p *Provider) Registration(account, podUID, session string) error {
 	}
 	if !exchange.ValidSession(session) {
 		return fmt.Errorf("%w: the registration of %s names a session of %d bytes; %s", exchange.ErrSessionInvalid, account, len(session), exchange.SessionRule)
+	}
+	if exchange.DaemonNamed(session) {
+		return fmt.Errorf("%w: the registration of %s names a session %s", exchange.ErrSessionInvalid, account, exchange.DaemonSessionRule)
 	}
 	return nil
 }

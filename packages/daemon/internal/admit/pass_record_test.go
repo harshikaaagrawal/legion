@@ -101,6 +101,7 @@ func (failingHandler) Apply(context.Context, pgx.Tx, intake.Fact) (intake.Result
 // the fact applied.
 func tickRolledBack(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
 	t.Helper()
+	seedFixtureRank(t, pool, admission)
 	chain := append(Handlers(record.NewStore(), acmeProject, admission.engine, admission), failingHandler{})
 	if _, err := intake.ApplyFact(context.Background(), pool, "controller", "the pass", intake.ControllerTick{}, chain...); err == nil {
 		t.Fatalf("the fact applied, want it to fail and roll back after the pass")
@@ -116,6 +117,7 @@ func tickRolledBack(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
 // pass whose transaction rolls back, whose slots never moved. A pass over a thousand candidates
 // still writes one line, under the 256 KiB a log entry may hold.
 func TestAPassThatMovesASlotWritesOneRecordLine(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cap  int
@@ -135,17 +137,6 @@ func TestAPassThatMovesASlotWritesOneRecordLine(t *testing.T) {
 				})
 			},
 			want: []passRecord{{Slots: 0, Cap: 1, Taken: []record.SlotTaken{{Issue: "ACME-2", Reason: record.TakenPastReview}}}},
-		},
-		{name: "a pass that takes one back and gives it out", cap: 1,
-			seed: func(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
-				seedSlottedInPhase(t, pool, acmeProject, "ACME-3", "a", phase.Accepting, func(issue *record.Issue) {
-					issue.Status, issue.DispatchStatus = "needs_review", "needs_review"
-				})
-				acmeQueuedRoot(t, pool, "ACME-4", "b")
-			},
-			want: []passRecord{{Slots: 1, Cap: 1,
-				Given: []record.SlotGiven{{Issue: "ACME-4", Kind: record.LineQueuedRoot.String()}},
-				Taken: []record.SlotTaken{{Issue: "ACME-3", Reason: record.TakenPastReview}}}},
 		},
 		{name: "a pass that passes over candidates for the cap, for a wait and for a held key", cap: 1,
 			seed: func(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
@@ -190,6 +181,27 @@ func TestAPassThatMovesASlotWritesOneRecordLine(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("taking a slot back requires a new decision before the next grant", func(t *testing.T) {
+		pool := migratedPool(t)
+		var logged bytes.Buffer
+		admission := ruledAdmission(t, 1, record.MainRule, slog.New(slog.NewJSONHandler(&logged, nil)))
+		seedSlottedInPhase(t, pool, acmeProject, "ACME-3", "a", phase.Accepting, func(issue *record.Issue) {
+			issue.Status, issue.DispatchStatus = "needs_review", "needs_review"
+		})
+		acmeQueuedRoot(t, pool, "ACME-4", "b")
+		tickThrough(t, pool, admission, "the release pass")
+		want := []passRecord{{Slots: 0, Cap: 1, Taken: []record.SlotTaken{{Issue: "ACME-3", Reason: record.TakenPastReview}}}}
+		if got, _ := passRecords(t, &logged); !reflect.DeepEqual(got, want) {
+			t.Fatalf("record lines before a new decision = %+v, want %+v", got, want)
+		}
+		drainRank(t, pool, admission)
+		want = append(want, passRecord{Slots: 1, Cap: 1,
+			Given: []record.SlotGiven{{Issue: "ACME-4", Kind: record.LineQueuedRoot.String()}}})
+		if got, _ := passRecords(t, &logged); !reflect.DeepEqual(got, want) {
+			t.Fatalf("record lines after a new decision = %+v, want %+v", got, want)
+		}
+	})
 
 	t.Run("a pass whose transaction rolls back", func(t *testing.T) {
 		pool := migratedPool(t)
@@ -249,6 +261,7 @@ func TestAPassThatMovesASlotWritesOneRecordLine(t *testing.T) {
 // phase keeps none (releaseSlots), and its record line gives that slot taken back for the
 // children wait: the parent waits on its open children, and stands past no review.
 func TestAPassThatStopsAStartedParentTakesItsSlotBackForTheChildrenWait(t *testing.T) {
+	t.Parallel()
 	const parent, child = "ACME-13", "ACME-14"
 	pool := migratedPool(t)
 	var logged bytes.Buffer
@@ -273,6 +286,7 @@ func TestAPassThatStopsAStartedParentTakesItsSlotBackForTheChildrenWait(t *testi
 // it, and nothing given out, since a paused project promotes nothing. The release still raises no
 // slot-free wake: the project is paused, and its resume tells the controller of the capacity.
 func TestAReadmissionDuringAPauseRecordsTheSlotsItTakesBack(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 1, slog.New(slog.NewJSONHandler(&logged, nil)))
@@ -324,6 +338,7 @@ func TestAReadmissionDuringAPauseRecordsTheSlotsItTakesBack(t *testing.T) {
 // issue holds a slot under a bound of 2, so the first P0 root that waits starts, and the second is
 // passed over at the bound.
 func TestAP0IssueHeldAtTheBoundIsPassedOverForTheBound(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	var logged bytes.Buffer
 	admission := newAdmission(t, 1, slog.New(slog.NewJSONHandler(&logged, nil)))

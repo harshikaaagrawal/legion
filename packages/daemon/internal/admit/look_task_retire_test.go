@@ -23,6 +23,7 @@ import (
 // production check queues one supervise `retire_look` row (Reported false) in the re-admission
 // transaction, naming the check's role, current look and opening time.
 func TestAReadmissionQueuesTheRetirementOfItsLooksTask(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine := workflow.New(record.NewStore(), workflow.Config{

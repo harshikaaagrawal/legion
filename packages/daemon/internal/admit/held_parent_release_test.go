@@ -57,6 +57,7 @@ func assertRetroStarted(t *testing.T, pool *pgxpool.Pool, key, why string) {
 // In each the retro starts in the fact that leaves nothing open beneath the parent in a tree
 // that runs, and not before: the premise of each row is read at the step before it.
 func TestAParentHeldForItsChildrenIsReleasedWheneverNothingBeneathItIsOpen(t *testing.T) {
+	t.Parallel()
 	t.Run("a re-parent in Dispatch moves the last issue beneath it away", func(t *testing.T) {
 		pool, admission, engine := seedFinishingTree(t)
 		planByOwner(t, pool, inRetro, record.TaskPlace{Kind: record.PlaceRetro})
@@ -151,7 +152,7 @@ func assertRetriesRefused(t *testing.T, pool *pgxpool.Pool, admission *Admission
 		intake.RetryOrEscalate{Issue: key, Decision: intake.RetryDecision, Reason: "try again"},
 		intake.RestartPhase{Issue: key, Role: claim.RoleImplementer},
 	} {
-		result, err := intake.ApplyFact(context.Background(), pool, "api", fmt.Sprintf("retry-%s-%d", key, i), fact, engine, admission)
+		result, err := applyRankedFact(t, context.Background(), pool, "api", fmt.Sprintf("retry-%s-%d", key, i), fact, engine, admission)
 		if err != nil || result.Refusal == nil || result.Refusal.Status != 409 || result.Refusal.Code != "HELD_FOR_CHILDREN" || result.Refusal.Message != want {
 			t.Fatalf("the release %T of %s = %+v, %v; want 409 HELD_FOR_CHILDREN %q", fact, key, result.Refusal, err, want)
 		}
@@ -166,6 +167,7 @@ func assertRetriesRefused(t *testing.T, pool *pgxpool.Pool, admission *Admission
 //   - the parent, handed over as a root of its own with its hold and its plan, waits in the line
 //     for its tree to be opened while its project is paused, which promotes nothing.
 func TestARetryOfAParentHeldForItsChildrenSaysWhyItsRetroWaits(t *testing.T) {
+	t.Parallel()
 	t.Run("its tree lingers with nothing open beneath it", func(t *testing.T) {
 		pool, admission, engine := seedFinishingTree(t)
 		planByOwner(t, pool, inRetro, record.TaskPlace{Kind: record.PlaceRetro})

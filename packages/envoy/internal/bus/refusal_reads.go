@@ -32,7 +32,7 @@ func jsAPI(kind string, names ...string) string {
 // already wrapped is returned as it is. Every other method is js's own: ConsumerNames, since its
 // list reports no error a refusal could answer; Publish and the asynchronous publishes, which the
 // bus makes for every message it stores and whose refusal they read off the same record
-// themselves, after the publish (sendStored) or as the refusal arrives (window.acknowledged);
+// themselves, as the refusal arrives (sendStored, window.acknowledged);
 // GetLastMsg, a read of one key that GetFromLeader reads the record for after the read
 // (refusedAfter); and CreateKeyValue, whose requests EnsureKeyValue makes one at a time through
 // the methods below (createBucketStream), since nats.go makes them in one call that no single

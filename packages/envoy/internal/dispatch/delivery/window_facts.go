@@ -37,7 +37,8 @@ const MergeWindowRefreshChannel = "dispatch_merge_window_refresh"
 // PullRequestReview is one reviewer's latest opinion of a pull request (pull_request_reviews):
 // APPROVED, CHANGES_REQUESTED or DISMISSED, at the commit it was given on. ReadWindow answers an
 // approval only where a writers-only read of GitHub returned it (write_access), the one evidence the
-// window takes that its reviewer can write to the repository.
+// window takes that its reviewer can write to the repository; while the pull request holds an
+// approval no such read has returned, ReadWindow answers its reviews unread (readWindowPullRequests).
 type PullRequestReview struct {
 	Repo             string
 	Number           int
@@ -59,7 +60,12 @@ type PullRequestReview struct {
 // StackHead and StackBase are that head and its base_ref, and StackNumber nil there means no
 // stack. Unread names each fact (mergewindow.UnreadState and the rest) whose last read failed,
 // or, in a row an event created, that no event or read has given yet, until a read or an event
-// carries it; it is sorted, each name once.
+// carries it, and holds mergewindow.UnreadReviews while the snapshot ReadWindow read the pull
+// request's reviews in holds an approval no writers-only read has returned (readWindowPullRequests);
+// it is sorted, each name once. Conflicting is whether the newest read of GitHub that answered
+// the pull request's mergeable CONFLICTING or MERGEABLE answered CONFLICTING, at the head row's
+// head and base_ref (conflicting_head and conflicting_base_ref, WindowReconcile.writePull): an
+// UNKNOWN answer changes nothing, and a conflict at another head or on another base is none.
 type WindowFacts struct {
 	HeadSHA              string
 	Draft                *bool
@@ -72,6 +78,7 @@ type WindowFacts struct {
 	StackNumber          *int
 	StackBaseRef         *string
 	Unread               []string
+	Conflicting          bool
 }
 
 // WindowRepository is a repository's row of merge_window_repositories: its default branch and
@@ -85,7 +92,9 @@ type WindowRepository struct {
 
 // WindowPullRequest is one open pull request as the window reads it: its head row, read whole in
 // one row, so its IssueKey, CheckedAt and LinkReadOwed are of one write of it; its facts (nil while
-// none is recorded); and its reviewers' latest opinions. LinkReadOwed is whether an issue link
+// none is recorded, unless its reviews hold an approval no writers-only read has returned: then
+// facts with nothing read but that, its state and its reviews unread); and its reviewers' latest
+// opinions, without such an approval. LinkReadOwed is whether an issue link
 // changed since the read that decided IssueKey and the read it owes the window has not answered it
 // (pull_request_link_reads, Attributor.QueueLinkedReads): IssueKey is
 // then the issue of a read the links have overtaken, which the results and the timeline keep and
@@ -498,7 +507,7 @@ func writeWindowReview(ctx context.Context, tx pgx.Tx, r PullRequestReview, writ
 // REST name a GitHub App's account `name[bot]`, and GraphQL's Bot.login names the same account
 // `name`, so the intake's review and the reconcile's read of it would otherwise be two rows, and a
 // bot's later opinion would stand beside its earlier one. GraphQL already answers a person named
-// `name` and the App `name[bot]` alike, so this joins no two reviewers the search kept apart.
+// `name` and the App `name[bot]` alike, so this joins no two reviewers the list kept apart.
 func windowReviewer(login string) string {
 	return strings.TrimSuffix(login, "[bot]")
 }
@@ -506,7 +515,8 @@ func windowReviewer(login string) string {
 // ReadWindow answers every open pull_request_heads row of repo whose base_ref is the default
 // branch, whose facts' stack_base_ref is, or whose stack is not known at its head and base, and
 // that has an approval a writers-only read returned (pull_request_reviews.write_access), is queued,
-// has its reviews unread, or has a queue place no read has answered (windowSubject);
+// has its reviews unread, an approval no writers-only read has returned among the reasons, or has
+// a queue place no read has answered (windowSubject);
 // and every open row a chain from one of those reaches by head_ref, up to the default branch. A
 // chain steps onto one pull request for each head branch, the one windowLayers chooses, which each
 // answer marks SelectedLayer: never a fork's, since a fork's branch of the same name is no layer.
@@ -605,10 +615,11 @@ func windowLayers(all []WindowPullRequest) map[string]int {
 
 // windowSubject is whether an open pull request is one ReadWindow answers for itself: approved
 // at any commit, queued, with its reviews unread, so a pull request whose writers-only read
-// failed reaches Ready as unknown rather than as one no writer approved, or with a queue place no
-// read has answered (mergewindow.UnreadQueue on its facts), so the evaluator can ask about a pull
-// request that may be in the queue; and landing on the default branch, directly or as its stack's
-// trunk, or with a stack not known at its head and base.
+// failed, or that holds an approval no writers-only read has returned yet, reaches Ready as
+// unknown rather than as one no writer approved, or with a queue place no read has answered
+// (mergewindow.UnreadQueue on its facts), so the evaluator can ask about a pull request that may
+// be in the queue; and landing on the default branch, directly or as its stack's trunk, or with a
+// stack not known at its head and base.
 func windowSubject(p WindowPullRequest, repository *WindowRepository) bool {
 	approved := slices.ContainsFunc(p.Reviews, func(r PullRequestReview) bool { return r.State == "APPROVED" })
 	reviewsUnread := p.Facts != nil && slices.Contains(p.Facts.Unread, mergewindow.UnreadReviews)
@@ -623,16 +634,44 @@ func windowSubject(p WindowPullRequest, repository *WindowRepository) bool {
 	return !known || (p.Facts.StackBaseRef != nil && *p.Facts.StackBaseRef == repository.DefaultBranch)
 }
 
+// unconfirmedReview is the SQL test that the review row r is an approval no writers-only read has
+// returned (pull_request_reviews.write_access): one a review event recorded, a writer's later
+// approval over the one a read returned or the approval of an account that cannot write, which
+// counts for nothing until a writers-only read returns it. A writers-only read the reconcile writes
+// ends it either way, since that write replaces every opinion of the pull request with those the
+// read returned (WindowReconcile.writePull): it returns the approval with write access, or leaves
+// it out, a non-writer's among them. Until then the pull request's reviews are unread, in what
+// ReadWindow answers (readWindowPullRequests) and in the mark a stopped refresh leaves
+// (unconfirmedApproval), so the window judges it unknown rather than as one no writer approved.
+const unconfirmedReview = `r.state = 'APPROVED' and not r.write_access`
+
+// unconfirmedApproval is the SQL test that the pull request of the facts row f holds an approval
+// no writers-only read has returned (unconfirmedReview), which WindowReconcile.markApprovalsUnread
+// marks unread.
+const unconfirmedApproval = `exists (select from pull_request_reviews r
+	where r.repo = f.repo and r.number = f.number and ` + unconfirmedReview + `)`
+
 // readWindowPullRequests is every open head row of repo with its facts and its reviews. The head
 // row is read in one row, its issue link (IssueKey) beside when a read of GitHub last decided it
 // (CheckedAt) and whether a link's read of it is owed (LinkReadOwed). The facts are its current
 // head's: the checks of the head row's head
 // (pull_request_window_checks), with that head's checks unread while its last CI read failed or
-// found none, and the queue place unread while a queue move waits for a read of the queue. The
+// found none, the queue place unread while a queue move waits for a read of the queue, and
+// GitHub's conflict answer only where it was given at the head row's head and base. The
 // reviews leave out every approval no writers-only read returned (pull_request_reviews.write_access),
-// which counts for nothing until one does. The head rows and the reviews are two statements, each
-// with a snapshot of its own, so a review of a pull request that opened between them is left out
-// with that pull request, never filed under another: the next read finds both.
+// which counts for nothing until one does. The head rows and the reviews are two statements. The
+// head-row statement reads no reviews. LoadWindowSnapshot and ReadWindowTail run both statements
+// in one read-only REPEATABLE READ transaction (windowSnapshotTx), so for those callers both read
+// one snapshot. A caller outside such a transaction, a pool as the tests pass, gives each
+// statement a snapshot of its own. For that caller, a review of a pull request that opened
+// between the statements is left out with that pull request, never filed under another: the next
+// read finds both. The review statement classifies approvals in its own snapshot
+// (unconfirmedReview). It includes approvals a writers-only read returned and leaves out
+// unconfirmed approvals, marking that pull request's reviews unread (mergewindow.UnreadReviews)
+// instead. So even for that caller, an event that replaces a confirmed approval between the
+// statements cannot leave the pull request with neither a counted approval nor reviews unread.
+// The head-row statement can miss the facts row that the event writes. In that case the answer
+// supplies facts with only state and reviews unread, never evidence that no writer approved.
 func readWindowPullRequests(ctx context.Context, q refs.Queryer, repo string) ([]WindowPullRequest, error) {
 	rows, err := q.Query(ctx, `
 		select h.repo, h.number, h.head_sha, h.head_ref, h.base_ref, h.state, h.issue_key, h.attribution_source, h.title, h.url,
@@ -646,6 +685,7 @@ func readWindowPullRequests(ctx context.Context, q refs.Queryer, repo string) ([
 						and f.stack_number is not null and f.stack_base_ref = w.default_branch)), false),
 			coalesce(f.stack_head, ''), coalesce(f.stack_base, ''), f.stack_number, f.stack_base_ref, f.unread, f.cross_repository,
 			coalesce(f.closed_head = f.head_sha, false),
+			coalesce(f.conflicting_head = h.head_sha and f.conflicting_base_ref = h.base_ref, false),
 			c.head_sha, c.failed_checks, coalesce(c.unread, true)
 		from pull_request_heads h
 		left join pull_request_window_facts f on f.repo = $1 and f.number = h.number
@@ -665,7 +705,7 @@ func readWindowPullRequests(ctx context.Context, q refs.Queryer, repo string) ([
 			&p.Head.IssueKey, &p.Head.AttributionSource, &p.Head.Title, &p.Head.URL,
 			&p.Head.CheckedAt, &p.LinkReadOwed, &factsHead, &f.Draft, &f.Queued, &f.QueueHead, &queueWaits,
 			&f.queueStay,
-			&f.StackHead, &f.StackBase, &f.StackNumber, &f.StackBaseRef, &f.Unread, &p.cross, &p.closedRead,
+			&f.StackHead, &f.StackBase, &f.StackNumber, &f.StackBaseRef, &f.Unread, &p.cross, &p.closedRead, &f.Conflicting,
 			&checksHead, &failed, &checksUnread); err != nil {
 			return p, err
 		}
@@ -695,24 +735,34 @@ func readWindowPullRequests(ctx context.Context, q refs.Queryer, repo string) ([
 		byNumber[p.Head.Number] = i
 	}
 	rows, err = q.Query(ctx, `
-		select r.number, r.reviewer, r.review_id, r.state, r.commit_sha, r.submitted_at
+		select r.number, r.reviewer, r.review_id, r.state, r.commit_sha, r.submitted_at, `+unconfirmedReview+`
 		from pull_request_reviews r join pull_request_heads h on lower(h.repo) = lower(r.repo) and h.number = r.number
-		where r.repo = $1 and h.state = 'open' and (r.state <> 'APPROVED' or r.write_access)
+		where r.repo = $1 and h.state = 'open'
 		order by r.number, r.reviewer`, repo)
 	if err != nil {
 		return nil, err
 	}
-	reviews, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PullRequestReview, error) {
-		r := PullRequestReview{Repo: repo}
-		return r, row.Scan(&r.Number, &r.Reviewer, &r.ReviewID, &r.State, &r.CommitSHA, &r.SubmittedAt)
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range reviews {
-		if i, ok := byNumber[r.Number]; ok {
+	r := PullRequestReview{Repo: repo}
+	var unconfirmed bool
+	if _, err := pgx.ForEachRow(rows, []any{&r.Number, &r.Reviewer, &r.ReviewID, &r.State, &r.CommitSHA, &r.SubmittedAt, &unconfirmed}, func() error {
+		i, ok := byNumber[r.Number]
+		switch {
+		case !ok:
+			// A pull request the head rows' statement did not read: left out with it.
+		case !unconfirmed:
 			all[i].Reviews = append(all[i].Reviews, r)
+		default:
+			p := &all[i]
+			if p.Facts == nil {
+				p.Facts = &WindowFacts{Unread: []string{mergewindow.UnreadState}}
+			}
+			if k, found := slices.BinarySearch(p.Facts.Unread, mergewindow.UnreadReviews); !found {
+				p.Facts.Unread = slices.Insert(p.Facts.Unread, k, mergewindow.UnreadReviews)
+			}
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return all, nil
 }

@@ -505,7 +505,7 @@ func (kv *endedContextRoleKeyValue) Delete(key string, opts ...natsgo.DeleteOpt)
 }
 
 // count is how many deletes reached the bucket. It is guarded because the pass makes them on
-// bus.Bounded's goroutine and the test reads the count on its own, which -race would report.
+// bus.BoundedOn's goroutine and the test reads the count on its own, which -race would report.
 func (kv *endedContextRoleKeyValue) count() int {
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
@@ -524,7 +524,7 @@ func failRoleClaimDeletesAndEndTheContext(t *testing.T, reg *Registry, end func(
 
 // A pass goes on past one role's failed release, which is what makes this reaper a backstop;
 // once the context it was given has ended, every call it has left is refused before it is sent
-// (bus.Bounded), and going on buys nothing but a WARN per role - about 5,000 of them at the
+// (bus.BoundedOn), and going on buys nothing but a WARN per role - about 5,000 of them at the
 // fleet's role count. A shutdown is where that happens: the listener ends the kv loops' context
 // under a pass in flight, which holds every claim the bucket holds from a scan that answered
 // and a context that refuses every delete it owes.
@@ -695,15 +695,15 @@ func blockRoleClaimDeletes(t *testing.T, reg *Registry, release <-chan struct{})
 
 // The bound itself, which the case above cannot hold. There the delete answers an error, so the
 // pass ends whether it was waiting for the delete or for its context, and what that case pins is
-// the ctx.Err() check behind the answer: take bus.Bounded off the delete and it still passes.
+// the ctx.Err() check behind the answer: take bus.BoundedOn off the delete and it still passes.
 // The delete of a key this build cannot read is bounded like every release, and a bound is only
 // visible against a call that does not answer.
 //
 // So the delete here is parked, and the pass's context ends while it is parked: a pass that
 // waits for the bucket answers nothing until the test releases the delete, and the pass answers
 // before that, which only the bound around the delete can do. The parked call is released before
-// the test ends, so no goroutine is left on it - what bus.Bounded abandons runs on to its own
-// end, which here is the release (bus.Bounded, and ReapRoleClaims on why a delete that lands
+// the test ends, so no goroutine is left on it - what bus.BoundedOn abandons runs on to its own
+// end, which here is the release (bus.BoundedOn, and ReapRoleClaims on why a delete that lands
 // late is safe).
 func TestTheRoleClaimReaperAnswersAtItsContextsEndWhileItsDeleteOfAKeyItCannotReadIsParked(t *testing.T) {
 	logs := captureRegistryLogs(t)
@@ -725,7 +725,7 @@ func TestTheRoleClaimReaperAnswersAtItsContextsEndWhileItsDeleteOfAKeyItCannotRe
 		}
 	}
 
-	// Closed however the case ends, before the handle is put back, so the delete bus.Bounded
+	// Closed however the case ends, before the handle is put back, so the delete bus.BoundedOn
 	// abandoned is never left parked on a test that has finished.
 	release := make(chan struct{})
 	defer close(release)
@@ -861,7 +861,7 @@ func (kv *refusedGetRoleKeyValue) Delete(key string, opts ...natsgo.DeleteOpt) e
 }
 
 // counts is how many reads the outage refused and how many deletes reached the bucket. They are
-// guarded because a pass can make its calls on bus.Bounded's goroutine while the test reads the
+// guarded because a pass can make its calls on bus.BoundedOn's goroutine while the test reads the
 // counts on its own, which -race would otherwise report.
 func (kv *refusedGetRoleKeyValue) counts() (gets, deletes int) {
 	kv.mu.Lock()

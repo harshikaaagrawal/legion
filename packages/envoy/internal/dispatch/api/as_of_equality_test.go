@@ -41,7 +41,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/asks"
 	"github.com/sjawhar/envoy/internal/dispatch/asof"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
-	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphstoretest"
+	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphseedtest"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
@@ -297,14 +297,15 @@ func seedAsOfWorld(t *testing.T, handler http.Handler, database *store.Store) *a
 
 // seedHiddenComment writes the comment brokerTestPerson keeps to herself (asOfWorld.hidden): a
 // comment of hers on the parent that holds the world's search word, written through the route,
-// whose node is then reserved for her, as a later release's author-private write marks one. No
-// route writes such a node yet, so the store's own writer (graphstore.Write) moves the comment's
-// node to the visibility graphstoretest.VisibilityFor answers for author on the credential that
-// wrote it (graphstore.ProvesAuthor) and states that attribute beside it, as
-// TestAPersonPageDecidesAndListsInOneSnapshot reserves one. Written through the route, the comment
-// has the event the keyword table's fill reads, so a search at the cut matches it as a search at
-// the present does. Reserved, it is seen by its author alone: the read-only token that holds
-// person names her and sees it, and the one that names asOfOtherPerson does not.
+// whose node is then reserved for her, as a later release's author-private write marks one. The
+// store's writers take no comment reserved for its author (graphstore.ErrVisibilityNotAdmitted),
+// so the move of the comment's node to visibility author, with that attribute stated beside it,
+// is seeded straight into the store as such a write would store it
+// (graphseedtest.SeedAuthorOnly), as TestAPersonPageDecidesAndListsInOneSnapshot reserves one.
+// Written through the route, the comment has the event the keyword table's fill reads, so a
+// search at the cut matches it as a search at the present does. Reserved, it is seen by its
+// author alone: the read-only token that holds person names her and sees it, and the one that
+// names asOfOtherPerson does not.
 //
 // It is a comment, and no block of a document, because a keyword search answers a comment as a
 // hit of its own, and binds the visibility predicate over it: the search's kinds
@@ -325,12 +326,7 @@ func (w *asOfWorld) seedHiddenComment(t *testing.T, handler http.Handler, databa
 		if !found {
 			return errors.New("the store holds no node of the comment")
 		}
-		visibility, err := graphstoretest.VisibilityFor(graphstore.VisibilityAuthor, graphstore.ProvesAuthor(node.MadeBy))
-		if err != nil {
-			return err
-		}
-		node.Visibility = visibility
-		return graphstore.Write(ctx, tx, []graphstore.Node{node}, nil)
+		return graphseedtest.SeedAuthorOnly(ctx, tx, node)
 	}); err != nil {
 		t.Fatalf("reserve the comment %s for its author, %s: %v", w.hidden, brokerTestPerson, err)
 	}

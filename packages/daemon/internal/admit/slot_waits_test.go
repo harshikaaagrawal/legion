@@ -19,6 +19,7 @@ import (
 // daemon's own rule that wait gives the slot back. A holder that waits on nothing is marked
 // nothing.
 func TestAHolderThatKeepsItsSlotThroughAWaitIsMarkedWhenTheWaitBegan(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	rule := ruleWith("main with a link wait that keeps the slot", func(rule *record.SlotRule) { rule.LinkWaitGivesBack = false })
 	admission := ruledAdmission(t, 2, rule, silent())

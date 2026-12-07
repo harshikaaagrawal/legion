@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+ Stored-version source readers list original typed-block byte ranges and recorded attributes,
+ with deterministic identities for missing or repeated block IDs. The readers preserve saved
+ line endings and keep empty Markdown distinct from a byte version or missing content.
+ Public version routes and default Markdown parsing are unchanged.
+time: 2026-12-07T06:14:11Z
+custom:
+ Issue: pr7707

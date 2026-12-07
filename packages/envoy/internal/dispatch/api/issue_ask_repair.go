@@ -160,6 +160,17 @@ func (s *server) repairIssueAsksOnTick(ctx context.Context, markedSince *time.Ti
 	return &since, unrepaired
 }
 
+// closedIssueHoldingOpenAsk is the SQL predicate, on issues i, that holds for a closed issue one
+// of whose asks is open: an issue whose asks RepairIssueAsks withdraws, as a close withdraws them.
+const closedIssueHoldingOpenAsk = `i.closed_at is not null
+	and exists (select 1 from asks a where a.issue_key = i.key and a.state = 'open')`
+
+// openIssueHoldingWithdrawnAsk is the SQL predicate, on issues i, that holds for an open issue one
+// of whose asks a close withdrew (withdrawnAsk): an issue whose asks RepairIssueAsks restores, as a
+// reopen restores them.
+const openIssueHoldingWithdrawnAsk = `i.closed_at is null
+	and exists (select 1 from asks a where a.issue_key = i.key and ` + withdrawnAsk + `)`
+
 // issueAskRepairCandidates lists the issues a repair may have work on, read without locks: each
 // is decided again under its row. The withdrawals and restorations come first, so a pass cut
 // short by its time spends it on them rather than on the sweeps. A closed issue is swept when one
@@ -170,15 +181,10 @@ const issueAskRepairCandidates = `
 	select statement_timestamp(), array(
 		select key from (
 			select i.key, 0 as pass from issues i
-			where i.closed_at is not null
-				and exists (select 1 from asks a where a.issue_key = i.key and a.state = 'open')
+			where ` + closedIssueHoldingOpenAsk + `
 			union all
 			select i.key, 0 from issues i
-			where i.closed_at is null
-				and exists (
-					select 1 from asks a
-					where a.issue_key = i.key and ` + withdrawnAsk + `
-				)
+			where ` + openIssueHoldingWithdrawnAsk + `
 			union all
 			select i.key, 1 from issues i
 			where i.closed_at is not null
@@ -192,6 +198,29 @@ const issueAskRepairCandidates = `
 		order by min(pass), key
 	)
 `
+
+// issueAsksOwed counts the issues of each kind issueAskRepairCandidates lists for a withdrawal or
+// a restoration, by the same predicates: the closed issues holding an open ask, then the open
+// issues holding a withdrawn one.
+const issueAsksOwed = `
+	select (select count(*) from issues i where ` + closedIssueHoldingOpenAsk + `),
+	       (select count(*) from issues i where ` + openIssueHoldingWithdrawnAsk + `)
+`
+
+// IssueAsksOwed is the probe of whether RepairIssueAsks has an ask to withdraw or restore: it
+// counts, in one statement on database.Pool, the closed issues holding an open ask, whose asks a
+// repair withdraws, and the open issues holding a withdrawn ask, whose asks it restores. It is
+// built from the predicates the repair's candidates are listed by (issueAskRepairCandidates), so
+// it counts the issues the repair would withdraw or restore the asks of, and no other; the closed
+// issues whose documents owe a settlement, which the repair sweeps, are not part of it.
+// cmd/dispatch-seed's settle step asks it, so a seeded data set holds no issue a server's repair
+// would act on, or would log and leave where no issue.closed event names its closer.
+func IssueAsksOwed(ctx context.Context, database *store.Store) (closedWithOpen, openWithWithdrawn int, err error) {
+	if err = database.Pool.QueryRow(ctx, issueAsksOwed).Scan(&closedWithOpen, &openWithWithdrawn); err != nil {
+		return 0, 0, fmt.Errorf("count the issues whose asks a repair would withdraw or restore: %w", err)
+	}
+	return closedWithOpen, openWithWithdrawn, nil
+}
 
 // repairIssueAsks is RepairIssueAsks, sweeping only the closed issues whose documents were marked
 // owing a settlement after markedSince, or every one when it is nil, and the closed issues of

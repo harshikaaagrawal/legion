@@ -17,6 +17,7 @@ import (
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/cipher/config"
 	"github.com/sjawhar/envoy/internal/ciphertoken"
+	"github.com/sjawhar/envoy/internal/clock"
 )
 
 const (
@@ -32,9 +33,9 @@ const (
 )
 
 // concurrentDecisions bounds the decisions one replica makes at once: a reconnect storm after a
-// server restart sends every connection's request together. It is a var so a test can make
-// requests queue for a slot with a handful of them (queue_test.go).
-var concurrentDecisions = 64
+// server restart sends every connection's request together. A test can give its replica fewer
+// slots through replicaSettings so requests queue with only a handful of them.
+const concurrentDecisions = 64
 
 // maxWaiting bounds the requests one replica holds waiting for a decision slot; the one past it is
 // refused without a decision (waitingRefusal), on a goroutine of its own (maxRefusing). Each
@@ -45,9 +46,9 @@ var concurrentDecisions = 64
 // decide about 64 x 1.5 s / 146 ms = 650 requests inside one budget, so a request behind 1024
 // others would be refused at its budget anyway. At faster decisions the bound refuses some that
 // could have waited; their clients retry a refusal (IgnoreAuthErrorAbort) and hear it at once
-// rather than after their budget. It is a var so a test can fill it with a handful of requests
-// (queue_test.go, storm_test.go).
-var maxWaiting = 1024
+// rather than after their budget. A test can give its replica a smaller bound through
+// replicaSettings to fill it with a handful of requests.
+const maxWaiting = 1024
 
 // maxRefusing bounds the requests one replica refuses at once past maxWaiting, each on a goroutine
 // of its own; the one past it is dropped unanswered (deliver), and the hub refuses that client
@@ -63,9 +64,9 @@ var maxWaiting = 1024
 // (storm_test.go). And it is bounded because a client that holds no credential can send a request
 // per TCP connect: 1024 refusals at once are about 0.3 s of CPU, answered well inside a budget by a
 // replica of a few cores, and a replica sent more past both bounds than that is sent more than it
-// can refuse, where a goroutine each would only grow. It is a var so a test can make a replica drop
-// (queue_test.go).
-var maxRefusing = 1024
+// can refuse, where a goroutine each would only grow. A test can give its replica a smaller bound
+// through replicaSettings to make it drop requests.
+const maxRefusing = 1024
 
 // waitingRefusal is what a request that arrives with bound others already waiting is refused with.
 // Its label in the decision counter is labelWaitingBound.
@@ -88,10 +89,9 @@ const pendingBytes = 64 << 20
 // back get the other 0.5 s. A decision that runs past it is refused naming the step it was in,
 // whatever it decided, so no connection is admitted past its budget.
 //
-// It is a var so a test can raise it: at 2.5 s the same blocking stub makes a client fail its
-// connect, which is the control this budget exists for (deadline_test.go). A replica reads it once,
-// as it starts (replicaSettings).
-var decideBudget = 1500 * time.Millisecond
+// A test can give its replica a larger budget through replicaSettings: at 2.5 s the same blocking
+// stub makes a client fail its connect, which is the control in deadline_test.go.
+const decideBudget = 1500 * time.Millisecond
 
 // budgetRefusal is what a decision that ran past its budget is refused with, naming the step it
 // was in. Its label in the decision counter is labelBudget. It names no duration: the budget is
@@ -113,15 +113,6 @@ const drainBound = 5 * time.Second
 // cancels and naming that.
 const minimumDecision = 100 * time.Millisecond
 
-// holdDelivery, when a test sets it, runs at the start of every delivery of a request to replica
-// s, before the request's budget starts; a test that blocks in it holds the hub's requests in that
-// replica's subscription, which is where a replica that drops rather than drains them on Close
-// loses them (queue_test.go). Nil outside tests, where reading it costs every delivery one load of
-// a nil variable and a branch that always goes the same way, against the context and goroutine a
-// delivery makes; a test sets it before any replica starts and clears it once every replica it
-// started has closed, when no delivery is left to read it (holdDeliveries).
-var holdDelivery func(s *Service)
-
 // Settings is where the service connects and the keys it holds.
 type Settings struct {
 	// URLs are the hub's NATS servers.
@@ -138,6 +129,9 @@ type Settings struct {
 	// JWT it answers (BROKER_NATS_ACCOUNT, config.ParseNATSAccount): the global account, $G, when
 	// empty.
 	Account string
+	// replica is the replica's own settings (replicaSettings), which only a test of this package
+	// sets; nil, as every other caller leaves it, is deployed().
+	replica *replicaSettings
 }
 
 // Service is the running auth service: one connection to the hub, subscribed to the authorization
@@ -147,6 +141,7 @@ type Service struct {
 	sub    *nats.Subscription
 	answer *answerer
 	slots  chan struct{}
+	clock  clock.Clock
 	// wait counts the requests deliver started on goroutines of their own, waiting for a slot,
 	// deciding or being refused, which Close waits out.
 	wait sync.WaitGroup
@@ -170,24 +165,35 @@ type Service struct {
 	// reported is closed once its last report is written (reportWhileRunning).
 	stopReport, reported chan struct{}
 	closeOnce            sync.Once
-	// settings are livenessTick, livenessBound, decideBudget, maxWaiting and maxRefusing as start
-	// read them. The heartbeat, the counter, the reporter, the delivery goroutine and Livez read
-	// these, never the package's variables, which a test sets and restores while replicas run:
-	// read from those goroutines, each write would race with them.
+	// settings is the replica's own copy, read once by start before any goroutine uses it.
 	settings replicaSettings
 }
 
-// replicaSettings are the settings a replica reads once, as it starts.
+// replicaSettings holds the settings start takes as a whole. No field is defaulted: a zero
+// waiting bound sends every request to the refusing bound, and both set to zero drop every
+// request. Zero slots means no decision can take a slot.
 type replicaSettings struct {
-	tick, bound, budget     time.Duration
-	maxWaiting, maxRefusing int
+	tick, bound, budget            time.Duration
+	maxWaiting, maxRefusing, slots int
+	// holdDelivery runs before the request's budget starts, so a test can leave requests in the
+	// subscription's own buffer. refusalWork stands in for the CPU each refusal costs.
+	holdDelivery func()
+	refusalWork  func()
+	redialWait   func(pass int, wait time.Duration) time.Duration
+}
+
+func deployed() replicaSettings {
+	return replicaSettings{
+		tick: livenessTick, bound: livenessBound, budget: decideBudget,
+		maxWaiting: maxWaiting, maxRefusing: maxRefusing, slots: concurrentDecisions,
+	}
 }
 
 // livenessTick is how often the heartbeat tries to take a decision slot, and the counter and the
 // reporter run (countWhileRunning, reportWhileRunning); livenessBound how old the heartbeat's last
-// beat may be before the service reads as stalled. Vars so a test can make a stall read stale in
-// milliseconds (liveness_test.go).
-var (
+// beat may be before the service reads as stalled. A test can give its replica its own tick and
+// bound through replicaSettings.
+const (
 	livenessTick  = time.Second
 	livenessBound = 10 * time.Second
 )
@@ -201,18 +207,20 @@ var (
 // beat would read as a stalled replica (reportWhileRunning).
 func (s *Service) beatWhileTurning() {
 	defer close(s.beaten)
-	ticker := time.NewTicker(s.settings.tick)
+	ticker := clock.NewTicker(s.clock, s.settings.tick, false)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-s.done:
 			return
-		case <-ticker.C:
+		case <-ticker.C():
+			ticker.Took()
 		}
 		select {
 		case s.slots <- struct{}{}:
 			<-s.slots
-			s.beat.Store(time.Now().UnixNano())
+			s.beat.Store(s.clock.Now().UnixNano())
+			ticker.Next()
 		case <-s.done:
 			return
 		}
@@ -231,7 +239,7 @@ func (s *Service) beatWhileTurning() {
 func Livez(service func() *Service) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if s := service(); s != nil {
-			if age := time.Since(time.Unix(0, s.beat.Load())); age > s.settings.bound {
+			if age := s.clock.Now().Sub(time.Unix(0, s.beat.Load())); age > s.settings.bound {
 				http.Error(w, fmt.Sprintf("the NATS auth service's loop last turned %s ago", age.Round(time.Second)), http.StatusServiceUnavailable)
 				return
 			}
@@ -245,17 +253,23 @@ func Livez(service func() *Service) http.Handler {
 type decideFunc func(ctx context.Context, deps Deps, services []config.NATSService, req Request) (Decision, error)
 
 // Start connects to the hub as the service's own user and answers every authorization request it
-// is sent, in the replicas' queue group, until Close. It reads the account and the three seeds
-// first, refusing an account of no form (config.ParseNATSAccount), and a file that is unreadable
-// or holds a seed of the wrong kind (a user, an account, a curve key), each by the setting's own
-// name and never the seed. The hub need not answer yet: the connection is made in the background
-// and retried on a backoff capped at 2 s, so a hub that is down or restarting when the broker
-// starts, or refuses the service's user, is answered once it is up and admits it.
+// is sent, in the replicas' queue group, until Close. It runs the deployed replica settings unless
+// a test supplies its own. It reads the account and the three seeds first, refusing an account of
+// no form (config.ParseNATSAccount) and a file that is unreadable or holds a seed of the wrong
+// kind (a user, an account, a curve key), each by the setting's own name and never the seed. The
+// hub need not answer yet: the connection is made in the background and retried on a backoff
+// capped at 2 s, so a hub that is down or restarting when the broker starts, or refuses the
+// service's user, is answered once it is up and admits it.
 func Start(ctx context.Context, settings Settings, deps Deps) (*Service, error) {
 	return start(ctx, settings, deps, Decide)
 }
 
 func start(_ context.Context, settings Settings, deps Deps, decide decideFunc) (*Service, error) {
+	rs := deployed()
+	if settings.replica != nil {
+		rs = *settings.replica
+	}
+	clk := deps.clock()
 	account, err := config.ParseNATSAccount(settings.Account)
 	if err != nil {
 		return nil, err
@@ -287,9 +301,13 @@ func start(_ context.Context, settings Settings, deps Deps, decide decideFunc) (
 	// service's own connection with theirs, and a client that comes back before the service has
 	// resubscribed is refused until it does, so the service redials at once where they wait a
 	// second, and then backs off, capped at 2 s, while the hub stays away or refuses it, as a hub
-	// does whose auth_callout does not list it yet (internal/bus).
-	conn, err := bus.Dial(connectionName, settings.URLs, lookup,
-		bus.WithConnectInBackground(), bus.WithSilentCutDetection(), bus.WithPromptReconnect())
+	// does whose auth_callout does not list it yet (internal/bus). A test's replica alone takes
+	// WithRedialWait (replicaSettings.redialWait), so no deployment sets it.
+	options := []bus.DialOption{bus.WithConnectInBackground(), bus.WithSilentCutDetection(), bus.WithPromptReconnect()}
+	if rs.redialWait != nil {
+		options = append(options, bus.WithRedialWait(rs.redialWait))
+	}
+	conn, err := bus.Dial(connectionName, settings.URLs, lookup, options...)
 	if err != nil {
 		entries := fmt.Sprintf("%d BROKER_NATS_URLS entries", len(settings.URLs))
 		if len(settings.URLs) == 1 {
@@ -298,20 +316,21 @@ func start(_ context.Context, settings Settings, deps Deps, decide decideFunc) (
 		return nil, fmt.Errorf("natscallout: connect to the hub's %s: %w", entries, err)
 	}
 	s := &Service{
-		conn: conn,
+		conn:  conn,
+		clock: clk,
 		answer: &answerer{issuer: issuer, xkey: xkey, account: account, deps: deps, services: settings.Services, decide: decide,
-			drops: &drops{}, hub: newHubClock(), dropped: &tally{}, refusals: &tally{}, failures: &tally{}},
-		slots:      make(chan struct{}, concurrentDecisions),
+			clock: clk, refusalWork: rs.refusalWork, drops: &drops{}, hub: newHubClock(),
+			dropped: &tally{clock: clk}, refusals: &tally{clock: clk}, failures: &tally{clock: clk}},
+		slots:      make(chan struct{}, rs.slots),
 		delivered:  make(chan struct{}),
 		done:       make(chan struct{}),
 		beaten:     make(chan struct{}),
 		counted:    make(chan struct{}),
 		stopReport: make(chan struct{}),
 		reported:   make(chan struct{}),
-		settings: replicaSettings{tick: livenessTick, bound: livenessBound, budget: decideBudget,
-			maxWaiting: maxWaiting, maxRefusing: maxRefusing},
+		settings:   rs,
 	}
-	s.beat.Store(time.Now().UnixNano())
+	s.beat.Store(s.clock.Now().UnixNano())
 	s.sub, err = conn.QueueSubscribe(authSubject, queueGroup, s.deliver)
 	if err != nil {
 		conn.Close()
@@ -338,30 +357,30 @@ func start(_ context.Context, settings Settings, deps Deps, decide decideFunc) (
 }
 
 // deliver is the subscription's callback, which nats.go runs for each request in turn on the one
-// goroutine it delivers the subscription's messages on (nats.go v1.55.0 waitForMsgs, :3796-3889). So it
-// never blocks, on any branch: it counts the request against a bound, starts a goroutine for it or
-// drops it, and returns, and the request is opened, settled and answered on its own goroutine.
+// goroutine it delivers the subscription's messages on (nats.go v1.55.0 waitForMsgs, :3796-3889).
+// Except when a test holds delivery, it never blocks: it counts the request against a bound,
+// starts a goroutine for it or drops it, and returns. The request is opened, settled and answered
+// on its own goroutine.
 // Anything slower here would hold back the delivery of every request behind it, each unseen in
 // nats.go's list while the hub's timeout on it runs, and each given its whole budget late once
 // delivered.
 //
 // The request's budget counts from here, and it is one clock, Deps.Clock: the deadline set here
 // bounds both the wait for a decision slot and the decision itself (decideWithin reads it, beside
-// the context, since a context a clocktest.Fake made keeps its deadline to itself). received stays
-// the wall clock's: hubGaveUp compares the hub's own issue time with the wall time spent here, and
-// the metrics time the answer from it. Every Add to wait
+// the context, since a context a clocktest.Fake made keeps its deadline to itself). received is
+// read on that clock too, and so is the moment hubGaveUp and the metrics compare it with, so a
+// test that moves its fake moves the time a request has waited. Every Add to wait
 // happens on this goroutine, before the subscription's closed handler runs on it as it ends
 // (delivered), and Close waits for that handler before it waits on wait, for drainBound at most,
 // which a callback that takes microseconds never comes near: so every Add happens before its Wait.
 func (s *Service) deliver(msg *nats.Msg) {
-	if holdDelivery != nil {
-		holdDelivery(s)
+	if s.settings.holdDelivery != nil {
+		s.settings.holdDelivery()
 	}
-	received := time.Now()
+	received := s.clock.Now()
 	if s.waiting.Add(1) <= int64(s.settings.maxWaiting) {
-		c := s.answer.deps.clock()
-		deadline := c.Now().Add(s.settings.budget)
-		ctx, cancel := c.WithDeadline(context.Background(), deadline)
+		deadline := received.Add(s.settings.budget)
+		ctx, cancel := s.clock.WithDeadline(context.Background(), deadline)
 		s.wait.Add(1)
 		go func() {
 			defer s.wait.Done()
@@ -505,10 +524,12 @@ type answerer struct {
 	issuer, xkey nkeys.KeyPair
 	// account is the hub account every user it admits is placed in (Settings.Account), as
 	// config.ParseNATSAccount read it.
-	account  string
-	deps     Deps
-	services []config.NATSService
-	decide   decideFunc
+	account     string
+	deps        Deps
+	services    []config.NATSService
+	decide      decideFunc
+	clock       clock.Clock
+	refusalWork func()
 	// drops is the hand-off of what the service drops unanswered, which the counter moves into
 	// dropped (countDrops); dropped, refusals by label and failures, the answers it could not send,
 	// by step, are the tallies the reporter logs (reportWhileRunning). hub reads each hub server's
@@ -517,12 +538,6 @@ type answerer struct {
 	dropped, refusals, failures *tally
 	hub                         *hubClock
 }
-
-// refusalWork, when a test sets it, runs in every refusal before it is answered: a stand-in,
-// scaled up, for the CPU a refusal costs to open, read, sign and seal (storm_test.go). Nil outside
-// tests; a test sets it before any replica starts and clears it once every replica it started has
-// closed, when no answer is left to read it.
-var refusalWork func()
 
 // settle is how answer reaches the verdict on a request it has opened and read: the decision it
 // answers, or the refusal. A request that waited for a decision slot is decided under its budget
@@ -536,7 +551,7 @@ type settle func(req Request) (Decision, *Refusal)
 // answer.
 func (a *answerer) decideWithin(ctx context.Context, deadline time.Time) settle {
 	return func(req Request) (Decision, *Refusal) {
-		if deadline.Sub(a.deps.clock().Now()) < minimumDecision {
+		if deadline.Sub(a.clock.Now()) < minimumDecision {
 			return Decision{}, budgetRefusal("the wait for a decision slot")
 		}
 		decision, err := a.decide(ctx, a.deps, a.services, req)
@@ -574,7 +589,7 @@ func (a *answerer) hubGaveUp(claims *jwt.AuthorizationRequestClaims, received ti
 	case claims.IssuedAt <= 0:
 		return a.deps.now().After(time.Unix(claims.Expires, 0).Add(issuelessAllowance))
 	default:
-		return a.hub.gaveUp(claims.Server.ID, claims.IssuedAt, claims.Expires, received, time.Now())
+		return a.hub.gaveUp(claims.Server.ID, claims.IssuedAt, claims.Expires, received, a.clock.Now())
 	}
 }
 
@@ -636,8 +651,8 @@ func (a *answerer) answer(msg *nats.Msg, received time.Time, settle settle) {
 		decision, refused = settle(req)
 	}
 	user, refused := admit(a.account, req, decision, refused)
-	if refused != nil && refusalWork != nil {
-		refusalWork()
+	if refused != nil && a.refusalWork != nil {
+		a.refusalWork()
 	}
 	// The answer goes out first, and only then is what happened counted, so nothing a metric or
 	// the reporter's tallies do - the decision counter's lock taken by a scrape while it renders,
@@ -646,7 +661,7 @@ func (a *answerer) answer(msg *nats.Msg, received time.Time, settle settle) {
 	// a scrape holds no metric's lock while it writes to its client (metrics.Registry.Handler),
 	// and the reporter alone writes the log.
 	a.send(msg, req, user, refused, serverXKey)
-	a.deps.Metrics.record(kind, refused, time.Since(received))
+	a.deps.Metrics.record(kind, refused, a.clock.Now().Sub(received))
 	if refused != nil {
 		a.refusals.add(refused.Label, func() string {
 			detail := refused.Reason + " (" + kind + " from " + req.Host + ")"

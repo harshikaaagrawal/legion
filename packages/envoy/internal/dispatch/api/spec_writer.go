@@ -17,7 +17,7 @@ import (
 
 // On an issue that Legion runs, a version of the issue's spec (its primary document) or of its
 // Verification document is written only by a person, by an architect of the issue, or by an
-// architect of an issue above it: the session of an architect row of issue_role_holders on the
+// architect of an issue above it: the session of an architect row of issue_role_session_holders on the
 // issue's parent chain (dispatch://INFRA-4764/spec, R1 and R2). The chain climbs only to a parent
 // of the issue's own project, as "Legion runs" does (issueChainSQL), so an issue whose parent is of
 // another project is the root of its own project's tree here. Every route that writes such a
@@ -217,7 +217,7 @@ func (write specWrite) documentName() string {
 // for a row that start gives no key, its parent when the parent is of the row's own project;
 // whether project_role_holder_marks holds the subject's project; that project's proven_sessions
 // and its key; the role the session $1 holds on the subject, empty for none; and the session and
-// the issue of each architect row of issue_role_holders on the chain, nearest first.
+// the issue of each architect row of issue_role_session_holders on the chain, nearest first.
 func specWriterReadSQL(start string) string {
 	return `
 	with recursive ` + issueChainSQL(start) + `,
@@ -229,16 +229,16 @@ func specWriterReadSQL(start string) string {
 	),
 	architects as (
 		select h.session, c.key, c.depth
-		from chain c join issue_role_holders h on h.issue_key = c.key and h.role = '` + specWriterArchitectRole + `'
+		from chain c join issue_role_session_holders h on h.issue_key = c.key and h.role = '` + specWriterArchitectRole + `'
 	)
 	select ` + legionOnChainSQL + `,
 		exists (select 1 from subject),
 		exists (select 1 from project_role_holder_marks m join project p on p.key = m.project_key),
 		coalesce((select pr.proven_sessions from projects pr join project p on p.key = pr.key), false),
 		coalesce((select p.key from project p), ''),
-		coalesce((select h.role from issue_role_holders h join subject s on s.key = h.issue_key where h.session = $1), ''),
-		coalesce((select array_agg(a.session order by a.depth) from architects a), '{}'),
-		coalesce((select array_agg(a.key order by a.depth) from architects a), '{}')`
+		coalesce((select h.role from issue_role_session_holders h join subject s on s.key = h.issue_key where h.session = $1), ''),
+		coalesce((select array_agg(a.session order by a.depth, a.session) from architects a), '{}'),
+		coalesce((select array_agg(a.key order by a.depth, a.session) from architects a), '{}')`
 }
 
 var (

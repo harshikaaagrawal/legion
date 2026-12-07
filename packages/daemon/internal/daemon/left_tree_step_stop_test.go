@@ -88,9 +88,7 @@ func TestAStoppedStepsRoleStaysStoppedWhenItsIssueLeavesItsTree(t *testing.T) {
 	}
 	apply := func(id string, fact intake.Fact) {
 		t.Helper()
-		if result, err := intake.ApplyFact(ctx, pool, "dispatch", id, fact, engine, admission); err != nil || result.Refusal != nil {
-			t.Fatalf("apply %s = %+v, %v; want it taken", id, result.Refusal, err)
-		}
+		applyFact(t, pool, "dispatch", id, fact, engine, admission)
 	}
 
 	// The child's implementer runs the first step of task a, in the root's tree.

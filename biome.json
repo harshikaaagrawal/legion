@@ -25,6 +25,7 @@
       "!!packages/envoy/internal/dispatch/asof/testdata",
       "!!packages/envoy/internal/dispatch/pmdoc/testdata",
       "!!packages/envoy/internal/dispatch/text/testdata",
+      "!!packages/envoy/cmd/dispatch-modules/testdata/golangci",
       "!!packages/contracts/src/dashboard-pages.json",
       "!!packages/envoy/internal/dispatch/text/dashboard-pages.json",
       "!!packages/envoy/internal/dispatch/api/testdata/golden_delivery",
@@ -33,10 +34,12 @@
       "!!packages/envoy/internal/dispatch/legionfacts/testdata",
       "!!packages/envoy/internal/dispatch/textversions/testdata",
       "!!packages/envoy/internal/testnats/testdata",
+      "!!packages/envoy/internal/bus/testdata/room-replies",
       "!!packages/envoy/infra/scripts/testdata",
       "!!packages/envoy/cmd/cipher/testdata/broker-answers",
       "!!packages/envoy/internal/cipher/api/testdata",
       "!!.github/scripts/testdata/go-cpu",
+      "!!tools/bazelci/testdata",
       "!!packages/envoy/internal/cipher/approval/templates",
       "!!packages/daemon/docker/language-servers/package-lock.json",
       "!!docs/research/internet-of-cognition/published",
@@ -62,6 +65,7 @@
       "!packages/contracts/fixtures/session-grant.json",
       "!packages/contracts/fixtures/github-envelopes/**",
       "!packages/daemon/internal/githubtest/testdata/captured/**",
+      "!.github/scripts/testdata/dispatch-worker-image/**",
       "!packages/contracts/fixtures/capability-redaction-plugin-report.json",
       "!packages/daemon/internal/runtime/tmux/testdata/golden/launch-baseline-no-experiment.json",
       "!packages/envoy/going/testdata/filtered-answers.json",
@@ -136,7 +140,12 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/refs/page-routes", "./page-routes"],
+                    "group": [
+                      "**/app-route-paths",
+                      "./app-route-paths",
+                      "**/app-route-paths.ts",
+                      "./app-route-paths.ts"
+                    ],
                     "importNamePattern": "AGENT_LIVE_PATH",
                     "message": "A link to an agent's live conversation is AgentName's (features/refs/AgentName.tsx)."
                   },
@@ -204,7 +213,12 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/refs/page-routes", "./page-routes"],
+                    "group": [
+                      "**/app-route-paths",
+                      "./app-route-paths",
+                      "**/app-route-paths.ts",
+                      "./app-route-paths.ts"
+                    ],
                     "importNamePattern": "AGENT_LIVE_PATH",
                     "message": "A link to an agent's live conversation is AgentName's (features/refs/AgentName.tsx)."
                   },
@@ -255,61 +269,6 @@
       }
     },
     {
-      "includes": ["packages/dispatch/web/src/app.tsx"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "@legion/contracts": {
-                    "importNames": [
-                      "actorAttribution",
-                      "actorLabel",
-                      "actorName",
-                      "sessionLabel",
-                      "shortSessionId"
-                    ],
-                    "message": "An agent is shown only through features/refs/AgentName.tsx (AgentName, or useAgentText for an attribute or other plain string)."
-                  },
-                  "@legion/contracts/actor-label": {
-                    "importNames": [
-                      "actorAttribution",
-                      "actorLabel",
-                      "actorName",
-                      "sessionLabel",
-                      "shortSessionId"
-                    ],
-                    "message": "An agent is shown only through features/refs/AgentName.tsx (AgentName, or useAgentText for an attribute or other plain string). This key is the module's own subpath, which the dashboard reads it through; the key above is the package index, and a rule keyed on one does not catch the other."
-                  }
-                },
-                "patterns": [
-                  {
-                    "group": [
-                      "prosemirror-*",
-                      "prosemirror-*/**",
-                      "yjs",
-                      "yjs/**",
-                      "y-prosemirror",
-                      "y-prosemirror/**",
-                      "y-protocols",
-                      "y-protocols/**",
-                      "@milkdown/*",
-                      "@milkdown/**",
-                      "@hocuspocus/*",
-                      "@hocuspocus/**"
-                    ],
-                    "message": "The web app reaches the editor stack (ProseMirror, Yjs, y-prosemirror, y-protocols, Milkdown, Hocuspocus) only through @legion/proof-editor and its entries, and packages/dispatch declares none of these libraries: features/doc/editor.ts, the editor widget module, is the one file this rule allows them."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "includes": ["packages/dispatch/web/src/features/*/ui/**"],
       "linter": {
         "rules": {
@@ -350,7 +309,12 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/refs/page-routes", "./page-routes"],
+                    "group": [
+                      "**/app-route-paths",
+                      "./app-route-paths",
+                      "**/app-route-paths.ts",
+                      "./app-route-paths.ts"
+                    ],
                     "importNamePattern": "AGENT_LIVE_PATH",
                     "message": "A link to an agent's live conversation is AgentName's (features/refs/AgentName.tsx)."
                   },
@@ -375,7 +339,7 @@
                   },
                   {
                     "group": ["**/*Page", "**/*Page/**"],
-                    "message": "A ui module (features/*/ui/) imports no page: only app.tsx imports a page."
+                    "message": "A ui module (features/*/ui/) imports no page: a page is drawn by the router (web/src/route-table.tsx) or by another page."
                   },
                   {
                     "group": [
@@ -488,7 +452,12 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/refs/page-routes", "./page-routes"],
+                    "group": [
+                      "**/app-route-paths",
+                      "./app-route-paths",
+                      "**/app-route-paths.ts",
+                      "./app-route-paths.ts"
+                    ],
                     "importNamePattern": "AGENT_LIVE_PATH",
                     "message": "A link to an agent's live conversation is AgentName's (features/refs/AgentName.tsx)."
                   }

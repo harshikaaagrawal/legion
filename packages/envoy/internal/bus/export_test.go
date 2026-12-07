@@ -76,12 +76,26 @@ func CallOnDialClock[T any](t *testing.T, dialClock *clocktest.Fake, what string
 }
 
 // Answered is answered, for a test outside the package: the row's options with a request wait
-// (WithRequestWait) of the time left to the test's give-up put first, for a client whose JetStream
-// requests the row needs answered, since the bus's ten seconds are a margin a loaded runner can
-// pass, and none under -timeout 0. An option the row names after it, a WithRequestWait of its own
-// among them, wins.
+// (WithRequestWait) and a start's hang guard (WithStartHangGuard), each of the time left to the
+// test's give-up, put first, for a client whose JetStream requests and start the row needs
+// answered, since the bus's ten seconds and its 36 s guard are margins a loaded runner can pass,
+// and neither under -timeout 0. An option the row names after it, a WithRequestWait or a
+// WithStartHangGuard of its own among them, wins.
 func Answered(t *testing.T, options ...ConnectOption) []ConnectOption {
 	return answered(t, options...)
+}
+
+// MovedAtTheGiveUp is movedAtTheGiveUp, for a test outside the package: fake, held as the row holds
+// it until the test's give-up. At the give-up it first fails the test, naming the move and the
+// deadlines armed on fake, and only then moves fake past every one of them, so a call that waits
+// on a bound armed there, such as a start's hang guard, ends at the give-up with that bound's
+// error rather than at the test binary's -timeout. The failure comes first so that nothing the
+// move makes happen can turn into a pass: a row's own waits give up at the same moment and read
+// their condition once more, and a bound that the move fires must not be read as the answer the
+// row waited for. A row that has ended by the give-up is neither failed nor moved. Under
+// -timeout 0 it arms nothing.
+func MovedAtTheGiveUp(t testing.TB, fake *clocktest.Fake) *clocktest.Fake {
+	return movedAtTheGiveUp(t, fake)
 }
 
 // WithReconnectWaitTick runs tick at each pass of the client's wait for a reconnect
@@ -154,6 +168,19 @@ func WithAfterCoreSendFlush(after func()) ConnectOption {
 	return clientOption(func(o *connectOpts) { o.afterCoreSendFlush = after })
 }
 
+// WithSignalledRecordRead runs read after each read of the client's record of refused publishes
+// that a refusal's signal woke in a send waiting on it (refusedByRecord), with what that read
+// found: the refusal it took, or nil when the refusal was another send's. refusedByRecord holds no
+// lock of its own when it calls read, but a reconnect hook's watch (watchRefused) calls it with
+// rewatchMu held (rewatch), so a read that waits for its test stops that run of the reconnect
+// hooks. A test learns from it that a waiting send has read the record since a refusal was
+// recorded and what it took there, and that a send's answer came from such a read and not from
+// the read it makes once its own wait ran out. It is compiled into the package's tests only; no
+// production connect can set it.
+func WithSignalledRecordRead(read func(found error)) ConnectOption {
+	return clientOption(func(o *connectOpts) { o.signalledRecordRead = read })
+}
+
 // WithRequestExpiry has each Request's timeout fire when the channel expiry returns for it does,
 // in place of a timer at the request's deadline; a nil channel keeps that timer. The func expiry
 // returns beside it, when not nil, runs once the Request has settled a flush that returned before
@@ -192,4 +219,11 @@ func WithCloseSettleBound(bound time.Duration) ConnectOption {
 // tests only; no production connect can set it.
 func WithWatchWentOn(went func()) ConnectOption {
 	return clientOption(func(o *connectOpts) { o.watchWentOn = went })
+}
+
+// HookCoverage reads the connection events and how many the successful hook runs covered.
+func HookCoverage(c *Client) (events, covered uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connEvents, c.hookedEvents
 }

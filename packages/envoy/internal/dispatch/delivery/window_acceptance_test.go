@@ -10,7 +10,7 @@ import (
 
 // GitHub names a bot reviewer two ways: the pull_request_review webhook's review.user.login is
 // "legion-reviewer[bot]" (REST spelling), and GraphQL's author.login is "legion-reviewer" (the
-// reconcile's search; testdata/window_search.json holds such reviews of cybermonklabs/legion).
+// reconcile's list; testdata/window_open.json holds such reviews of cybermonklabs/legion).
 // The bot is one row whichever path wrote it, so its later request for changes replaces its
 // approval, and the pull request is not ready.
 func TestABotReviewerIsOneRowWhicheverPathWroteIt(t *testing.T) {
@@ -60,9 +60,8 @@ func TestABotReviewerIsOneRowWhicheverPathWroteIt(t *testing.T) {
 
 // A review GitHub answers with no author is no opinion: GraphQL's PullRequestReview.author is
 // nullable, and an account deleted since it reviewed is answered null, holds no write access and
-// so cannot approve. The pass reads the repository whole, keeps no row for that review, and
-// leaves #8's reviews read, not unread, so #8 is not ready for want of an approval rather than
-// Not judged on every pass; #7, beside it, is read as ever.
+// so cannot approve. The list records no facts or reviews for #8, which has no other approval,
+// and #8 is no subject of ReadWindow; #7, beside it, is read as ever.
 func TestAReviewWithNoAuthorIsNoOpinion(t *testing.T) {
 	t.Parallel()
 	r, fake := newWindowTestReconcile(t, &windowTestCI{present: true})
@@ -83,16 +82,15 @@ func TestAReviewWithNoAuthorIsNoOpinion(t *testing.T) {
 	if err != nil || read.Repository == nil {
 		t.Fatalf("the repository after the pass = %+v, %v; want its complete read recorded", read.Repository, err)
 	}
-	if got, want := factsRow(t, r, 8), "head=head-8 queued=false failed=[] checks= unread=[checks]"; got != want {
-		t.Fatalf("#8's facts = %q, want %q: its reviews read, and no checks read for a pull request nobody approved", got, want)
+	if got := factsRow(t, r, 8); got != "" {
+		t.Fatalf("#8's facts = %q, want no row: the list records no pull request nobody approved", got)
 	}
 	var reviews int
 	if err := r.pool.QueryRow(t.Context(), `select count(*) from pull_request_reviews where repo = 'acme/widgets' and number = 8`).Scan(&reviews); err != nil || reviews != 0 {
 		t.Fatalf("#8 keeps %d reviews (%v), want none: an authorless review is no opinion", reviews, err)
 	}
-	ready := mergewindow.Ready(mergewindow.PullRequest{Number: 8, Head: "head-8", FactsHead: "head-8", ChecksHead: "head-8"}, []string{"ci-ok"})
-	if ready.Ready || ready.Unread != "" {
-		t.Fatalf("Ready(#8) = %+v, want not ready with nothing unread", ready)
+	if slices.ContainsFunc(read.PullRequests, func(p WindowPullRequest) bool { return p.Head.Number == 8 }) {
+		t.Fatal("ReadWindow answered #8, want no subject from an authorless approval")
 	}
 	if p := windowFactsOf(t, r, 7); len(p.Reviews) != 1 || slices.Contains(p.Facts.Unread, mergewindow.UnreadReviews) {
 		t.Fatalf("#7 = %+v; want alice's approval read beside #8", p)

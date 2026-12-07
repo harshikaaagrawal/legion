@@ -1,0 +1,21 @@
+//go:build e2e
+
+// This file is scripts/e2e/approved-version-news.sh's: its negative control writes it into a
+// scratch copy of the base commit alone, whose workflow.Engine has no OpenFact and no SettleFact,
+// the fact the head's seed runs its starts in and settles once they are applied, and points the
+// copied seed's calls of the two at these. The base applies each start in the seed's transaction
+// as it runs, with no fact to open or settle, so the fact is the context as it stands and its
+// settle does nothing.
+package daemon
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/sjawhar/legion/daemon/internal/workflow"
+)
+
+func versionNewsOpenFact(_ *workflow.Engine, ctx context.Context) context.Context { return ctx }
+
+func versionNewsSettleFact(*workflow.Engine, context.Context, pgx.Tx) error { return nil }

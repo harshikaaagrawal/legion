@@ -17,16 +17,16 @@ type TailPlan struct {
 	Building []QueuePlace
 }
 
-// queuedState is the one state of a merge queue entry GitHub builds no merge group for.
-const queuedState = "QUEUED"
+// QueuedState is the state of a merge queue entry waiting for a merge group.
+const QueuedState = "QUEUED"
 
 // TailRemovals plans the one removal of a queue's tail that comes when a cap first applies to
-// a repository: every entry behind the hindmost one whose merge group GitHub is building, tail
-// first, each with its place, and the entries being built. An entry is being built in every state
-// but QUEUED: AWAITING_CHECKS, MERGEABLE, LOCKED, UNMERGEABLE (taken as built, the safe side) and
-// a state GitHub names that the window does not know. The plan lists none at or ahead of an entry
-// being built, and every entry where none is. The entries that leave then wait outside the queue
-// by rank, as the cap judges every pull request. It lists nothing for a repository with no cap,
+// a repository. The plan treats every state but QUEUED as built: AWAITING_CHECKS, MERGEABLE,
+// LOCKED, UNMERGEABLE (conservatively) and a state GitHub names that the window does not know.
+// It lists entries behind the hindmost entry treated as built, tail first, each with its place,
+// and entries treated as built, front first. It lists none at or ahead of an entry treated as
+// built, and every entry where none is. Removed entries wait outside the queue by rank, as the
+// cap judges every pull request. It lists nothing for a repository with no cap,
 // nothing while the snapshot's GitHub facts or its queue are not read, nothing while an entry's
 // state is not recorded, and nothing where an entry's place in the recorded order is not the
 // position GitHub gave it, as a read torn across pages would leave it, and says why. It reads only
@@ -49,7 +49,7 @@ func TailRemovals(s Snapshot) TailPlan {
 		switch {
 		case entry.State == "":
 			return TailPlan{Refused: fmt.Sprintf("the state of the merge queue entry at place %d was not recorded", k+1)}
-		case entry.State != queuedState:
+		case entry.State != QueuedState:
 			plan.Building = append(plan.Building, QueuePlace{Place: k + 1, QueueEntry: entry})
 			hindmost = k
 		}

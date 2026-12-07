@@ -30,8 +30,9 @@
         // scripts/dispatch/README.md gives its command.
         "scripts/dispatch/comment-delivery/report.ts",
         // Each proof of scripts/e2e runs its client: handoff-records.sh, dispatch-broker.sh,
-        // dispatch-claimant-delivery.sh, owner-steps-client.sh, plan-pointer-drive.sh and
-        // verification-results.sh.
+        // dispatch-claimant-delivery.sh, owner-steps-client.sh, plan-pointer-drive.sh,
+        // verification-results.sh and codegraph-text.sh.
+        "scripts/e2e/codegraph-text.ts",
         "scripts/e2e/completion-head.ts",
         "scripts/e2e/dispatch-broker-clients.ts",
         "scripts/e2e/dispatch-claimant-delivery.ts",
@@ -58,6 +59,8 @@
         // packages/daemon/docker/worker.Dockerfile runs both.
         "packages/daemon/docker/resolve-playwright-core.mjs",
         "packages/daemon/docker/webkit-launch.mjs",
+        // worker.Dockerfile's codegraph-text-check stage runs it.
+        "packages/daemon/docker/omp-plugins/codegraph-text.test.ts",
         // packages/daemon/internal/daemon/bootgate.go embeds and runs both.
         "packages/daemon/internal/daemon/probe.mjs",
         "packages/daemon/internal/daemon/agents-probe.mjs",
@@ -209,7 +212,14 @@
     "packages/envoy/internal/dispatch/pmdoc/gen": {
       "entry": [
         // differential.sh runs differential.ts.
-        "differential.ts"
+        "differential.ts",
+        // Run these by hand to write input corpora for differential.ts.
+        "delimiter-corpus.ts",
+        "exhaustive-corpus.ts",
+        "indented-code-corpus.ts",
+        "leaf-marks-corpus.ts",
+        "reference-corpus.ts",
+        "url-corpus.ts"
       ]
     }
   }

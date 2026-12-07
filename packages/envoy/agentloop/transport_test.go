@@ -10,9 +10,13 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -634,5 +638,81 @@ func TestASchemaNotPutBackIsSentAsItCameWithOneWarning(t *testing.T) {
 				t.Errorf("the call logged %q, want %q", logged, wantLogged)
 			}
 		})
+	}
+}
+
+// TestA401IsSentOnceMoreWithTheTokenReadAgain: a 401 to a call's first send is sent again at
+// once, on every kind, with the endpoint's token read again, so the second send carries what the
+// token file holds by then, a file the endpoint rewrote as it answered the first send included. A
+// second 401 is the caller's after that one resend, and a 403 is never sent again. On
+// azure-anthropic the provider's credential middleware puts the first send's bearer on the call
+// above the transport, as the test does here, and the transport puts the resend's.
+func TestA401IsSentOnceMoreWithTheTokenReadAgain(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name     string
+		statuses []int
+		// rewrite is whether the endpoint rewrites the token file as it answers the first send.
+		rewrite bool
+		want    int
+		sent    []string
+	}{
+		{name: "401-then-200", statuses: []int{http.StatusUnauthorized, http.StatusOK},
+			want: http.StatusOK, sent: []string{"first-token", "first-token"}},
+		{name: "token-file-rewritten", statuses: []int{http.StatusUnauthorized, http.StatusOK}, rewrite: true,
+			want: http.StatusOK, sent: []string{"first-token", "second-token"}},
+		{name: "two-401s", statuses: []int{http.StatusUnauthorized, http.StatusUnauthorized, http.StatusOK},
+			want: http.StatusUnauthorized, sent: []string{"first-token", "first-token"}},
+		{name: "403-not-retried", statuses: []int{http.StatusForbidden, http.StatusOK},
+			want: http.StatusForbidden, sent: []string{"first-token"}},
+	} {
+		for _, kind := range []Kind{AnthropicMessages, AzureAnthropic, OpenAIResponses, OpenAIChat, SystemOne} {
+			t.Run(row.name+"/"+string(kind), func(t *testing.T) {
+				t.Parallel()
+				path := filepath.Join(t.TempDir(), "token")
+				writeToken(t, path, "first-token")
+				var mu sync.Mutex
+				var sent []string
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					credential := r.Header.Get("X-Api-Key")
+					if kind != AnthropicMessages {
+						credential = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+					}
+					sent = append(sent, credential)
+					if row.rewrite && len(sent) == 1 {
+						if err := os.WriteFile(path, []byte("second-token\n"), 0o600); err != nil {
+							t.Errorf("rewriting the token file: %v", err)
+						}
+					}
+					w.WriteHeader(row.statuses[min(len(sent), len(row.statuses))-1])
+				}))
+				t.Cleanup(server.Close)
+				transport := newModelTransport(Endpoint{Kind: kind, BaseURL: server.URL, Token: fileToken(path)},
+					nil, nil, clock.Real(), time.Time{})
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(`{"model":"m"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kind == AzureAnthropic {
+					req.Header.Set("Authorization", "Bearer first-token")
+				}
+				resp, err := transport.RoundTrip(req)
+				if err != nil {
+					t.Fatalf("the call: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != row.want {
+					t.Errorf("the call answered %d, want %d", resp.StatusCode, row.want)
+				}
+				mu.Lock()
+				got := slices.Clone(sent)
+				mu.Unlock()
+				if !slices.Equal(got, row.sent) {
+					t.Errorf("the sends carried %q, want %q", got, row.sent)
+				}
+			})
+		}
 	}
 }

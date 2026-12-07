@@ -288,15 +288,20 @@ type PlanTask struct {
 // its reason: the report of the step before it and the task's pull request, as the move read them;
 // StartReason is the start's reason, a move back's or a restart's (store migration
 // 20261204000200_step_wait); and StartTask is a task the start tells as written in place of one
-// composed, the task the return out of awaiting_children hands its start. Each is empty, or false,
-// where the start held none of it, and the zero WaitedStart is the row of every task whose step
-// waited for nothing since its last move.
+// composed, the task the return out of awaiting_children hands its start. Readmission is the
+// person's re-admission the start names (SuperviseRequest.Readmission, plan_tasks.start_readmission),
+// kept so the start after the wait names it too; it is also what the
+// first start of a task a person's todo on its held root left waiting at no act names, which the
+// task's row keeps until that start (SetStartReadmission, workflow's waitAtNoAct and startReady).
+// Each is empty, or false, or nil, where the start held none of it, and the zero WaitedStart is the
+// row of every task whose step waited for nothing since its last move.
 type WaitedStart struct {
 	StepWaitFrom   phase.Phase
 	StartReport    string
 	StartReason    string
 	StartTask      string
 	StartMovedBack bool
+	Readmission    *Readmission
 }
 
 // BranchOf is the GitHub branch task works on, for the task of the issue keyed issueKey: the branch
@@ -843,9 +848,9 @@ const planTaskColumns = `plan_tasks.issue, plan_tasks.generation, plan_tasks.tas
 	plan_tasks.steps_by_default, plan_tasks.state, plan_tasks.stopped_reason, plan_tasks.running_kind, plan_tasks.position,
 	plan_tasks.pass, plan_tasks.rounds, plan_tasks.conflict_rounds, plan_tasks.backward_moves, plan_tasks.cap_told,
 	plan_tasks.branch, plan_tasks.join_conflicts, plan_tasks.hold_reason,
-	plan_tasks.children_wait_start, plan_tasks.children_wait_task, plan_tasks.children_wait_reason,
+	plan_tasks.children_wait_start, plan_tasks.children_wait_task, plan_tasks.children_wait_reason, plan_tasks.children_wait_readmission,
 	plan_tasks.step_wait, plan_tasks.step_wait_since, plan_tasks.start_reason,
-	plan_tasks.step_wait_from, plan_tasks.start_report, plan_tasks.start_task, plan_tasks.start_moved_back`
+	plan_tasks.step_wait_from, plan_tasks.start_report, plan_tasks.start_task, plan_tasks.start_moved_back, plan_tasks.start_readmission`
 
 // scanPlanTasks reads every row of a query of planTaskColumns and closes rows.
 func scanPlanTasks(rows pgx.Rows) ([]PlanTask, error) {
@@ -854,13 +859,13 @@ func scanPlanTasks(rows pgx.Rows) ([]PlanTask, error) {
 	for rows.Next() {
 		var task PlanTask
 		var generation int64
-		var moves []byte
+		var moves, heldReadmission, startReadmission []byte
 		if err := rows.Scan(&task.Issue, &generation, &task.Task, &task.PlanVersion, &task.BlockText, &task.Needs, &task.PartOf, &task.ParentRef,
 			&task.OwnerRole, &task.Merges, &task.StepsByDefault, &task.State, &task.StoppedReason, &task.Place.Kind, &task.Place.Position,
 			&task.Counts.Pass, &task.Counts.Rounds, &task.Counts.ConflictRounds, &moves, &task.Counts.CapTold,
-			&task.Branch, &task.JoinConflicts, &task.HoldReason, &task.HeldStart.Start, &task.HeldStart.Task, &task.HeldStart.Reason,
+			&task.Branch, &task.JoinConflicts, &task.HoldReason, &task.HeldStart.Start, &task.HeldStart.Task, &task.HeldStart.Reason, &heldReadmission,
 			&task.StepWait, &task.StepWaitSince, &task.StartReason,
-			&task.StepWaitFrom, &task.StartReport, &task.StartTask, &task.StartMovedBack); err != nil {
+			&task.StepWaitFrom, &task.StartReport, &task.StartTask, &task.StartMovedBack, &startReadmission); err != nil {
 			return nil, err
 		}
 		task.Generation = uint64(generation)
@@ -872,6 +877,12 @@ func scanPlanTasks(rows pgx.Rows) ([]PlanTask, error) {
 		}
 		var err error
 		if task.Counts.BackwardMoves, err = decodeBackwardMoves(moves); err != nil {
+			return nil, fmt.Errorf("task %s of %s: %w", task.Task, task.Issue, err)
+		}
+		if task.HeldStart.Readmission, err = readmissionFrom(heldReadmission); err != nil {
+			return nil, fmt.Errorf("task %s of %s: %w", task.Task, task.Issue, err)
+		}
+		if task.Readmission, err = readmissionFrom(startReadmission); err != nil {
 			return nil, fmt.Errorf("task %s of %s: %w", task.Task, task.Issue, err)
 		}
 		tasks = append(tasks, task)
@@ -1007,12 +1018,12 @@ func (s *Postgres) CarryPlan(ctx context.Context, tx pgx.Tx, issue string, from,
 	if carried {
 		tasks = `insert into plan_tasks (issue, generation, task, plan_version, block_text, needs, part_of, parent_ref, owner_role, merges,
 			steps_by_default, state, stopped_reason, hold_reason, running_kind, position, pass, rounds, conflict_rounds, backward_moves,
-			cap_told, branch, join_conflicts, children_wait_start, children_wait_task, children_wait_reason,
-			step_wait, step_wait_since, start_reason, step_wait_from, start_report, start_task, start_moved_back)
+			cap_told, branch, join_conflicts, children_wait_start, children_wait_task, children_wait_reason, children_wait_readmission,
+			step_wait, step_wait_since, start_reason, step_wait_from, start_report, start_task, start_moved_back, start_readmission)
 			select issue, $3, task, plan_version, block_text, needs, part_of, parent_ref, owner_role, merges, steps_by_default,
 			state, stopped_reason, hold_reason, running_kind, position, pass, rounds, conflict_rounds, backward_moves,
-			cap_told, branch, join_conflicts, children_wait_start, children_wait_task, children_wait_reason,
-			step_wait, step_wait_since, start_reason, step_wait_from, start_report, start_task, start_moved_back
+			cap_told, branch, join_conflicts, children_wait_start, children_wait_task, children_wait_reason, children_wait_readmission,
+			step_wait, step_wait_since, start_reason, step_wait_from, start_report, start_task, start_moved_back, start_readmission
 			from plan_tasks where issue = $1 and generation = $2`
 		names = []string{`insert into plan_branches (issue, generation, branch, one_task)
 			select issue, $3, branch, one_task from plan_branches where issue = $1 and generation = $2 on conflict do nothing`}
@@ -1100,7 +1111,7 @@ func (s *Postgres) MoveTask(ctx context.Context, tx pgx.Tx, issue string, genera
 	}
 	tag, err := tx.Exec(ctx, `update plan_tasks set running_kind = $4, position = $5, state = $6,
 		stopped_reason = case when $6 = 'left' then stopped_reason else '' end, hold_reason = '',
-		children_wait_start = '', children_wait_task = '', children_wait_reason = '',
+		children_wait_start = '', children_wait_task = '', children_wait_reason = '', children_wait_readmission = null,
 		`+endsStepWait+`
 		where issue = $1 and generation = $2 and task = $3 and state <> 'left'
 		and ($4 <> 'step' or exists (select 1 from plan_steps where plan_steps.issue = $1 and plan_steps.generation = $2
@@ -1129,7 +1140,7 @@ func (s *Postgres) StopTask(ctx context.Context, tx pgx.Tx, issue string, genera
 		return fmt.Errorf("%s: a stop records why", describe)
 	}
 	tag, err := tx.Exec(ctx, `update plan_tasks set state = 'stopped', stopped_reason = $4, hold_reason = '',
-		children_wait_start = '', children_wait_task = '', children_wait_reason = '',
+		children_wait_start = '', children_wait_task = '', children_wait_reason = '', children_wait_readmission = null,
 		`+endsStepWait+`
 		where issue = $1 and generation = $2 and task = $3 and state not in ('done', 'left')`, issue, int64(generation), task, reason)
 	if err != nil {
@@ -1147,7 +1158,7 @@ func (s *Postgres) StopTask(ctx context.Context, tx pgx.Tx, issue string, genera
 // move (MoveTask) and a stop (StopTask) each write, so a later column of the wait is cleared in one
 // place.
 const endsStepWait = `step_wait = '', step_wait_since = null, start_reason = '',
-	step_wait_from = '', start_report = '', start_task = '', start_moved_back = false`
+	step_wait_from = '', start_report = '', start_task = '', start_moved_back = false, start_readmission = null`
 
 // AgentWaiters is each step of the plan of issue at generation whose task is running and whose
 // step waits for its agent (StepWaitAgent), as a running step is read (pods.AgentWaitersColumn,

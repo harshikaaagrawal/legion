@@ -10,14 +10,15 @@
 // (`session.message`, `../hooks/mod-protocol.ts`), and what is left here is what the row's own
 // id answers:
 //
-//   - a `$.command.run` of this session's writes its rows after the call that asked for it has
-//     answered (19 ms and 90 ms after it, measured on 2.1.310), and nothing in a row tells it
-//     from a command a person typed at the session's own terminal: in a terminal session both
+//   - native `$.command.run` writes its rows after the API returns (19 ms and 90 ms later,
+//     measured on 2.1.310), but those events can beat the independent RPC result. Nothing in
+//     a row tells it from a command typed at the session's own terminal: both
 //     carry `origin.kind` `engine`, and the command a row names need not be the one asked for,
 //     since Claude Code runs `/cost` as `/usage` and `/model anthropic/haiku` as
-//     `/model haiku`. So a run claims the first echo row that arrives within `COMMAND_ECHO_MS`
-//     of its own answer, and the output row directly behind that echo (`runsCommandRow`,
-//     `runCommand`); every other command row is a person's.
+//     `/model haiku`. A token-bound completion event precedes each opted-in run's rows in the
+//     event stream, independently of its RPC result. A run claims the first echo within
+//     `COMMAND_ECHO_MS` of completion and the output directly behind it. Every other command
+//     row is a person's.
 //   - the live view draws a row by what it is, and asks here by the row's own id
 //     (`appendedRow`, `runsUnreadPrompt`). Both are answered from the stamp the mod puts on the
 //     row's own event (`ModEvent`'s `wrote`), which is in place before the view reads that
@@ -25,18 +26,46 @@
 //
 // Nothing in this file opens a socket or reads the link's stream: the live view reads the mod's
 // events and hands each one here (`observe`).
+import { randomUUID } from "node:crypto"
 import { messageFor } from "@legion/envoy-client/errors"
-import type {
-  ModCallResults,
-  ModConfigRow,
-  ModContentBlock,
-  ModEffort,
-  ModEvent,
-  ModUnreadMessage,
+import {
+  type ComposerRecovery,
+  type ComposerRecoveryResult,
+  HOST_STOPPED,
+  type ModCallArguments,
+  type ModCallResults,
+  type ModConfigRow,
+  type ModContentBlock,
+  type ModEffort,
+  type ModEvent,
+  type ModSessionState,
+  type ModUnreadMessage,
+  type ModWithdrawal,
+  RECOVERY_MARKER_PREFIX,
 } from "../hooks/mod-protocol"
 import { rememberBounded } from "./bounded-set"
 import { claudeCommandOutput, claudeEchoedCommandLine } from "./claude-rows"
 import type { ModLink } from "./mod-link"
+import type { TmuxPaneInput } from "./session-title"
+
+const COMPOSER_TIMEOUT_MS = 3_000
+
+export class ComposerSendRefused extends Error {}
+
+export type ModStopEvent =
+  | { readonly kind: "state"; readonly state: ModSessionState | undefined }
+  | Extract<ModEvent, { kind: "hello" | "turn-start" | "turn-complete" }>
+
+export interface ModStopSession {
+  connected(): boolean
+  stopState(timeoutMs?: number): Promise<ModSessionState>
+  armStop(args: ModCallArguments["session.withdraw"], timeoutMs: number): Promise<boolean>
+  /** Drops the withdrawal armed under `token`, within `timeoutMs`. Where a turn's end already
+   *  committed it, answers that withdrawal once its note is appended; undefined where nothing was
+   *  committed, where the answer does not say (a mod built before it could), or past the bound. */
+  cancelStop(token: string, timeoutMs: number): Promise<ModWithdrawal | undefined>
+  watchStopEvents(report: (event: ModStopEvent) => void): () => void
+}
 
 /**
  * How long a card's write may take before its caller gives up on it (`show`).
@@ -103,9 +132,9 @@ const CLAIMED_ROWS_MAX = 64
 /** The session's model, as a `/config` row names it. */
 const MODEL_CONFIG_KEY = "model"
 
-export interface ModSession {
-  /** Whether the mod is polling the link now; nothing below reaches the session without one. */
-  connected(): boolean
+export interface ModSession extends ModStopSession {
+  /** Refresh the mod's authoritative state when the channel server (re)connects. */
+  refreshStopState(): void
   /** Take one of the mod's events. The live view hands over every event it reads, in order. */
   observe(event: ModEvent): void
   /**
@@ -116,10 +145,9 @@ export interface ModSession {
    * echo drawn is a second message the person never wrote, beside Dispatch's stored copy of the
    * one they did send.
    *
-   * One echo row per run, claimed inside `COMMAND_ECHO_MS` of that run's own answer: `origin`
-   * separates nothing, since a run's rows and a person's terminal command both reach
-   * `{"kind":"engine"}` (measured on live Claude Code 2.1.310, INFRA-1026). Every other row of
-   * the `command` door is a person's own, and the live view draws it.
+   * One echo row per run, claimed inside `COMMAND_ECHO_MS` of the native command's completion:
+   * `origin` separates nothing, since both reach `{"kind":"engine"}` (measured on live
+   * Claude Code 2.1.310). Every other command row is a person's own.
    */
   runsCommandRow(row: string): boolean
   /**
@@ -207,8 +235,10 @@ export interface ModSession {
      *  a message that reached this session as no frame of Envoy's. */
     readonly eventId?: string
     readonly failed?: (error: unknown) => void
+    /** For composer recovery, persist attribution before returning the delivery's answer. */
+    readonly recordRecovered?: (uuid: string) => Promise<void>
   }): Promise<string | undefined>
-  runCommand(command: string, args: string): Promise<string>
+  runCommand(command: string, args: string, dispatchLine?: string): Promise<string>
   fork(prompt: string): Promise<string>
   /** Asks Claude Code to put `model` in force through its `/config` row `model`, and answers
    *  what it did: the value it put in force, or why it refused the value (`deny`). */
@@ -221,6 +251,7 @@ export interface ModSession {
 
 export interface ModSessionOptions {
   readonly link: Pick<ModLink, "request" | "connected">
+  readonly pane?: TmuxPaneInput
   readonly warn: (text: string) => void
   readonly commandOutputMs?: number
   readonly commandEchoMs?: number
@@ -229,19 +260,20 @@ export interface ModSessionOptions {
   readonly showMs?: number
 }
 
-/** One `$.command.run` whose rows are still to come, and the rows it claimed. A run's rows
- *  arrive after the call answers - 5 ms, 19 ms and 49 ms behind it for a `/model haiku`
- *  measured on live Claude Code 2.1.310 (INFRA-1026) - so a run claims the first echo row
- *  inside `COMMAND_ECHO_MS` of its own answer, and the output row directly behind that echo. */
+/** One command and its bounded row collector. A run waits without claiming rows until its
+ *  token's completion event or RPC result arrives. Native panels keep the command's ordinary
+ *  lifetime without owning unrelated terminal rows. */
 interface CommandRun {
-  /** Whether this run may claim an echo row now: true from the moment its own call answers
-   *  until it has claimed one or `COMMAND_ECHO_MS` has passed. */
+  token: string
+  rows?: Promise<string>
+  /** Whether this run may claim its one echo within the completion's bounded window. */
   claiming: boolean
   /** The echo row this run claimed, which is the row the live view draws nothing of. */
   echo?: string
   claimed?: () => void
   output?: string
   arrived?: () => void
+  cancel?: () => void
 }
 
 /**
@@ -267,6 +299,93 @@ function resultOutput(result: ModCallResults["command.run"]): string | undefined
  */
 export function modSession(options: ModSessionOptions): ModSession {
   const { link, warn } = options
+  let turnRevision = 0
+  let lastStopEvent: ModStopEvent | undefined
+  const stopListeners = new Set<(event: ModStopEvent) => void>()
+  const reportStopEvent = (event: ModStopEvent): void => {
+    lastStopEvent = event
+    turnRevision += 1
+    for (const report of stopListeners) report(event)
+  }
+  const stopState = async (timeoutMs = 1_000): Promise<ModSessionState> => {
+    const result = await link.request("session.state", undefined, { timeoutMs })
+    if (typeof result?.interactive !== "boolean" || !Array.isArray(result.unread)) {
+      throw new Error("the Claude Code mod did not report its current state")
+    }
+    return result
+  }
+  const recover = async (
+    recovery: ComposerRecovery,
+    beforeCommand?: (token: string) => void,
+  ): Promise<ComposerRecoveryResult> => {
+    const pane = options.pane
+    if (pane === undefined) throw new Error("this session has no verified tmux pane")
+    const revision = turnRevision
+    await pane.verify()
+    const token = randomUUID()
+    const deadline = Date.now() + COMPOSER_TIMEOUT_MS
+    const signal = AbortSignal.timeout(COMPOSER_TIMEOUT_MS)
+    const remaining = (): number => Math.max(1, deadline - Date.now())
+    const stillCurrent = (): boolean =>
+      revision === turnRevision && !signal.aborted && Date.now() < deadline
+    let sent = false
+    let completed = false
+    try {
+      const prepared = await link.request(
+        "composer.prepare",
+        { token, deadline, recovery },
+        { timeoutMs: remaining() },
+      )
+      if (prepared.deny !== undefined) throw new Error(prepared.deny)
+      sent = await pane.key(
+        "Enter",
+        {
+          ready: async () => {
+            const result = await link.request(
+              "composer.ready",
+              { token },
+              { timeoutMs: remaining() },
+            )
+            return result.ready && stillCurrent()
+          },
+          current: stillCurrent,
+          beforeWrite: () => undefined,
+        },
+        signal,
+      )
+      if (!sent) throw new Error("the composer changed before the guarded Enter")
+      const result = await link.request(
+        "composer.finish",
+        { token, sent },
+        { timeoutMs: remaining() + (recovery.kind === "prompt" ? 300 : 0) },
+      )
+      if (result.kind !== "command") {
+        completed = true
+        return result
+      }
+      if (recovery.kind !== "command" || !stillCurrent()) {
+        throw new Error("the guarded command admission expired")
+      }
+      beforeCommand?.(token)
+      // Only an acknowledged admission gets the ordinary command lifetime.
+      const output = await link.request(
+        "composer.run",
+        { token },
+        { timeoutMs: COMMAND_TIMEOUT_MS },
+      )
+      completed = true
+      return { kind: "command", output }
+    } finally {
+      if (!completed) {
+        const cleanup = link
+          .request("composer.finish", { token, sent: false }, { timeoutMs: 300 })
+          .catch(() => undefined)
+        // A failed admission must reach Dispatch at its short bound, not after another RPC.
+        // The mod also revokes the slot and restores the draft at the original deadline.
+        if (recovery.kind === "prompt") await cleanup
+      }
+    }
+  }
   const commandRuns: CommandRun[] = []
   const claimedEchoes = new Set<string>()
   const claimedUnreadPrompts = new Set<string>()
@@ -280,17 +399,9 @@ export function modSession(options: ModSessionOptions): ModSession {
   const runsUnreadPrompt = (row: string): boolean => claimedUnreadPrompts.has(row)
   const appendedRow = (row: string): boolean => claimedAppends.has(row)
 
-  /** One row of the `command` door, given to the run it belongs to or to no run at all.
-   *
-   * A run claims one echo row: the first to arrive after its own call answered and inside
-   * `COMMAND_ECHO_MS` of that answer, oldest unclaimed run first. The output row directly
-   * behind that echo is what the run printed. An echo no run claimed is a command a person
-   * typed at their own terminal, and the output row behind it is theirs too: measured on live
-   * Claude Code 2.1.310 (INFRA-1026), the two are told apart by that timing and by nothing
-   * else - the person's `/config` echo and the `/usage` echo of a run this session made both
-   * carried `origin {"kind":"engine"}`, and the command a row names says nothing either, since
-   * `/cost` runs as `/usage`.
-   */
+  /** Claim one echo within the native completion's short window, then its adjacent stdout.
+   *  Both a terminal command and a plugin command carry the engine origin, and the native
+   *  parser may canonicalize names and arguments, so neither origin nor text identifies a run. */
   const commandRow = (uuid: string, content: readonly ModContentBlock[]): void => {
     if (claudeEchoedCommandLine(content) !== undefined) {
       const claiming = commandRuns.find((waiting) => waiting.claiming)
@@ -311,11 +422,23 @@ export function modSession(options: ModSessionOptions): ModSession {
   }
 
   const endRun = (run: CommandRun): void => {
+    run.claiming = false
+    run.cancel?.()
+    delete run.cancel
+    delete run.claimed
+    delete run.arrived
+    if (behindEcho === run) behindEcho = undefined
     const at = commandRuns.indexOf(run)
     if (at !== -1) commandRuns.splice(at, 1)
   }
 
   const commandRowsOf = async (run: CommandRun): Promise<string> => {
+    let cancelled = false
+    let release: (() => void) | undefined
+    run.cancel = () => {
+      cancelled = true
+      release?.()
+    }
     try {
       const echoed = Promise.withResolvers<void>()
       const echoTimer = setTimeout(echoed.resolve, echoMs)
@@ -324,10 +447,11 @@ export function modSession(options: ModSessionOptions): ModSession {
         clearTimeout(echoTimer)
         echoed.resolve()
       }
+      release = run.claimed
       run.claiming = true
       await echoed.promise
       run.claiming = false
-      if (run.echo === undefined) return ""
+      if (cancelled || run.echo === undefined) return ""
       if (run.output === undefined) {
         const waited = Promise.withResolvers<void>()
         const timer = setTimeout(waited.resolve, outputMs)
@@ -336,6 +460,7 @@ export function modSession(options: ModSessionOptions): ModSession {
           clearTimeout(timer)
           waited.resolve()
         }
+        release = run.arrived
         await waited.promise
       }
       return run.output ?? ""
@@ -357,7 +482,48 @@ export function modSession(options: ModSessionOptions): ModSession {
 
   return {
     connected: () => link.connected(),
+    stopState,
+    async armStop(args, timeoutMs) {
+      const result = await link.request("session.withdraw", args, { timeoutMs })
+      return result.armed
+    },
+    async cancelStop(token, timeoutMs) {
+      try {
+        const { stop } = await link.request("session.withdraw-cancel", { token }, { timeoutMs })
+        return stop?.token === token ? stop : undefined
+      } catch (error) {
+        warn(
+          `a Stop's cancel of token ${token} got no answer from the mod, which may have withdrawn its messages — ${messageFor(error)}`,
+        )
+        return undefined
+      }
+    },
+    watchStopEvents(report) {
+      stopListeners.add(report)
+      if (lastStopEvent !== undefined) report(lastStopEvent)
+      return () => {
+        stopListeners.delete(report)
+      }
+    },
+    refreshStopState() {
+      const revision = turnRevision
+      void stopState().then(
+        (state) => {
+          if (revision === turnRevision) reportStopEvent({ kind: "state", state })
+        },
+        () => {
+          if (revision === turnRevision) reportStopEvent({ kind: "state", state: undefined })
+        },
+      )
+    },
     observe(event) {
+      if (event.kind === "hello" || event.kind === "turn-start" || event.kind === "turn-complete") {
+        reportStopEvent(event)
+      }
+      if (event.kind === "command-complete") {
+        const run = commandRuns.find((waiting) => waiting.token === event.token)
+        if (run !== undefined) run.rows ??= commandRowsOf(run)
+      }
       if (event.kind !== "append") return
       if (event.door === "command") commandRow(event.uuid, event.message.content)
       // What the mod stamped the row it wrote: the row one message became, which is the one
@@ -377,7 +543,7 @@ export function modSession(options: ModSessionOptions): ModSession {
       const answer = await written({ kind: "card", text }, content, eventId)
       if (answer.deny !== undefined) throw new Error(`the session refused the card: ${answer.deny}`)
     },
-    async deliver({ text, messageId, content, eventId, failed }) {
+    async deliver({ text, messageId, content, eventId, failed, recordRecovered }) {
       let answer: ModCallResults["session.message"]
       try {
         answer = await written({ kind: "person", messageId, text }, content, eventId)
@@ -390,7 +556,32 @@ export function modSession(options: ModSessionOptions): ModSession {
         throw error
       }
       if (answer.deny !== undefined) {
-        const refusal = new Error(`the session dropped the prompt: ${answer.deny}`)
+        let reason = answer.deny
+        if (
+          answer.as === "prompt" &&
+          reason === HOST_STOPPED &&
+          recordRecovered !== undefined &&
+          !text.startsWith("/")
+        ) {
+          try {
+            const result = await recover({
+              kind: "prompt",
+              marker: `${RECOVERY_MARKER_PREFIX}${randomUUID()}`,
+              text,
+              messageId,
+              ...(eventId === undefined ? {} : { eventId }),
+            })
+            if (result.kind === "prompt") {
+              await recordRecovered(result.uuid)
+              return undefined
+            }
+            reason = result.kind === "refused" ? result.reason : "the guarded prompt wrote no row"
+          } catch (error) {
+            reason = messageFor(error)
+          }
+          throw new ComposerSendRefused(reason)
+        }
+        const refusal = new Error(`the session dropped the prompt: ${reason}`)
         // A prompt the session dropped is the person's to be told about: their own words were
         // refused, and Dispatch is where they are waiting. A row it refused is this server's
         // failure to write, and the frame is left for Envoy to send again.
@@ -406,33 +597,38 @@ export function modSession(options: ModSessionOptions): ModSession {
     appendedRow,
     runsCommandRow,
     runsUnreadPrompt,
-    async runCommand(command, args) {
-      const run: CommandRun = { claiming: false }
+    async runCommand(command, args, dispatchLine) {
+      const run: CommandRun = { claiming: false, token: randomUUID() }
       commandRuns.push(run)
-      let result: ModCallResults["command.run"]
       try {
-        result = await link.request(
+        let result = await link.request(
           "command.run",
-          { command, ...(args === "" ? {} : { args }) },
+          { command, ...(args === "" ? {} : { args }), token: run.token },
           { timeoutMs: COMMAND_TIMEOUT_MS },
         )
+        if (result.stopped === true) {
+          if (dispatchLine === undefined || options.pane === undefined)
+            throw new Error(HOST_STOPPED)
+          const recovered = await recover(
+            { kind: "command", text: dispatchLine, command, args },
+            (token) => {
+              run.token = token
+            },
+          )
+          if (recovered.kind === "refused") throw new Error(recovered.reason)
+          if (recovered.kind !== "command") {
+            throw new Error("Claude Code did not run the guarded command")
+          }
+          result = recovered.output
+        }
+        run.rows ??= commandRowsOf(run)
+        // Prefer the result's text, then its context, then the stdout behind the claimed echo.
+        return resultOutput(result) ?? (await run.rows)
       } catch (error) {
+        // A failed guard or finish must not claim the person's next terminal command.
         endRun(run)
         throw error
       }
-      // The run's own rows are still to come: measured on live Claude Code 2.1.310
-      // (INFRA-1026), a `/model haiku` answered at 08:14:06.839 and its caveat, echo and
-      // output rows followed at .844, .858 and .888. So the wait for them is started whatever
-      // the result carried - the echo this run claims is the row the live view must not draw,
-      // and the claim is what makes the output row behind it this run's rather than a
-      // person's typing.
-      const rows = commandRowsOf(run)
-      // What the command printed, in the order the measurements put it: the result's own
-      // text, then its `context` entries, which is where a terminal `/context` puts its table
-      // and the only place it puts it
-      // (`/legion/scratch/tmp/infra-1026-spike/logs/mod3-q7-int.jsonl:70-73`, a result with no
-      // `text` field at all), then the output row this run claimed.
-      return resultOutput(result) ?? (await rows)
     },
     async fork(prompt) {
       const result = await link.request("model.fork", { prompt }, { timeoutMs: FORK_TIMEOUT_MS })

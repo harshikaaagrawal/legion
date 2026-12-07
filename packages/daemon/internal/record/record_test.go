@@ -25,8 +25,10 @@ func TestAZeroIdentityNamesOnlyAnUnboundCheck(t *testing.T) {
 		{"another identity, a check of generation 3", bound, opened.Add(time.Second), false},
 		{"another identity, a check of generation 0", unbound, opened.Add(time.Second), false},
 	} {
-		if got := tc.check.NamedBy(tc.openedAt); got != tc.want {
-			t.Errorf("%s: NamedBy = %t, want %t", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.check.NamedBy(tc.openedAt); got != tc.want {
+				t.Errorf("NamedBy(%s) = %t, want %t", tc.openedAt, got, tc.want)
+			}
+		})
 	}
 }

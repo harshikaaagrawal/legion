@@ -38,6 +38,7 @@ import {
 } from "./dashboard-seed";
 import { countOf, literal, nextFive, waitingOf } from "./dashboard-support";
 import { documentEditor, setSheet } from "./editor";
+import { openFilterPanel } from "./filters";
 import { focusLabel } from "./focus";
 import { drawer, peekTrigger } from "./inbox-drawer";
 import {
@@ -1622,8 +1623,8 @@ async function collectInventory(page: Page, data: AskTodaySeed): Promise<Invento
   await wide(page);
   await page.goto("/agents");
   await peekTrigger(page).click();
-  await drawer(page).locator("[data-inbox-filter]").click();
-  await button(drawer(page), "Filter by assignee").click();
+  const filter = await openFilterPanel(page, drawer(page));
+  await button(filter, "Filter by assignee").click();
   await page.getByRole("button", { name: "Clear assignee" }).click();
   for (const [part, id] of open) {
     await capture(

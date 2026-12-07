@@ -894,8 +894,9 @@ function openAsksServer() {
 }
 
 /** The overlay's unscoped `[templates]` table for `hookInput`'s session, written out line by line:
- * the session line, then the role line when `role` is given, in each of the three templates. */
-function unscopedTable(role?: string): string {
+ * the session line, then the role line when `role` is given, in each of the three templates, and
+ * the duplicate template's test of the source's author against `email` when it is given. */
+function unscopedTable(role?: string, email?: string): string {
   const withRole = role !== undefined
   return [
     "[templates]",
@@ -913,7 +914,9 @@ function unscopedTable(role?: string): string {
     "duplicate_description = '''",
     "concat(",
     "  description,",
-    "  if(description, concat(",
+    email === undefined
+      ? '  if(description && trailers.any(|t| t.key() == "Legion-Role"), concat('
+      : `  if(description && (trailers.any(|t| t.key() == "Legion-Role") || author.email() == "${email}"), concat(`,
     `    if(!trailers, "\\n"),`,
     `    if(!trailers.any(|t| t.key() == "Omp-Session" && t.value() == "s-1"), "Omp-Session: s-1\\n"),`,
     ...(withRole
@@ -1007,6 +1010,39 @@ test("writes the pane's role after the session line, in the unscoped table and t
       unscopedTable("implementer") +
         `\n[[--scope]]\n--when.repositories = ["${await realpath(join(workspace, ".jj", "repo"))}"]\n[--scope.templates]\n` +
         `commit_trailers = '"Omp-Session: s-1\\nLegion-Role: implementer\\nDispatch: ACME-7"'\n`,
+    )
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+})
+
+// A pane's JJ_EMAIL is the identity jj stamps on its commits, so a duplicate of a commit the pane
+// authored takes the pair even when that commit holds no trailer of Legion's.
+test("writes the pane's JJ_EMAIL into the duplicate template's author test", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "claude-envoy-hook-jj-email-"))
+  const stateDir = join(scratch, "state")
+  await mkdir(stateDir)
+  const userConfig = join(scratch, "jj-user.toml")
+  const bin = await jjDirectory(scratch, `printf '%s\\n' ${JSON.stringify(userConfig)}`)
+  const envFile = join(scratch, "session-env.sh")
+  try {
+    const result = await runHook(hookInput, {
+      HOME: scratch,
+      PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+      CLAUDE_PLUGIN_DATA: join(scratch, "plugin-data"),
+      CLAUDE_ENV_FILE: envFile,
+      LEGION_STATE_DIR: stateDir,
+      LEGION_ROLE: "implementer",
+      JJ_EMAIL: "pane@example.invalid",
+    })
+
+    expect(result.exitCode).toBe(0)
+    const overlay = join(stateDir, "omp-attribution-s-1.toml")
+    expect(await readFile(envFile, "utf8")).toContain(
+      `export JJ_CONFIG='${userConfig}:${overlay}'\n`,
+    )
+    expect(await readFile(overlay, "utf8")).toBe(
+      unscopedTable("implementer", "pane@example.invalid"),
     )
   } finally {
     await rm(scratch, { recursive: true, force: true })

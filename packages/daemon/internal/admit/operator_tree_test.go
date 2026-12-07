@@ -22,6 +22,7 @@ import (
 // IssueSuspend, no linger close. Set back to todo with the label, the root waits again behind the
 // operator's lifetime.
 func TestAWaitingRootLeavingTheWorkflowLeavesTheOperatorsTreeUnderItsKeyAlone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, actor, status string }{
 		{name: "a person's backlog", status: "backlog"},
 		{name: "an outside session's in_progress", actor: "ses-outsider", status: "in_progress"},

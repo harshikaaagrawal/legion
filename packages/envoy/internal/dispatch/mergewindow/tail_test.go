@@ -70,8 +70,8 @@ func TestTailRemovalsListsEveryEntryBehindTheHindmostMergeGroupBeingBuilt(t *tes
 
 // Every state of an entry GitHub builds a merge group in, or may, protects it and every entry
 // ahead of it: AWAITING_CHECKS, MERGEABLE, LOCKED, UNMERGEABLE (taken as built, the safe side),
-// and a state GitHub names that the window does not know. Only QUEUED is not built. The plan
-// carries each entry's state.
+// and a state GitHub names that the window does not know. Only QUEUED is taken as not built.
+// The plan carries each entry's state.
 func TestTailRemovalsProtectsEveryStateButQueued(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{"AWAITING_CHECKS", "MERGEABLE", "LOCKED", "UNMERGEABLE", "A_STATE_GITHUB_ADDS_LATER"} {

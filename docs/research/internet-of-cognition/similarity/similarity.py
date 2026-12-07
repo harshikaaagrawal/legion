@@ -57,7 +57,6 @@ def verdict(score: float) -> str:
     return "flagged"
 
 
-# (id, truth, left, right, provenance)
 PAIRS = [
     ("p1", "differs by 100x", "fraction 0-1", "fraction 0-100",
      "named in the task"),

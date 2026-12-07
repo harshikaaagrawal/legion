@@ -195,6 +195,14 @@ func (r *seedRun) reportDistributions(ctx context.Context) error {
 			       ' issues in backlog or icebox'
 			from events e join issues i on i.key = e.issue_key
 			where ` + statusMoveEvent},
+		// Every other `issue.updated` the seed writes is a re-rank after the newest move of an issue
+		// in backlog or icebox (planIssueUpdates): an entry of events_issue_state above that move,
+		// which events_backlog_moves does not hold.
+		{"re-ranks", `select 're-ranks=' || count(*) || ' over ' || count(distinct i.key) || ' issues, ' ||
+			       count(*) filter (where i.status in (` + priorityBacklogStatuses + `)) ||
+			       ' of them on an issue in backlog or icebox now'
+			from events e join issues i on i.key = e.issue_key
+			where e.type = 'issue.updated' and not (` + statusMoveEvent + `)`},
 	}
 	for _, item := range readings {
 		rows, err := r.database.Pool.Query(ctx, item.query)

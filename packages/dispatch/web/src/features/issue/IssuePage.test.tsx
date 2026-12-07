@@ -23,15 +23,12 @@ import { onFakeClock, tick } from "../../__tests__/fake-clock";
 import { afterFrameAndTasks } from "../../__tests__/frames";
 import { graphNode } from "../../__tests__/graph-fixture";
 import { ALICE_DETAILS_KEY, openIssueDetails } from "../../__tests__/issue-details";
+import { answerIssuePageReads } from "../../__tests__/issue-page-reads";
 import { pickIn, pickRepo } from "../../__tests__/issue-picks";
 import { keyedAttempt } from "../../__tests__/keyed-attempt";
 import { listOf, panelOf, pickNamed, rows, textBoxes } from "../../__tests__/list-picks";
 import { answerRequests } from "../../__tests__/network";
-import {
-  artifactRecordHandler,
-  createQueryClient,
-  decisionsAndReadMarkHandlers,
-} from "../../__tests__/proof-document";
+import { createQueryClient } from "../../__tests__/proof-document";
 import { coverageRow, drawRequirement } from "../../__tests__/requirement-blocks";
 import { answerIssuePatches } from "../../__tests__/send-answers";
 import { userOnFakeClock } from "../../__tests__/user";
@@ -40,14 +37,10 @@ import { markCorrectedPost } from "../../api/corrected-post";
 import { issueCoverageQuery } from "../../api/queries";
 import type {
   Agent,
-  ArtifactText,
-  ArtifactVersionText,
   Ask,
-  GraphReferences,
   InboxRow,
   IssueCoverage,
   IssueDetails,
-  IssueReferences,
   Project,
   RequirementCoverage,
   Subscriber,
@@ -271,71 +264,10 @@ function stubIssuePage(
   };
 }
 
-/**
- * The reads the issue page's own panels make: the header's component line, the Spec tab's
- * requirements, the Artifacts tab's lists, the issue's references, and each document's own
- * record, text, blocks and versions, with the decisions and read marks
- * `decisionsAndReadMarkHandlers` answers. Each is answered with the API's empty shape, so a
- * panel renders its loaded-empty state rather than its error state. A test that asserts one of
- * these spies the `api` method that fetches it (`spyOn(api, "getArtifactText")`) and never
- * reaches these handlers.
- */
-function answerIssuePageReads(): void {
-  answerRequests(
-    http.get("/api/v1/projects/:project/architecture-sources", () => Response.json([])),
-    http.get("/api/v1/issues/:key/coverage", ({ params }) =>
-      Response.json({
-        gaps: [],
-        has_plan: false,
-        issue: String(params.key),
-        requirements: [],
-        spec_artifact_id: "",
-      } satisfies IssueCoverage)
-    ),
-    http.get("/api/v1/issues/:key/artifacts", () => Response.json([])),
-    http.get("/api/v1/issues/:key/references", () =>
-      Response.json({
-        linked_from: [],
-        links: [],
-        members: [],
-        truncated: false,
-      } satisfies IssueReferences)
-    ),
-    http.get("/api/v1/references", ({ request }) =>
-      Response.json({
-        edges: [],
-        node: graphNode({
-          id: new URL(request.url).searchParams.get("to") ?? "",
-          kind: "artifact",
-        }),
-      } satisfies GraphReferences)
-    ),
-    http.get("/api/v1/artifacts/:id/blocks", () => Response.json([])),
-    http.get("/api/v1/artifacts/:id/text", () =>
-      Response.json({
-        markdown: "",
-        token: "sha256:empty",
-        version: null,
-        unsettled: true,
-      } satisfies ArtifactText)
-    ),
-    http.get("/api/v1/artifacts/:id/versions/:version", ({ params }) =>
-      Response.json({
-        authors: [],
-        created_at: "2026-09-09T00:00:00Z",
-        markdown: "",
-        named: false,
-        number: Number(params.version),
-        summary: null,
-      } satisfies ArtifactVersionText)
-    ),
-    // The document the page re-reads is the one the stubbed issue carries.
-    artifactRecordHandler((id) => (stubbedIssue.artifacts ?? []).find((each) => each.id === id)),
-    ...decisionsAndReadMarkHandlers()
-  );
-}
-
-beforeEach(answerIssuePageReads);
+// The document the page re-reads is the one the stubbed issue carries.
+beforeEach(() =>
+  answerIssuePageReads((id) => (stubbedIssue.artifacts ?? []).find((each) => each.id === id))
+);
 
 function CurrentRoute() {
   const location = useLocation();

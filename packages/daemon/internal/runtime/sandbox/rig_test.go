@@ -1948,6 +1948,24 @@ func (g *rig) sent(token claim.Token) []shimwire.Frame {
 	return slices.Clone(g.commands[token])
 }
 
+// workspaceReadsSent is every workspace read any fake launcher of the rig received, each
+// launcher's in the order it received them, the launchers in their tokens' order: which launcher
+// of a pod a read goes to is the runtime's choice (launchers.workspaceReader), and a test of what a
+// read carries reads it wherever it went.
+func (g *rig) workspaceReadsSent() []shimwire.WorkspaceWork {
+	g.commandsMu.Lock()
+	defer g.commandsMu.Unlock()
+	var reads []shimwire.WorkspaceWork
+	for _, token := range slices.Sorted(maps.Keys(g.commands)) {
+		for _, frame := range g.commands[token] {
+			if read, ok := frame.(shimwire.WorkspaceWork); ok {
+				reads = append(reads, read)
+			}
+		}
+	}
+	return reads
+}
+
 // sandboxObject is a Sandbox as the API would hold it, for a test's starting state: an issue
 // Sandbox as this runtime makes it, owning no claim template, since its disk is its own pod's
 // generic ephemeral volume (issuePod.disk), and carrying a resourceVersion, as every object

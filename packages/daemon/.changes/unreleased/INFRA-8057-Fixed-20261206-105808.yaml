@@ -1,0 +1,15 @@
+kind: Fixed
+body: |-
+    A start at the issue's branch moves the working copy to the branch's own commit,
+    and reads from that commit whether the base holds work the branch does not.
+    Provisioning reads an undescribed bookmark move by its commits' ids,
+    and adds the issue's workspace at the bookmark's own commit.
+    A removal abandons only the closing workspace's own commits.
+    The way out a conflicted bookmark's refusal prints keeps the bookmark's added commit.
+    A refresh of a reviewer's clone stands on the head under review.
+    Each names its commit as `commit_id(<id>)`,
+    since jj reads a bare word as a tag, then a bookmark, then a Git ref, before a commit id:
+    a bookmark or a tag named with one of those ids took that commit's place.
+time: 2026-12-06T10:58:08Z
+custom:
+    Issue: INFRA-8057

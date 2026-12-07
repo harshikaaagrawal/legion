@@ -65,7 +65,7 @@ func consumeHandOver(t *testing.T, pool *pgxpool.Pool, admission *Admission, res
 func consumeHandOverRead(t *testing.T, pool *pgxpool.Pool, admission *Admission, resolved string, seq int64) {
 	t.Helper()
 	read := testRepositories.prepared(intake.DispatchIssue{ResolvedRepo: resolved})
-	if _, err := intake.ApplyFact(context.Background(), pool, "outbox", "handover:"+fencedChild+":1",
+	if _, err := applyRankedFact(t, context.Background(), pool, "outbox", "handover:"+fencedChild+":1",
 		intake.Handover{Issue: fencedChild, Tree: fencedRoot, Generation: 1, ResolvedRepo: resolved, Seq: seq,
 			RepositoryRead: read.RepositoryRead, RepositoryRefusal: read.RepositoryRefusal, RepositoryRefusalKind: read.RepositoryRefusalKind},
 		admission.engine, admission); err != nil {
@@ -100,6 +100,7 @@ func assertReadmitted(t *testing.T, got record.Issue) {
 // at that repository's own default branch, keeping acme/widgets as the repository the issue left
 // and the moment it moved. Nothing is said to the issue: its record followed Dispatch.
 func TestRepositoryCorrectionFollowsAHandOver(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedHandOverFence(t, pool, "acme/widgets", "main")
@@ -127,6 +128,7 @@ func TestRepositoryCorrectionFollowsAHandOver(t *testing.T) {
 // no statement by Dispatch that the issue is on no repository: the child comes back on the
 // repository its own record holds, with no correction written and nothing said to it.
 func TestRepositoryCorrectionIsNotMadeByAHandOverWhoseDispatchReadAnsweredNoRepository(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedHandOverFence(t, pool, "acme/widgets", "main")
@@ -155,6 +157,7 @@ func TestRepositoryCorrectionIsNotMadeByAHandOverWhoseDispatchReadAnsweredNoRepo
 // comes back as a root of its own, on the repository it holds, and is told once why its repository
 // has not moved. The waiting pair is what the first pass that finds the repository served reads.
 func TestRepositoryCorrectionOfAHandOverOntoAnUnservedRepositoryWaitsOnTheRecord(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedHandOverFence(t, pool, "acme/widgets", "main")
@@ -186,6 +189,7 @@ func TestRepositoryCorrectionOfAHandOverOntoAnUnservedRepositoryWaitsOnTheRecord
 // on sjawhar/legion with nothing waiting and nothing said, and the child is still re-admitted.
 // Control: with that check deleted from admit's consumeHandover, both rows fail.
 func TestAHandOverWhoseReadIsOlderThanTheRecordCorrectsNothing(t *testing.T) {
+	t.Parallel()
 	for _, resolved := range []string{"acme/tools", "acme/gadgets"} {
 		t.Run(resolved, func(t *testing.T) {
 			pool := migratedPool(t)
@@ -233,6 +237,7 @@ func TestAHandOverWhoseReadIsOlderThanTheRecordCorrectsNothing(t *testing.T) {
 // nothing said. Control: with consumeHandover asking whether its read is older as of an event,
 // the child comes back on acme/widgets.
 func TestAHandOverWhoseReadIsAtTheRecordsSequenceCorrectsTheRecord(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seedHandOverFence(t, pool, "acme/widgets", "main")

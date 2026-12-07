@@ -48,6 +48,14 @@ export function isUnassigned(row: InboxListRow): boolean {
 export const UNASSIGNED_FILTER_VALUE = "unassigned";
 export const EVERYONE_FILTER_VALUE = "everyone";
 
+/** Whether an assignee selection keeps the reader's thread rows. A thread row is the reader's own
+ *  and nobody else's, so it survives the cleared filter (the empty selection) and a selection
+ *  naming the reader, and no other: `unassigned` names nobody and any other login names somebody
+ *  else, so a selection of those alone lists no thread row whatever the thread read answers. */
+export function selectionKeepsThreads(selection: readonly string[], viewer: string): boolean {
+  return selection.length === 0 || selection.includes(viewer);
+}
+
 /**
  * Whether a row survives the assignee filter, the one place that decides what a filtered list
  * holds. An empty selection is the cleared filter and keeps everything; otherwise an ask is
@@ -56,15 +64,15 @@ export const EVERYONE_FILTER_VALUE = "everyone";
  * nothing is unheld, so `unassigned` is a selection that keeps nothing.
  *
  * A thread row is the reader's own and nobody else's, so it survives a selection naming them
- * and no other: `unassigned` names nobody, so it drops the threads too.
+ * and no other (`selectionKeepsThreads`): `unassigned` names nobody, so it drops the threads too.
  */
 export function inAssigneeFilter(
   row: InboxListRow,
   selection: readonly string[],
   viewer: string
 ): boolean {
+  if (row.kind === "thread") return selectionKeepsThreads(selection, viewer);
   if (selection.length === 0) return true;
-  if (row.kind === "thread") return selection.includes(viewer);
   const person = askWaitingOnPerson(row.ask);
   if (person === null) return selection.includes(UNASSIGNED_FILTER_VALUE);
   return selection.includes(person);

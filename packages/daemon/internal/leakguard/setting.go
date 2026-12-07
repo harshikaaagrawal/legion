@@ -3,12 +3,14 @@ package leakguard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/sjawhar/legion/daemon/internal/ghrepo"
 	"github.com/sjawhar/legion/daemon/internal/rolefile"
+	"golang.org/x/sys/unix"
 )
 
 // Setting is the deployment's shared public leak check as its operator names it: the daemon's
@@ -56,6 +58,23 @@ const ManifestVar = "LEGION_LEAK_CHECK_MANIFEST_SHA256"
 // an edit here would silently part from.
 const CheckerVar = "LEGION_LEAK_CHECKER_MANIFEST_SHA256"
 
+// BytecodeCheckerVar is the name the pod's launcher tells every role it starts the bytecode pair
+// its install built under (internal/launcher's bytecodeCheckerEnv): `<cache tag>:<digest>`, the
+// cache tag of the interpreter the install ran (`sys.implementation.cache_tag`, such as
+// cpython-313) and the digest of the pair (bytecodePair). The launcher tells it only beside
+// CheckerVar, and only where the install built a pair: a check whose --help names no
+// --build-bytecode, and an interpreter that builds none, leave it untold, and the check then runs
+// from its module's source. In a role's environment it names the one pair the
+// role may run: a role's shim starts no agent unless the install holds that pair, built from the
+// install's own module (Installed), and the guard refuses a write whose check holds any other, and
+// copies the pair it read beside the four files it runs (Guard.sharedCheck, privateCopy), so the
+// check loads its code from that copy and compiles nothing. No runtime sets it: the pod's launcher
+// does, over whatever a start carried. Both runtimes refuse it in an operator's environment and as
+// a provider key (runtime/sandbox's and runtime/tmux's launcherOwned), the tmux runtime refuses it
+// in a launch spec too, and under Kubernetes the pod's launcher replaces any value a launch spec
+// carries. It is exported for the same reason CheckerVar is.
+const BytecodeCheckerVar = "LEGION_LEAK_CHECKER_BYTECODE_SHA256"
+
 // configured is whether env names the deployment's manifest digest (CheckerVar): the role runs
 // under a deployment that runs a shared leak check.
 func configured(env []string) bool { return value(env, CheckerVar) != "" }
@@ -93,7 +112,7 @@ func manifestFromSHA256(read func(name string) ([sha256.Size]byte, error)) (stri
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
-		lines.WriteString(hex.EncodeToString(sum[:]) + "  " + name + "\n")
+		lines.WriteString(sha256sumLine(sum, name))
 	}
 	digest := sha256.Sum256([]byte(lines.String()))
 	return hex.EncodeToString(digest[:]), nil
@@ -129,13 +148,152 @@ func readManifestFile(dir, name string) ([]byte, error) {
 }
 
 // heldCheck is a check as one read of its four files took them (readHeldCheck): each file's bytes
-// by its name, and their manifest digest. A guard under a deployment's digest runs these bytes and
-// no others (Guard.sharedCheck, privateCopy), and `legion gh`'s checked-only read hashes its
-// program from them (provenCheck), so nothing written to the install after the read reaches the
-// write it was read for.
+// by its name, their manifest digest, and the directory they were read from. A guard under a
+// deployment's digest runs these bytes and no others (Guard.sharedCheck, privateCopy), and
+// `legion gh`'s checked-only read hashes its program from them (provenCheck), so nothing written
+// to the install after the read reaches the write it was read for. bytecode is the pair the guard
+// read beside them under BytecodeCheckerVar, nil where the role is told none.
 type heldCheck struct {
-	files  map[string][]byte
-	digest string
+	files    map[string][]byte
+	digest   string
+	dir      string
+	bytecode *heldBytecode
+}
+
+// heldBytecode is a bytecode pair as one read took it: the cache tag it is built for, the
+// bytecode, and its hash file. A role's read (readHeldBytecode) holds it to the digest the role is
+// told (BytecodeCheckerVar) and to the module beside it; the install's read of what its build made
+// (buildServedBytecode) holds it to the module, and its digest is the one every role is then told.
+type heldBytecode struct {
+	cacheTag  string
+	pyc, sums []byte
+}
+
+// bytecodeDir is the directory of the check the pair lives in, beside the module: Python's own
+// __pycache__, where the check's --build-bytecode writes it and its launcher reads it.
+const bytecodeDir = "__pycache__"
+
+// bytecodeStem is what each name of a pair under bytecodeDir begins with: the module's name and a
+// dot, public_leak_check., which the cache tag and the file's suffix follow (bytecodeNames).
+var bytecodeStem = strings.TrimSuffix(checkProgram, ".py") + "."
+
+// bytecodeNames are the names, under bytecodeDir, of the pair built for the cache tag tag: the
+// bytecode, public_leak_check.<tag>.pyc, and its hash file, public_leak_check.<tag>.sha256.
+func bytecodeNames(tag string) (pyc, sums string) {
+	stem := bytecodeStem + tag
+	return stem + ".pyc", stem + ".sha256"
+}
+
+// validCacheTag is whether tag can be a cache tag a pair is named by: ASCII letters, digits, dots,
+// dashes and underscores, and neither `.` nor `..` nor anything holding `..`, so the names it
+// makes (bytecodeNames) stay files of bytecodeDir.
+func validCacheTag(tag string) bool {
+	if tag == "" || tag == "." || strings.Contains(tag, "..") {
+		return false
+	}
+	for _, r := range tag {
+		switch {
+		case 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z', '0' <= r && r <= '9', r == '.', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// parseBytecodeSpec reads a value of BytecodeCheckerVar, `<cache tag>:<digest>`, into the cache
+// tag (validCacheTag) and the digest, 64 lowercase hex digits; anything else is an error naming
+// what is wrong with it.
+func parseBytecodeSpec(spec string) (tag, digest string, err error) {
+	tag, digest, found := strings.Cut(spec, ":")
+	switch {
+	case !found:
+		return "", "", errors.New("it is not of the shape <cache tag>:<sha256>")
+	case !validCacheTag(tag):
+		return "", "", fmt.Errorf("its cache tag %q names no file a pair can be", tag)
+	case len(digest) != 2*sha256.Size || strings.Trim(digest, "0123456789abcdef") != "":
+		return "", "", fmt.Errorf("its digest is not %d lowercase hex digits", 2*sha256.Size)
+	}
+	return tag, digest, nil
+}
+
+func sha256sumLine(sum [sha256.Size]byte, name string) string {
+	return hex.EncodeToString(sum[:]) + "  " + name + "\n"
+}
+
+// bytecodePair is what a pair built for the cache tag tag (BytecodeCheckerVar's) is, beside the
+// module program. digest is the pair's digest: the sha256, in lowercase hex, of the line
+// `sha256sum` prints of the bytecode and then of its hash file, each under its path from the
+// check's directory, which is what
+// `(cd <dir> && sha256sum __pycache__/public_leak_check.<tag>.pyc __pycache__/public_leak_check.<tag>.sha256) | sha256sum`
+// prints of a directory holding the pair. ofProgram is whether the hash file is exactly the two
+// lines --build-bytecode writes of program and of that bytecode (readHeldBytecode). The bytecode
+// is hashed once for both.
+func bytecodePair(tag string, program, pyc, sums []byte) (digest string, ofProgram bool) {
+	pycName, sumsName := bytecodeNames(tag)
+	pycLine := sha256sumLine(sha256.Sum256(pyc), bytecodeDir+"/"+pycName)
+	sum := sha256.Sum256([]byte(pycLine + sha256sumLine(sha256.Sum256(sums), bytecodeDir+"/"+sumsName)))
+	return hex.EncodeToString(sum[:]), string(sums) == sha256sumLine(sha256.Sum256(program), checkProgram)+pycLine
+}
+
+// readBytecodePair reads the bytecode and hash file for tag from dirfd, the bytecodeDir at pycache
+// as rolefile.OpenDirectory opened it, each bounded by manifestFileLimit. Both are opened under
+// dirfd rather than by path so that a __pycache__ swapped for a symlink, or for a directory of
+// another role's pair, once dirfd was opened cannot redirect either open: both files come from the
+// one directory OpenDirectory found to be no link.
+func readBytecodePair(dirfd int, pycache, tag string) (pyc, sums []byte, err error) {
+	pycName, sumsName := bytecodeNames(tag)
+	read := func(name string) ([]byte, error) {
+		path := filepath.Join(pycache, name)
+		file, err := rolefile.OpenRegular(dirfd, name, path, unix.O_RDONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return rolefile.ReadBounded(file, path, manifestFileLimit)
+	}
+	pyc, err = read(pycName)
+	if err != nil {
+		return nil, nil, err
+	}
+	sums, err = read(sumsName)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pyc, sums, nil
+}
+
+// readHeldBytecode reads the pair spec names (BytecodeCheckerVar) from the bytecodeDir of the
+// check in dir (readBytecodePair) and answers it only where the digest (bytecodePair) of the very
+// bytes it read is spec's, and where the hash file is exactly the two lines --build-bytecode writes
+// of the module program and of that bytecode: `<sha256 of program>  public_leak_check.py` and
+// `<sha256 of the bytecode>  __pycache__/public_leak_check.<tag>.pyc`. So a pair answered is the
+// one the install built, and of the module the caller holds, never one built of another module or
+// one another role wrote or changed since. Each error says what is wrong, naming the file.
+func readHeldBytecode(dir, spec string, program []byte) (*heldBytecode, error) {
+	tag, want, err := parseBytecodeSpec(spec)
+	if err != nil {
+		return nil, err
+	}
+	pycache := filepath.Join(dir, bytecodeDir)
+	dirfd, err := rolefile.OpenDirectory(unix.AT_FDCWD, pycache, pycache)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(dirfd) }()
+	pyc, sums, err := readBytecodePair(dirfd, pycache, tag)
+	if err != nil {
+		return nil, err
+	}
+	digest, ofProgram := bytecodePair(tag, program, pyc, sums)
+	if digest != want {
+		return nil, fmt.Errorf("the pair at %s has the digest %s", filepath.Join(dir, bytecodeDir), digest)
+	}
+	if !ofProgram {
+		pycName, sumsName := bytecodeNames(tag)
+		return nil, fmt.Errorf("%s/%s is not the sha256 of the %s beside it and of %s", bytecodeDir, sumsName, checkProgram, pycName)
+	}
+	return &heldBytecode{cacheTag: tag, pyc: pyc, sums: sums}, nil
 }
 
 // readHeldCheck reads the four files of the check that runs at check, in its directory
@@ -146,7 +304,7 @@ func readHeldCheck(check string) (heldCheck, error) {
 	if err != nil {
 		return heldCheck{}, err
 	}
-	held := heldCheck{files: make(map[string][]byte, len(ManifestFiles))}
+	held := heldCheck{files: make(map[string][]byte, len(ManifestFiles)), dir: dir}
 	held.digest, err = Manifest(func(name string) ([]byte, error) {
 		body, err := readManifestFile(dir, name)
 		held.files[name] = body
@@ -156,11 +314,4 @@ func readHeldCheck(check string) (heldCheck, error) {
 		return heldCheck{}, err
 	}
 	return held, nil
-}
-
-// manifestSHA256 is the manifest digest (Manifest) of the check that runs at check: of the four
-// files in its directory (runningCheckDir), each read as readManifestFile reads it.
-func manifestSHA256(check string) (string, error) {
-	held, err := readHeldCheck(check)
-	return held.digest, err
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/events"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/refs"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
 
@@ -107,10 +108,18 @@ var retirementEvents = events.NewBroker()
 // document's newest review where it approves the latest version; one a later version already left
 // behind was superseded by that version, and an open request for changes holds no approval.
 //
-// It takes the document's owner row first (lockArtifactOwner), then writes the store's lock order
-// as a create writes it: the node, its projection row, the event, and the node's facts under that
-// event (graphstore.PlanUncaused and QueueNodes, then graphstore.Caused). A document already
-// retired is refused with ErrDocumentRetired, and a reason that is blank with errRetirementReason.
+// Nobody runs a retired document's checks, so it retracts each prevented_by the store asserts at a
+// block of the document, as actor at the retirement's own time (retiredPreventions), and the store
+// refuses any later one (graphstore's pointerRules): a risk such a check covered reads prevented
+// by nothing from then on, and the check reads preventing no risk
+// (spec requirement r-constraint-risk; its race with a prevented_by write: api's
+// lockReasoningOwners).
+//
+// It takes the document's owner lock (store.LockOwner, through lockArtifactOwner) first, then
+// writes the store's lock order as a create writes it: the node, its projection row, the event,
+// and the node's facts under that event, the retractions among them (graphstore.PlanUncaused and
+// QueueNodes, then graphstore.Caused). A document already retired is refused with
+// ErrDocumentRetired, and a reason that is blank with errRetirementReason.
 func RetireDocument(ctx context.Context, tx pgx.Tx, artifactID string, actor model.Actor, reason string) (Retirement, error) {
 	return retireDocument(ctx, tx, artifactID, actor, reason, nil)
 }
@@ -129,19 +138,27 @@ func retireDocument(ctx context.Context, tx pgx.Tx, artifactID string, actor mod
 	var refKey, role string
 	var session *string
 	var createdBy []byte
-	var createdAt time.Time
+	var createdAt, at time.Time
 	var retired bool
 	if err := tx.QueryRow(ctx, `
 		select a.ref_key, coalesce(a.role, ''), a.session_id, a.created_by, a.created_at,
-		       exists (select 1 from artifact_retirements r where r.artifact_id = a.id)
+		       exists (select 1 from artifact_retirements r where r.artifact_id = a.id), now()
 		from artifacts a where a.id = $1
-	`, artifactID).Scan(&refKey, &role, &session, &createdBy, &createdAt, &retired); err != nil {
+	`, artifactID).Scan(&refKey, &role, &session, &createdBy, &createdAt, &retired, &at); err != nil {
 		return Retirement{}, fmt.Errorf("read the document to retire: %w", err)
 	}
 	if retired {
 		return Retirement{}, ErrDocumentRetired
 	}
-	node, err := writeRetiredNode(ctx, tx, refKey, owner.Project, session, createdBy, createdAt)
+	var creator model.Actor
+	if err := json.Unmarshal(createdBy, &creator); err != nil {
+		return Retirement{}, fmt.Errorf("decode the creator of %s: %w", refKey, err)
+	}
+	retractions, err := retiredPreventions(ctx, tx, artifactID, refKey, at.UTC(), actor)
+	if err != nil {
+		return Retirement{}, err
+	}
+	node, err := writeRetiredNode(ctx, tx, refKey, owner.Project, session, creator, createdAt, retractions)
 	if err != nil {
 		return Retirement{}, err
 	}
@@ -175,6 +192,34 @@ func retireDocument(ctx context.Context, tx pgx.Tx, artifactID string, actor mod
 		return Retirement{}, err
 	}
 	return Retirement{Event: event, SupersededApproval: superseded}, nil
+}
+
+// retiredPreventions is the retraction of every prevented_by tuple the store asserts at a block of
+// the document artifactID, stored at refKey (spec requirement r-constraint-risk): nobody runs a
+// retired document's checks, so no risk stays prevented by one, as the index pass retracts each
+// prevented_by at a block a version drops (refs' retractGonePointers), through the same read
+// (refs.PreventionRetractions). The blocks are those the document's document_blocks rows name,
+// which a retirement keeps; a block a version dropped took its pointers with it then. A
+// constrained_by out of a requirement of the document stays: what the requirement was held to is
+// the record of the document, which stays readable. Each retraction is dated at and signed by
+// actor, the retirement's own time and writer, and rides with the facts the retirement states
+// under its document.retired event (writeRetiredNode, graphstore.Caused), in the retirement's
+// transaction.
+//
+// It logs how many it retracts, with the document's address, and answers the number to no reader:
+// the risk a check covered may be one only its author may see, and a count served beside the
+// document would tell another reader it is there.
+func retiredPreventions(ctx context.Context, tx pgx.Tx, artifactID, refKey string, at time.Time, actor model.Actor) ([]graphstore.Tuple, error) {
+	retracted, err := refs.PreventionRetractions(ctx, tx, `array(select held.node_id from document_blocks held where held.artifact_id = $1::uuid)`,
+		[]any{artifactID}, at, actor)
+	if err != nil {
+		return nil, fmt.Errorf("read the prevented_by tuples at the checks of %s: %w", refKey, err)
+	}
+	if len(retracted) > 0 {
+		slog.Info("dispatch: a retired document's checks take their prevented_by tuples with them",
+			"document", refKey, "retracted", len(retracted))
+	}
+	return retracted, nil
 }
 
 // retirementUpdateHead includes the newest stored update even when a pending prune has moved
@@ -268,11 +313,12 @@ func retiredOutsideLiveWrite(ctx context.Context, artifactID string) (bool, erro
 }
 
 // writeRetiredNode writes the retired document's artifact node gone, held for the event that
-// causes it. The node keeps every other fact the store holds of it - its supertag, its visibility,
-// its project and who made it - and a document whose node no writer wrote yet takes the node its
-// upload would have written, made by its creator when it was created. A ref_key past the store's
-// address bound is no node, as every writer of the store leaves such an address out.
-func writeRetiredNode(ctx context.Context, tx pgx.Tx, refKey, project string, session *string, createdBy []byte, createdAt time.Time) (graphstore.Uncaused, error) {
+// causes it, with stated, the caller's own facts of the same write (graphstore.PlanUncaused,
+// QueueNodes). The node keeps every other fact the store holds of it - its supertag, its
+// visibility, its project and who made it - and a document whose node no writer wrote yet takes
+// the node its upload would have written, made by creator when it was created. A ref_key past the
+// store's address bound is no node, as every writer of the store leaves such an address out.
+func writeRetiredNode(ctx context.Context, tx pgx.Tx, refKey, project string, session *string, creator model.Actor, createdAt time.Time, stated []graphstore.Tuple) (graphstore.Uncaused, error) {
 	if !graphstore.AddressFits(refKey) {
 		return graphstore.Uncaused{}, nil
 	}
@@ -281,10 +327,6 @@ func writeRetiredNode(ctx context.Context, tx pgx.Tx, refKey, project string, se
 		return graphstore.Uncaused{}, err
 	}
 	if !held {
-		var creator model.Actor
-		if err := json.Unmarshal(createdBy, &creator); err != nil {
-			return graphstore.Uncaused{}, fmt.Errorf("decode the creator of %s: %w", refKey, err)
-		}
 		conversation := ""
 		if session != nil {
 			conversation = *session
@@ -293,7 +335,7 @@ func writeRetiredNode(ctx context.Context, tx pgx.Tx, refKey, project string, se
 	}
 	node.State = graphstore.StateGone
 	node.SourceEvent = graphstore.NoEvent
-	write := graphstore.PlanUncaused([]graphstore.Node{node}, nil)
+	write := graphstore.PlanUncaused([]graphstore.Node{node}, stated)
 	if err := store.RunWrite(ctx, tx, func(b *store.WriteBatch) error {
 		graphstore.QueueNodes(b, write)
 		return nil

@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","model":"claude-haiku-4-5"}
+{"type":"control_response","response":{"subtype":"success","request_id":"int-1","response":{"still_queued":[]}}}
+{"type":"user","isReplay":true}
+{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"result","subtype":"error_during_execution","is_error":true,"stop_reason":null,"terminal_reason":"aborted_streaming"}

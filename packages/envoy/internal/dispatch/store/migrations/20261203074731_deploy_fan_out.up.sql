@@ -1,0 +1,31 @@
+-- 20261203074731_deploy_fan_out.up.sql
+--
+-- A recorded deploy announces itself on each open issue with a live result after its write commits
+-- (delivery.FanOutDeploys), not inside it, so the write takes no issue-owner lock. The deploy row
+-- is the fan-out's work item:
+--
+--   deploys.fanned_out_at
+--                      when its last deploy.recorded event committed; null while the deploy still
+--                      owes events. This release inserts a row null where it owes them. The
+--                      default marks every row that exists now, and every row the release before
+--                      this one inserts while it still serves, as fanned out, since that release
+--                      appended its events in the transaction of the write.
+--   deploys.fan_out_cursor
+--                      the last issue key a committed batch announced the deploy on, so a worker
+--                      that stopped resumes after it; null before the first batch and once the
+--                      deploy is fanned out.
+--   deploys_fan_out    the deploys that still owe events, in the order the worker takes them.
+--
+-- A column with a constant default, or a nullable one, writes the catalog alone and rewrites no
+-- row; the ALTER holds ACCESS EXCLUSIVE on deploys for that write, and the index holds SHARE on it
+-- while it reads the table, which holds one row per deploy. The release before this one names its
+-- columns in each insert, so the default serves every row it writes. The census answers 0.
+--
+-- The way back is an image rollback alone. By hand, with no process of this release serving:
+--
+-- drop index deploys_fan_out;
+-- alter table deploys drop column fan_out_cursor, drop column fanned_out_at;
+-- delete from schema_migrations where version = 20261203074731;
+alter table deploys add column fanned_out_at timestamptz default now();
+alter table deploys add column fan_out_cursor text;
+create index deploys_fan_out on deploys (id) where fanned_out_at is null;

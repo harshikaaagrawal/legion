@@ -70,6 +70,7 @@ func rowRuleRoot(t *testing.T, pool *pgxpool.Pool, row rowRuleCase, rank string)
 // the issues whose work came back, which is ahead of an issue whose first phase has yet to
 // start, and each takes a row again as the rows free.
 func TestOnlyPhasesUpToReviewHoldASlot(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	rows := []rowRuleCase{
 		{key: "LEGION-410", stands: phase.Admitted, status: "in_progress", seeded: true, holds: true,

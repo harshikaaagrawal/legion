@@ -12,6 +12,7 @@
  *  once. */
 import { writeFileSync } from "node:fs";
 
+import { sql } from "./psql";
 import type { VisualSeed } from "./review-routes";
 import { seedReviewRoutes } from "./review-seed";
 import { resetDatabase } from "./seed";
@@ -28,6 +29,11 @@ await resetDatabase();
 // not settle fails it.
 const seedBoundMs = 15_000;
 const seed = await seedReviewRoutes({ boundMs: seedBoundMs });
+
+// Refresh planner statistics before the visual rows start: the harness database starts from an
+// unanalysed template, so without ANALYZE the ask backlink count inside GET /api/v1/inbox scans
+// block tuples in a nested loop for 5 to 7 s per read until autovacuum catches up.
+await sql("ANALYZE");
 
 // A write that fails is the whole run's failure and not the container's: without this file every
 // row of the visual spec skips itself, and the run would pass having compared nothing. So the

@@ -1,0 +1,9 @@
+kind: Fixed
+body: |
+  The inherited-IPv6-mode listener test reads IPV6_V6ONLY on the primary and
+  PROXY sockets directly. Its old IPv4 dial could reach an unrelated listener
+  because an IPv6-only socket does not reserve the IPv4 port with the same number.
+  Both IPv6-only and dual-stack cases remain covered, without a production change.
+time: 2026-12-06T12:36:25Z
+custom:
+  Issue: pr7514

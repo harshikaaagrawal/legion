@@ -60,6 +60,7 @@ describe("apply-patches.sh's header check", () => {
         "0001-openat2-declaration.patch",
         "0002-tests-delete06-strerror.patch",
         "0003-tests-extrac31-strerror.patch",
+        "0004-openat2-eagain-retry.patch",
       ])
     );
     for (const name of names) {
@@ -246,13 +247,15 @@ describe("apply-patches.sh applies Ubuntu's series", () => {
     for (const name of readdirSync(addedPatches)) {
       copyFileSync(join(addedPatches, name), join(added, name));
     }
-    copyFileSync(join(testdata, "no-header.patch"), join(added, "0004-headerless.patch"));
+    copyFileSync(join(testdata, "no-header.patch"), join(added, "9999-headerless.patch"));
     const got = patchRun(series, added);
     expect(got.code).toBe(1);
     expect(got.stderr).toContain(
-      `apply-patches: ${added}/0004-headerless.patch: the header has no Description: or Subject: line with text (a header needs`
+      `apply-patches: ${added}/9999-headerless.patch: the header has no Description: or Subject: line with text (a header needs`
     );
-    expect(got.stdout).toContain("apply-patches: added patch 4: 0004-headerless.patch");
+    expect(got.stdout).toContain(
+      `apply-patches: added patch ${addedFirstLines.length + 1}: 9999-headerless.patch`
+    );
     expect(got.calls).toEqual([
       ...seriesNames.map((name) => seriesCall(got.src, name)),
       ...addedFirstLines.map((line) => addedCall(got.src, line)),

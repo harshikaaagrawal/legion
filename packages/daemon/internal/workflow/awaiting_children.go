@@ -85,6 +85,15 @@ type childrenHold struct {
 	// (record.ReturnStep on the walk of the issue's run), which the notice names; the move fills
 	// it (awaitChildren), and "" reads as Start.
 	Back phase.Phase
+	// Readmission is the person's re-admission the held start would have named, which the wait
+	// keeps (record.ChildrenWait.Readmission, record.HeldStart.Readmission) and the return's start
+	// names (ReturnFromChildren, start), nil for none: a held root's
+	// release names its todo (retryPhase, startAtFirstStep, and a move of a review round the release
+	// settled, holdForChildren, each reading withReadmission), a re-admitted tree's member brought
+	// back names the tree's (holdPromotedStart), a task's first step names what its start would
+	// have (holdFirstStep), and the admission pass's stop names the one its queued start named
+	// (StopForChildren, queuedReadmission).
+	Readmission *record.Readmission
 }
 
 // awaitChildren moves the issue of s into awaiting_children in place of the start hold names, and
@@ -180,7 +189,7 @@ func (e *Engine) awaitChildren(ctx context.Context, tx pgx.Tx, s TaskScope, hold
 	if err := e.status(ctx, tx, issue, status, ""); err != nil {
 		return err
 	}
-	wait, stored, err := e.heldWait(ctx, tx, &s, record.HeldStart{Start: hold.Start, Task: hold.Task, Reason: reason}, hold.Open, now)
+	wait, stored, err := e.heldWait(ctx, tx, &s, record.HeldStart{Start: hold.Start, Task: hold.Task, Reason: reason, Readmission: hold.Readmission}, hold.Open, now)
 	if err != nil {
 		return err
 	}
@@ -264,7 +273,7 @@ func (e *Engine) awaitChildren(ctx context.Context, tx pgx.Tx, s TaskScope, hold
 // one; the moment the wait began, which the move of a later task leaves as it is; and the children
 // the issue's wait is on, with each of open it does not hold yet added (addOpenChildren).
 func (e *Engine) heldWait(ctx context.Context, tx pgx.Tx, s *TaskScope, held record.HeldStart, open []record.OpenChild, now time.Time) (record.ChildrenWait, *record.StoredPlan, error) {
-	wait := record.ChildrenWait{Start: held.Start, Task: held.Task, Reason: held.Reason, Since: now}
+	wait := record.ChildrenWait{Start: held.Start, Task: held.Task, Reason: held.Reason, Since: now, Readmission: held.Readmission}
 	if !waitsByTask(*s) {
 		wait.Children = make([]string, len(open))
 		for i, child := range open {
@@ -437,7 +446,7 @@ func (e *Engine) holdForChildren(ctx context.Context, tx pgx.Tx, s TaskScope, tr
 	waiting.walk = moved.walk
 	return e.awaitChildren(ctx, tx, waiting, childrenHold{Start: to, Task: task(moved.issue, at, handoff, pr, reason),
 		Cause: heldCause(trigger, issue.Phase, replaced, reason), Open: open,
-		Summary: replaced.Summary, Verdict: replaced.Verdict})
+		Summary: replaced.Summary, Verdict: replaced.Verdict, Readmission: readmissionIn(ctx, issue.Key)})
 }
 
 // heldCause is what a start the transition's guard held was for (childrenHold.Cause): the reason
@@ -532,7 +541,10 @@ func awaitingChildrenNotice(parent string, from phase.Phase, hold childrenHold) 
 // delivers later: the wait keeps its start on the record (record.ChildrenWait), and the return
 // writes a start of its own from the moment the wait ended (ReturnFromChildren). The phase stops
 // at this pass, and the slot it held is the pass's own release to free, since awaiting_children
-// keeps none (record.PhaseKeepsSlot).
+// keeps none (record.PhaseKeepsSlot). Where a start of the stopped role's phase is still queued,
+// the person's re-admission it names (queuedReadmission) is the held start's, which the return's
+// start names in its place, so a held root's release whose child opened before the outbox ran its
+// start launches its worker at the return without waiting out the hour.
 //
 // A parent standing anywhere else is left as it stands, by the phase check that opens this
 // function (record.OpenChildHolds): held, whose release is a start the guard in retryPhase reads,
@@ -605,6 +617,9 @@ func (e *Engine) StopForChildren(ctx context.Context, tx pgx.Tx, issue record.Is
 		hold.Task, hold.Cause = task(issue, at, report, pr, ""), "the head the step before accepting passed waited in accepting for the architect's sign-off"
 	} else {
 		hold.Task = entryWork(issue, entry, at)
+		if hold.Readmission, err = e.queuedReadmission(ctx, tx, issue, role); err != nil {
+			return false, err
+		}
 		if undeliveredStart(issue, role, owed) {
 			hold.Cause = fmt.Sprintf("its start of %s was written and had not reached the %s", issue.Phase, role)
 		} else {
@@ -634,13 +649,41 @@ func (e *Engine) StopPromotedWorker(ctx context.Context, tx pgx.Tx, issue record
 	return e.StopForChildren(ctx, tx, issue, open, owed)
 }
 
+// queuedReadmission is the person's re-admission that the newest queued start of issue's role for
+// the phase issue stands in names (record.SuperviseRequest.Readmission), nil for none or where the
+// role's key makes no claim token: the start the admission pass's stop holds for open children
+// (StopForChildren), which keeps the re-admission for the return's start. A start the outbox ran
+// is no longer queued, and the claim took its re-admission when it ran.
+func (e *Engine) queuedReadmission(ctx context.Context, tx pgx.Tx, issue record.Issue, role claim.Role) (*record.Readmission, error) {
+	project, err := claim.ProjectToken(e.cfg.Project)
+	if err != nil {
+		return nil, err
+	}
+	token, err := claim.NewToken(project, issue.Key, role)
+	if err != nil {
+		return nil, nil
+	}
+	run, err := e.store.RoleRun(ctx, tx, token, issue, role)
+	if err != nil {
+		return nil, err
+	}
+	var readmission *record.Readmission
+	for _, queued := range run.Queued {
+		if startActs(queued, 0, issue.Phase) && queued.Request.Readmission != nil {
+			readmission = queued.Request.Readmission
+		}
+	}
+	return readmission, nil
+}
+
 // holdPromotedStart is R9's guard on a phase worker's start at promotion or the first pass that
 // finds its re-admitted tree running. It returns true when the issue moves to awaiting_children
 // holding the resume task, without a launch, a new entry or a phase-ended message. Besides the
 // merged pull request and accepted-entry exemptions (childrenHoldingSamePhaseStart), carriedSlot
 // exempts the start: it is k12's exemption of "a root handed over from another tree carrying its
 // slot in `implementing` (`record.QueuedRoot`)".
-func (e *Engine) holdPromotedStart(ctx context.Context, tx pgx.Tx, s TaskScope, role claim.Role, task string, carriedSlot bool) (bool, error) {
+func (e *Engine) holdPromotedStart(ctx context.Context, tx pgx.Tx, s TaskScope, role claim.Role, task string, carriedSlot bool,
+	readmission *record.Readmission) (bool, error) {
 	if carriedSlot {
 		return false, nil
 	}
@@ -652,7 +695,7 @@ func (e *Engine) holdPromotedStart(ctx context.Context, tx pgx.Tx, s TaskScope, 
 	e.logOnCommit(ctx, "workflow: a re-admitted tree's first run holds a member's phase for its open Dispatch children", "issue", issue.Key,
 		"tree", issue.Tree, "phase", issue.Phase, "role", role, "children", openChildNames(open))
 	return true, e.awaitChildren(ctx, tx, s, childrenHold{Start: issue.Phase, Task: task, Open: open,
-		Cause: fmt.Sprintf("the re-admitted tree's first run brought the %s's %s phase back", role, issue.Phase)})
+		Cause: fmt.Sprintf("the re-admitted tree's first run brought the %s's %s phase back", role, issue.Phase), Readmission: readmission})
 }
 
 // undeliveredStart says whether owed holds a start of the phase issue stands in that it owes role,
@@ -836,7 +879,8 @@ func (e *Engine) ReturnFromChildren(ctx context.Context, tx pgx.Tx, issue record
 		// The return's start tells the task its wait held as written, as a move back out of
 		// awaiting_children; where the step's agent does a step of another task, the step waits for
 		// it and keeps that task and that mark (Engine.start).
-		if err := e.start(ctx, tx, c.back, c.role, record.WaitedStart{StartTask: c.work, StepWaitFrom: phase.AwaitingChildren, StartMovedBack: true}); err != nil {
+		if err := e.start(ctx, tx, c.back, c.role, record.WaitedStart{StartTask: c.work, StepWaitFrom: phase.AwaitingChildren, StartMovedBack: true,
+			Readmission: c.held.Readmission}); err != nil {
 			return err
 		}
 	}

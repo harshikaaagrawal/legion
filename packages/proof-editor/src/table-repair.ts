@@ -5,6 +5,7 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { isTheDocumentsOwn } from "./progressive-build";
 import { promotedHeader } from "./table-commands";
+import { eachChangedTable, isADocumentLoad } from "./table-editing";
 
 /** Let the live Yjs reader construct an incomplete table instead of deleting its Yjs element.
  *  Leave the content match, used by local editing commands, unchanged. */
@@ -35,12 +36,12 @@ function changedTables(
     });
   };
   if (transactions.some(isTheDocumentsOwn)) {
-    // y-prosemirror replaces the entire document even when the peer changed one cell.
-    const start = before.content.findDiffStart(doc.content);
-    if (start !== null) {
-      const end = before.content.findDiffEnd(doc.content);
-      if (end) read(start, end.b + Math.max(0, start - Math.min(end.a, end.b)));
-    }
+    // y-prosemirror replaces the entire document even when the peer changed one cell, so the step
+    // maps would cover every table; `eachChangedTable` reads only the tables the change changed.
+    eachChangedTable(before, doc, (table, pos) => {
+      tables.set(pos, table);
+      return true;
+    });
   } else {
     const mapping = new Mapping();
     for (const tr of transactions) mapping.appendMapping(tr.mapping);
@@ -90,6 +91,9 @@ export const tableRepairPlugin = $prose(() => {
     },
     appendTransaction(transactions, oldState, state) {
       if (!view?.editable || oldState.doc === state.doc) return;
+      // A load is not an edit: a table it brings, such as a header row alone, waits for the
+      // reader's first edit of it to be repaired, as ./table-editing.ts's repair waits.
+      if (transactions.some(isADocumentLoad)) return;
       const remote = transactions.some((tr) =>
         isTheDocumentsOwn(tr.getMeta("appendedTransaction") ?? tr)
       );
@@ -105,7 +109,8 @@ export const tableRepairPlugin = $prose(() => {
           if ($at.parent.canReplace(index, index + 1)) repair.delete(at, at + table.nodeSize);
           else repair.replaceWith(at, at + table.nodeSize, paragraph.create());
         } else if (first.type === table_header_row) {
-          // GFM's tableEditing removes a zero-column table in this same batch.
+          // A zero-column table is GFM's tableEditing's to remove, which it does in this same
+          // batch for a table the batch changed.
           if (table.childCount > 1 || first.childCount === 0) continue;
           const empty = paragraph.create();
           const cells = first.children.map((cell) =>

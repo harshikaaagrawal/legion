@@ -104,10 +104,11 @@ type collaboratorAgent struct {
 }
 
 // collaboratorLegion is one pair of the issue's role holders, a role and a session that holds or
-// held it: the role, its token (legionRoleTokenOf), and StartedAt, the first time Dispatch
-// recorded the pair. ReplacedBy and ReplacedAt name the session that took the role after it and
-// the first time that session took the role after this one's last hold, null for the role's last
-// session.
+// held it: the role, its token (legionRoleTokenOf), one for every session of the role whatever
+// claim the session holds it by, and StartedAt, the first time Dispatch recorded the pair.
+// ReplacedBy and ReplacedAt name the session that took the role after it and the first time that
+// session took the role after this one's last hold, null for a session that holds the role now
+// and for the role's last session.
 type collaboratorLegion struct {
 	Role       string  `json:"role"`
 	RoleToken  string  `json:"role_token"`
@@ -178,11 +179,15 @@ func (s *server) getIssueCollaborators(w http.ResponseWriter, r *http.Request) {
 // collaborators read them: the people, newest first, and the agent sessions, those that hold or
 // held a role of the issue first. A key no issue carries is pgx.ErrNoRows.
 //
-// The issue's Legion agents are Dispatch's own records: the stored set of its role holders
-// (readIssueRoleHolders) and the sets its issue.role_holders_changed events name
-// (tallyCollaboratorEvents). The assignee, the events read and the role-holder read run in one
-// read-only, repeatable-read transaction, so the events and the stored set answer one moment: a
-// publication that commits between the two reads is in neither. The titles are read after it.
+// The issue's Legion agents are Dispatch's own records: the stored set of its role holders by
+// session (readIssueRoleHolderSet), which names every session that holds a role, two sessions of
+// one role among them, and the sets its issue.role_holders_changed events name
+// (tallyCollaboratorEvents). Those events carry the fold, one session per role
+// (issueRoleHoldersChange), so a session that has left the stored set is in the view only where a
+// write made it its role's fold holder (foldWins: the holder whose claim works the role's step,
+// else the newest). The assignee, the events read and the role-holder read run in one read-only,
+// repeatable-read transaction, so the events and the stored set answer one moment: a publication
+// that commits between the two reads is in neither. The titles are read after it.
 func (s *server) issueCollaboratorsOf(ctx context.Context, key string) (issueCollaborators, error) {
 	tx, err := s.deps.Store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -204,9 +209,9 @@ func (s *server) issueCollaboratorsOf(ctx context.Context, key string) (issueCol
 	if err := tallyCollaboratorEvents(ctx, tx, key, people, sessions, held); err != nil {
 		return issueCollaborators{}, err
 	}
-	stored, _, err := readIssueRoleHolders(ctx, tx, key)
+	stored, _, err := readIssueRoleHolderSet(ctx, tx, key)
 	if err != nil {
-		return issueCollaborators{}, fmt.Errorf("read issue role holders: %w", err)
+		return issueCollaborators{}, fmt.Errorf("read issue role holders by session: %w", err)
 	}
 	held.addStored(stored.Holders...)
 	if err := tx.Commit(ctx); err != nil {
@@ -310,47 +315,51 @@ func (record collaboratorRoleHolderRecord) takenAfter(at time.Time) time.Time {
 }
 
 // collaboratorRoleHolders is every pair (role, session) the role holders of an issue name, in its
-// stored set or in either set of one of its issue.role_holders_changed events, with every distinct
-// time Dispatch recorded the pair and whether the stored set names it.
+// stored set by session or in either set of one of its issue.role_holders_changed events, with
+// every distinct time Dispatch recorded the pair and whether the stored set names it.
 type collaboratorRoleHolders map[issueRoleHolder]collaboratorRoleHolderRecord
 
 // add records each of pairs an event names (keep).
 func (held collaboratorRoleHolders) add(pairs ...issueRoleHolderRecord) {
-	held.keep(false, pairs)
-}
-
-// addStored records each of pairs of the issue's stored set (keep) and marks it current.
-func (held collaboratorRoleHolders) addStored(pairs ...issueRoleHolderRecord) {
-	held.keep(true, pairs)
-}
-
-// keep records, for each of pairs, its time among the times already recorded for the pair, once
-// and in ascending order, and marks it current when current is true. A pair that stays in the set
-// is named at its one time by every set that holds it, so each time is kept once.
-func (held collaboratorRoleHolders) keep(current bool, pairs []issueRoleHolderRecord) {
 	for _, pair := range pairs {
-		named := issueRoleHolder{Role: pair.Role, Session: pair.Session}
-		record := held[named]
-		if index, found := slices.BinarySearchFunc(record.times, pair.RecordedAt, time.Time.Compare); !found {
-			record.times = slices.Insert(record.times, index, pair.RecordedAt)
-		}
-		record.current = record.current || current
-		held[named] = record
+		held.keep(issueRoleHolder{Role: pair.Role, Session: pair.Session}, pair.RecordedAt, false)
 	}
+}
+
+// addStored records each session of the issue's stored set by session (keep), two sessions of one
+// role among them, and marks its pair current.
+func (held collaboratorRoleHolders) addStored(holders ...issueRoleHolderSetRecord) {
+	for _, holder := range holders {
+		held.keep(issueRoleHolder{Role: holder.Role, Session: holder.Session}, holder.RecordedAt, true)
+	}
+}
+
+// keep records at among the times already recorded for pair, once and in ascending order, and
+// marks pair current when current is true. A pair that stays in the set is named at its one time
+// by every set that holds it, so each time is kept once.
+func (held collaboratorRoleHolders) keep(pair issueRoleHolder, at time.Time, current bool) {
+	record := held[pair]
+	if index, found := slices.BinarySearchFunc(record.times, at, time.Time.Compare); !found {
+		record.times = slices.Insert(record.times, index, at)
+	}
+	record.current = record.current || current
+	held[pair] = record
 }
 
 // roleHolderAgentsOf is the Legion entries of the issue key, one for each pair of held, whose
 // StartedAt is the pair's first recorded time. The entries are ordered by role, Legion's six in the
 // order of legionclaim.Roles and then every other role by name (legionclaim.CompareRoles), then by
-// role token, which is one for each role of one issue (legionRoleTokenOf), then newest first.
-// Within a role the session the stored set names is the current one and stands last, whatever the
-// times, since two writes of one issue that overlap can record the pair they replace later than
-// the pair they store. The other sessions stand before it in the order each last took the role:
-// by the pair's newest recorded time, then by session id. Each entry's ReplacedBy names the
-// session that comes after it in that order, and its ReplacedAt the first time that session took
-// the role after this one's last hold: the earliest recorded time of the next pair after this
-// pair's newest, or the next pair's newest where none is after it. Both are null for the role's
-// last (current) session.
+// role token, which is one for each role of one issue (legionRoleTokenOf) and so names every
+// session of the role, whatever claim the session holds it by, then newest first. Within a role
+// the sessions the stored set names are current and stand last, whatever the times, since two
+// writes of one issue that overlap can record the pair they replace later than the pair they
+// store; two sessions can hold one role (readIssueRoleHolderSet). The other sessions stand before
+// them. Each group is in the order each last took the role: by the pair's newest recorded time,
+// then by session id. Each entry's ReplacedBy names the session that comes after it in that
+// order, and its ReplacedAt the first time that session took the role after this one's last hold:
+// the earliest recorded time of the next pair after this pair's newest, or the next pair's newest
+// where none is after it. Both are null for a current session, which still holds the role, and
+// for the role's last session.
 func roleHolderAgentsOf(key string, held collaboratorRoleHolders) []collaboratorLegionAgent {
 	type roleHolder struct {
 		session string
@@ -383,7 +392,7 @@ func roleHolderAgentsOf(key string, held collaboratorRoleHolders) []collaborator
 					StartedAt: timestampValue(holder.first()),
 				},
 			}
-			if index+1 < len(holders) {
+			if index+1 < len(holders) && !holder.current {
 				next := &holders[index+1]
 				replacedAt := timestampValue(next.takenAfter(holder.newest()))
 				agent.legion.ReplacedBy, agent.legion.ReplacedAt = &next.session, &replacedAt

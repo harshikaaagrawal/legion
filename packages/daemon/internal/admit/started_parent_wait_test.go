@@ -39,6 +39,12 @@ const spMergeLine = "`children merged: full test round`"
 // does (intake.ApplyFact).
 func spPass(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
 	t.Helper()
+	spPassBeforeRank(t, pool, admission)
+	drainRank(t, pool, admission)
+}
+
+func spPassBeforeRank(t *testing.T, pool *pgxpool.Pool, admission *Admission) {
+	t.Helper()
 	if err := store.Transact(context.Background(), pool, func(ctx context.Context, tx pgx.Tx) error {
 		ctx, settle := intake.OpenSettlers(ctx, admission)
 		if _, _, err := admission.promote(ctx, tx); err != nil {
@@ -190,6 +196,7 @@ func spEntry(line []record.LineEntry, key string) *record.LineEntry {
 // of the wait, its architect is told once, and no children-first notice is sent, since a started
 // parent's children are no children-first wait.
 func TestTheAdmissionPassStopsAStartedParentAnOpenChildHolds(t *testing.T) {
+	t.Parallel()
 	t.Run("a parent in accepting holds accepting", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 2)
@@ -322,6 +329,7 @@ func TestTheAdmissionPassStopsAStartedParentAnOpenChildHolds(t *testing.T) {
 // whose pull request has merged, a queued root whose tree has still to be opened, one held (its
 // release is the retry's to read), and one in retro or merging, past its acceptance.
 func TestTheAdmissionPassLeavesTheseParentsWhereTheyStand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		at      phase.Phase
@@ -372,6 +380,7 @@ func TestTheAdmissionPassLeavesTheseParentsWhereTheyStand(t *testing.T) {
 // A second pass over a parent the first one moved writes nothing again: the held start, the
 // architect's notice and the worker's message are each the first pass's alone.
 func TestASecondPassOverAMovedParentSendsNothingAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	spSeedParent(t, pool, spParent, phase.Implementing, true, nil)
@@ -406,6 +415,7 @@ func TestASecondPassOverAMovedParentSendsNothingAgain(t *testing.T) {
 // slot, so with the cap full its start waits in the line among the issues whose work came back.
 // The seeded wait records no children (record.ChildrenWait.Children), so no task names one.
 func TestTheReturnStartsTheHeldPhaseOrTesting(t *testing.T) {
+	t.Parallel()
 	const reason = "the tester completed testing, while these Dispatch children of LEGION-300 were open: LEGION-301 (todo)"
 	for _, tc := range []struct {
 		held phase.Phase
@@ -476,6 +486,7 @@ func TestTheReturnStartsTheHeldPhaseOrTesting(t *testing.T) {
 // no worker starts, so its architect is told once, under the wait's own notice kind, that the issue
 // waits on its sign_off; the notice that moved the issue into accepting was replaced by the wait's.
 func TestAParentWhosePullRequestMergedGoesBackToTheStartItHeld(t *testing.T) {
+	t.Parallel()
 	t.Run("a held testing starts its tester", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := quiet(t, 2)
@@ -531,6 +542,7 @@ func TestAParentWhosePullRequestMergedGoesBackToTheStartItHeld(t *testing.T) {
 // row is written at the return. Two parents whose waits end in two passes stand in the order the
 // waits ended, whatever their keys.
 func TestABlockedByLinkHoldsAReturnedParentByTheMomentItsWaitEnded(t *testing.T) {
+	t.Parallel()
 	const (
 		blocker    = "LEGION-900"
 		early      = "LEGION-360"
@@ -587,6 +599,7 @@ func TestABlockedByLinkHoldsAReturnedParentByTheMomentItsWaitEnded(t *testing.T)
 // child by its Dispatch status), so the grandparent comes back only after the child has come back
 // and closed.
 func TestAGrandparentComesBackAfterItsChildHasComeBackAndClosed(t *testing.T) {
+	t.Parallel()
 	const (
 		grandparent = "LEGION-370"
 		parent      = "LEGION-371"
@@ -635,6 +648,7 @@ func TestAGrandparentComesBackAfterItsChildHasComeBackAndClosed(t *testing.T) {
 // in the line, among the issues whose work came back and so ahead of a root whose first phase has
 // never started, and the first slot that comes free is the parent's.
 func TestAReturnedParentWaitsForASlotAheadOfWorkThatNeverStarted(t *testing.T) {
+	t.Parallel()
 	const unstarted = "LEGION-395"
 	pool := migratedPool(t)
 	admission := quiet(t, 1)

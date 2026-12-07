@@ -11,10 +11,8 @@
  */
 
 import { inboxThreadRow } from "@legion/contracts/dispatch-api-constants";
-import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { askThreadQuery } from "../../api/queries";
 import type { MyReplyRow, MyReplyThreadRow } from "../../api/types";
 import { inlineWarningText } from "../../theme/classes";
 import { textPrimaryOnCanvas } from "../../theme/shell-classes";
@@ -25,6 +23,7 @@ import { EditedMark } from "../refs/PostMarks";
 import { postDeletion } from "../refs/post-marks";
 import { textSourceKind, textSourceOf } from "../refs/text-references";
 import { isDecisionAsk } from "./ask-decision";
+import { useInboxAskRead, useInboxOpenResult } from "./inbox-open-timing";
 import { DocumentPane, PaneFrame } from "./PaneDocument";
 import { type QuestionDocument, ThreadPaneHead } from "./ReadingPaneHead";
 import { ThreadBody } from "./ThreadBody";
@@ -170,9 +169,16 @@ function ThreadDocumentBody({
  *  shows its card, with its answer and its thread. */
 function AskThreadPane({ thread }: { thread: MyReplyThreadRow }): ReactNode {
   // The card's own key, so the card below reads no second copy of the same thread.
-  const read = useQuery(askThreadQuery(thread.thread_id));
+  const { open, thread: read } = useInboxAskRead(thread.thread_id);
   const ask = read.data?.ask;
-  if (ask !== undefined && isDecisionAsk(ask)) {
+  const decision = ask !== undefined && isDecisionAsk(ask);
+  useInboxOpenResult(
+    open,
+    read.isSuccess && decision && ask.id === thread.thread_id ? read.data : undefined,
+    thread.thread_id,
+    "ask"
+  );
+  if (decision) {
     return (
       <ThreadDocumentBody
         anchoredThread={undefined}

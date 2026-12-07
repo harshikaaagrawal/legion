@@ -13,8 +13,8 @@ import (
 // --- edits -----------------------------------------------------------------------------------------
 //
 // What POST /api/v1/artifacts/{id}/edits accepts at Dispatch 35efd326 (internal/dispatch/docs/edits.go
-// applyOperation, findEditQuote; pmdoc/find.go FindQuote, TargetSpansBlocks), and what an edit planned
-// here therefore holds to:
+// applyOperation, findEditQuote; pmdoc/find.go FindQuote, TargetSpansBlocks), and what an edit
+// planned here therefore holds to:
 //
 //   - A replace's or a delete's find is matched against the document's text as rendered: the text of
 //     every text node, concatenated, a space between two that do not touch. Markdown syntax is not in

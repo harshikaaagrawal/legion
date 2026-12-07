@@ -41,6 +41,7 @@ var thisChildsMigrations = []string{
 // that is no .up.sql file, or that migrations/ does not hold, fails it: a misspelled entry would
 // otherwise drop that migration's tables from the list without a word.
 func TestTheTablesThisChildsMigrationsTouch(t *testing.T) {
+	t.Parallel()
 	var tables []string
 	for _, name := range thisChildsMigrations {
 		if !strings.HasSuffix(name, ".up.sql") {

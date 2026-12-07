@@ -85,6 +85,7 @@ func requireDispatchJudgesDomainsAsDispatchDoes(t *testing.T, vectors dispatchDo
 // two labels or more, each of at most 63 characters, and at most 253 characters in all. A padded
 // domain renders trimmed on the pod, under Google sign-in and under IAP.
 func TestDispatchTakesTheSignInDomainsDispatchTakes(t *testing.T) {
+	t.Parallel()
 	requireDispatchJudgesDomainsAsDispatchDoes(t, readDispatchDomainVectors(t).SignInDomain, "signInDomain",
 		func(a *gcp.DispatchArgs, domain string) { a.SignInDomain = domain },
 		func(s gcp.DispatchSettings) string { return s.SignInDomain })
@@ -116,6 +117,7 @@ func TestDispatchTakesTheSignInDomainsDispatchTakes(t *testing.T) {
 // 253 in all. TestDispatchRefusesASignInWorkspaceDomainsItCannotServe holds the refusals' messages,
 // and TestDispatchSignInWorkspaceDomainsRenderWithSignIn the trimmed render.
 func TestDispatchSignInWorkspaceDomainsTakeEveryDomainDispatchTakes(t *testing.T) {
+	t.Parallel()
 	requireDispatchJudgesDomainsAsDispatchDoes(t, readDispatchDomainVectors(t).WorkspaceDomains, "signInWorkspaceDomains",
 		func(a *gcp.DispatchArgs, domain string) { a.SignInWorkspaceDomains = []string{domain} },
 		func(s gcp.DispatchSettings) string { return strings.Join(s.SignInWorkspaceDomains, ",") })

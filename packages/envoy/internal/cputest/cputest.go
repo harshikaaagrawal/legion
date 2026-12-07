@@ -1,14 +1,14 @@
-// Package cputest reads CPU time, the measure every growth test in this module times a call by. A
+// Package cputest reads CPU time, for the tests in this module that time a call. A
 // call's wall time counts every moment the scheduler leaves the process off a core, so a loaded
 // machine stretches it on either side of a comparison without the call doing more work; CPU time
 // leaves that out. It is not immune to load: a busy machine still slows the process's own CPU time
 // through shared caches and clock frequency, so a comparison still samples each side more than
-// once. pmdoc's linear-time tests, the api's save ladders, the api's bounds on the judgment of the
-// form of The Spec, specgraph's linear-time rows and the docs package's chained-clients row time
-// calls this way, and pmdoc's process-clock windows and the docs row time them with the garbage
-// collector stopped (TimedWithoutCollections), so both live here once; it is an ordinary package
-// rather than a _test.go file because Go cannot share test-only code across packages (see
-// internal/stacktest's identical reasoning).
+// once. pmdoc's one timed growth row, the api's save ladders, the api's bounds on the judgment of
+// the form of The Spec, specgraph's linear-time rows and the docs package's chained-clients row
+// time calls this way, and the docs row times them with the garbage collector stopped
+// (TimedWithoutCollections), so both live here once; it is an ordinary package rather than a
+// _test.go file because Go cannot share test-only code across packages (see internal/stacktest's
+// identical reasoning).
 //
 // It reads two clocks. Process is the whole process's, every goroutine's and the garbage
 // collector's. OnThread is the clock of the one OS thread a call runs on, which counts that call's

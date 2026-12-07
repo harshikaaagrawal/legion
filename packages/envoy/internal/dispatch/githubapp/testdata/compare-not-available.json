@@ -1,0 +1,12 @@
+{
+  "message": "Server Error: Sorry, this diff is taking too long to generate.",
+  "errors": [
+    {
+      "resource": "Comparison",
+      "field": "diff",
+      "code": "not_available"
+    }
+  ],
+  "documentation_url": "https://docs.github.com/rest/commits/commits#compare-two-commits",
+  "status": "422"
+}

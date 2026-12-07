@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/sjawhar/envoy/internal/bus"
@@ -85,8 +84,13 @@ func publishReleaseProbe(t *testing.T, client *bus.Client, subject string) {
 // message the durable delivered to a subscriber that has gone comes back only when the consumer's
 // ack wait has passed (the server's default 30 s; releaseDurable sets none), so a later bind is
 // handed it on that timer; one still pending is handed to the next bind with no timer between, so
-// the wait for that delivery measures the hand-over alone.
-func awaitPendingForTheNextBind(t *testing.T, client *bus.Client, consumer string) {
+// the wait for that delivery measures the hand-over alone. The same count is the server's own word
+// that no subscriber was handed the message, which a row that proves nothing bound the durable
+// reads in place of a wait for a delivery that does not come. Delivered counts every message the
+// durable ever delivered, so a row calls it only on a durable nothing was published on before. It
+// returns the report it checked, so a row that also reads the durable's push binding reads it there
+// rather than asking the server again.
+func awaitPendingForTheNextBind(t *testing.T, client *bus.Client, consumer string) *natsgo.ConsumerInfo {
 	t.Helper()
 	info := testwait.Until(t, "the durable to count the message published since its subscriber went", func() (*natsgo.ConsumerInfo, bool) {
 		read, err := client.JS().ConsumerInfo(bus.Stream, consumer)
@@ -99,6 +103,7 @@ func awaitPendingForTheNextBind(t *testing.T, client *bus.Client, consumer strin
 		t.Fatalf("the durable reports %d message(s) pending, %d delivered and %d awaiting an ack, want the one message pending and none delivered: a delivery to a subscriber that has gone comes back only after the ack wait (%s)",
 			info.NumPending, info.Delivered.Consumer, info.NumAckPending, info.Config.AckWait)
 	}
+	return info
 }
 
 // A subscription its caller has ended with DrainSubscription stays unbound across a reconnect, in
@@ -119,8 +124,9 @@ func TestADrainedSubscriptionIsNotBoundAgainByAReconnect(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			_, uri := startNATS(t)
-			client, err := bus.ConnectOwningStream([]string{uri})
+			client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 			if err != nil {
 				t.Fatalf("connect: %v", err)
 			}
@@ -151,17 +157,17 @@ func TestADrainedSubscriptionIsNotBoundAgainByAReconnect(t *testing.T) {
 				t.Fatalf("reconnect: %v", err)
 			}
 			awaitHook(t, hooked)
-			publishReleaseProbe(t, client, "notifications.github.test.released")
-			// nats-server applies a new subscriber's interest on the consumer's own goroutine, so a
-			// rebind would show as push-bound, and be handed the message, within moments.
-			time.Sleep(time.Second)
+			// The restore that would bind the drained registration again runs before the reconnect
+			// hooks, on a reconnect in place (onReconnect) and on a replacement connection
+			// (recoverUntilHealthy) alike, and skips a registration with no handler, as every restore
+			// does (restoreSubscriptions): what SubOK reads once the hook has reported is final.
 			if client.SubOK() {
 				t.Fatal("SubOK reports a subscription bound after it was drained")
 			}
-			info, err := client.JS().ConsumerInfo(bus.Stream, consumer)
-			if err != nil {
-				t.Fatalf("read the durable: %v", err)
-			}
+			publishReleaseProbe(t, client, "notifications.github.test.released")
+			// The durable holds the probe pending, delivered to nobody: no subscriber, the drained
+			// handler's or another, was handed it.
+			info := awaitPendingForTheNextBind(t, client, consumer)
 			if info.PushBound {
 				t.Fatal("the reconnect bound the drained subscription to the durable again")
 			}
@@ -169,7 +175,6 @@ func TestADrainedSubscriptionIsNotBoundAgainByAReconnect(t *testing.T) {
 				t.Fatalf("the drained subscription's handler was handed %d message(s) after the reconnect", got)
 			}
 
-			awaitPendingForTheNextBind(t, client, consumer)
 			var fresh atomic.Int32
 			bindCounting(t, client, consumer, &fresh)
 			testwait.Until(t, "the fresh subscription to be handed the message (the last read is how many it was handed)", func() (int32, bool) {
@@ -192,7 +197,7 @@ func TestADrainedSubscriptionIsNotBoundAgainByAReconnect(t *testing.T) {
 func TestDrainSubscriptionEndsWhatARestoreBoundAfterTheSubscriptionEnded(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -230,7 +235,10 @@ func TestDrainSubscriptionEndsWhatARestoreBoundAfterTheSubscriptionEnded(t *test
 	}
 	awaitPushBound(t, client, consumer, false, "the durable to lose its subscriber")
 	publishReleaseProbe(t, client, "notifications.github.test.released")
-	time.Sleep(time.Second)
+	// The durable holds the probe pending, delivered to nobody: the drained handle was handed
+	// nothing. Nothing binds the durable after the drain: no connection event follows, and the
+	// registration is given up.
+	awaitPendingForTheNextBind(t, client, consumer)
 	if got := stopped.Load(); got != 0 {
 		t.Fatalf("the drained subscription's handler was handed %d message(s)", got)
 	}
@@ -243,16 +251,19 @@ func TestDrainSubscriptionEndsWhatARestoreBoundAfterTheSubscriptionEnded(t *test
 // client that delivers nothing. The server is read from a second client connected to it directly:
 // the giving-up client's own reads run over the link under test, and can say nothing while it is
 // down.
+//
+// The giving-up client waits shortReconnectWait between its rounds of reconnect attempts: the
+// relay refuses every attempt until the give-up is done, so none can reconnect early.
 func TestDrainSubscriptionWhileTheConnectionIsDownLeavesNoPushBindingBehind(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
 	relay := startRelayProxy(t, uri)
-	client, err := bus.ConnectOwningStream([]string{relay.url()})
+	client, err := bus.ConnectOwningStream([]string{relay.url()}, bus.Answered(t, bus.WithReconnectWait(shortReconnectWait))...)
 	if err != nil {
 		t.Fatalf("connect through the relay: %v", err)
 	}
 	defer client.Close()
-	direct, err := bus.ConnectOwningStream([]string{uri})
+	direct, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect the second client: %v", err)
 	}
@@ -337,12 +348,12 @@ func TestDrainSubscriptionWhileTheDrainIsInFlightLeavesNoPushBindingBehind(t *te
 	t.Parallel()
 	_, uri := startNATS(t)
 	relay := startRelayProxy(t, uri)
-	client, err := bus.ConnectOwningStream([]string{relay.url()})
+	client, err := bus.ConnectOwningStream([]string{relay.url()}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect through the relay: %v", err)
 	}
 	defer client.Close()
-	direct, err := bus.ConnectOwningStream([]string{uri})
+	direct, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect the second client: %v", err)
 	}
@@ -426,7 +437,7 @@ func TestDrainSubscriptionWhileTheDrainIsInFlightLeavesNoPushBindingBehind(t *te
 func TestDrainSubscriptionWhileTheConnectionIsLiveStillDrains(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -470,7 +481,7 @@ func TestDrainSubscriptionWhileTheConnectionIsLiveStillDrains(t *testing.T) {
 func TestDrainSubscriptionOfAReplacedSubscriptionKeepsTheReplacement(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -531,8 +542,9 @@ func TestAFailedSubscriptionReleasedIsNotBoundByAReconnect(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			_, uri := startNATS(t)
-			client, err := bus.ConnectOwningStream([]string{uri})
+			client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 			if err != nil {
 				t.Fatalf("connect: %v", err)
 			}
@@ -552,17 +564,17 @@ func TestAFailedSubscriptionReleasedIsNotBoundByAReconnect(t *testing.T) {
 				t.Fatalf("reconnect: %v", err)
 			}
 			awaitHook(t, hooked)
-			publishReleaseProbe(t, client, "notifications.github.test.failed")
-			// nats-server applies a new subscriber's interest on the consumer's own goroutine, so a
-			// bind would show as push-bound, and be handed the message, within moments.
-			time.Sleep(time.Second)
+			// The restore that would bind the released registration runs before the reconnect hooks,
+			// on a reconnect in place (onReconnect) and on a replacement connection
+			// (recoverUntilHealthy) alike, and skips a registration with no handler, as every restore
+			// does (restoreSubscriptions): what SubOK reads once the hook has reported is final.
 			if client.SubOK() {
 				t.Fatal("SubOK reports a subscription bound after its failed registration was released")
 			}
-			info, err := client.JS().ConsumerInfo(bus.Stream, consumer)
-			if err != nil {
-				t.Fatalf("read the durable: %v", err)
-			}
+			publishReleaseProbe(t, client, "notifications.github.test.failed")
+			// The durable holds the probe pending, delivered to nobody: no subscriber, the released
+			// handler's or another, was handed it.
+			info := awaitPendingForTheNextBind(t, client, consumer)
 			if info.PushBound {
 				t.Fatal("the reconnect bound the released failed registration to the durable")
 			}
@@ -589,7 +601,7 @@ func TestAFailedSubscriptionReleasedIsNotBoundByAReconnect(t *testing.T) {
 func TestReleaseFailedUnsubscribesWhatARestoreBound(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -622,7 +634,10 @@ func TestReleaseFailedUnsubscribesWhatARestoreBound(t *testing.T) {
 	}
 	awaitPushBound(t, client, consumer, false, "the durable to lose its subscriber")
 	publishReleaseProbe(t, client, "notifications.github.test.failed")
-	time.Sleep(time.Second)
+	// The durable holds the probe pending, delivered to nobody: the unsubscribed handle was handed
+	// nothing. Nothing binds the durable after the release: no connection event follows, and the
+	// registration is given up.
+	awaitPendingForTheNextBind(t, client, consumer)
 	if got := failed.Load(); got != 0 {
 		t.Fatalf("the failed subscription's handler was handed %d message(s)", got)
 	}
@@ -639,7 +654,7 @@ func TestReleaseFailedUnsubscribesWhatARestoreBound(t *testing.T) {
 func TestReleaseFailedKeepsASubscriptionThatBound(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -679,7 +694,7 @@ func TestReleaseFailedKeepsASubscriptionThatBound(t *testing.T) {
 func TestDrainSubscriptionDrainsTheHandleARestoreBound(t *testing.T) {
 	t.Parallel()
 	_, uri := startNATS(t)
-	client, err := bus.ConnectOwningStream([]string{uri})
+	client, err := bus.ConnectOwningStream([]string{uri}, bus.Answered(t)...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -715,17 +730,16 @@ func TestDrainSubscriptionDrainsTheHandleARestoreBound(t *testing.T) {
 
 	client.Conn.Close()
 	awaitHook(t, hooked)
-	publishReleaseProbe(t, client, "notifications.github.test.drained")
-	// nats-server applies a new subscriber's interest on the consumer's own goroutine, so a rebind
-	// would show as push-bound, and be handed the message, within moments.
-	time.Sleep(time.Second)
+	// The restore that would bind the drained registration again runs before the reconnect hooks
+	// (recoverUntilHealthy), and skips a registration with no handler (restoreSubscriptions): what
+	// SubOK reads once the hook has reported is final.
 	if client.SubOK() {
 		t.Fatal("SubOK reports a subscription bound after it was drained")
 	}
-	info, err := client.JS().ConsumerInfo(bus.Stream, consumer)
-	if err != nil {
-		t.Fatalf("read the durable: %v", err)
-	}
+	publishReleaseProbe(t, client, "notifications.github.test.drained")
+	// The durable holds the probe pending, delivered to nobody: no subscriber, the drained
+	// handler's or another, was handed it.
+	info := awaitPendingForTheNextBind(t, client, consumer)
 	if info.PushBound {
 		t.Fatal("the recovery bound the drained registration to the durable again")
 	}

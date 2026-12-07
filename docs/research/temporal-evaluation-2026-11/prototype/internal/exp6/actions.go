@@ -24,10 +24,7 @@ const metricName = "action"
 // of any other kind -- a version marker, a side effect -- are not Actions.
 const localActivityMarker = "LocalActivity"
 
-// Mapped is the Action count read off a set of histories by the published rule, with the
-// working shown: what each event type contributed, and how many of each there were.
 type Mapped struct {
-	// Actions is the total.
 	Actions int
 	// ByEventType is the Actions each event type contributed, keyed by the event type's
 	// EVENT_TYPE_... name.
@@ -38,8 +35,6 @@ type Mapped struct {
 	Events int
 }
 
-// MapActions counts the Actions a history costs under Temporal Cloud's published list,
-// adding to what is already in m.
 func (m *Mapped) MapActions(events []*historypb.HistoryEvent) {
 	if m.ByEventType == nil {
 		m.ByEventType, m.EventsByType = map[string]int{}, map[string]int{}
@@ -85,8 +80,6 @@ func (m *Mapped) MapActions(events []*historypb.HistoryEvent) {
 	}
 }
 
-// Breakdown is the per-event-type working, as lines a reader can check: the event type,
-// how many of them there were, and the Actions they contributed.
 func (m *Mapped) Breakdown() []string {
 	names := make([]string, 0, len(m.EventsByType))
 	for name := range m.EventsByType {
@@ -100,15 +93,12 @@ func (m *Mapped) Breakdown() []string {
 	return lines
 }
 
-// MetricRow is one row of the server's action metric family: the line as the endpoint
-// printed it, its labels, and its value.
 type MetricRow struct {
 	Line   string
 	Labels map[string]string
 	Value  float64
 }
 
-// FetchActionFamily reads the whole action metric family from a Prometheus endpoint.
 func FetchActionFamily(ctx context.Context, metricsURL string) ([]MetricRow, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
 	if err != nil {
@@ -135,7 +125,6 @@ func FetchActionFamily(ctx context.Context, metricsURL string) ([]MetricRow, err
 		}
 		name, rest, found := strings.Cut(line, "{")
 		if !found {
-			// A row of a family with no labels at all.
 			name, rest, found = strings.Cut(line, " ")
 			if !found || name != metricName {
 				continue
@@ -164,7 +153,6 @@ func FetchActionFamily(ctx context.Context, metricsURL string) ([]MetricRow, err
 	return rows, nil
 }
 
-// parseLabels reads the label list of a Prometheus row: name="value", comma separated.
 func parseLabels(text string) map[string]string {
 	labels := map[string]string{}
 	for _, pair := range strings.Split(text, ",") {
@@ -177,8 +165,6 @@ func parseLabels(text string) map[string]string {
 	return labels
 }
 
-// SumFor is the total of every row of the family whose namespace label is the one given,
-// over every action_type, operation and service_name.
 func SumFor(rows []MetricRow, namespace string) float64 {
 	total := 0.0
 	for _, row := range rows {

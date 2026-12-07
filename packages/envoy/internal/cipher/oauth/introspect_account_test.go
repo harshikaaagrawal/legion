@@ -53,6 +53,7 @@ func (f *fixture) approvedCredential(t *testing.T, issuer, subject string) strin
 // Control: answer the account from the sign-in's row, as the previous head did (the token from
 // before the broker recorded it answers the row's account).
 func TestIntrospectionAnswersTheAccountTheTokensCredentialRecords(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	signIn := func(t *testing.T, session string) (token, jkt string) {
 		t.Helper()
@@ -149,6 +150,7 @@ func TestIntrospectionAnswersTheAccountTheTokensCredentialRecords(t *testing.T) 
 // Control: personSignIn not recording it (its recordCredentialCreatedAt call removed); the
 // sign-in's token answers 0.
 func TestATokenRecordsWhenItsCredentialWasMade(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	ctx := context.Background()
 	key := newKey(t)
@@ -226,6 +228,7 @@ func writeWithoutTheAccountGuard(t *testing.T, pool *pgxpool.Pool, statement str
 // Control: decide keeps the claims it read back (the delete removed); the token answers the
 // carried account.
 func TestAnExchangedTokenRecordsOnlyTheAccountItsOwnTradeNames(t *testing.T) {
+	t.Parallel()
 	f := newSignInFixture(t)
 	key := newKey(t)
 	credential := f.approvedCredential(t, "", "")

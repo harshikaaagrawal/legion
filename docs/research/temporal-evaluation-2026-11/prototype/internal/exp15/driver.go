@@ -20,7 +20,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/libx"
 )
 
-// The driver's own timings.
 const (
 	recordWait = 30 * time.Second
 	// changeObserve is how long the changed code is left in front of the recorded
@@ -129,8 +128,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	stopRecorder()
 	harness.Fact("old-deployment-stopped-before-the-change", true)
 
-	// 2. The unguarded change: the new code, and nothing else, in front of a run
-	// that recorded the old shape.
 	logs := &captureHandler{}
 	changedBackend := gwx.Backend(db, gwx.Options{
 		WorkerName:          "exp15-changed-deployment",
@@ -150,7 +147,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("recorded-run-woken-under-the-changed-code", true)
 
-	// Watch what the changed code does to the recorded run for several task locks.
 	deadline := time.Now().Add(changeObserve)
 	locks := map[string]bool{}
 	finished := false
@@ -300,8 +296,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return nil
 }
 
-// startWorker starts one worker on be with body registered under the workflow's one
-// name, and the four step activities beside it.
 func startWorker(ctx context.Context, be backend.Backend, body workflow.Workflow, queues []workflow.Queue) error {
 	w := worker.New(be, &worker.Options{
 		WorkflowWorkerOptions: worker.WorkflowWorkerOptions{
@@ -377,7 +371,6 @@ func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *captureHandler) WithGroup(string) slog.Handler      { return h }
 
-// errors is how many workflow tasks the worker failed, and the first failure's text.
 func (h *captureHandler) errors() (int, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -394,7 +387,6 @@ func (h *captureHandler) errors() (int, string) {
 	return n, first
 }
 
-// outcome is the one-line answer to what the changed code did to the recorded run.
 func outcome(finished, deliverRan bool, failures int) string {
 	switch {
 	case finished && deliverRan:
@@ -408,7 +400,6 @@ func outcome(finished, deliverRan bool, failures int) string {
 	}
 }
 
-// stepsOf is the step names one instance performed, in order, as one line.
 func stepsOf(lines []string, instanceID string) string {
 	var names []string
 	for _, line := range lines {
@@ -424,8 +415,6 @@ func stepsOf(lines []string, instanceID string) string {
 	return strings.Join(names, " ")
 }
 
-// repeatedSteps names the steps a run performed more than once, which is how a fact
-// says that a change made the library re-run work the old code had already recorded.
 func repeatedSteps(steps string) string {
 	seen := map[string]int{}
 	var again []string

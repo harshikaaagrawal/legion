@@ -69,14 +69,11 @@ type Params struct {
 	HoldMillis int64 `json:"holdMillis"`
 }
 
-// Result is what the attempt that finished the step reported.
 type Result struct {
 	Line string `json:"line"`
 	PID  int    `json:"pid"`
 }
 
-// Service is the service definition cmd/restateservice binds. One handler, one durable
-// step inside it.
 func Service() restate.ServiceDefinition {
 	return restate.NewService(ServiceName).
 		Handler(HandlerName, restate.NewServiceHandler(prompt))
@@ -113,7 +110,6 @@ func prompt(ctx restate.Context, p Params) (Result, error) {
 	return Result{Line: line, PID: os.Getpid()}, nil
 }
 
-// NewParams is the input every invocation of this experiment's handler is given.
 func NewParams(workDir string) Params {
 	return Params{
 		SideEffectFile: SideEffectFile(workDir),

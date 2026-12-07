@@ -3,6 +3,7 @@ package pmdoc
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +106,38 @@ func TestDisplaySnippetJSONMarksWhatTheQueryMatched(t *testing.T) {
 	}
 }
 
+// An empty sentinel is none: it cuts nothing, so a snippet read with one comes back with its text
+// whole and the other sentinel taken out. An empty start opens no highlight, and an empty stop
+// closes none.
+func TestDisplaySnippetJSONReadsAnEmptySentinelAsNone(t *testing.T) {
+	t.Parallel()
+	const start, stop = "\uE000", "\uE001"
+	for _, test := range []struct {
+		name, markdown, start, stop string
+		highlighted                 []string
+	}{
+		{name: "an empty start", markdown: "Keep the " + stop + "astrolabe here", stop: stop},
+		{
+			name:        "an empty stop",
+			markdown:    "Keep the " + start + "astrolabe here",
+			start:       start,
+			highlighted: []string{"astrolabe here"},
+		},
+		{name: "both empty", markdown: "Keep the astrolabe here"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tree := DisplaySnippetJSON(test.markdown, test.start, test.stop, DisplayLatest)
+			text, highlighted := readHTMLSnippet(t, tree)
+			if text != "Keep the astrolabe here" {
+				t.Errorf("the snippet %q reads %q, want its text without the sentinel: %s", test.markdown, text, tree)
+			}
+			if !slices.Equal(highlighted, test.highlighted) {
+				t.Errorf("the snippet %q highlights %q, want %q: %s", test.markdown, highlighted, test.highlighted, tree)
+			}
+		})
+	}
+}
+
 // A headline the window cut is balanced by SearchSnippet before DisplaySnippetJSON reads it, so
 // the palette is shown no delimiter the parser would have paired across the cut. The headline is
 // ts_headline's for this source (fragment_test.go, "a long body cut in the middle of prose").
@@ -116,7 +149,7 @@ func TestDisplaySnippetJSONReadsTheBalancedSnippet(t *testing.T) {
 		"after it for the rest of the week until friday comes around again"
 	headline := "eight nine ten eleven twelve thirteen fourteen fifteen sixteen the new " + start + "anchor" + stop +
 		" build today** and then more words after it for the rest"
-	tree := DisplaySnippetJSON(SearchSnippet(headline, source, start, stop), start, stop, DisplayLatest)
+	tree := DisplaySnippetJSON(SearchSnippet(headline, source, start, stop, DisplayLatest), start, stop, DisplayLatest)
 	if bytes.Contains(tree, []byte("**")) {
 		t.Errorf("the cut's unmatched delimiter reached the tree: %s", tree)
 	}
@@ -200,7 +233,7 @@ func TestASnippetMarksALinksWordsAndNeverItsAddress(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			snippet := SearchSnippet(test.headline, test.source, start, stop)
+			snippet := SearchSnippet(test.headline, test.source, start, stop, DisplayLatest)
 			tree := DisplaySnippetJSON(snippet, start, stop, DisplayLatest)
 			var text, highlighted strings.Builder
 			linked := false
@@ -232,8 +265,10 @@ func TestASnippetMarksALinksWordsAndNeverItsAddress(t *testing.T) {
 
 // No sentinel survives into a snippet's tree, wherever in the markdown the query matched: every
 // attribute a reading fills from the text - an address, a caption, a title, a code block's
-// language, inline HTML, a footnote's label - is shown the reader as something other than marked
-// words, so the highlight is taken out of it rather than drawn.
+// language, a footnote's label - is shown the reader as something other than marked words, so the
+// highlight is taken out of it rather than drawn. An html node's value, inline HTML's included, is
+// cut around the marked word instead, since the web draws an html node as its text
+// (TestASnippetMarksAMatchInsideHTML), and no sentinel reaches it either.
 func TestNoSentinelReachesASnippetsAttributes(t *testing.T) {
 	t.Parallel()
 	const start, stop = "\uE000", "\uE001"
@@ -252,6 +287,90 @@ func TestNoSentinelReachesASnippetsAttributes(t *testing.T) {
 			t.Errorf("a sentinel of %q reached the tree: %s", markdown, tree)
 		}
 	}
+}
+
+// A match inside HTML is marked in the snippet's tree as it is in the HTML snippet. The display
+// read draws a block of HTML as an html node holding the HTML in its value, which the web draws
+// as its text, so the walk cuts that value around the marked word. Each headline below is what
+// PostgreSQL 18.7 answers for zqai in its body with headlineOptions, ts_headline writing each tag
+// as a space, so a headline never holds a tag. For the <details> body the headline holds those
+// spaces, and SearchSnippet sets the tags back. For `<p>Use the zqai rig</p>` the headline is the
+// marked zqai alone: a short body whose headline stands in it as it is, which SearchSnippet
+// answers whole with zqai marked and no tag to set back. Either way the snippet is the whole body,
+// one block of HTML. The reader sees, html values and text together, the source without the
+// sentinels, and the matched word alone marked.
+func TestASnippetMarksAMatchInsideHTML(t *testing.T) {
+	t.Parallel()
+	const start, stop = "\uE000", "\uE001"
+	const details = "<details>\n<summary>Notes</summary>\nThe <b>zqai</b> rig\n</details>"
+	for _, test := range []struct{ name, snippet, text string }{
+		{
+			name:    "a block of HTML set back into its headline",
+			snippet: SearchSnippet("Notes \nThe  "+start+"zqai"+stop, details, start, stop, DisplayLatest),
+			text:    details,
+		},
+		{
+			name:    "a short body whose headline stands in it as it is",
+			snippet: SearchSnippet(start+"zqai"+stop, "<p>Use the zqai rig</p>", start, stop, DisplayLatest),
+			text:    "<p>Use the zqai rig</p>",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tree := DisplaySnippetJSON(test.snippet, start, stop, DisplayLatest)
+			if bytes.Contains(tree, []byte(start)) || bytes.Contains(tree, []byte(stop)) {
+				t.Errorf("a sentinel of %q reached the tree: %s", test.snippet, tree)
+			}
+			text, highlighted := readHTMLSnippet(t, tree)
+			if text != test.text {
+				t.Errorf("the snippet %q reads %q, want %q: %s", test.snippet, text, test.text, tree)
+			}
+			if want := []string{"zqai"}; !slices.Equal(highlighted, want) {
+				t.Errorf("the snippet %q highlights %q, want %q: %s", test.snippet, highlighted, want, tree)
+			}
+		})
+	}
+}
+
+// readHTMLSnippet is what a reader sees in a snippet tree: every text node's text and every html
+// node's value in document order, and the text of each node carrying DisplayHighlightMark.
+func readHTMLSnippet(t *testing.T, tree []byte) (string, []string) {
+	t.Helper()
+	type node struct {
+		Type  string `json:"type"`
+		Text  string `json:"text"`
+		Attrs struct {
+			Value string `json:"value"`
+		} `json:"attrs"`
+		Marks []struct {
+			Type string `json:"type"`
+		} `json:"marks"`
+		Content []node `json:"content"`
+	}
+	var root node
+	if err := json.Unmarshal(tree, &root); err != nil {
+		t.Fatalf("decode the snippet tree %s: %v", tree, err)
+	}
+	var text strings.Builder
+	var highlighted []string
+	var walk func(node)
+	walk = func(current node) {
+		switch current.Type {
+		case "html":
+			text.WriteString(current.Attrs.Value)
+		case "text":
+			text.WriteString(current.Text)
+		}
+		for _, mark := range current.Marks {
+			if mark.Type == DisplayHighlightMark {
+				highlighted = append(highlighted, current.Text)
+			}
+		}
+		for _, child := range current.Content {
+			walk(child)
+		}
+	}
+	walk(root)
+	return text.String(), highlighted
 }
 
 // A search snippet read in DisplayBody drops HTML comments - whether the footer stands on its own

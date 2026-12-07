@@ -1,0 +1,20 @@
+kind: Fixed
+body: |-
+  A stop, a suspension, or an operator's close of a tree's root reaches the database when the
+  operator or the controller asks for it in the window after a claim write the database refused.
+  The daemon reads a claim's row again after a refused write and then paces its own writes at one
+  probe interval, so that a claim whose every write is refused starts no process. A person's
+  request was paced with them: the operator was answered that the claim's writes wait, the end was
+  owed in memory alone, and a daemon that stopped inside that window lost it, leaving the row the
+  claim as it was, with the role's session still listed in Dispatch, no process behind it, and a
+  closed tree's cleanup waiting on the row. The window no longer holds such a request back: the
+  stop and the suspension the operator's and the controller's routes send, and the stops the
+  operator's close makes of the tree's other claims. What bounds them is one claim write and one
+  read of the row for each request, however often it is asked. Each still passes its own
+  row's refusals first, so a stop still cannot end a tree's root and a close a workflow issue backs
+  is still refused, and a write the database refuses again fails the request with that refusal. The
+  daemon's own decisions and the agent's are paced as before, those that name the operator included
+  (a boot's session conflict, the boot's stop of a controller an earlier boot launched).
+time: 2026-11-29T09:46:30Z
+custom:
+    Issue: pr6265

@@ -96,7 +96,7 @@ func resolveEmbedder(env settingValues) (embedderConfig, error) {
 // every setting the place it chose would have ignored.
 func settingsSet(env settingValues, prefix string) []string {
 	var set []string
-	for _, row := range settings {
+	for _, row := range settings() {
 		if !strings.HasPrefix(row.Name, prefix) {
 			continue
 		}

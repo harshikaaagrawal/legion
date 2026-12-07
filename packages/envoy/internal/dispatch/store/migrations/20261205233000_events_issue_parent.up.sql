@@ -1,0 +1,39 @@
+-- pgmigrate:non-transactional
+-- 20261205233000_events_issue_parent.up.sql
+--
+-- Serves asof.IssuesNamingParent, the candidate read that an issue's read at a cut takes before it
+-- builds any issue's state: api's children read (issueChildrenStatementAtCut, for the issue and
+-- for each issue its walk reaches) and the children count of the issue's own row
+-- (issueRowStatementAtCut, through issueProgressLateralAtCut). Each of them reads issues by
+-- parent_key, which the issues shadow takes from the payload of each issue's newest whole-issue
+-- event at the cut (s.payload->>'parent'). The shadow is a NOT MATERIALIZED member, and PostgreSQL
+-- pushes no filter on a value that a member takes from a payload into it, so without this index
+-- such a read builds the state of every issue in the database to keep the few under the parent.
+-- With it, the read first takes the keys of the issues whose whole-issue events at or before the
+-- cut name the parent, and builds the state of those issues alone; the shadow's own parent_key
+-- still decides the answer.
+--
+-- The predicate's type list is asof.IssueStateTypes word for word, in its order
+-- (asof.TestEachEventIndexNamesTheTypesItsShadowReads): the planner uses a partial index only when
+-- it can prove that the read's condition implies the predicate. The predicate also holds
+-- payload->>'parent' is not null, which the read's strict = on the same expression proves, and
+-- which keeps the events of every root issue out of the index. The key (parent, created_at)
+-- bounds the read to the events at or before the cut exactly: the events shadow's created_at <=
+-- cut is a range of the second key column under the first's equality.
+--
+-- The size of the index was not measured on production. On the database cmd/dispatch-seed writes
+-- at --scale 1 (1,342,000 events, 59,357 of them whole-issue events), its build took 1.2 s and
+-- the index holds 1.8 MB. Each insert of an issue.created,
+-- issue.updated or issue.closed whose payload names a parent adds one index entry, and the
+-- outbox's publish update writes a second entry for the event's new row version until vacuum
+-- removes the dead version.
+--
+-- Built concurrently outside the runner's transaction because events is past
+-- pgmigrate.CensusTableLimit: the census exempts a migration whose whole body is one such build
+-- from its size limit, and the build takes SHARE UPDATE EXCLUSIVE, which holds off no ordinary read
+-- or write of events. A failed build leaves an INVALID index of this name, which the runner drops
+-- with DROP INDEX CONCURRENTLY and builds again on the next attempt. Reads at a cut stay correct
+-- until then, and slower.
+create index concurrently if not exists events_issue_parent
+    on events ((payload->>'parent'), created_at)
+    where type in ('issue.created', 'issue.updated', 'issue.closed') and payload->>'parent' is not null;

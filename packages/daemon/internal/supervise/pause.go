@@ -106,8 +106,9 @@ func (m *Machine) startCutShort() bool {
 
 // dropEndedPauseHold drops a project pause's held suspension whose pause is no longer the open one
 // (decision 5), and is the one place such a hold goes. It runs at the start of every decision,
-// once the lock is taken and before settle and the fence (Handle), and at the start of a start
-// run against the claim (StartedBy), the one decision that does not go through Handle. So every
+// once the lock is taken and before settle and the fence (Handle), at the start of a start run
+// against the claim (StartedBy), and before the give-back a read of the claim's process makes
+// (ReadProcess, returnDroppedCompaction): the two decisions outside Handle. So every
 // row, timer, event and send of a decision reads a held suspension only while it still stands: a
 // compaction is not refused for an ended pause's hold, a task is not held back behind one, and
 // where a held suspension fires — the end of a turn or of a compaction, the agent's ready, the
@@ -275,8 +276,16 @@ func (m *Machine) letOutHeldLaunch(ctx context.Context) error {
 	if let, out := m.bindWake(waiting.place); out {
 		m.wake = nil
 		m.wakeLetOut(let.At)
+		// A place whose turn came before the bind waited a turn: it writes the join line it would
+		// have written parked, from the pacer's own record of the join, so the run line names the
+		// due time that join was given (wakeQueued, runWake). One the burst let out at its join
+		// waited nothing and writes its run line alone.
+		if waiting.place.Joined().Waited {
+			m.wakeQueued(waiting, "the project's pause ended and the launch it held joined the pacing, and its turn came before it was bound")
+		}
 		return m.runWake(ctx, waiting, true)
 	}
+	m.wakeQueued(waiting, "the project's pause ended and the launch it held joined the pacing")
 	return m.waitOnMachine(ctx, waiting)
 }
 

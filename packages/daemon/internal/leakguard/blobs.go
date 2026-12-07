@@ -17,9 +17,9 @@ import (
 const binaryHead = 8000
 
 // gitBatch is one git that answers its reader one question at a time on its standard input, each
-// answer read as git writes it: cat-file --batch, read a blob at a time (blobBatch). A question is
-// written just before its answer is read, so git answers nothing the reader does not ask, and the
-// batch ends with close, which stops git where the reader stopped early.
+// answer read as git writes it: cat-file --batch, read an object at a time (blobBatch). A question
+// is written just before its answer is read, so git answers nothing the reader does not ask, and
+// the batch ends with close, which stops git where the reader stopped early.
 type gitBatch struct {
 	// program is the git command the batch runs, args[0] of startGit: cat-file.
 	program string
@@ -89,8 +89,8 @@ func (b *gitBatch) close(failed error) error {
 }
 
 // answerError is an answer of batch's that is not what was asked of it, which close follows with
-// what git wrote on its standard error: a header of no blob (blobBatch.head) and a blob cut short
-// (blobBatch.cut).
+// what git wrote on its standard error: a header of no object of the type asked (blobBatch.ask) and
+// an object cut short (blobBatch.cut).
 type answerError struct {
 	batch *gitBatch
 	err   error
@@ -98,42 +98,54 @@ type answerError struct {
 
 func (e *answerError) Error() string { return e.err.Error() }
 
-// blobBatch is one git cat-file --batch (gitBatch), read a blob at a time as git writes it, so that
-// what is held is the blob being read: one git answers a commit's hundreds of files, where a git
-// apiece would be hundreds of processes. A blob the reader does not name (head) is never asked
+// blobBatch is one git cat-file --batch (gitBatch), read an object at a time as git writes it, so
+// that what is held is the object being read: one git answers a commit's hundreds of files, where a
+// git apiece would be hundreds of processes, and one answers a push's commit objects and the blobs
+// its refs are at (Guard.pushRecords). An object the reader does not name (ask) is never asked
 // for, so git neither writes it nor, in a partial clone, fetches it; cat-file --batch flushes each
-// answer before it reads the next id unless --buffer is given. A blob cat-file does not answer
+// answer before it reads the next id unless --buffer is given. An object cat-file does not answer
 // whole is an error, never a file read as empty. cat-file applies no attribute.
 type blobBatch struct {
 	*gitBatch
-	// id is the blob being read, the one head asked for, which a blob cut short is named by (cut).
-	id string
+	// id is the object being read, the one ask asked for, and kind its type, which an object cut
+	// short is named by (cut).
+	id, kind string
 	// first holds the first bytes of the blob being read (head), one buffer for every blob: each
 	// reader is done with one blob's head before it reads the next.
 	first [binaryHead]byte
 }
 
-// head asks for blob id and reads its header and its first binaryHead bytes, or all of it where it
-// is shorter, and answers how many bytes of it are left and whether those bytes hold a zero byte,
-// zero, which git's own diff then decides (Guard.binaries). The bytes are the batch's own, good
-// until the next head. A header of no blob fails quoting what cat-file answered (answerError).
-func (b *blobBatch) head(id string) (rest int64, head []byte, zero bool, err error) {
-	b.id = id
+// ask asks for object id, of type kind, and reads its header, "<id> <kind> <size>", and answers its
+// size, the bytes of content git writes next. A header of anything else, "<id> missing" for no such
+// object or an object of another type, fails quoting what cat-file answered (answerError).
+func (b *blobBatch) ask(id, kind string) (size int64, err error) {
+	b.id, b.kind = id, kind
 	if _, err := io.WriteString(b.in, id+"\n"); err != nil {
-		return 0, nil, false, err
+		return 0, err
 	}
-	// "<id> blob <size>", and "<id> missing" for no such object.
 	header, err := b.out.ReadSlice('\n')
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return 0, nil, false, err
+		return 0, err
 	}
 	fields := strings.Fields(string(header))
-	size := int64(-1)
-	if len(fields) == 3 && fields[0] == id && fields[1] == "blob" {
+	size = -1
+	if len(fields) == 3 && fields[0] == id && fields[1] == kind {
 		size, err = strconv.ParseInt(fields[2], 10, 64)
 	}
 	if err != nil || size < 0 {
-		return 0, nil, false, &answerError{b.gitBatch, fmt.Errorf("git cat-file answered %q for blob %s", strings.TrimSpace(string(header)), id)}
+		return 0, &answerError{b.gitBatch, fmt.Errorf("git cat-file answered %q for %s %s", strings.TrimSpace(string(header)), kind, id)}
+	}
+	return size, nil
+}
+
+// head asks for blob id (ask) and reads its first binaryHead bytes, or all of it where it is
+// shorter, and answers how many bytes of it are left and whether those bytes hold a zero byte,
+// zero, which git's own diff then decides (Guard.binaries). The bytes are the batch's own, good
+// until the next head. A header of no blob fails quoting what cat-file answered (answerError).
+func (b *blobBatch) head(id string) (rest int64, head []byte, zero bool, err error) {
+	size, err := b.ask(id, "blob")
+	if err != nil {
+		return 0, nil, false, err
 	}
 	head = b.first[:min(size, binaryHead)]
 	if _, err := io.ReadFull(b.out, head); err != nil {
@@ -141,6 +153,21 @@ func (b *blobBatch) head(id string) (rest int64, head []byte, zero bool, err err
 	}
 	rest = size - int64(len(head))
 	return rest, head, bytes.IndexByte(head, 0) >= 0, nil
+}
+
+// object asks for object id, of type kind (ask), and answers it whole, as git holds it: a push's
+// commit object, whose headers Guard.commitRecords reads. An object git does not write whole fails
+// as cut short (cut).
+func (b *blobBatch) object(id, kind string) ([]byte, error) {
+	size, err := b.ask(id, kind)
+	if err != nil {
+		return nil, err
+	}
+	object := make([]byte, size)
+	if _, err := io.ReadFull(b.out, object); err != nil {
+		return nil, b.cut(err)
+	}
+	return object, b.end()
 }
 
 // text reads blob id as a text file of at most bound bytes and answers its content. A blob whose
@@ -208,7 +235,7 @@ func (b *blobBatch) skip(rest int64) error {
 	return b.end()
 }
 
-// end reads the newline git writes after each blob's content, which is where its size says the
+// end reads the newline git writes after each object's content, which is where its size says the
 // content ends.
 func (b *blobBatch) end() error {
 	end, err := b.out.ReadByte()
@@ -221,11 +248,11 @@ func (b *blobBatch) end() error {
 	return nil
 }
 
-// cut is the error of a blob whose content git did not write whole: git's own failure where git
-// failed, and else the blob cut short (answerError).
+// cut is the error of an object whose content git did not write whole: git's own failure where git
+// failed, and else the object cut short, named by its type and id (answerError).
 func (b *blobBatch) cut(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return &answerError{b.gitBatch, fmt.Errorf("git cat-file answered blob %s cut short", b.id)}
+		return &answerError{b.gitBatch, fmt.Errorf("git cat-file answered %s %s cut short", b.kind, b.id)}
 	}
 	return err
 }

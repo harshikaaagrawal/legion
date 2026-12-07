@@ -108,7 +108,8 @@ func TestAnObservationStampedAfterThePassHoldsNoOtherProjectsFeed(t *testing.T) 
 
 // passHolding is one pass as of the consumer's clock, with the safe horizon awaited first as the
 // rig's pass awaits it, and answers the keys whose stored rows it changed and whether it held an
-// input back: a check of a pass that holds an observation newer than its moment reads the second.
+// input back: a check of a pass that ends holding an observation newer than the moment of the
+// page that read it reads the second.
 func passHolding(t *testing.T, run *consumer) ([]string, bool) {
 	t.Helper()
 	if _, err := run.deps.Horizon.Await(t.Context()); err != nil {

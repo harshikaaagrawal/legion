@@ -129,3 +129,49 @@ func TestARootAHandOverMadeStartsItsTreeGenerationAtItsOwn(t *testing.T) {
 		t.Fatalf("the tree generation of %s after its write at generation 4 in its own tree = %d, want 3", runMember, got)
 	}
 }
+
+// The generation a person's re-admission opened and the sequence of that move in the issue's
+// Dispatch event log (Issue.ReadmittedGeneration, ReadmittedSeq) are the issue's own columns,
+// written whole by PutIssue and read back, so the first phase's starts of that generation, which a
+// later fact writes, name the re-admission (Issue.Readmitted). A next
+// change raises the generation and leaves the columns, which read as no re-admission of the run it
+// opens, and an issue no re-admission reopened reads none.
+func TestAnIssueKeepsTheGenerationItsReadmissionOpened(t *testing.T) {
+	st := migratedStore(t)
+	ctx := context.Background()
+	records := NewStore()
+	read := func(key string) *Issue {
+		t.Helper()
+		var got *Issue
+		inTx(t, st, func(tx pgx.Tx) {
+			issue, err := records.Issue(ctx, tx, key)
+			must(t, err)
+			got = issue
+		})
+		return got
+	}
+	root, member := runIssue(runRoot), runIssue(runMember)
+	root.Generation, root.ReadmittedGeneration, root.ReadmittedSeq = 2, 2, 17
+	inTx(t, st, func(tx pgx.Tx) {
+		must(t, records.PutIssue(ctx, tx, root))
+		must(t, records.PutIssue(ctx, tx, member))
+	})
+
+	got := read(runRoot)
+	if got.ReadmittedGeneration != 2 || got.ReadmittedSeq != 17 {
+		t.Fatalf("%s read back the re-admitted generation %d at sequence %d, want 2 at 17", runRoot, got.ReadmittedGeneration, got.ReadmittedSeq)
+	}
+	if readmission := got.Readmitted(); readmission == nil || *readmission != (Readmission{Issue: runRoot, Seq: 17}) {
+		t.Fatalf("%s reads its re-admission as %+v, want %s at sequence 17", runRoot, readmission, runRoot)
+	}
+	if readmission := read(runMember).Readmitted(); readmission != nil {
+		t.Fatalf("%s, never re-admitted, reads the re-admission %+v, want none", runMember, readmission)
+	}
+
+	got.Generation = 3
+	inTx(t, st, func(tx pgx.Tx) { must(t, records.PutIssue(ctx, tx, *got)) })
+	if changed := read(runRoot); changed.ReadmittedGeneration != 2 || changed.ReadmittedSeq != 17 || changed.Readmitted() != nil {
+		t.Fatalf("%s after its next change holds the re-admitted generation %d at sequence %d and reads %+v, want 2 at 17 kept and no re-admission of generation 3",
+			runRoot, changed.ReadmittedGeneration, changed.ReadmittedSeq, changed.Readmitted())
+	}
+}

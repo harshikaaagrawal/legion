@@ -13,6 +13,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
+	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
 )
 
 // A Keep acts on the decision's own node: it is two appends on the
@@ -276,9 +277,13 @@ const holdAgentVersionEvents = `
 // transaction of the test's own (holdAgentVersionEvents). The Keep, posted with the sum the
 // decision read before the write, queues behind the write, and the test's transaction then lets
 // the write go on and commit.
+//
+// A settlement also takes the issue's owner lock, so a count across the database can mistake it
+// for the Keep. Each case drains settlements first and watches the Keep's own pinned backend
+// (oneConnectionHandler and storetest.WaitForQueuedBehind), failing if it answers before queuing.
 func TestAKeepThatWaitsBehindAWriteOfItsDecisionReadsItAgain(t *testing.T) {
 	t.Parallel()
-	handler, database, _, s := newRegisteredTestServer(t, testServerOptions{})
+	handler, database, deps, s := newRegisteredTestServer(t, testServerOptions{})
 	ctx := context.Background()
 	createReferenceAPIProject(t, handler, "CORE")
 	issue := createSpecIssue(t, handler, "CORE", "A spec.\n")
@@ -303,6 +308,7 @@ func TestAKeepThatWaitsBehindAWriteOfItsDecisionReadsItAgain(t *testing.T) {
 	if _, err := database.Pool.Exec(ctx, holdAgentVersionEvents); err != nil {
 		t.Fatalf("install the trigger that holds the agent's versions: %v", err)
 	}
+	keepHandler, keepPID := oneConnectionHandler(t, deps)
 
 	// Each write is its route and body, built before the write starts, so the goroutine that sends
 	// it reads nothing of its own.
@@ -334,6 +340,7 @@ func TestAKeepThatWaitsBehindAWriteOfItsDecisionReadsItAgain(t *testing.T) {
 			status: http.StatusNotFound, code: "TARGET_NOT_FOUND", want: http.StatusCreated,
 		},
 	} {
+		awaitSettledDocuments(t, database)
 		before := read()
 		if before.Replaced {
 			t.Fatalf("before %s d1 reads replaced; this case needs a decision a Keep acts on", race.what)
@@ -349,14 +356,15 @@ func TestAKeepThatWaitsBehindAWriteOfItsDecisionReadsItAgain(t *testing.T) {
 		}
 		written := make(chan *httptest.ResponseRecorder, 1)
 		go func() { written <- sessionRequest(t, handler, http.MethodPost, path, body) }()
-		awaitLockWaiters(t, database, 1)
-		waiting := lockWaiters(t, database)
+		waitForDatabaseLocks(t, holder, 1)
 		kept := make(chan *httptest.ResponseRecorder, 1)
 		go func() {
-			kept <- dispatchRequest(t, handler, http.MethodPost, "/api/v1/artifacts/"+choices.id+"/blocks/d1/keep",
+			kept <- dispatchRequest(t, keepHandler, http.MethodPost, "/api/v1/artifacts/"+choices.id+"/blocks/d1/keep",
 				map[string]any{"text_sha256": before.TextSHA256}, "alice")
 		}()
-		awaitLockWaiters(t, database, waiting+1)
+		if answer, early := storetest.WaitForQueuedBehind(t, holder, keepPID, kept); early {
+			t.Fatalf("the Keep answered %d before it queued behind %s: %s", answer.Code, race.what, answer.Body.String())
+		}
 		if err := holder.Commit(ctx); err != nil {
 			t.Fatalf("let %s go on: %v", race.what, err)
 		}

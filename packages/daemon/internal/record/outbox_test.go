@@ -166,6 +166,9 @@ func TestOutboxPayloadsRoundTripThroughPostgres(t *testing.T) {
 		MergeQueueRemoval{Number: 42, Head: "c0de", Unread: true},
 		ConflictConfirm{Number: 42, Head: "c0de", FirstReadAt: now.Add(-time.Minute)},
 		MergeForwardMessage{Role: claim.RoleImplementer, Step: MergeForwardAsk, Head: "c0de", Base: "main", Phase: phase.Implementing, PullRequest: 42, Why: ConflictCheckNotGreen},
+		// The ask of required-check-not-green names the required checks with no pass on the head.
+		MergeForwardMessage{Role: claim.RoleImplementer, Step: MergeForwardAsk, Head: "c0de", Base: "main", Phase: phase.Implementing, PullRequest: 42,
+			Why: ConflictCheckNotGreen, Checks: []string{"ci", "lint"}},
 		// In merging the merger is asked (cybermonklabs/legion#4979); the hold to the merger above is a
 		// row a daemon before it queued, which still reads after the upgrade.
 		MergeForwardMessage{Role: claim.RoleMerger, Step: MergeForwardAsk, Head: "c0de", Base: "main", Phase: phase.Merging, PullRequest: 42, Why: ConflictMergeNext},
@@ -1553,8 +1556,9 @@ func TestAPublishedNoticeIsStillAValidOutboxPayload(t *testing.T) {
 	// One notice per kind, each as its own kind's requirements have it: a catch-up carries its
 	// account of the tree, the three spec decisions and the three basis notices the person who
 	// acted and the reference, and no other kind carries either of those.
-	// The pacing's two moments are a catch-up's alone (Notice.PacedAt), so that row alone carries
-	// them; the re-hold's restore of them below is a no-op on the rest, as it is in the daemon.
+	// The pacing's account is a catch-up's alone (Notice.PacedAt, WithPacingOf), so that row alone
+	// carries it, every field of it set; the re-hold's restore of it below is a no-op on the rest,
+	// as it is in the daemon.
 	//
 	// A field every row leaves at zero is compared zero to zero, and proves nothing of the field:
 	// the comparison below would pass on a publish that dropped it. So the pr-blocked row carries
@@ -1614,7 +1618,8 @@ func TestAPublishedNoticeIsStillAValidOutboxPayload(t *testing.T) {
 			Reason: "LEGION-208 is in awaiting_children, holding the start of reviewing: the tester completed testing"},
 		{Kind: "child-release-stalled", Role: claim.RoleArchitect, Reason: "LEGION-209 has waited for its release since 2026-11-08T09:00:00Z"},
 		{Kind: "child-not-recorded", Role: claim.RoleArchitect, Reason: "LEGION-209 was not recorded under your tree: the review App is not installed on acme/gadgets; the daemon said so on the issue. Set a repository both Legion Apps are installed on, spelled as GitHub spells it (dispatch issue-update --repo owner/name), then release it again."},
-		{Kind: "catch-up", Role: claim.RoleArchitect, PacedAt: paced, PacedFrom: answered,
+		{Kind: "catch-up", Role: claim.RoleArchitect, PacedAt: paced, PacedFrom: answered, PacedTurns: 3,
+			PacedDue: paced.Add(-time.Second), PacedPassedBy: 2, PacedLeftAhead: 1, PacedLate: time.Second,
 			Reason: "the tree of LEGION-208 at generation 3 as the daemon records it now; start or resume it as your role says",
 			CatchUp: &CatchUp{Generation: 3, Launch: 2, CatchUpTree: CatchUpTree{
 				// Two steps on an ancestor's basis: the spec step waiting on its request, beside a
@@ -1700,11 +1705,10 @@ func TestAPublishedNoticeIsStillAValidOutboxPayload(t *testing.T) {
 				t.Fatalf("the notice the daemon writes is refused before any publish: %v", err)
 			}
 			published, _ := notice.Published(41)
-			// The copy the re-hold builds is this payload, with the two paced moments put back by
-			// hand at the site that builds it; what Published dropped of the kind's own fields is
+			// The copy the re-hold builds is this payload, with the pacing's account put back at the
+			// site that builds it (WithPacingOf); what Published dropped of the kind's own fields is
 			// not put back anywhere, so the copy is refused for want of it.
-			copied := published
-			copied.PacedAt, copied.PacedFrom = notice.PacedAt, notice.PacedFrom
+			copied := published.WithPacingOf(notice)
 			if _, err := NewOutboxRow("LEGION-208", copied, paced); err != nil {
 				t.Fatalf("the re-held copy of a published %s notice is refused, so its architect is never told: %v", notice.Kind, err)
 			}
@@ -1727,14 +1731,14 @@ func TestAPublishedNoticeIsStillAValidOutboxPayload(t *testing.T) {
 			if err := decoder.Decode(&back); err != nil {
 				t.Fatalf("the published %s notice does not read back as a notice, so no re-hold of it can be built: %v", notice.Kind, err)
 			}
-			// Set aside on both sides are the three the publish is meant to change, the daemon's
-			// own bookkeeping of the row, and nothing else: everything a kind carries is the
-			// architect's and must cross the publish untouched. Resends is bookkeeping too and is
-			// not among them, because the re-hold reads it back off the publish: the pr-blocked
-			// row above carries one, so the publish is held to carrying it on.
-			want := notice
-			want.PacedAt, want.PacedFrom, want.ResendOf = time.Time{}, time.Time{}, 0
-			back.PacedAt, back.PacedFrom, back.ResendOf = time.Time{}, time.Time{}, 0
+			// Set aside are the publish's own changes, the daemon's own bookkeeping of the row,
+			// and nothing else: everything a kind carries is the architect's and must cross the
+			// publish untouched. The pacing's account is set aside on the side the daemon wrote
+			// alone, so a publish that let any of it through fails here. Resends is bookkeeping too
+			// and is not among them, because the re-hold reads it back off the publish: the
+			// pr-blocked row above carries one, so the publish is held to carrying it on.
+			want := notice.WithPacingOf(Notice{})
+			want.ResendOf, back.ResendOf = 0, 0
 			if !reflect.DeepEqual(back, want) {
 				// Both are printed as the wire carries them: %#v prints a pointer field's
 				// address rather than the wait or the account behind it, which is where the

@@ -700,11 +700,13 @@ type excerptSchedule struct {
 // that timer did; one minute before a failed document's first retry.
 var referenceExcerptSchedule = excerptSchedule{minGap: 2 * time.Second, retryBase: time.Minute}
 
-// referenceExcerptLease names the lease one reconciliation pass runs under. The excerpts it
+// ReferenceExcerptLease names the lease one reconciliation pass runs under. The excerpts it
 // stores are the same whichever process cuts them, and a mention is owed one until some process
 // does, so two processes reading the same batch of documents and writing the same rows is work
-// done twice for one result - and, because each pass claims nothing, the same documents twice.
-const referenceExcerptLease = "reference-excerpts"
+// done twice for one result - and, because each pass claims nothing, the same documents twice. It
+// is exported for the two-build test of cmd/dispatch, which takes this lease itself to hold the
+// reconciliation's passes while it compares the two builds' answers.
+const ReferenceExcerptLease = "reference-excerpts"
 
 // RunReferenceExcerptReconciliation stores the excerpts of every document that owes some
 // (refs.DriftedExcerptsAt): every mention indexed before migration 0092, each one rebuild-refs
@@ -724,10 +726,9 @@ const referenceExcerptLease = "reference-excerpts"
 // fills every batch ahead of the documents that sort after it; a document holding an element
 // this build does not know (ErrDocNewerContent), which a newer build wrote while two builds serve
 // one database, is deferred the same way, its mentions left owed for a build that reads it. The
-// first pass each process runs also marks owed the excerpts a version written by a binary
-// predating migration 0092 left behind (refs.MarkStaleExcerpts); every build since records its
-// excerpts in each version write, so one marking per process is enough. A mention owed an excerpt
-// is answered with the document's name until this stores one.
+// first pass each process runs also runs refs.MarkStaleExcerpts, once per process, and a marking
+// that fails is tried again by the next pass. A mention owed an excerpt is answered with the
+// document's name until this stores one.
 func (s *Service) RunReferenceExcerptReconciliation(ctx context.Context, leases duty.Leases, wake <-chan struct{}) {
 	s.runReferenceExcerptReconciliation(ctx, leases, wake, referenceExcerptSchedule)
 }
@@ -738,7 +739,7 @@ func (s *Service) runReferenceExcerptReconciliation(ctx context.Context, leases 
 	// failed is tried again by the next pass that runs.
 	marked := false
 	duty.RunWoken(ctx, duty.WokenLoop{
-		Lease:  referenceExcerptLease,
+		Lease:  ReferenceExcerptLease,
 		Leases: leases,
 		Logger: s.logger,
 		Wake:   wake,
@@ -841,19 +842,24 @@ func (s *Service) ReconcileReferenceExcerpts(ctx context.Context) (documents int
 // (TextWithBlocks), with no transaction or connection held, then records its mentions' excerpts at
 // the version the drift named in a transaction that first takes the document owner's lock
 // (lockArtifactOwner). Under that lock, a removed document or one whose latest version is now
-// above the version listed (rule 1 of the record rule) is skipped without writing - the next pass
-// lists it at the newer version - and still counts as moved so a full batch advances; otherwise
-// its excerpts are recorded by the record rule (refs.RecordExcerpts). A document whose stored
-// history does not load or whose tree is outside the schema has no block to show, so its mentions
-// are stored with none and keep the document's name until its next version. A document holding an
-// element this build does not know (ErrDocNewerContent) is one a newer build wrote while two
-// builds serve one database: its mentions stay owed, for a build that reads it, and it is deferred
-// so the batches after it are read. A document it cannot read or record for any other reason is
-// logged and deferred too (refs.DeferExcerptsAt, retryBase after its first failure), its mentions
-// left owed, so one document never holds back the rest of its batch nor the batches after it; a
-// recorded document's backoff row is deleted. documents counts the ones recorded, and full reports
-// a full batch at least one of whose documents left the drift a batch reads - recorded, skipped or
-// deferred - so the next batch reads documents this one did not.
+// above the version listed (rule 1 of the record rule) is skipped without writing, and still counts
+// as moved so a full batch advances; otherwise its excerpts are recorded by the record rule
+// (refs.RecordExcerpts). A document whose stored history does not load or whose tree is outside the
+// schema has no block to show, so its mentions are stored with none and keep the document's name
+// until its next version. A document holding an element this build does not know
+// (ErrDocNewerContent) is one a newer build wrote while two builds serve one database: its mentions
+// stay owed, for a build that reads it, and it is deferred so the batches after it are read. A
+// document it cannot read or record for any other reason is logged and deferred too
+// (refs.DeferExcerptsAt, retryBase after its first failure), its mentions left owed, so one
+// document never holds back the rest of its batch nor the batches after it; a recorded document's
+// backoff row is deleted. documents counts the ones recorded, and full reports a full batch at
+// least one of whose documents it recorded, skipped or deferred, so the next batch reads documents
+// this one did not, or a version this one did not read. A recorded or a removed document leaves the
+// drift a batch reads, and a deferred one is left out of it until its retry falls due, unless a
+// newer version has replaced the one it was deferred at. A document skipped for a newer version
+// leaves it where that version recorded its rows; where that version was too large to cut, or
+// unrendered, the document stays owed whole at that version (refs.OweExcerpts), and the next batch
+// lists it again at that version.
 //
 // What this pass leaves out as not yet due (refs.DriftedExcerptsAt) is judged at the pass's start,
 // and each deferral (refs.DeferExcerptsAt) counts its wait from the moment it is made, both on the

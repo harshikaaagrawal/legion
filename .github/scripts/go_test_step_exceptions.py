@@ -35,6 +35,8 @@ ENVOY_GO_RACE = ".github/workflows/ci-job-envoy-go-race.yaml"
 ENVOY_UNIT_STEP = "Unit test envoy Go package"
 ENVOY_RACE_STEP = ("Race-test delivery, the store, the bus, the listener, the registry store, the session cache, "
                    "kvwatch, the NATS credentials, the NATS auth service, the sign-in code flow and the test NATS servers")
+MODELS_WORKFLOW = ".github/workflows/ci-job-formal-models.yaml"
+MODELS_STEP = "Run the formal models"
 
 
 EXCEPTIONS = (
@@ -143,58 +145,13 @@ EXCEPTIONS = (
         ),
     ),
     Exception_(
-        steps=frozenset({
-            (".github/workflows/ci-job-airlock-lean.yaml", "Compare the Go airlock with the model over the seed corpus"),
-            (".github/workflows/ci-job-airlock-lean.yaml", "Fuzz the Go airlock against the model"),
-            (ENVOY_GO, ENVOY_UNIT_STEP),
-        }),
+        steps=frozenset({(MODELS_WORKFLOW, MODELS_STEP), (ENVOY_GO, ENVOY_UNIT_STEP)}),
         package="github.com/sjawhar/envoy/internal/cipher/proxyrules",
-        functions=("FuzzAirlock",),
+        functions=("FuzzAirlock", "TestModelAgreesOnHostShapes", "TestTheModelRefusesAHostlessEntry"),
         requirement=(
-            "R3 (dispatch://INFRA-1408/spec): airlock-lean holds the Go airlock to its Lean model, "
-            "and its filter takes files envoy_go's does not - its own job file, "
-            ".github/actions/install-elan/** and packages/envoy/scripts/airlock-lean-axioms.sh - "
-            "so on such a change envoy-go does not run and the seed corpus would run nowhere. Its "
-            "own two steps are the corpus comparison and the 120-second fuzz, which seeds from "
-            "that same corpus, so both name the function. envoy-go's step \"Unit test envoy Go "
-            "package\" runs every broker package through "
-            "packages/envoy/scripts/database-skips.sh, so a listing counts the function run there "
-            "too, but it skips there for want of AIRLOCK_MODEL, as that script's EXPECTED_SKIPS "
-            "records, so the corpus runs only in airlock-lean."
-        ),
-    ),
-    Exception_(
-        steps=frozenset({
-            (".github/workflows/ci-job-airlock-lean.yaml", "Compare the Go airlock with the model over the seed corpus"),
-            (ENVOY_GO, ENVOY_UNIT_STEP),
-        }),
-        package="github.com/sjawhar/envoy/internal/cipher/proxyrules",
-        functions=("TestModelAgreesOnHostShapes",),
-        requirement=(
-            "The same reason as FuzzAirlock above: airlock-lean's corpus comparison runs the host "
-            "shapes a rules file may hold through both the Go validation and the Lean model's, "
-            "with AIRLOCK_MODEL set, and runs on changes that do not start envoy-go. envoy-go's "
-            "step \"Unit test envoy Go package\" runs every broker package through "
-            "packages/envoy/scripts/database-skips.sh, so a listing counts "
-            "the function run there too, but it skips there for want of AIRLOCK_MODEL, as that "
-            "script's EXPECTED_SKIPS records, so the comparison runs only in airlock-lean. The fuzz "
-            "step runs FuzzAirlock alone and does not name it."
-        ),
-    ),
-    Exception_(
-        steps=frozenset({
-            (".github/workflows/ci-job-airlock-lean.yaml", "Compare the Go airlock with the model over the seed corpus"),
-            (ENVOY_GO, ENVOY_UNIT_STEP),
-        }),
-        package="github.com/sjawhar/envoy/internal/cipher/proxyrules",
-        functions=("TestTheModelRefusesAHostlessEntry",),
-        requirement=(
-            "The same reason as TestModelAgreesOnHostShapes above: airlock-lean's corpus "
-            "comparison runs a host-less entry carrying guidance, a field the generator never "
-            "writes, through both the Go validation and the Lean model's, which each refuse it, "
-            "with AIRLOCK_MODEL set. envoy-go's step \"Unit test envoy Go package\" "
-            "lists it too, and it skips there for want of AIRLOCK_MODEL, as that script's "
-            "EXPECTED_SKIPS records, so the comparison runs only in airlock-lean."
+            "R4 (dispatch://INFRA-6551/spec): formal-models runs the airlock's seed comparisons "
+            "and fuzzing with AIRLOCK_MODEL set. The ordinary Envoy legs list the same tests, "
+            "but the tests skip there without the model, as EXPECTED_SKIPS records."
         ),
     ),
     Exception_(

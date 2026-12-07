@@ -104,6 +104,7 @@ func seedRunningProject(t *testing.T, pool *pgxpool.Pool, finished bool) {
 // slot stands free), and the controller tick — reads the same statements and the same rows with
 // 10,000 finished records as with none.
 func TestAFactReadsAsManyRowsWhateverNumberOfFinishedRecordsTheProjectKeeps(t *testing.T) {
+	t.Parallel()
 	branch := "legion/" + runningChild(0)
 	facts := []struct {
 		name, source string

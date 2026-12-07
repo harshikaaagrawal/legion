@@ -366,6 +366,7 @@ func accessTokenOf(t *testing.T, status int, body map[string]any) string {
 // token and is answered an access token bound to the key its proof named, which introspects as
 // the session it asked for, the person and project its account is listed with, and that key.
 func TestAPodExchangesItsTokenForOneThatIntrospects(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -419,6 +420,7 @@ func (f *exchangeFixture) readPodForm(t *testing.T) url.Values {
 // literal below is the answer every resource server reads a read-only token by, and a test of a
 // build that predates the read entry copies it with its words spelled out.
 func TestAReadEntrysPodExchangesForATokenThatOnlyReads(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	token := f.exchanged(t, f.readPodForm(t), key)
@@ -442,6 +444,7 @@ func TestAReadEntrysPodExchangesForATokenThatOnlyReads(t *testing.T) {
 // entry the same request is granted no scope at all, as it was before read entries existed. A request asking for no scope is decided by its entry; one naming read is narrowed
 // (TestATradeThatAsksForReadKeepsItsIdentityAndHoldsRead), and machine widens nothing.
 func TestTheEntryDecidesTheScopeAndARequestNamingMachineWidensNothing(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	read := f.readPodForm(t)
@@ -468,6 +471,7 @@ func TestTheEntryDecidesTheScopeAndARequestNamingMachineWidensNothing(t *testing
 // names, so a pod of it that asks for any other is refused, and the refusal names the session the
 // entry fixes; no token is stored.
 func TestAReadEntrysPodNamingAnotherSessionIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	before := f.count(t, "oauth_access_tokens")
@@ -501,6 +505,7 @@ func TestAReadEntrysPodNamingAnotherSessionIsRefused(t *testing.T) {
 // machine login's token when its machine login was made. Neither is a value the literal can name,
 // so each is read back and held to what the trade made.
 func TestATradeAskingNoScopeGetsTheTokenItGetsToday(t *testing.T) {
+	t.Parallel()
 	f := newNarrowingFixture(t, func(*oauth.Config) {})
 	named := oauthwire.Introspection{Active: true, Person: person, ProjectScope: oauthwire.ProjectScopeNamed, Projects: []string{project}, ClientID: oauthwire.ExchangeClientID}
 	today := map[string]oauthwire.Introspection{
@@ -562,6 +567,7 @@ func TestATradeAskingNoScopeGetsTheTokenItGetsToday(t *testing.T) {
 // kubelet refreshes, so a role that renews exchanges the same one again. Neither the replay store
 // nor the session name's claim may refuse the second exchange.
 func TestAPodExchangesTheSameTokenTwice(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -582,6 +588,7 @@ func TestAPodExchangesTheSameTokenTwice(t *testing.T) {
 // TestAWorkflowTokenIsRefusedTheSecondTime: a workflow run mints a fresh token per request, so
 // one presentation is all a token needs and the second is a replay.
 func TestAWorkflowTokenIsRefusedTheSecondTime(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	subject := f.workflowToken(t, "4242", nil)
@@ -600,6 +607,7 @@ func TestAWorkflowTokenIsRefusedTheSecondTime(t *testing.T) {
 // and its expiry and never its audience, so this is the broker's own check and a token a pod was
 // given for another service is not spendable here.
 func TestASubjectTokenMintedForAnotherAudienceIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	subject := f.podToken(t, "pod-uid-1", func(claims map[string]any) {
@@ -617,6 +625,7 @@ func TestASubjectTokenMintedForAnotherAudienceIsRefused(t *testing.T) {
 // TestAnUnlistedAccountIsRefused: the pod's token verifies and the cluster is the configured one;
 // what refuses it is that no entry lists the service account it was minted for.
 func TestAnUnlistedAccountIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	subject := f.podToken(t, "pod-uid-1", func(claims map[string]any) {
@@ -631,6 +640,7 @@ func TestAnUnlistedAccountIsRefused(t *testing.T) {
 // TestAPodTokenBoundToNoPodIsRefused: a token carrying no pod uid proves only that the account
 // exists, not that Kubernetes minted it for a pod of this cluster.
 func TestAPodTokenBoundToNoPodIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	subject := f.podToken(t, "pod-uid-1", func(claims map[string]any) {
@@ -646,6 +656,7 @@ func TestAPodTokenBoundToNoPodIsRefused(t *testing.T) {
 // principal, so it may not mint a token naming the session a pod of the first is writing under,
 // and the refusal names it; under a name of its own it is answered.
 func TestASessionNameAnotherPrincipalHoldsIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	// Both pods are registered for what they ask: the refusal below is the claim on the name, not
@@ -677,6 +688,7 @@ func refusedTheName(t *testing.T, status int, body map[string]any, session strin
 // TestAnExchangeAskingForAJSONWebTokenIsRefused: this provider signs no claim set of its own, so
 // it registers no JSON Web Token type and the library refuses a caller asking for one.
 func TestAnExchangeAskingForAJSONWebTokenIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	form := exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1")
@@ -692,6 +704,7 @@ func TestAnExchangeAskingForAJSONWebTokenIsRefused(t *testing.T) {
 // issuer publishes public keys, so a token signed with a secret is refused before any key is
 // resolved.
 func TestASubjectTokenSignedWithASharedSecretIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	claims := f.cluster.Claims(account, podAudience)
@@ -764,6 +777,7 @@ func (f *exchangeFixture) signInToken(t *testing.T, key *ecdsa.PrivateKey, perso
 // session, so the exchange's own step runs after the request validates. The person is the
 // approver the login recorded and the token names no project.
 func TestADevBoxSessionExchangesItsMachineToken(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	machineToken := f.devBoxToken(t, key, person)
@@ -788,6 +802,7 @@ func TestADevBoxSessionExchangesItsMachineToken(t *testing.T) {
 // token is minted: a token of such a session would make a relay socket subscribe a wildcard over
 // every session's relay subject. Control: the same login's trade naming ada-devbox is minted.
 func TestADevBoxTradeNamingAWildcardSessionIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	machineToken := f.devBoxToken(t, key, person)
@@ -831,33 +846,25 @@ func postToken(tokenURL string, form url.Values, proof string) tokenAnswer {
 }
 
 // waitForBlocked returns once a backend running a statement matching like waits on a lock that
-// blocker holds, failing after ten seconds. The wait is read from pg_locks (lockwaittest.Waiting),
-// which holds an ungranted request for as long as the backend waits, where a wait event reads
-// nothing each time the backend is woken. Matching on the blocker, not only the statement, keeps a
-// test of another package sharing the database from answering for this one.
+// blocker holds. Matching on the blocker, not only the statement, keeps a test of another
+// package sharing the database from answering for this one.
 func waitForBlocked(t *testing.T, pool *pgxpool.Pool, blocker uint32, like string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.Until(t, fmt.Sprintf("a statement matching %s to wait on a lock backend %d holds", like, blocker), func() (int, bool) {
 		var waiting int
 		if err := pool.QueryRow(context.Background(), `select count(*) from pg_stat_activity
-			where `+lockwaittest.Waiting+` and $1 = any(pg_blocking_pids(pid)) and query like $2`, int32(blocker), like).Scan(&waiting); err != nil {
+			where $1 = any(pg_blocking_pids(pid)) and query like $2`, int32(blocker), like).Scan(&waiting); err != nil {
 			t.Fatalf("inspect database locks: %v", err)
 		}
-		if waiting > 0 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no statement matching %s waited on a lock backend %d holds", like, blocker)
+		return waiting, waiting > 0
+	})
 }
 
-// waitForWaiting returns once backend pid waits on a lock in a statement matching like, read from
-// pg_locks (lockwaittest.Waiting), failing at once if the operation running there returns first,
-// and after ten seconds.
+// waitForWaiting returns once backend pid waits on a lock in a statement matching like, failing
+// at once if the operation running there returns first.
 func waitForWaiting(t *testing.T, pool *pgxpool.Pool, pid uint32, like string, returned <-chan error) {
 	t.Helper()
-	if !testwait.Holds(10*time.Second, 5*time.Millisecond, func() bool {
+	testwait.Until(t, fmt.Sprintf("backend %d to wait on a lock in a statement matching %s", pid, like), func() (int, bool) {
 		select {
 		case err := <-returned:
 			t.Fatalf("the operation returned (%v) before it waited on a lock in a statement matching %s", err, like)
@@ -868,10 +875,8 @@ func waitForWaiting(t *testing.T, pool *pgxpool.Pool, pid uint32, like string, r
 			where pid = $1 and `+lockwaittest.Waiting+` and query like $2`, int32(pid), like).Scan(&waiting); err != nil {
 			t.Fatalf("inspect database locks: %v", err)
 		}
-		return waiting > 0
-	}) {
-		t.Fatalf("backend %d never waited on a lock in a statement matching %s", pid, like)
-	}
+		return waiting, waiting > 0
+	})
 }
 
 // TestAMachineExchangeHoldsItsCredentialAgainstARevoke: an exchange of a machine access token
@@ -885,6 +890,7 @@ func waitForWaiting(t *testing.T, pool *pgxpool.Pool, pid uint32, like string, r
 // revoke is enroll.RevokeReusedCredential, the revoke that runs in a caller's transaction: it
 // takes the credential's row first and ends its tokens as enroll.Service.RevokeCredential does.
 func TestAMachineExchangeHoldsItsCredentialAgainstARevoke(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	key := newKey(t)
@@ -955,6 +961,7 @@ func TestAMachineExchangeHoldsItsCredentialAgainstARevoke(t *testing.T) {
 // active, but whose launcher credential has lapsed, is refused invalid_grant by the exchange's
 // credential check, and no token is stored for it.
 func TestAMachineExchangeOfAnEndedCredentialIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	credential := f.newCredential(t)
@@ -994,6 +1001,7 @@ func (f *exchangeFixture) introspectsAs(t *testing.T, token, session, person, pr
 // the pod it replaces still holds a live token, and the old pod's renewals go on being answered
 // beside it, neither of them registered for anything.
 func TestEveryPodOfAFixedSessionAccountWritesUnderItsName(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	for _, uid := range []string{"pod-uid-old", "pod-uid-new", "pod-uid-old", "pod-uid-new"} {
@@ -1006,6 +1014,7 @@ func TestEveryPodOfAFixedSessionAccountWritesUnderItsName(t *testing.T) {
 // to the workflow, not to a run of it, so runs that start within one access lifetime of each
 // other, as two merges in a row do, are each answered under it.
 func TestEveryRunOfAFixedSessionWorkflowWritesUnderItsName(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	deploy := func(claims map[string]any) {
@@ -1024,6 +1033,7 @@ func TestEveryRunOfAFixedSessionWorkflowWritesUnderItsName(t *testing.T) {
 // workflow are each answered with the registration table empty, which is also what a deployment
 // whose daemon registers nothing for them looks like.
 func TestAFixedSessionEntryNeedsNoRegistration(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	for _, uid := range []string{"pod-uid-old", "pod-uid-replacement"} {
@@ -1051,6 +1061,7 @@ func TestAFixedSessionEntryNeedsNoRegistration(t *testing.T) {
 // for nothing else, is refused the first name — invalid_grant, since the subject token is sound
 // and it is broker state that refuses — with a refusal that names the session.
 func TestAnUnregisteredPodOfTheSameAccountIsRefusedTheName(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	const role = "implementer-g1"
@@ -1077,6 +1088,7 @@ func TestAnUnregisteredPodOfTheSameAccountIsRefusedTheName(t *testing.T) {
 // for good. It names the session, and the same pod's next trade under that name, once its
 // deployment has registered it, is answered.
 func TestAnUnregisteredPodSessionIsRetryable(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	const role, uid = "implementer-g1", "pod-uid-early"
@@ -1092,19 +1104,42 @@ func TestAnUnregisteredPodSessionIsRetryable(t *testing.T) {
 	f.introspectsAs(t, f.exchanged(t, exchangeForm(f.podToken(t, uid, nil), oauthwire.SubjectTokenTypeKubernetes, role), key), role, person, project)
 }
 
-// TestAnotherPrincipalIsRefusedANameAfterItsHoldersTokenLapses: the review's reproduction. With
-// an access lifetime of one second, a pod writes under a Legion role's session name and its token
-// lapses; a pod of another account, listed for another project and another person, then names the
-// same session and is refused, because the lapse of a token hands no name over. The first pod's
-// next renewal is answered under its own person and project.
+// TestAnotherPrincipalIsRefusedANameAfterItsHoldersTokenLapses: the review's reproduction. A pod
+// writes under a Legion role's session name and its token lapses; a pod of another account, listed
+// for another project and another person, then names the same session and is refused, because the
+// lapse of a token hands no name over. The first pod's next renewal is answered under its own
+// person and project. The holder's token lives the fixture's access lifetime from its trade, ten
+// minutes, which is neither the fixture's default nor the library's, so its life is the one the
+// setting gives it; and the holder's claim on the name runs SessionRetention past that token's
+// expiry, which is why the name outlives the token. The token then lapses in the store, with no
+// clock to wait on.
 func TestAnotherPrincipalIsRefusedANameAfterItsHoldersTokenLapses(t *testing.T) {
-	f := newExchangeFixture(t, func(c *oauth.Config) { c.AccessLifetime = time.Second })
+	t.Parallel()
+	const lifetime = 10 * time.Minute
+	f := newExchangeFixture(t, func(c *oauth.Config) { c.AccessLifetime = lifetime })
 	key := newKey(t)
 	const role = "019a-role-session"
 	f.registers(t, account, "pod-uid-1", role)
 	f.registers(t, otherAccount, "pod-uid-other", role)
+	before := time.Now().UTC()
 	first := f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, role), key)
-	time.Sleep(time.Second + 500*time.Millisecond)
+	after := time.Now().UTC()
+	// The library sets the token's expiry during the trade, the lifetime past a moment between
+	// before and after; a second either way is slack.
+	minted := f.storedExpiry(t, first)
+	if earliest, latest := before.Add(lifetime-time.Second), after.Add(lifetime+time.Second); minted.Before(earliest) || minted.After(latest) {
+		t.Errorf("the holder's token is stored to expire at %s, want the fixture's access lifetime, %v, past its trade, between %s and %s", minted, lifetime, earliest, latest)
+	}
+	var claimed time.Time
+	if err := f.pool.QueryRow(context.Background(), `select expires_at from oauth_session_bindings where session = $1`, role).Scan(&claimed); err != nil {
+		t.Fatalf("read the claim: %v", err)
+	}
+	if want := minted.Add(oauthstore.SessionRetention); claimed.Before(want.Add(-time.Second)) || claimed.After(want.Add(time.Second)) {
+		t.Errorf("the holder's claim on %s runs out at %s, want SessionRetention past its token's stored expiry, %s", role, claimed, want)
+	}
+	// The token lapses in the store (expire), which is what fosite reads its life from, so no
+	// clock has to pass its expiry.
+	f.expire(t, first)
 	if answer, err := f.provider.Introspect(context.Background(), first); err != nil || answer.Active {
 		t.Fatalf("Introspect of the holder's token past its lifetime = %+v, %v, want it lapsed", answer, err)
 	}
@@ -1114,40 +1149,61 @@ func TestAnotherPrincipalIsRefusedANameAfterItsHoldersTokenLapses(t *testing.T) 
 	f.introspectsAs(t, renewed, role, person, project)
 }
 
+// fixedNameListing is the fixture's accounts and workflows with the daemon's account fixing name,
+// a session that is no Legion daemon's, in place of daemonSession: a caller other than an entry
+// that names a daemon's session is refused before any claim on the name is read
+// (exchange.DaemonNamed), so a test of the claims holds them on a name of another shape.
+func fixedNameListing(name string) func(*identities) {
+	return listing(
+		[]kubernetes.AccountEntry{
+			{Account: account, Project: project, Person: person},
+			{Account: daemonAccount, Project: project, Person: person, Session: name},
+			{Account: otherAccount, Project: otherProject, Person: otherPerson},
+		},
+		[]github.WorkflowEntry{
+			{Repository: repository, Workflow: workflow, Ref: ref, Project: project, Person: person},
+			{Repository: repository, Workflow: deployWorkflow, Ref: ref, Project: project, Person: person, Session: deploySession},
+		})
+}
+
 // TestANameAnEntryFixesIsRefusedToEveryOtherCaller: the names entries fix are held for their
 // entries from the broker's first exchange, so a dev box — even one of the very person the
-// daemon acts for — and a pod of another account are refused them before the entry's own caller
+// entry acts for — and a pod of another account are refused them before the entry's own caller
 // has ever exchanged, and still once it has.
 func TestANameAnEntryFixesIsRefusedToEveryOtherCaller(t *testing.T) {
-	f := newExchangeFixture(t, func(*oauth.Config) {})
+	t.Parallel()
+	const fixed = "example-fixed-session"
+	f := newExchangeFixture(t, func(*oauth.Config) {}, fixedNameListing(fixed))
 	key := newKey(t)
 	machine := f.devBoxToken(t, key, person)
-	for _, session := range []string{daemonSession, deploySession} {
+	for _, session := range []string{fixed, deploySession} {
 		status, body := f.exchange(t, exchangeForm(machine, oauthwire.SubjectTokenTypeAccessToken, session), key)
 		refusedTheName(t, status, body, session)
 	}
 	// Registered for the name, so what refuses the pod of the other account is the entry that
-	// fixes the name for the daemon's, which no registration of another pod touches.
-	f.registers(t, otherAccount, "pod-uid-other", daemonSession)
-	status, body := f.exchange(t, exchangeForm(f.podTokenOf(t, otherAccount, "pod-uid-other"), oauthwire.SubjectTokenTypeKubernetes, daemonSession), key)
-	refusedTheName(t, status, body, daemonSession)
+	// fixes the name for the daemon's account, which no registration of another pod touches.
+	f.registers(t, otherAccount, "pod-uid-other", fixed)
+	status, body := f.exchange(t, exchangeForm(f.podTokenOf(t, otherAccount, "pod-uid-other"), oauthwire.SubjectTokenTypeKubernetes, fixed), key)
+	refusedTheName(t, status, body, fixed)
 	token := f.exchanged(t, exchangeForm(f.podTokenOf(t, daemonAccount, "pod-uid-daemon"), oauthwire.SubjectTokenTypeKubernetes, ""), key)
-	f.introspectsAs(t, token, daemonSession, person, project)
-	status, body = f.exchange(t, exchangeForm(machine, oauthwire.SubjectTokenTypeAccessToken, daemonSession), key)
-	refusedTheName(t, status, body, daemonSession)
+	f.introspectsAs(t, token, fixed, person, project)
+	status, body = f.exchange(t, exchangeForm(machine, oauthwire.SubjectTokenTypeAccessToken, fixed), key)
+	refusedTheName(t, status, body, fixed)
 }
 
 // TestARePointedNameIsItsNewEntrysWhicheverReplicaReservesLast: the tester's reproduction, two
-// broker processes on one database. A rollout re-points the daemon's fixed name from its account
+// broker processes on one database. A rollout re-points an account's fixed name from its account
 // to another account. A replica on the new configuration answers that account's first exchange
 // under the name, then a replica still on the old configuration, which had not exchanged yet,
 // reserves its names at an unrelated exchange. The account the new configuration fixes the name
-// for is still answered under it, and the daemon's account, which it no longer fixes the name for,
+// for is still answered under it, and the first account, which it no longer fixes the name for,
 // is refused it there. Until the rollout ends the old replica's configuration decides its own
-// claims as well: the daemon's account asking it is given the name, and the new entry's next
-// exchange on the new replica takes it back.
+// claims as well: the first account asking it is given the name, and the new entry's next
+// exchange on the new replica takes it back. The name is no Legion daemon's (fixedNameListing).
 func TestARePointedNameIsItsNewEntrysWhicheverReplicaReservesLast(t *testing.T) {
-	old := newExchangeFixture(t, func(*oauth.Config) {})
+	t.Parallel()
+	const pointed = "example-pointed-session"
+	old := newExchangeFixture(t, func(*oauth.Config) {}, fixedNameListing(pointed))
 	key := newKey(t)
 	daemonForm := func(f *exchangeFixture, session string) url.Values {
 		return exchangeForm(f.podTokenOf(t, daemonAccount, "pod-uid-daemon"), oauthwire.SubjectTokenTypeKubernetes, session)
@@ -1155,43 +1211,43 @@ func TestARePointedNameIsItsNewEntrysWhicheverReplicaReservesLast(t *testing.T) 
 	otherToken := func(f *exchangeFixture) string {
 		return f.exchanged(t, exchangeForm(f.podTokenOf(t, otherAccount, "pod-uid-other"), oauthwire.SubjectTokenTypeKubernetes, ""), key)
 	}
-	old.introspectsAs(t, old.exchanged(t, daemonForm(old, ""), key), daemonSession, person, project)
+	old.introspectsAs(t, old.exchanged(t, daemonForm(old, ""), key), pointed, person, project)
 
 	next := old.replica(t, listing(
 		[]kubernetes.AccountEntry{
 			{Account: account, Project: project, Person: person},
 			{Account: daemonAccount, Project: project, Person: person},
-			{Account: otherAccount, Project: otherProject, Person: otherPerson, Session: daemonSession},
+			{Account: otherAccount, Project: otherProject, Person: otherPerson, Session: pointed},
 		},
 		[]github.WorkflowEntry{
 			{Repository: repository, Workflow: workflow, Ref: ref, Project: project, Person: person},
 			{Repository: repository, Workflow: deployWorkflow, Ref: ref, Project: project, Person: person, Session: deploySession},
 		}))
-	// On the new configuration the daemon's own entry fixes no name, so its pod is registered for
-	// the one it asks for below: what refuses it there is the entry that now fixes that name for
+	// On the new configuration the first account's entry fixes no name, so its pod is registered
+	// for the one it asks for below: what refuses it there is the entry that now fixes that name for
 	// another account, and not a missing registration.
-	next.registers(t, daemonAccount, "pod-uid-daemon", daemonSession)
-	next.introspectsAs(t, otherToken(next), daemonSession, otherPerson, otherProject)
+	next.registers(t, daemonAccount, "pod-uid-daemon", pointed)
+	next.introspectsAs(t, otherToken(next), pointed, otherPerson, otherProject)
 
 	late := old.replica(t)
 	late.registers(t, account, "pod-uid-1", "implementer-g1")
 	late.exchanged(t, exchangeForm(late.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
 	var holder string
-	if err := old.pool.QueryRow(context.Background(), `select principal from oauth_session_bindings where session = $1`, daemonSession).Scan(&holder); err != nil {
-		t.Fatalf("read the claim on %s: %v", daemonSession, err)
+	if err := old.pool.QueryRow(context.Background(), `select principal from oauth_session_bindings where session = $1`, pointed).Scan(&holder); err != nil {
+		t.Fatalf("read the claim on %s: %v", pointed, err)
 	}
 	if want := "account:" + otherAccount; holder != want {
-		t.Fatalf("after the old configuration reserved last, %s is held by %q, want %q: reserving takes no name", daemonSession, holder, want)
+		t.Fatalf("after the old configuration reserved last, %s is held by %q, want %q: reserving takes no name", pointed, holder, want)
 	}
 
-	next.introspectsAs(t, otherToken(next), daemonSession, otherPerson, otherProject)
-	status, body := next.exchange(t, daemonForm(next, daemonSession), key)
-	refusedTheName(t, status, body, daemonSession)
+	next.introspectsAs(t, otherToken(next), pointed, otherPerson, otherProject)
+	status, body := next.exchange(t, daemonForm(next, pointed), key)
+	refusedTheName(t, status, body, pointed)
 
-	late.introspectsAs(t, late.exchanged(t, daemonForm(late, ""), key), daemonSession, person, project)
-	next.introspectsAs(t, otherToken(next), daemonSession, otherPerson, otherProject)
-	status, body = next.exchange(t, daemonForm(next, daemonSession), key)
-	refusedTheName(t, status, body, daemonSession)
+	late.introspectsAs(t, late.exchanged(t, daemonForm(late, ""), key), pointed, person, project)
+	next.introspectsAs(t, otherToken(next), pointed, otherPerson, otherProject)
+	status, body = next.exchange(t, daemonForm(next, pointed), key)
+	refusedTheName(t, status, body, pointed)
 }
 
 // TestAPrincipalReclaimsItsOwnNameAsOftenAsItLikes: one account's pods, a pod relaunched under a
@@ -1199,6 +1255,7 @@ func TestARePointedNameIsItsNewEntrysWhicheverReplicaReservesLast(t *testing.T) 
 // person's two machines; each claim runs SessionRetention past the expiry of the token it was
 // made for, which is the issued token's own expiry rather than a moment computed before it.
 func TestAPrincipalReclaimsItsOwnNameAsOftenAsItLikes(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	const role = "019a-role-session"
@@ -1233,9 +1290,15 @@ func TestAPrincipalReclaimsItsOwnNameAsOftenAsItLikes(t *testing.T) {
 
 // TestIntrospectingATokenTheBrokerCannotStandBehind: a token it never minted, one it has revoked
 // and one whose life has passed are each answered as simply not live, with no error and nothing
-// else disclosed. The expired case is why the access lifetime is a setting: a second proves it.
+// else disclosed. The expired case is why the access lifetime is a setting: the fixture's is ten
+// minutes, which is neither its default nor the library's, and the expired token was minted to
+// live that long from its trade, so the life that passes is the one the setting gave it. Its life
+// is then ended in the store (expire), as its lifetime running out ends it, since that is what
+// fosite reads it from, so no clock has to pass its expiry.
 func TestIntrospectingATokenTheBrokerCannotStandBehind(t *testing.T) {
-	f := newExchangeFixture(t, func(c *oauth.Config) { c.AccessLifetime = time.Second })
+	t.Parallel()
+	const lifetime = 10 * time.Minute
+	f := newExchangeFixture(t, func(c *oauth.Config) { c.AccessLifetime = lifetime })
 	ctx := context.Background()
 	key := newKey(t)
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -1243,18 +1306,28 @@ func TestIntrospectingATokenTheBrokerCannotStandBehind(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `update oauth_access_tokens set active = false`); err != nil {
 		t.Fatalf("revoke the token: %v", err)
 	}
+	before := time.Now().UTC()
 	expired := f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
+	after := time.Now().UTC()
 	live, err := f.provider.Introspect(ctx, expired)
 	if err != nil || !live.Active {
 		t.Fatalf("Introspect of a fresh token = %+v, %v, want it live", live, err)
 	}
-	time.Sleep(time.Second + 100*time.Millisecond)
+	minted := f.storedExpiry(t, expired)
+	f.expire(t, expired)
 	for name, token := range map[string]string{
 		"one the broker never minted": "a-token-nobody-issued",
 		"a revoked one":               revoked,
 		"an expired one":              expired,
 	} {
 		t.Run(name, func(t *testing.T) {
+			if token == expired {
+				// The library set its expiry during its trade, the lifetime past a moment between
+				// before and after; a second either way is slack.
+				if earliest, latest := before.Add(lifetime-time.Second), after.Add(lifetime+time.Second); minted.Before(earliest) || minted.After(latest) {
+					t.Errorf("the token was minted to expire at %s, want the fixture's access lifetime, %v, past its trade, between %s and %s", minted, lifetime, earliest, latest)
+				}
+			}
 			answer, err := f.provider.Introspect(ctx, token)
 			if err != nil {
 				t.Fatalf("Introspect = %v, want no error", err)
@@ -1276,6 +1349,7 @@ func TestIntrospectingATokenTheBrokerCannotStandBehind(t *testing.T) {
 // hands the broker everything after the first space of `Authorization: DPoP  <token>`, tells the
 // caller of such a header that the broker cannot be reached and to try again.
 func TestIntrospectingALiveTokenWithACharacterAddedIsNotLive(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -1308,6 +1382,7 @@ func TestIntrospectingALiveTokenWithACharacterAddedIsNotLive(t *testing.T) {
 // that access token has expired. It is answered as simply not live — both while the access token
 // issued beside it is live and once that access token has expired.
 func TestIntrospectionAnswersOnlyAnAccessToken(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	key := newKey(t)
@@ -1347,6 +1422,7 @@ func TestIntrospectionAnswersOnlyAnAccessToken(t *testing.T) {
 // and a row the broker cannot decode both reach the log as an authorization failure naming
 // neither: the cause is kept beneath it and never printed.
 func TestAnIntrospectionFailureNamesItsCause(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	key := newKey(t)
@@ -1396,6 +1472,7 @@ func TestAnIntrospectionFailureNamesItsCause(t *testing.T) {
 // row the broker cannot read would be answered as a token nobody issued, denying a sound token
 // and hiding the fault.
 func TestIntrospectingATokenWhoseRowDoesNotDecodeIsABrokerFailure(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -1422,6 +1499,7 @@ func TestIntrospectingATokenWhoseRowDoesNotDecodeIsABrokerFailure(t *testing.T) 
 // subject token is the credential and shipping a secret to every pod is what this removes. Every
 // neighbouring case stays the library's own refusal.
 func TestTheExchangeClientAuthenticatesWithNoCredentialAndOnlyThere(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -1497,6 +1575,7 @@ func TestTheExchangeClientAuthenticatesWithNoCredentialAndOnlyThere(t *testing.T
 // not registered at all, so a caller presenting it is refused by the library before any handler
 // of the broker's runs.
 func TestAnIssuerTheBrokerWasNotToldAboutRegistersNoType(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {}, func(id *identities) { id.githubIssuer = issuer{} })
 	key := newKey(t)
 	status, body := f.exchange(t, exchangeForm(f.workflowToken(t, "4242", nil), oauthwire.SubjectTokenTypeGitHub, "ci-release"), key)
@@ -1510,6 +1589,7 @@ func TestAnIssuerTheBrokerWasNotToldAboutRegistersNoType(t *testing.T) {
 // client's only one, and refuses every caller by name rather than faulting on a policy nobody
 // built.
 func TestAnExchangeWithNoListedIdentityIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {}, listing(nil, nil))
 	key := newKey(t)
 	status, body := f.exchange(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
@@ -1628,6 +1708,7 @@ func (f *exchangeFixture) introspectsProjects(t *testing.T, token string, scope 
 // does not see is refused naming it, and one Dispatch does not hold is refused in the very same
 // words; a list that is no list is refused before Dispatch is asked anything.
 func TestAPersonTradeNamesOnlyProjectsItsPersonSees(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
 	key := newKey(t)
@@ -1660,6 +1741,7 @@ func TestAPersonTradeNamesOnlyProjectsItsPersonSees(t *testing.T) {
 // them, so their machine's trade names the one it works on; one naming none is refused, saying
 // how to name it (exchange.ErrRestrictedOneProject).
 func TestARestrictedMembersEmptyListIsRefused(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.kinds[person] = projectaccess.MemberRestricted
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
@@ -1672,6 +1754,7 @@ func TestARestrictedMembersEmptyListIsRefused(t *testing.T) {
 // TestAFullMembersEmptyListIsTaken: a full member's trade that names no project is answered as it
 // is today, a token acting as its person that names none.
 func TestAFullMembersEmptyListIsTaken(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.kinds[person] = projectaccess.MemberFull
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
@@ -1684,6 +1767,7 @@ func TestAFullMembersEmptyListIsTaken(t *testing.T) {
 // signed in to Dispatch — is no restricted member, so their trade naming no project is answered as
 // it is today.
 func TestAPersonWithNoDispatchRowIsTaken(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
 	key := newKey(t)
@@ -1701,6 +1785,7 @@ func TestAPersonWithNoDispatchRowIsTaken(t *testing.T) {
 // no token acting as its person on a guess. The person here is one Dispatch holds no row for,
 // whose trade mints once Dispatch answers again.
 func TestAK3OutageRefusesAMachineTradeWhoeverApprovedIt(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.down = true
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
@@ -1718,6 +1803,7 @@ func TestAK3OutageRefusesAMachineTradeWhoeverApprovedIt(t *testing.T) {
 // Workspace domain, so it is a full member's and asks Dispatch no member kind; a list it names is
 // still held to what that person sees.
 func TestASignInTradeAsksNoMemberKind(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.kinds[person] = projectaccess.MemberRestricted
 	f := newSignInFixtureWith(t, func(c *oauth.Config) { c.Exchange.Projects = access })
@@ -1743,32 +1829,43 @@ func TestASignInTradeAsksNoMemberKind(t *testing.T) {
 // to one project and one person, and the exchange holds that pairing to Dispatch at every trade,
 // for each of the three settings that write such an entry.
 func TestANamedTradeIsRefusedWhenItsEntryPersonCannotSeeTheProject(t *testing.T) {
-	access := newFakeAccess()
-	access.sees[person] = []string{"PRIV"}
-	f := newResultsFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
-	key := newKey(t)
-	f.registers(t, account, "pod-uid-1", "implementer-g1")
-	status, body := f.exchange(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
-	refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
-	status, body = f.exchange(t, exchangeForm(f.workflowToken(t, "4242", nil), oauthwire.SubjectTokenTypeGitHub, "ci-release"), key)
-	refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
-	status, body = f.exchange(t, askingForThePlaceholder(f.resultRunForm(t, "8")), key)
-	refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
+	t.Parallel()
+	t.Run("an account entry, a workflow entry and a result entry", func(t *testing.T) {
+		t.Parallel()
+		access := newFakeAccess()
+		access.sees[person] = []string{"PRIV"}
+		f := newResultsFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
+		key := newKey(t)
+		f.registers(t, account, "pod-uid-1", "implementer-g1")
+		status, body := f.exchange(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
+		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
+		status, body = f.exchange(t, exchangeForm(f.workflowToken(t, "4242", nil), oauthwire.SubjectTokenTypeGitHub, "ci-release"), key)
+		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
+		status, body = f.exchange(t, askingForThePlaceholder(f.resultRunForm(t, "8")), key)
+		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
 
-	machines := newSignInFixtureWith(t, func(c *oauth.Config) {
-		c.Exchange.Projects = access
-	}, listing(nil, nil, google.GoogleEntry{Account: signInMachine, Service: signInFleet, Project: project, Person: person}))
-	form := exchangeForm(machines.machineToken(t, signInMachine, machineAudience, true), oauthwire.SubjectTokenTypeGoogle, "example-machine")
-	status, body = machines.exchange(t, form, key)
-	refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
+		access.set(func(a *fakeAccess) { a.sees[person] = []string{project} })
+		f.introspectsProjects(t, f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key),
+			oauthwire.ProjectScopeNamed, []string{project})
+		if grant := f.grantOf(t, f.exchanged(t, askingForThePlaceholder(f.resultRunForm(t, "9")), key)); grant.Extra[oauth.ClaimProjectScope] != oauthwire.ProjectScopeResults || grant.Extra[oauth.ClaimProjects] != project {
+			t.Errorf("the result grant's project scope and projects = %v and %v, want %s and %s", grant.Extra[oauth.ClaimProjectScope], grant.Extra[oauth.ClaimProjects], oauthwire.ProjectScopeResults, project)
+		}
+	})
+	t.Run("a Google entry", func(t *testing.T) {
+		t.Parallel()
+		access := newFakeAccess()
+		access.sees[person] = []string{"PRIV"}
+		machines := newSignInFixtureWith(t, func(c *oauth.Config) {
+			c.Exchange.Projects = access
+		}, listing(nil, nil, google.GoogleEntry{Account: signInMachine, Service: signInFleet, Project: project, Person: person}))
+		key := newKey(t)
+		form := exchangeForm(machines.machineToken(t, signInMachine, machineAudience, true), oauthwire.SubjectTokenTypeGoogle, "example-machine")
+		status, body := machines.exchange(t, form, key)
+		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names the project "+project+", which its person "+person+" cannot see")
 
-	access.set(func(a *fakeAccess) { a.sees[person] = []string{project} })
-	f.introspectsProjects(t, f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key),
-		oauthwire.ProjectScopeNamed, []string{project})
-	if grant := f.grantOf(t, f.exchanged(t, askingForThePlaceholder(f.resultRunForm(t, "9")), key)); grant.Extra[oauth.ClaimProjectScope] != oauthwire.ProjectScopeResults || grant.Extra[oauth.ClaimProjects] != project {
-		t.Errorf("the result grant's project scope and projects = %v and %v, want %s and %s", grant.Extra[oauth.ClaimProjectScope], grant.Extra[oauth.ClaimProjects], oauthwire.ProjectScopeResults, project)
-	}
-	machines.introspectsProjects(t, machines.exchanged(t, form, key), oauthwire.ProjectScopeNamed, []string{project})
+		access.set(func(a *fakeAccess) { a.sees[person] = []string{project} })
+		machines.introspectsProjects(t, machines.exchanged(t, form, key), oauthwire.ProjectScopeNamed, []string{project})
+	})
 }
 
 // TestATokenStoredBeforeTheListIsNotLive: a token minted before this release stored its one
@@ -1778,6 +1875,7 @@ func TestANamedTradeIsRefusedWhenItsEntryPersonCannotSeeTheProject(t *testing.T)
 // row with `projects` restored, and a machine login's own token, which no exchange decided and so
 // carries neither claim, are unchanged.
 func TestATokenStoredBeforeTheListIsNotLive(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(*oauth.Config) {})
 	ctx := context.Background()
 	key := newKey(t)
@@ -1823,6 +1921,7 @@ func TestATokenStoredBeforeTheListIsNotLive(t *testing.T) {
 // Dispatch cannot be asked, mint it as they would any list naming no project. A workflow entry
 // may not leave its project empty.
 func TestAnAccountEntryWithNoProjectMintsANamedTokenWithNoProject(t *testing.T) {
+	t.Parallel()
 	trade := func(t *testing.T, access projectaccess.Access) (*exchangeFixture, int, map[string]any) {
 		t.Helper()
 		f := newExchangeFixture(t, func(c *oauth.Config) {
@@ -1855,11 +1954,17 @@ func TestAnAccountEntryWithNoProjectMintsANamedTokenWithNoProject(t *testing.T) 
 		refusedSaying(t, status, body, http.StatusBadRequest, "invalid_request", "its entry names no project, and its person "+person+" is a restricted member")
 	})
 	t.Run("with no check, and with Dispatch down, it mints as a list naming no project does", func(t *testing.T) {
-		mints(t, nil)
-		down := newFakeAccess()
-		down.kinds[person] = projectaccess.MemberRestricted
-		down.down = true
-		mints(t, down)
+		t.Run("with no check", func(t *testing.T) {
+			t.Parallel()
+			mints(t, nil)
+		})
+		t.Run("with Dispatch down", func(t *testing.T) {
+			t.Parallel()
+			down := newFakeAccess()
+			down.kinds[person] = projectaccess.MemberRestricted
+			down.down = true
+			mints(t, down)
+		})
 	})
 	t.Run("a workflow entry may not leave its project empty", func(t *testing.T) {
 		var id identities
@@ -1874,6 +1979,7 @@ func TestAnAccountEntryWithNoProjectMintsANamedTokenWithNoProject(t *testing.T) 
 // entry's token as it always has: the operator's own setting is what chose its project. A broker
 // whose Dispatch cannot be asked is TestANamedTradeMintsUncheckedOnlyForAnEmptyList's.
 func TestANamedTradeMintsAsTodayWithNoProjectAccess(t *testing.T) {
+	t.Parallel()
 	unchecked := newExchangeFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	unchecked.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -1890,6 +1996,7 @@ func TestANamedTradeMintsAsTodayWithNoProjectAccess(t *testing.T) {
 // renewal is a fresh trade, and a person who lost a project since the last one is refused it at the
 // next.
 func TestEveryTradeChecksAgainBecauseThereIsNoRefreshToken(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
 	key := newKey(t)
@@ -1951,6 +2058,7 @@ func (b *lockedBuffer) lines(fragments ...string) []string {
 // rather than a named token naming none, which they would read as the public-session shape and
 // hold to no project. A named token naming none, and a person token, store no such claim.
 func TestANamedTokenStoresItsProjectUnderTheOlderClaimToo(t *testing.T) {
+	t.Parallel()
 	olderClaim := func(t *testing.T, f *exchangeFixture, session string) any {
 		t.Helper()
 		var claim any
@@ -1960,24 +2068,29 @@ func TestANamedTokenStoresItsProjectUnderTheOlderClaimToo(t *testing.T) {
 		}
 		return claim
 	}
-	f := newExchangeFixture(t, func(*oauth.Config) {})
-	f.registers(t, account, "pod-uid-1", "implementer-g1")
-	f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), newKey(t))
-	if got := olderClaim(t, f, "implementer-g1"); got != project {
-		t.Fatalf("the named token's stored `project` claim = %#v, want %q, so an older replica answers it and this release's readers refuse it", got, project)
-	}
-	boxKey := newKey(t)
-	f.exchanged(t, exchangeForm(f.devBoxToken(t, boxKey, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), boxKey)
-	if got := olderClaim(t, f, "ada-devbox"); got != nil {
-		t.Fatalf("the person token's stored `project` claim = %#v, want none", got)
-	}
-
-	public := newExchangeFixture(t, func(*oauth.Config) {}, listing([]kubernetes.AccountEntry{{Account: account, Person: person}}, nil))
-	public.registers(t, account, "pod-uid-1", "public-session-1")
-	public.exchanged(t, exchangeForm(public.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "public-session-1"), newKey(t))
-	if got := olderClaim(t, public, "public-session-1"); got != nil {
-		t.Fatalf("the public-session token's stored `project` claim = %#v, want none", got)
-	}
+	t.Run("a named token naming a project and a person token", func(t *testing.T) {
+		t.Parallel()
+		f := newExchangeFixture(t, func(*oauth.Config) {})
+		f.registers(t, account, "pod-uid-1", "implementer-g1")
+		f.exchanged(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), newKey(t))
+		if got := olderClaim(t, f, "implementer-g1"); got != project {
+			t.Fatalf("the named token's stored `project` claim = %#v, want %q, so an older replica answers it and this release's readers refuse it", got, project)
+		}
+		boxKey := newKey(t)
+		f.exchanged(t, exchangeForm(f.devBoxToken(t, boxKey, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), boxKey)
+		if got := olderClaim(t, f, "ada-devbox"); got != nil {
+			t.Fatalf("the person token's stored `project` claim = %#v, want none", got)
+		}
+	})
+	t.Run("a named token naming no project", func(t *testing.T) {
+		t.Parallel()
+		public := newExchangeFixture(t, func(*oauth.Config) {}, listing([]kubernetes.AccountEntry{{Account: account, Person: person}}, nil))
+		public.registers(t, account, "pod-uid-1", "public-session-1")
+		public.exchanged(t, exchangeForm(public.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "public-session-1"), newKey(t))
+		if got := olderClaim(t, public, "public-session-1"); got != nil {
+			t.Fatalf("the public-session token's stored `project` claim = %#v, want none", got)
+		}
+	})
 }
 
 // TestDispatchRefusingTheBrokersTokenRefusesTheTrade: Dispatch answering 403 to the broker's own
@@ -1986,6 +2099,7 @@ func TestANamedTokenStoresItsProjectUnderTheOlderClaimToo(t *testing.T) {
 // that holds the token, never minted unchecked: an operator entry's token, a person's trade naming
 // a project, and a person's trade naming none alike.
 func TestDispatchRefusingTheBrokersTokenRefusesTheTrade(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	access.refused = true
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
@@ -2006,33 +2120,45 @@ func TestDispatchRefusingTheBrokersTokenRefusesTheTrade(t *testing.T) {
 // the entry's principal. An entry's token naming a project is refused temporarily_unavailable
 // instead, and logs no such line; so is a person's machine login's trade naming no project, which
 // waits on what kind of member Dispatch calls the person (TestAK3OutageRefusesAMachineTradeWhoeverApprovedIt).
+// The two halves run beside each other once the test's own body has returned, under the capture
+// the test's own t holds, and each reads only the log lines that name its own trades' principals
+// and sessions.
 func TestAnUncheckedMintLogsItsEntry(t *testing.T) {
+	// Not parallel: logtest.SetDefault
 	logs := capturedLog(t)
-	access := newFakeAccess()
-	access.down = true
-	f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
-	key := newKey(t)
-	f.registers(t, account, "pod-uid-1", "implementer-g1")
-	status, body := f.exchange(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
-	refusedSaying(t, status, body, http.StatusServiceUnavailable, "temporarily_unavailable", "Dispatch could not be asked")
-	if got := logs.lines("unchecked", account, "implementer-g1"); len(got) != 0 {
-		t.Fatalf("the refused entry logged %d lines of an unchecked mint naming %s, want none:\n%s", len(got), account, strings.Join(got, "\n"))
-	}
+	t.Run("a named entry's and a person's machine trades are refused and log no unchecked mint", func(t *testing.T) {
+		t.Parallel()
+		access := newFakeAccess()
+		access.down = true
+		f := newExchangeFixture(t, func(c *oauth.Config) { c.Exchange.Projects = access })
+		key := newKey(t)
+		f.registers(t, account, "pod-uid-1", "implementer-g1")
+		status, body := f.exchange(t, exchangeForm(f.podToken(t, "pod-uid-1", nil), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
+		refusedSaying(t, status, body, http.StatusServiceUnavailable, "temporarily_unavailable", "Dispatch could not be asked")
+		if got := logs.lines("unchecked", account, "implementer-g1"); len(got) != 0 {
+			t.Fatalf("the refused entry logged %d lines of an unchecked mint naming %s, want none:\n%s", len(got), account, strings.Join(got, "\n"))
+		}
 
-	public := newExchangeFixture(t, func(c *oauth.Config) {
-		c.Exchange.Projects = access
-	}, listing([]kubernetes.AccountEntry{{Account: otherAccount, Person: person}}, nil))
-	public.registers(t, otherAccount, "pod-uid-2", "public-session-1")
-	public.exchanged(t, exchangeForm(public.podTokenOf(t, otherAccount, "pod-uid-2"), oauthwire.SubjectTokenTypeKubernetes, "public-session-1"), key)
-	if got := logs.lines("unchecked", otherAccount, "public-session-1"); len(got) != 1 {
-		t.Fatalf("the no-project entry's unchecked mint logged %d lines naming %s, want 1:\n%s", len(got), otherAccount, strings.Join(logs.lines(), "\n"))
-	}
-
-	status, body = f.exchange(t, exchangeForm(f.devBoxToken(t, key, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), key)
-	refusedSaying(t, status, body, http.StatusServiceUnavailable, "temporarily_unavailable", "Dispatch could not be asked")
-	if got := logs.lines("unchecked", person, "ada-devbox"); len(got) != 0 {
-		t.Fatalf("the person's refused machine trade logged %d lines of an unchecked mint naming %s, want none:\n%s", len(got), person, strings.Join(got, "\n"))
-	}
+		status, body = f.exchange(t, exchangeForm(f.devBoxToken(t, key, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), key)
+		refusedSaying(t, status, body, http.StatusServiceUnavailable, "temporarily_unavailable", "Dispatch could not be asked")
+		if got := logs.lines("unchecked", person, "ada-devbox"); len(got) != 0 {
+			t.Fatalf("the person's refused machine trade logged %d lines of an unchecked mint naming %s, want none:\n%s", len(got), person, strings.Join(got, "\n"))
+		}
+	})
+	t.Run("an entry naming no project mints and logs its unchecked mint", func(t *testing.T) {
+		t.Parallel()
+		access := newFakeAccess()
+		access.down = true
+		public := newExchangeFixture(t, func(c *oauth.Config) {
+			c.Exchange.Projects = access
+		}, listing([]kubernetes.AccountEntry{{Account: otherAccount, Person: person}}, nil))
+		key := newKey(t)
+		public.registers(t, otherAccount, "pod-uid-2", "public-session-1")
+		public.exchanged(t, exchangeForm(public.podTokenOf(t, otherAccount, "pod-uid-2"), oauthwire.SubjectTokenTypeKubernetes, "public-session-1"), key)
+		if got := logs.lines("unchecked", otherAccount, "public-session-1"); len(got) != 1 {
+			t.Fatalf("the no-project entry's unchecked mint logged %d lines naming %s, want 1:\n%s", len(got), otherAccount, strings.Join(logs.lines(), "\n"))
+		}
+	})
 }
 
 // The job entries the job tests list, one of each setting that writes one: a pod account of
@@ -2107,6 +2233,7 @@ func actionsRun(path string) func(map[string]any) {
 // the list and the token names no person whose sight of a project there is to check. The named
 // pod's entry fixes no session, so its pod trades under the name its registrar registered it for.
 func TestAJobEntryMintsATokenThatNamesItsIdentityAndNoPerson(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newJobFixture(t, access)
 	f.registers(t, jobAccount, "pod-uid-job", "example-job-1")
@@ -2163,6 +2290,7 @@ func TestAJobEntryMintsATokenThatNamesItsIdentityAndNoPerson(t *testing.T) {
 // project's key from one no project holds. Dispatch is asked nothing. The same public pod naming
 // a key of its list is answered the whole list, so it was the key outside it that was refused.
 func TestAJobTradeNamingAProjectOutsideItsEntryIsRefused(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newJobFixture(t, access)
 	f.registers(t, jobAccount, "pod-uid-job", "example-job-1")
@@ -2209,6 +2337,7 @@ func TestAJobTradeNamingAProjectOutsideItsEntryIsRefused(t *testing.T) {
 // asked nothing. The same named pod asking for no scope is answered its token, so it was the read
 // that was refused.
 func TestAJobTradeAskingForReadIsRefused(t *testing.T) {
+	t.Parallel()
 	access := newFakeAccess()
 	f := newJobFixture(t, access)
 	f.registers(t, jobAccount, "pod-uid-job", "example-job-1")
@@ -2244,27 +2373,33 @@ func TestAJobTradeAskingForReadIsRefused(t *testing.T) {
 //
 // The named revert: drop the sign-in gate from the trade, and the second broker mints the token.
 func TestADispatchSignInIsTradedOnlyWhereTheBrokerServesOne(t *testing.T) {
-	served := newExchangeFixture(t, func(c *oauth.Config) { c.DispatchSignIn = true })
-	key := newKey(t)
-	traded := served.exchanged(t, exchangeForm(served.signInToken(t, key, person, []string{oauthwire.ScopePerson}), oauthwire.SubjectTokenTypeAccessToken, "ada-signin"), key)
-	if got := served.introspected(t, traded); got.ProjectScope != oauthwire.ProjectScopeConsented || got.Scope != oauthwire.ScopePerson {
-		t.Fatalf("a sign-in's trade where sign-ins are served introspects as %q %q, want %q %q", got.ProjectScope, got.Scope, oauthwire.ProjectScopeConsented, oauthwire.ScopePerson)
-	}
-
-	off := newExchangeFixture(t, func(*oauth.Config) {})
-	key = newKey(t)
-	signIn := off.signInToken(t, key, person, []string{oauthwire.ScopePerson})
-	tokens := off.count(t, "oauth_access_tokens")
-	status, body := off.exchange(t, exchangeForm(signIn, oauthwire.SubjectTokenTypeAccessToken, "ada-signin"), key)
-	if description, _ := body["error_description"].(string); status != http.StatusBadRequest || body["error"] != "invalid_scope" || body["access_token"] != nil ||
-		description != "DISPATCH_SIGNIN_OFF: this broker serves no Dispatch sign-in: BROKER_DISPATCH_SIGNIN is off" {
-		t.Fatalf("a sign-in's trade where none is served = %d %v, want 400 invalid_scope DISPATCH_SIGNIN_OFF and no token", status, body)
-	}
-	if n := off.count(t, "oauth_access_tokens"); n != tokens {
-		t.Fatalf("the refused trade left %d access tokens beside the %d before it, want none more", n, tokens)
-	}
-	machineKey := newKey(t)
-	off.exchanged(t, exchangeForm(off.devBoxToken(t, machineKey, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), machineKey)
+	t.Parallel()
+	t.Run("a broker that serves Dispatch sign-ins", func(t *testing.T) {
+		t.Parallel()
+		served := newExchangeFixture(t, func(c *oauth.Config) { c.DispatchSignIn = true })
+		key := newKey(t)
+		traded := served.exchanged(t, exchangeForm(served.signInToken(t, key, person, []string{oauthwire.ScopePerson}), oauthwire.SubjectTokenTypeAccessToken, "ada-signin"), key)
+		if got := served.introspected(t, traded); got.ProjectScope != oauthwire.ProjectScopeConsented || got.Scope != oauthwire.ScopePerson {
+			t.Fatalf("a sign-in's trade where sign-ins are served introspects as %q %q, want %q %q", got.ProjectScope, got.Scope, oauthwire.ProjectScopeConsented, oauthwire.ScopePerson)
+		}
+	})
+	t.Run("a broker that serves none", func(t *testing.T) {
+		t.Parallel()
+		off := newExchangeFixture(t, func(*oauth.Config) {})
+		key := newKey(t)
+		signIn := off.signInToken(t, key, person, []string{oauthwire.ScopePerson})
+		tokens := off.count(t, "oauth_access_tokens")
+		status, body := off.exchange(t, exchangeForm(signIn, oauthwire.SubjectTokenTypeAccessToken, "ada-signin"), key)
+		if description, _ := body["error_description"].(string); status != http.StatusBadRequest || body["error"] != "invalid_scope" || body["access_token"] != nil ||
+			description != "DISPATCH_SIGNIN_OFF: this broker serves no Dispatch sign-in: BROKER_DISPATCH_SIGNIN is off" {
+			t.Fatalf("a sign-in's trade where none is served = %d %v, want 400 invalid_scope DISPATCH_SIGNIN_OFF and no token", status, body)
+		}
+		if n := off.count(t, "oauth_access_tokens"); n != tokens {
+			t.Fatalf("the refused trade left %d access tokens beside the %d before it, want none more", n, tokens)
+		}
+		machineKey := newKey(t)
+		off.exchanged(t, exchangeForm(off.devBoxToken(t, machineKey, person), oauthwire.SubjectTokenTypeAccessToken, "ada-devbox"), machineKey)
+	})
 }
 
 // TestARequestNamingTheResultsScopeIsRefusedUnderEveryEntry: the exchange client is not
@@ -2274,6 +2409,7 @@ func TestADispatchSignInIsTradedOnlyWhereTheBrokerServesOne(t *testing.T) {
 // scope is then answered, so what refused it was the scope: the result entry grants results
 // without being asked.
 func TestARequestNamingTheResultsScopeIsRefusedUnderEveryEntry(t *testing.T) {
+	t.Parallel()
 	f := newResultsFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	f.registers(t, account, "pod-uid-1", "implementer-g1")
@@ -2311,6 +2447,7 @@ func TestARequestNamingTheResultsScopeIsRefusedUnderEveryEntry(t *testing.T) {
 // presented back to the exchange as an access token, is refused, and nothing is minted or granted
 // from it: the placeholder is no token the broker knows.
 func TestAResultPlaceholderIsNoSubjectToken(t *testing.T) {
+	t.Parallel()
 	f := newResultsFixture(t, func(*oauth.Config) {})
 	key := newKey(t)
 	held := f.exchanged(t, askingForThePlaceholder(f.resultRunForm(t, "7")), key)
@@ -2339,6 +2476,7 @@ func TestAResultPlaceholderIsNoSubjectToken(t *testing.T) {
 //
 // The named revert: read an unreadable dispatch_scopes as none, and the trade mints a person token.
 func TestASignInSessionNamingNoListOfScopesIsTheBrokersOwnError(t *testing.T) {
+	t.Parallel()
 	f := newExchangeFixture(t, func(c *oauth.Config) { c.DispatchSignIn = true })
 	key := newKey(t)
 	credential := f.newSignInCredential(t, []string{oauthwire.ScopePerson})

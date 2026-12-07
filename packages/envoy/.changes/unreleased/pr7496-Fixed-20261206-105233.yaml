@@ -1,0 +1,17 @@
+kind: Fixed
+body: |-
+    The merge window reconcile reads GitHub's own list of open pull requests, 100 a page,
+    and records each with an approval at any commit. It also reads pull requests whose
+    reviews continue beyond the first page, so `readPull` can complete the review read.
+    An approved pull request no longer misses its merge-window verdict while GitHub's
+    search index trails its review. A pull request whose reviews run past the ten-page bound,
+    or whose further review page is null or fails, is recorded with its reviews unread, so it
+    stays in the window as `Not judged`, unless it is outside the merge queue and GitHub
+    answers it `CONFLICTING` at its head and base, which refuses it before its reviews are
+    read. When such a pull request has no head row yet and a cancellation, the pass deadline
+    or a GitHub rate limit ends the read, its head row, and so its place in the window, waits
+    for the next complete pass. Retained approvals, queue places and unread reviews still get
+    a direct read when the list did not record them.
+time: 2026-12-06T10:52:33.049238648Z
+custom:
+    Issue: pr7496

@@ -13,6 +13,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { shellQuote } from "../scripts/shell-quote";
 import type { Ask, InboxRow } from "../web/src/api/types";
 import { splitDatabaseUrl } from "./pg-url";
 
@@ -338,13 +339,6 @@ export function databaseUrlRefusal(raw: string): string | undefined {
     "DATABASE_URL must name a loopback Postgres (127.0.0.1, localhost or [::1]) or a Unix " +
     `socket, not ${remote.join(", ")}: this command truncates it`
   );
-}
-
-/** `value` as one shell word, safe to paste whatever it holds. The same rule as `quote` in
- *  packages/envoy/scripts/dev-postgres.sh; both tests hold it to
- *  packages/envoy/scripts/fixtures/shell-quote.json. */
-export function shellQuote(value: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /** What `handOverMessage` prints from. */

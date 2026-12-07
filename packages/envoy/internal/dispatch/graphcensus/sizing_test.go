@@ -795,9 +795,11 @@ func seededDrives(database *store.Store) []StoreDrive {
 		// The backfill's fill of the project of a node an earlier build stored with none: the
 		// comment's, which the comment pass above wrote with its project, is put back as a build
 		// before the project stored it - no project on its row and no project tuple in its log, as
-		// the column is the projection of its tuples - and the fill states its project. The
-		// comment row stays, so the sized window holds the writes it held.
-		Name: scopeBatchDrive, Sites: []string{"graphcensus/projects_backfill.go#writeScopeBatch", "graphstore/scope.go#FillScopes"},
+		// the column is the projection of its tuples - and the fill states its project, in the lock
+		// and fill FillScopes runs as one batch of its own (store.RunWrite), which calls no other
+		// writer of the store, so the site is writeScopeBatch alone. The comment row stays, so the
+		// sized window holds the writes it held.
+		Name: scopeBatchDrive, Sites: []string{"graphcensus/projects_backfill.go#writeScopeBatch"},
 		Database: database,
 		Ready: func(t *testing.T) {
 			if err := pgx.BeginFunc(ctx, database.Pool, func(tx pgx.Tx) error {
@@ -875,17 +877,20 @@ func seededDrives(database *store.Store) []StoreDrive {
 
 // writeTheStore runs every drive of the store's writers: the ones over the history
 // seedSizedHistory wrote on database (seededDrives), graphstore's own writers run on their own
-// (graphstoreDrives), the boot step's ask passes (askBackfillDrives), the seed (seedRunDrives), and
-// the drives of the sites whose packages import this one, which this package's external test
-// registers (ImportedDrives). It holds them to driving every site the register of the store's
-// writers lists (requireEveryListedSiteDriven). Each drive is the writer itself and not a copy of
-// what it writes. It answers how many tuples of each kind each drive appended, read off
-// graph_tuples by the sequences the drive's tuples took, and the terms each drive says count each
-// kind it appends; and it logs, for every listed site, what each drive that runs it appended.
+// (graphstoreDrives), the lens catalogue's writer and the backfill's passes over a run and a
+// prevented_by (runAndCatalogueDrives), the boot step's ask passes (askBackfillDrives), the seed
+// (seedRunDrives), and the drives of the sites whose packages import this one, which this
+// package's external test registers (ImportedDrives). It holds them to driving every site the
+// register of the store's writers lists (requireEveryListedSiteDriven). Each drive is the writer
+// itself and not a copy of what it writes. It answers how many tuples of each kind each drive
+// appended, read off graph_tuples by the sequences the drive's tuples took, and the terms each
+// drive says count each kind it appends; and it logs, for every listed site, what each drive that
+// runs it appended.
 func writeTheStore(t *testing.T, database *store.Store) (map[writtenKind]int64, map[writtenKind][]string) {
 	t.Helper()
 	ctx := context.Background()
-	drives := slices.Concat(seededDrives(database), graphstoreDrives(t), askBackfillDrives(t), seedRunDrives(t))
+	drives := slices.Concat(seededDrives(database), graphstoreDrives(t), runAndCatalogueDrives(t), askBackfillDrives(t),
+		seedRunDrives(t))
 	if ImportedDrives == nil {
 		t.Errorf("no drive of the sites whose packages import graphcensus is registered: ImportedDrives, which this package's external test sets, is nil")
 	} else {
@@ -1174,14 +1179,15 @@ func TestTheSizingCountsEveryTupleTheWritersAppend(t *testing.T) {
 		"decision": {tuples: 5, writes: 10 * sizingWindowDays, assumed: true},
 		"reading":  {tuples: 1, writes: 10 * sizingWindowDays, assumed: true},
 		// No table holds a kind of the lenses child's yet, so each term reads the writes it
-		// is assumed at.
-		"interaction":  {tuples: 4, writes: 10 * sizingWindowDays, assumed: true},
-		"frame":        {tuples: 1, writes: 500 * sizingWindowDays, assumed: true},
-		"lens":         {tuples: 6, writes: 2 * sizingWindowDays, assumed: true},
-		"lens_finding": {tuples: 4, writes: 10 * sizingWindowDays, assumed: true},
-		"lens_kind":    {tuples: 8, writes: 11, assumed: true},
-		"constraint":   {tuples: 5, writes: 1 * sizingWindowDays, assumed: true},
-		"risk":         {tuples: 4, writes: 11 * sizingWindowDays, assumed: true},
+		// is assumed at, and the tuples its writer appends (storeKinds names each writer).
+		"interaction":   {tuples: 11, writes: 10 * sizingWindowDays, assumed: true},
+		"frame":         {tuples: 1, writes: 500 * sizingWindowDays, assumed: true},
+		"lens":          {tuples: 11, writes: 2 * sizingWindowDays, assumed: true},
+		"document_move": {tuples: 1, writes: 1 * sizingWindowDays, assumed: true},
+		"lens_finding":  {tuples: 8, writes: 10 * sizingWindowDays, assumed: true},
+		"lens_kind":     {tuples: 8, writes: 22, assumed: true},
+		"constraint":    {tuples: 11, writes: 1 * sizingWindowDays, assumed: true},
+		"risk":          {tuples: 11, writes: 11 * sizingWindowDays, assumed: true},
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
 		got, printedTerm := terms[name]

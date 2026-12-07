@@ -22,9 +22,9 @@ func waitingLineFieldsServed(t *testing.T, body []byte) map[string]map[string]st
 }
 
 // The waiting line's own fields reach the wire under the names a program reads them by, and a
-// member carries the fields of its own part alone: the answered root, whose work came back,
-// carries `since` and no rank, and the two roots that have never started carry `rootRank`,
-// `ownRank` and `rootKey` and no `since`. `holdsSlot` is on every member, written `false` for
+// member carries the fields of its own part alone: the answered root carries `since`
+// and no rank, and the two roots that have never started carry `ownRank` and `rootKey`
+// and no `since`. `holdsSlot` is on every member, written `false` for
 // one that holds no slot: the view carries a pointer so that the value is a value and not an
 // absence (WaitingLineView.HoldsSlot).
 func TestWaitingLinePartAndKeyAreServedOnTheWire(t *testing.T) {
@@ -37,10 +37,10 @@ func TestWaitingLinePartAndKeyAreServedOnTheWire(t *testing.T) {
 			"partPlace": "1", "partLength": "1", "holdsSlot": "true", "since": `"2026-11-08T08:00:00Z"`},
 		"LEGION-20": {"place": "2", "length": "3", "part": `"starting"`, "kind": `"queued_root"`,
 			"partPlace": "1", "partLength": "2", "holdsSlot": "false",
-			"rootRank": `"C"`, "ownRank": `"C"`, "rootKey": `"LEGION-20"`},
+			"ownRank": `"C"`, "rootKey": `"LEGION-20"`},
 		"LEGION-30": {"place": "3", "length": "3", "part": `"starting"`, "kind": `"queued_root"`,
 			"partPlace": "2", "partLength": "2", "holdsSlot": "false",
-			"rootRank": `"E"`, "ownRank": `"E"`, "rootKey": `"LEGION-30"`},
+			"ownRank": `"E"`, "rootKey": `"LEGION-30"`},
 	}
 	for _, member := range state.Admission.Waiting {
 		fields, carried := served[member]

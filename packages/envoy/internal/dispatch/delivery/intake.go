@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -279,7 +280,7 @@ func (in *Intake) recordDeployed(ctx context.Context, settings DeliverySettings)
 	if written > 0 {
 		in.tuning.log.Info("dispatch delivery: recorded issue.deployed", "events", written, "by", "intake")
 	}
-	if _, err := RecordProductionDeploys(ctx, in.pool, settings, in.events); err != nil {
+	if _, err := RecordProductionDeploys(ctx, in.pool, settings); err != nil {
 		slog.Error("dispatch delivery: record production deploys after an envelope", "error", err)
 	}
 }
@@ -303,8 +304,8 @@ func (in *Intake) routeWorkflowEnvelope(ctx context.Context, settings *DeliveryS
 	case settings.DeployWorkflowPath:
 		return in.handleWorkflowEnvelope(ctx, *settings, DeliveryRunKindDeploy, payload)
 	case settings.PRChecksWorkflowPath:
-		// A pr_checks run is no part of the shipping rule (shippingRunJoin reads deploy runs
-		// alone), so storing one can ship nothing: the envelope ends with no deployed pass.
+		// A pr_checks run records no deploy (RecordProductionDeploys reads deploy runs alone), so
+		// storing one can ship nothing: the envelope ends with no deployed pass.
 		_, err := in.handleWorkflowEnvelope(ctx, *settings, DeliveryRunKindPRChecks, payload)
 		return false, err
 	default:
@@ -573,7 +574,9 @@ func (in *Intake) deliver(d *intakeDelivery, message intakeMessage) {
 		}
 		envelope = &decoded
 	}
-	handled, err := in.route(ctx, in.settings.Load(), envelope.Payload)
+	// Each effect the handlers write is written once for the GitHub delivery the envelope carries
+	// (appliedOnce), however often NATS or the redelivery sweep hands the envelope back.
+	handled, err := in.route(withDeliveryID(ctx, envelope.SourceEventID), in.settings.Load(), envelope.Payload)
 	switch {
 	case errors.Is(err, errMalformedPayload):
 		in.tuning.log.Error("dispatch delivery: decode envelope payload", "subject", msg.Subject, "error", err)
@@ -952,50 +955,27 @@ func sessionTrailers(messages []string) []string {
 	return sessions
 }
 
-// mapRunConclusion maps GitHub's raw run conclusion to this schema's narrower check constraint
-// (success, failure, cancelled only); any other value (including an empty string for a run still
-// in progress) is nil, matching FetchedRun's documented policy.
+// mapRunConclusion is the conclusion a run stores for GitHub's raw one: nil for every conclusion
+// delivery_runs does not accept, the empty one of a run still in progress among them.
 func mapRunConclusion(raw string) *DeliveryRunConclusion {
-	switch raw {
-	case "success":
-		c := DeliveryRunConclusionSuccess
-		return &c
-	case "failure":
-		c := DeliveryRunConclusionFailure
-		return &c
-	case "cancelled":
-		c := DeliveryRunConclusionCancelled
-		return &c
-	default:
+	c := DeliveryRunConclusion(raw)
+	if !slices.Contains(storedRunConclusions, c) {
 		return nil
 	}
+	return &c
 }
 
-// mapJobConclusion is mapRunConclusion's job-level counterpart: a job's schema accepts a wider
-// set (skipped, timed_out in addition to the three a run accepts).
+// mapJobConclusion is the conclusion a job stores for GitHub's raw one: nil for none and for every
+// conclusion delivery_run_jobs does not accept.
 func mapJobConclusion(raw *string) *DeliveryJobConclusion {
 	if raw == nil {
 		return nil
 	}
-	switch *raw {
-	case "success":
-		c := DeliveryJobConclusionSuccess
-		return &c
-	case "failure":
-		c := DeliveryJobConclusionFailure
-		return &c
-	case "cancelled":
-		c := DeliveryJobConclusionCancelled
-		return &c
-	case "skipped":
-		c := DeliveryJobConclusionSkipped
-		return &c
-	case "timed_out":
-		c := DeliveryJobConclusionTimedOut
-		return &c
-	default:
+	c := DeliveryJobConclusion(*raw)
+	if !slices.Contains(storedJobConclusions, c) {
 		return nil
 	}
+	return &c
 }
 
 // containsString reports whether values contains s, exactly.

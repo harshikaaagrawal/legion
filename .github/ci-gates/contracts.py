@@ -4,6 +4,7 @@ GATE = gate("contracts", "contracts", reads=reads(
     ("skills/dispatch-writing-specs/SKILL.md", "`packages/contracts/src/dispatch-tools.test.ts#points dispatch_issue's spec and dispatch_doc_edit at the skill that writes specs` checks existsSync(skills/dispatch-writing-specs/SKILL.md)"),
     (f"{ENVOY}/internal/dispatch/text/testdata/dispatch-href-references.json", "`packages/contracts/src/dispatch-href.test.ts#the Go reader's table is the same table`"),
     (f"{ENVOY}/internal/dispatch/text/testdata/dispatch-text-references.json", "`packages/contracts/src/dispatch-text-references.test.ts#the Go reader's text table is the same table`"),
+    (f"{ENVOY}/internal/dispatch/text/testdata/dispatch-code-ranges.json", "`packages/contracts/src/dispatch-code-ranges.test.ts#the Go reader's code range table is the same table`"),
     (f"{ENVOY}/internal/dispatch/refs/testdata/github-repository-names.json", "`packages/contracts/src/github-repository-names.test.ts#the Go reader's repository name table is the same table`"),
     (f"{ENVOY}/internal/dispatch/delivery/testdata/github-addresses.json", "`packages/contracts/src/github-addresses.test.ts#the Go reader's GitHub address table is the same table`"),
     (f"{ENVOY}/internal/dispatch/text/testdata/dispatch-block-id-encodings.json", "`packages/contracts/src/dispatch-block-ref.test.ts#the Go encoder's table is the same table` reads the Go side's own table by relative path and asserts set equality against it, so the two halves are one corpus"),

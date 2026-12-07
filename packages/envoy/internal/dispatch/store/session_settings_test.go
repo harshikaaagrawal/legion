@@ -22,6 +22,7 @@ import (
 // and the control, a plain connection to the same database, must read on: a row that reads off
 // then reads what Dispatch sent.
 func TestEverySessionDispatchOpensRunsWithJITOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, url := migratedToOne(t)
 	if _, err := store.Pool.Exec(ctx, `do $$ begin execute format('alter database %I set jit = on', current_database()); end $$`); err != nil {

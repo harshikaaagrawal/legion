@@ -64,6 +64,7 @@ func clusteredTailnetPodSpec(t *testing.T, m *pulumitest.Mocks) map[string]any {
 // objects the hub rendered and how many containers that pod holds, so a reader of the run knows
 // the set the golden was compared over was not empty.
 func TestClusteredNatsHubTailnetPodMatchesGolden(t *testing.T) {
+	t.Parallel()
 	m := runClusteredHub(t, clusteredArgs())
 	requirePodGolden(t, m, clusteredTailnetName, "clustered-hub-tailnet-pod.golden")
 	pod := clusteredTailnetPodSpec(t, m)
@@ -74,6 +75,7 @@ func TestClusteredNatsHubTailnetPodMatchesGolden(t *testing.T) {
 // The identity changes only the login environment. The rest of the pod template stays as it
 // was with the auth key, including the probes, advertiser, state volume and logout hook.
 func TestClusteredNatsHubTailnetIdentityPodMatchesGolden(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	useClusteredTailnetIdentity(args)
 	requirePodGolden(t, runClusteredHub(t, args), clusteredTailnetName, "clustered-hub-tailnet-identity-pod.golden")
@@ -83,6 +85,7 @@ func TestClusteredNatsHubTailnetIdentityPodMatchesGolden(t *testing.T) {
 // port to the session listener's own cluster Service, as plain TCP, from ConfigMap <name>-tailnet
 // in the hub's namespace.
 func TestClusteredNatsHubTailnetServeConfigMatchesGolden(t *testing.T) {
+	t.Parallel()
 	r := runClusteredHub(t, clusteredArgs()).Named(t, configMapType, clusteredTailnetName)
 	requireClusteredKubernetesChild(t, r)
 	inputs := r.Inputs.Mappable()
@@ -95,6 +98,7 @@ func TestClusteredNatsHubTailnetServeConfigMatchesGolden(t *testing.T) {
 // spread hard over zones, with minDomains the smaller of the replica count and three, and over
 // nodes.
 func TestClusteredNatsHubTailnetDeployment(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		replicas            *int
 		want, wantMinDomain float64
@@ -154,6 +158,7 @@ func preStopSeconds(t *testing.T, container map[string]any) float64 {
 // 25 s shutdown fit, and the session listener, whose own stop is held within its own pod's grace
 // (TestClusteredNatsHubListenerStopFitsItsGrace), no longer spends any of this one.
 func TestClusteredNatsHubTailnetShutdownFitsTheGrace(t *testing.T) {
+	t.Parallel()
 	m := runClusteredHub(t, clusteredArgs())
 	template := deploymentPodTemplate(t, m, clusteredTailnetName)
 	grace := template["spec"].(map[string]any)["terminationGracePeriodSeconds"].(float64)
@@ -168,6 +173,7 @@ func TestClusteredNatsHubTailnetShutdownFitsTheGrace(t *testing.T) {
 // listener runs in a pod of its own, and no advertiser can reach that pod's loopback, so a
 // listener fault no longer takes NATS off the tailnet.
 func TestClusteredNatsHubTailnetHostJoinsWithTheTagsAndAdvertisesWithNoHealthGate(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	args.Tailnet.Tags = []string{"tag:envoy-hub-host", "tag:example"}
 	template := deploymentPodTemplate(t, runClusteredHub(t, args), clusteredTailnetName)
@@ -187,6 +193,7 @@ func TestClusteredNatsHubTailnetHostJoinsWithTheTagsAndAdvertisesWithNoHealthGat
 
 // The budget lets one tailnet host go at a time, and selects exactly the Deployment's pods.
 func TestClusteredNatsHubTailnetBudget(t *testing.T) {
+	t.Parallel()
 	r := runClusteredHub(t, clusteredArgs()).Named(t, podDisruptionBudgetType, clusteredTailnetName)
 	requireClusteredKubernetesChild(t, r)
 	require.Equal(t, map[string]any{
@@ -200,6 +207,7 @@ func TestClusteredNatsHubTailnetBudget(t *testing.T) {
 // names; the ServiceAccount mounts no token, since no container calls the Kubernetes API; the
 // Deployment waits on both and on the serve config.
 func TestClusteredNatsHubTailnetAuthKeyAndServiceAccount(t *testing.T) {
+	t.Parallel()
 	m := runClusteredHub(t, clusteredArgs())
 	secret := m.Named(t, kubeSecretType, "envoy-nats-tailnet-authkey")
 	requireClusteredKubernetesChild(t, secret)
@@ -227,6 +235,7 @@ func TestClusteredNatsHubTailnetAuthKeyAndServiceAccount(t *testing.T) {
 // or mounted account token is needed. The Deployment still waits on the account, the serve
 // config and any priority class read.
 func TestClusteredNatsHubTailnetIdentityServiceAccountAndNoSecret(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	useClusteredTailnetIdentity(args)
 	args.PriorityClassName = pulumi.StringRef("envoy-critical")
@@ -253,6 +262,7 @@ func TestClusteredNatsHubTailnetIdentityServiceAccountAndNoSecret(t *testing.T) 
 // priorityClassName reaches the tailnet hosts' pods too, and their Deployment waits on the class's
 // read, as the chart does.
 func TestClusteredNatsHubTailnetTakesThePriorityClass(t *testing.T) {
+	t.Parallel()
 	args := clusteredArgs()
 	args.PriorityClassName = pulumi.StringRef("envoy-critical")
 	m := runClusteredHub(t, args)
@@ -263,6 +273,7 @@ func TestClusteredNatsHubTailnetTakesThePriorityClass(t *testing.T) {
 
 // Without tailnet the hub registers none of the tailnet hosts' children.
 func TestClusteredNatsHubWithoutTailnetRegistersNoTailnetHost(t *testing.T) {
+	t.Parallel()
 	m := runClusteredHub(t, withoutTailnet(clusteredArgs()))
 	for _, typ := range clusteredHubTailnetTypes {
 		require.Zero(t, countRegistrations(m, typ), typ)
@@ -277,6 +288,7 @@ func TestClusteredNatsHubWithoutTailnetRegistersNoTailnetHost(t *testing.T) {
 // key, is another workload's, so the hosts' absence is read by name over every registration,
 // counted.
 func TestConstructRefusesABlankOrSeededTailnetAuthKey(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	for _, row := range []struct{ name, value, want string }{
 		{"blank", " \n\t", "tailnetAuthKey is blank, which no credential is"},

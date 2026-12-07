@@ -129,13 +129,19 @@ func (c *consumer) rows(t *testing.T) map[string]Row {
 	return stored
 }
 
-// cursor is where one cursor stands and the moment the pass that wrote it computed as of.
+// cursor is one row of issue_facts_cursor: where the cursor stands (position) and the moment its
+// row is stamped with (updatedAt, its updated_at), which advanceCursors sets for each cursor: the
+// events cursor and the roll row carry ran, the moment of the pass that last wrote them, which no
+// row is computed at; the cursor of the observations read ahead carries the moment of the last
+// page that wrote it, and the observations cursor the moment of the last page of the last pass
+// that ended holding none; and the change cursor carries when a page last read the change log to
+// its end (delivery.ChangeCursor.ReadAt).
 type cursor struct {
 	position  int64
 	updatedAt time.Time
 }
 
-// cursors is the three cursor rows, by name, and no entry for a cursor with no row.
+// cursors is every row of issue_facts_cursor, by name, and no entry for a cursor with no row.
 func (c *consumer) cursors(t *testing.T) map[string]cursor {
 	t.Helper()
 	rows, err := c.database.Pool.Query(t.Context(), `select name, position, updated_at from issue_facts_cursor`)
@@ -216,9 +222,9 @@ func outside(got, want []string) []string {
 
 // TestOnePassWritesEveryIssueWithPhaseWorkAndAdvancesEveryCursor: one pass over a seeded project
 // writes a row for every issue the rig says carries Legion phase work, and leaves each cursor at
-// the head of its own feed. An observation after the moment a pass computes at is no input of
-// that pass: the observations' page holds it, the observations cursor stays below it, and the
-// pass says it held an input back, and a pass at a later moment reads it.
+// the head of its own feed. An observation stamped after the moment of the page that reads it is
+// no input of that page: the observations' page holds it, the observations cursor stays below it,
+// and the pass says it held an input back, and a pass whose pages read at a later moment reads it.
 func TestOnePassWritesEveryIssueWithPhaseWorkAndAdvancesEveryCursor(t *testing.T) {
 	run := newConsumer(t, 4)
 	// A merged pull request of one issue, whose insert the delivery trigger logs as a change,
@@ -262,7 +268,7 @@ func TestOnePassWritesEveryIssueWithPhaseWorkAndAdvancesEveryCursor(t *testing.T
 		case at.position == 0:
 			t.Errorf("the %s cursor stands at 0, so the pass read none of that feed", name)
 		case !at.updatedAt.Equal(run.at):
-			t.Errorf("the %s cursor is stamped %s, want the moment the pass computed as of, %s",
+			t.Errorf("the %s cursor is stamped %s, want %s, which every reading of this still clock answers: the moment of the pass and of each of its pages",
 				name, at.updatedAt.UTC(), run.at.UTC())
 		}
 	}

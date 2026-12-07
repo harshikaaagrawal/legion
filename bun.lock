@@ -97,6 +97,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@assistant-ui/react": "0.15.22",
+        "@datadog/browser-rum-slim": "7.19.0",
         "@dnd-kit/core": "^6.3.1",
         "@dnd-kit/sortable": "^10.0.0",
         "@legion/contracts": "workspace:*",
@@ -128,6 +129,7 @@
         "react-dom": "catalog:",
         "react-router-dom": "^6",
         "remark-frontmatter": "^5.0.0",
+        "shiki": "4.5.0",
         "tailwindcss": "^4.3.3",
       },
       "devDependencies": {
@@ -159,6 +161,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@axe-core/playwright": "^4.14.0",
+        "@datadog/browser-rum-slim": "7.19.0",
         "@legion/cipher-client": "workspace:*",
         "@playwright/test": "^1.64.1",
       },
@@ -309,6 +312,7 @@
     "micromark-core-commonmark@2.0.3": "patches/micromark-core-commonmark@2.0.3.patch",
     "mdast-util-from-markdown@2.0.3": "patches/mdast-util-from-markdown@2.0.3.patch",
     "@assistant-ui/react@0.15.22": "patches/@assistant-ui%2Freact@0.15.22.patch",
+    "@biomejs/biome@2.5.15": "patches/@biomejs%2Fbiome@2.5.15.patch",
     "micromark-extension-gfm-footnote@2.1.0": "patches/micromark-extension-gfm-footnote@2.1.0.patch",
     "micromark@4.0.2": "patches/micromark@4.0.2.patch",
     "playwright@1.64.1": "patches/playwright@1.64.1.patch",
@@ -523,6 +527,14 @@
     "@codemirror/view": ["@codemirror/view@6.43.11", "", { "dependencies": { "@codemirror/state": "^6.7.0", "crelt": "^1.0.6", "style-mod": "^4.1.0", "w3c-keyname": "^2.2.4" } }, "sha512-2+esucbQX6wB2JYi1eDvdCPFTA31BN8oSy6xCmk3G6CloV11yOvEjYk+gH7kLrP0MuHG94E8WDhjs5oMiu3+Wg=="],
 
     "@ctrl/tinycolor": ["@ctrl/tinycolor@4.2.1", "", {}, "sha512-Vh5uy9Y1JBMId6J1f68TMXnZrTCvNdo9Fu2k0d1YnJngR+sM5kWTKl441c/3TFs+cG0NWOjRWgQ/iaWhbYx+7A=="],
+
+    "@datadog/browser-core": ["@datadog/browser-core@7.19.0", "", { "dependencies": { "@datadog/js-core": "0.0.23" } }, "sha512-Ubxx8kg1eH892fE/skMUD9AAzlyjs6MsGOzewVdATbU44IXIJuIFufCsm+bY7a2+nB0zX85g8u26LW1T2YIvqQ=="],
+
+    "@datadog/browser-rum-core": ["@datadog/browser-rum-core@7.19.0", "", { "dependencies": { "@datadog/browser-core": "7.19.0", "@datadog/js-core": "0.0.23" } }, "sha512-knyAaaiQpibS7rDDh1kTT7s2beP1xML5svHa9aGCNDWlP3Qsb+YYpFWKjSBdk4bKS53vf12/ZGN81I900htzpQ=="],
+
+    "@datadog/browser-rum-slim": ["@datadog/browser-rum-slim@7.19.0", "", { "dependencies": { "@datadog/browser-core": "7.19.0", "@datadog/browser-rum-core": "7.19.0", "@datadog/js-core": "0.0.23" }, "peerDependencies": { "@datadog/browser-logs": "7.19.0" }, "optionalPeers": ["@datadog/browser-logs"] }, "sha512-WhZ/+l6/HAH1OoV9G/DloizpTOXOBF5hv8KkWCeCvDEYEhNS7zLyO4vPBtFJa6JzpPQrj1p/wZwnbUtT/UC6rg=="],
+
+    "@datadog/js-core": ["@datadog/js-core@0.0.23", "", {}, "sha512-AaDluda54W3mCsRGkjUEO2LjQQP3iwQKi5Lei1WDmGGV7kSb46GnAi6kEUN5PsgOZcQfdDIXEi3Qv27eMJoEDw=="],
 
     "@dnd-kit/accessibility": ["@dnd-kit/accessibility@3.1.1", "", { "dependencies": { "tslib": "^2.0.0" }, "peerDependencies": { "react": ">=16.8.0" } }, "sha512-2P+YgaXF+gRsIihwwY1gCsQSYnu9Zyj2py8kY5fFvUM1qm2WA2u639R6YNVfU4GWr+ZM5mqEsfHZZLoRONbemw=="],
 

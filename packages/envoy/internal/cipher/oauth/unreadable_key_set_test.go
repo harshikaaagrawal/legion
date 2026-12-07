@@ -22,6 +22,7 @@ import (
 // of 2.5 s answers Retry-After 3. "refused": a subject token signed by a key the issuer never
 // published, the set readable, is refused 400 invalid_request with no Retry-After, as today.
 func TestATokenExchangeThroughAnUnreadableKeySetIsTemporarilyUnavailable(t *testing.T) {
+	t.Parallel()
 	t.Run("subject unreadable", func(t *testing.T) {
 		f := newExchangeFixture(t, func(*oauth.Config) {})
 		f.cluster.FailKeys(http.StatusServiceUnavailable)

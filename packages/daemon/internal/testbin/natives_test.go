@@ -28,6 +28,30 @@ func standIn(t *testing.T, dir string, list []string, body string) string {
 	return omp
 }
 
+// wrapperBeside writes as omp under dir a stand-in for a Legion pod's omp: a script that appends
+// "wrapper" to runs and execs omp.real beside it, as the agent-session wrapper does when no session
+// id is set, carrying the wrapper's marker where marked is true. Beside it, as omp.real, is a
+// stand-in binary that lists one native, appends "run" to runs and extracts that native. Both are
+// 0o755, so neither is group- or world-writable, and the test's own user owns both.
+func wrapperBeside(t *testing.T, dir, runs string, marked bool) (omp, backing string) {
+	t.Helper()
+	backing = filepath.Join(dir, "omp.real")
+	if err := os.Rename(standIn(t, dir, []string{`{ variant: "default", filename: "pi_natives.test.node", size: 6 },`},
+		"echo run >>"+runs+"\nmkdir -p \"$HOME/.omp/natives/9.9.9\"\nprintf native >\"$HOME/.omp/natives/9.9.9/pi_natives.test.node\"\n"), backing); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n"
+	if marked {
+		script += "# agent-session omp wrapper: a stand-in for /opt/omp/bin/omp\n"
+	}
+	script += "echo wrapper >>" + runs + "\nexec \"$(dirname -- \"$(readlink -f -- \"$0\")\")/omp.real\" \"$@\"\n"
+	omp = filepath.Join(dir, "omp")
+	if err := testexec.WriteFile(omp, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return omp, backing
+}
+
 // Of eight lookups that race for one binary's natives cache, as test binaries under `go test ./...`
 // do, one runs omp and the rest find its copy; each HOME on the cache's filesystem then holds that
 // copy's inode, as a hardlink and not a symlink, rather than bytes of its own, and the copy takes no
@@ -220,5 +244,51 @@ func TestANativesFillRefusesABinaryThatListsNoEmbeddedNatives(t *testing.T) {
 	}
 	if _, err := os.Stat(runs); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the refused binary ran (%v), want it never run", err)
+	}
+}
+
+// A Legion pod's omp is the agent-session wrapper, a script that execs omp.real beside it, so the
+// wrapper itself lists no natives. It is marked by its first bytes: the `#!/bin/sh` line and then
+// the `# agent-session omp wrapper:` line. The natives are read from omp.real, by the launcher's
+// rule (lookpath.ResolveSessionAgent), and the cache is named for omp.real's bytes, while the fill
+// still runs the wrapper, which runs omp.real once.
+func TestANativesFillReadsAMarkedOmpWrapperThroughOmpReal(t *testing.T) {
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	omp, backing := wrapperBeside(t, dir, runs, true)
+	root := filepath.Join(dir, "cache")
+	digest, _, err := readBinary(backing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, digest)
+
+	cache, err := fillNativesCache(root, omp)
+	if err != nil {
+		t.Fatalf("the fill through the marked wrapper = %v, want omp.real's natives cached", err)
+	}
+	if cache != want {
+		t.Errorf("the fill through the marked wrapper cached at %s, want %s, named for omp.real's bytes", cache, want)
+	}
+	if got, err := os.ReadFile(runs); err != nil || string(got) != "wrapper\nrun\n" {
+		t.Errorf("the runs read %q (%v), want the wrapper run once, execing omp.real", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(want, "9.9.9", "pi_natives.test.node")); err != nil || string(got) != "native" {
+		t.Errorf("the cached native reads %q (%v), want the bytes omp.real extracted", got, err)
+	}
+}
+
+// A script named omp that execs omp.real as the wrapper does but lacks its marker is no
+// agent-session wrapper: it is read as itself, which lists no natives, and refused before it runs,
+// though omp.real beside it lists some.
+func TestANativesFillRefusesAnUnmarkedOmpScriptBesideOmpReal(t *testing.T) {
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	omp, _ := wrapperBeside(t, dir, runs, false)
+	if _, err := fillNativesCache(filepath.Join(dir, "cache"), omp); err == nil || !strings.Contains(err.Error(), "lists no embedded natives") {
+		t.Fatalf("the fill of an unmarked omp script = %v, want it refused", err)
+	}
+	if _, err := os.Stat(runs); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the refused script or omp.real ran (%v), want nothing run", err)
 	}
 }

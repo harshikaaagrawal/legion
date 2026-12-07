@@ -19,6 +19,7 @@ import (
 // controller for one that holds. The root's phase workers stay out of the repair while it waits,
 // as every waiting issue's do (TestReturningASlotStopsNothing); only its architect is weighed.
 func TestTheArchitectOfARootReleasedForAWaitIsStillReached(t *testing.T) {
+	t.Parallel()
 	t.Run("the repair sends the work of its entry", func(t *testing.T) {
 		const (
 			root  = "LEGION-830"

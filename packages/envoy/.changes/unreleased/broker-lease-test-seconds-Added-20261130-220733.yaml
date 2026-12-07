@@ -1,6 +1,0 @@
-kind: Added
-body: |-
-    `BROKER_LEASE_TEST_SECONDS` (1 to 3600) sets a local stack's enrollment lease in place of `BROKER_LEASE_SECONDS`, below the floor that setting is held to, so a test can run a broker outage longer than a lease in seconds. A production start, one whose `BROKER_SECRETS_STORE` is no development store, refuses it, naming it, as it refuses every other test setting.
-time: 2026-11-30T22:07:33Z
-custom:
-    Issue: broker-lease-test-seconds

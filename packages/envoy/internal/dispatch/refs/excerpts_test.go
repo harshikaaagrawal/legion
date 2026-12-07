@@ -20,11 +20,12 @@ import (
 // version. A version written with no record - which no writer of either build writes, and a binary
 // predating the excerpts did - leaves the freshness behind the latest version, and
 // MarkStaleExcerpts makes the rows stamped below it owed again without dropping the excerpt the
-// route still serves, and moves the freshness to the latest version, so a second marking owes
-// nothing. No backoff row stands, so the drift is read at the database's now(), as the
-// reconciliation reads it. That the query reads refs only through the partial index that holds
-// the owed rows and a probe of refs_pkey per document owed whole, never every document's mentions,
-// is TestTheDriftQueryAtAMomentReadsRefsThroughItsIndexesAlone's to hold.
+// route still serves, and leaves the freshness behind while they are owed, for the recorder of the
+// latest version; a second marking owes nothing. No backoff row stands, so the drift is read at the
+// database's now(), as the reconciliation reads it. That the query reads refs only through the
+// partial index that holds the owed rows and a probe of refs_pkey per document owed whole, never
+// every document's mentions, is TestTheDriftQueryAtAMomentReadsRefsThroughItsIndexesAlone's to
+// hold.
 func TestOwedExcerptsAreFoundThroughTheDriftIndexAndRecordedOnce(t *testing.T) {
 	t.Parallel()
 	database := storetest.Open(t)
@@ -82,9 +83,9 @@ func TestOwedExcerptsAreFoundThroughTheDriftIndexAndRecordedOnce(t *testing.T) {
 	if stored, _ := StoredExcerpts(ctx, database.Pool, model.Actor{}, "issue", "CORE-1"); len(stored) != 0 {
 		t.Fatalf("a mention owed an excerpt serves %#v; want no stored excerpt", stored)
 	}
-	requireFreshness(t, database.Pool, "the marking", document, 2)
+	requireFreshness(t, database.Pool, "the marking", document, 1)
 	if marked, err := MarkStaleExcerpts(ctx, database.Pool); err != nil || marked != 0 {
-		t.Fatalf("marking again = %d, %v; want none, owed rows are not stale and the freshness is the latest version", marked, err)
+		t.Fatalf("marking again = %d, %v; want none, owed rows being not stale", marked, err)
 	}
 }
 

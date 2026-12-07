@@ -36,25 +36,34 @@ func crowdedKey(project string) string {
 }
 
 // waitingCounts is, for one subscription of the durable, how many messages of each project are
-// keyed to the project's runner and not yet finished (projects), and the project of each such
-// message (keyed). messageKey counts a message up as it keys it to its project's runner, and
-// deliver counts it down as it returns for it (finished). A message the stop of a subscription
-// hands back never reaches deliver, so each subscription starts new counts at 0 before the server
-// can deliver it a message (subscribing), and a message keyed under the counts before is counted
-// down in none.
+// keyed to the project's runner and not yet finished (projects), the project of each such message
+// (keyed), and each project for which a message of a store its cursor drops has queued a call for
+// the owed read on the project's runner, until that call has run (calling), so a burst of such
+// messages queues one call (Intake.callRead). messageKey counts a message up as it keys it to its
+// project's runner, and deliver counts it down as it returns for it (finished). A message the stop
+// of a subscription hands back never reaches deliver, and a call that still waited at the stop is
+// dropped and never runs (delivery.HeldDurable.Queue), so each subscription starts new counts at 0,
+// with no call, in one assignment, before the server can deliver it a message (subscribing). A
+// message keyed under the counts before is counted down in none, and a call queued under them
+// takes its mark out of their calling alone (callRead). A connection the bus client replaces binds
+// the same subscription again with no new subscribe, so the counts and the calls go on: every
+// message and call of it still waits on its runner.
 type waitingCounts struct {
 	projects map[string]int
 	keyed    map[*natsgo.Msg]string
+	calling  map[string]bool
 }
 
-// newWaitingCounts is a subscription's counts before any message is keyed.
+// newWaitingCounts is a subscription's counts before any of its messages is keyed or any call is
+// queued.
 func newWaitingCounts() waitingCounts {
-	return waitingCounts{projects: map[string]int{}, keyed: map[*natsgo.Msg]string{}}
+	return waitingCounts{projects: map[string]int{}, keyed: map[*natsgo.Msg]string{}, calling: map[string]bool{}}
 }
 
 // finished counts msg down among the messages that wait on its project's runner, where messageKey
-// counted it under the counts of the subscription the durable delivers on now (waiting). deliver
-// calls it as it returns for msg.
+// counted it under the counts of the subscription the durable delivers on now (waiting); a message
+// keyed under the counts of an earlier subscription is counted down in none. deliver calls it as
+// it returns for msg.
 func (in *Intake) finished(msg *natsgo.Msg) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -125,7 +134,7 @@ func (in *Intake) judgeCrowded(ctx context.Context, attempt *messageAttempt) (ou
 	attempt.reason = reason
 	// made: a message on the crowded key never makes a read, as a delivery that made one already.
 	flight := in.inFlight(project, attempt.seq)
-	answer := current.readFor(reason, in.now(), attempt.seq, true, flight)
+	answer := current.readFor(reason, in.clock.Now(), attempt.seq, true, flight)
 	if err := owe(ctx, tx, project, answer, attempt.seq); err != nil {
 		return outcomeDone, err
 	}

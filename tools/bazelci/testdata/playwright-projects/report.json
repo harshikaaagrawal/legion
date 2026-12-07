@@ -1,0 +1,424 @@
+{
+  "config": {
+    "argv": [
+      "/opt/node/bin/node",
+      "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/node_modules/.bin/playwright",
+      "test",
+      "--reporter=json"
+    ],
+    "configFile": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/playwright.config.ts",
+    "rootDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "testIgnore": [],
+        "testMatch": [
+          "/.*\\.e2e\\.ts/"
+        ],
+        "timeout": 30000
+      },
+      {
+        "outputDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "firefox",
+        "name": "firefox",
+        "testDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "testIgnore": [],
+        "testMatch": [
+          "/.*\\.e2e\\.ts/"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "chromium",
+        "testDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "snapshotDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "testIgnore": [],
+        "testMatch": {},
+        "timeout": 30000,
+        "use": {
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.4 Safari/537.36",
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "chromium"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "firefox",
+        "testDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "snapshotDir": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects",
+        "testIgnore": [],
+        "testMatch": {},
+        "timeout": 30000,
+        "use": {
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:157.0) Gecko/20100101 Firefox/157.0",
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "firefox"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "firefox"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.64.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "projects.e2e.ts",
+      "file": "projects.e2e.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "the describe suite",
+          "file": "projects.e2e.ts",
+          "line": 10,
+          "column": 6,
+          "specs": [
+            {
+              "title": "passes on its retry in chromium",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 11,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32mtrue\u001b[39m\nReceived: \u001b[31mfalse\u001b[39m",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32mtrue\u001b[39m\nReceived: \u001b[31mfalse\u001b[39m\n    at /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts:18:21",
+                        "location": {
+                          "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                          "column": 21,
+                          "line": 18
+                        },
+                        "snippet": "  16 |     const present = existsSync(marker);\n  17 |     if (!present) writeFileSync(marker, \"\");\n> 18 |     expect(present).toBe(true);\n     |                     ^\n  19 |   });\n  20 |\n  21 |   test(\"passes on its first try\", () => {"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                            "column": 21,
+                            "line": 18
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32mtrue\u001b[39m\nReceived: \u001b[31mfalse\u001b[39m\n\n  16 |     const present = existsSync(marker);\n  17 |     if (!present) writeFileSync(marker, \"\");\n> 18 |     expect(present).toBe(true);\n     |                     ^\n  19 |   });\n  20 |\n  21 |   test(\"passes on its first try\", () => {\n    at /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts:18:21"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:28.282Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/test-results/projects.e2e.ts-the-descri-766ae-es-on-its-retry-in-chromium-chromium/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                        "column": 21,
+                        "line": 18
+                      }
+                    },
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 14,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-12-06T07:34:29.132Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "flaky"
+                },
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "firefox",
+                  "projectName": "firefox",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 3,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:30.007Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "39843fb81b641388575b-a58ac494e14c0b188f18",
+              "file": "projects.e2e.ts",
+              "line": 11,
+              "column": 7
+            },
+            {
+              "title": "passes on its first try",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 1,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:29.202Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                },
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "firefox",
+                  "projectName": "firefox",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 7,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:30.059Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "39843fb81b641388575b-9679a11e804b6ef2f534",
+              "file": "projects.e2e.ts",
+              "line": 21,
+              "column": 7
+            },
+            {
+              "title": "is skipped",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "location": {
+                        "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                        "line": 25,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "expectedStatus": "skipped",
+                  "projectId": "chromium",
+                  "projectName": "chromium",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 0,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:29.216Z",
+                      "annotations": [
+                        {
+                          "type": "skip",
+                          "location": {
+                            "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                            "line": 25,
+                            "column": 8
+                          }
+                        }
+                      ],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                },
+                {
+                  "timeout": 30000,
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "location": {
+                        "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                        "line": 25,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "expectedStatus": "skipped",
+                  "projectId": "firefox",
+                  "projectName": "firefox",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "skipped",
+                      "duration": 0,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-06T07:34:30.084Z",
+                      "annotations": [
+                        {
+                          "type": "skip",
+                          "location": {
+                            "file": "/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/projects.e2e.ts",
+                            "line": 25,
+                            "column": 8
+                          }
+                        }
+                      ],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "39843fb81b641388575b-adaba21bea596164bc9e",
+              "file": "projects.e2e.ts",
+              "line": 25,
+              "column": 8
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-06T07:34:27.450Z",
+    "duration": 2666.624,
+    "expected": 3,
+    "skipped": 2,
+    "unexpected": 0,
+    "flaky": 1
+  }
+}

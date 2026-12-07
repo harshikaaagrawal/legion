@@ -23,22 +23,24 @@ const branchRefusalsRelease = "the release that ends a branch row GitHub refuses
 // it: one transaction, here on a connection of its own. The store holds, for two projects, a
 // refusal of each issue's branch row and a branch-refused notice in each of the outbox's two notice
 // kinds, and beside them rows the release before reads: a notice and a controller notice of other
-// kinds, and a branch row. Thirteen migrations stand above this one,
+// kinds, and a branch row. Fifteen migrations stand above this one,
 // 20261203030000_merged_into_issue_base, the outbox kinds' 20261203030347,
 // 20261203085337_phase_step_key, 20261203110224_claim_session_agent, 20261204000100_task_held,
 // 20261204000200_step_wait, 20261204000201_waited_starts, 20261204000300_delivery_branch,
 // 20261204000400_tree_run, 20261204000500_stacked_merge_snapshots, 20261204085751_cap_prompt,
-// 20261205154717_claim_starting_since and 20261205174728_release_cyber_policy_holds. The store is
-// migrated through the outbox kinds and no migration above them, so none of phase_step_key,
-// claim_session_agent, task_held, step_wait, waited_starts, delivery_branch, tree_run,
-// stacked_merge_snapshots, cap_prompt, claim_starting_since and release_cyber_policy_holds, whose
-// own ways back would run before theirs, newest first, and the ways back of the two it holds
-// run first, the outbox kinds' and then 20261203030000's, since the ways back of a rollback run
-// newest first. This way back then deletes the two branch-refused notices, which the release
-// before does not decode, keeps every other row of the outbox and every issue, drops the table and
-// deletes the migration's version row. The store is then the store the release before migrated,
-// every migration below this one, which is the store that release boots on, but for the order of
-// the outbox's kind check, which the outbox kinds' way back writes from the rows of outbox_kinds in
+// 20261205154717_claim_starting_since, 20261205174728_release_cyber_policy_holds,
+// 20261205212853_claim_launch_failure_times and 20261207001429_production_check_of_each_merge. The
+// store is migrated through the outbox kinds and no migration above them, so none of
+// phase_step_key, claim_session_agent, task_held, step_wait, waited_starts, delivery_branch,
+// tree_run, stacked_merge_snapshots, cap_prompt, claim_starting_since, release_cyber_policy_holds,
+// claim_launch_failure_times and production_check_of_each_merge, whose own ways back would run
+// before theirs, newest first, and the ways back of the two it holds run first, the outbox kinds'
+// and then 20261203030000's, since the ways back of a rollback run newest first. This way back
+// then deletes the two branch-refused notices, which the release before does not decode, keeps
+// every other row of the outbox and every issue, drops the table and deletes the migration's
+// version row. The store is then the store the release before migrated, every migration below this
+// one, which is the store that release boots on, but for the order of the outbox's kind check,
+// which the outbox kinds' way back writes from the rows of outbox_kinds in
 // the order of their names (withoutTheKindCheck): that check must admit the kinds the release
 // before's check admits. The rollback file says each statement runs again with no error, so the
 // branch refusals' block runs a second time and must leave the store as the first run left it.

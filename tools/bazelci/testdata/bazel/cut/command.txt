@@ -1,0 +1,3 @@
+# The cold run's compact execution log cut inside its last spawn entry: what a writer that stopped mid-entry leaves.
+# shape cut with Bazel 8.9.0
+# decompress /legion/scratch/tmp/infra-7803/uploader/tools/bazelci/testdata/bazel/cold/execution-log.binpb.zst (16414 bytes), keep its first 15126 bytes: every entry before the last spawn entry (bytes 13839 to 16414) and the first half of that entry; compress them again with github.com/klauspost/compress/zstd's default writer into execution-log.binpb.zst

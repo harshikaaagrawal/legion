@@ -228,7 +228,10 @@ func controllerSpawns(rt *fake.Runtime, token claim.Token) int {
 
 // A daemon-launched controller can fail forever when its stored session is lost with a reaped
 // volume. An operator can clear that stopped claim's recorded session; the keeper's next retry then
-// starts a fresh controller instead of resuming the abandoned session.
+// starts a fresh controller instead of resuming the abandoned session. The refused resumes fill
+// the controller's hour of failed launches, which the keeper's retry does not clear,
+// so the machines' clock moves an hour on when the keeper first finds
+// the claim failed, before its retry (keeperSawFailure.failed).
 func TestForgetSessionLetsTheControllerKeeperSpawnFresh(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -236,13 +239,17 @@ func TestForgetSessionLetsTheControllerKeeperSpawnFresh(t *testing.T) {
 	rt := fake.NewRuntime()
 	var record built
 	o := fakeRuntime(rt, &record)
-	o.orphanSweep, o.controllerRetry = 2*time.Second, 100*time.Millisecond
-	d := startDaemon(t, cfg, o)
+	clock := &hourClock{}
+	o.orphanSweep, o.controllerRetry, o.clock = 2*time.Second, 100*time.Millisecond, clock
 	project, err := claim.ProjectToken(cfg.Project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	token := claim.ControllerToken(project)
+	failedAt := &atomic.Int64{}
+	failedAt.Store(-1)
+	d := startDaemonLogging(t, cfg, o, slog.New(keeperSawFailure{Handler: quietLogger().Handler(), token: token,
+		spawns: func() int { return controllerSpawns(rt, token) }, failedAt: failedAt, failed: func() { clock.pass(time.Hour) }}))
 	launch := controllerLaunched(t, rt, token)
 	registeredLaunch(t, d, &record, launch, "ses_controller")
 	refused := fake.SpawnResult{Err: errors.New("the session table holds no such session")}
@@ -287,6 +294,8 @@ type keeperSawFailure struct {
 	spawns func() int
 	// failedAt is that count, -1 until the line is logged.
 	failedAt *atomic.Int64
+	// failed, where set, runs once, when the line is first logged: before the keeper's retry.
+	failed func()
 }
 
 func (h keeperSawFailure) Handle(ctx context.Context, r slog.Record) error {
@@ -302,7 +311,9 @@ func (h keeperSawFailure) Handle(ctx context.Context, r slog.Record) error {
 			return true
 		})
 		if token == string(h.token) && state == string(supervise.StateFailed) {
-			h.failedAt.CompareAndSwap(-1, int64(h.spawns()))
+			if h.failedAt.CompareAndSwap(-1, int64(h.spawns())) && h.failed != nil {
+				h.failed()
+			}
 		}
 	}
 	return h.Handler.Handle(ctx, r)
@@ -320,7 +331,10 @@ func (h keeperSawFailure) WithGroup(name string) slog.Handler {
 
 // A controller whose launches run out of their budget fails, as any claim does, and nothing in the
 // machine relaunches a failed claim. The keeper does: after its wait it retries the claim with fresh
-// budgets, so the project is never left without a controller for good.
+// budgets, so the project is never left without a controller for good. The refused launches fill
+// the controller's hour of failed launches, which the keeper's retry does not clear,
+// so the machines' clock moves an hour on when the keeper first finds
+// the claim failed, before its retry.
 func TestTheKeeperRetriesAControllerWhoseLaunchesRanOut(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -329,7 +343,8 @@ func TestTheKeeperRetriesAControllerWhoseLaunchesRanOut(t *testing.T) {
 	refused := errors.New("the cluster refused the Sandbox")
 	rt.ScriptSpawn(fake.SpawnResult{Err: refused}, fake.SpawnResult{Err: refused}, fake.SpawnResult{Err: refused})
 	o := fakeRuntime(rt, &built{})
-	o.orphanSweep, o.controllerRetry = 50*time.Millisecond, 200*time.Millisecond
+	clock := &hourClock{}
+	o.orphanSweep, o.controllerRetry, o.clock = 50*time.Millisecond, 200*time.Millisecond, clock
 	project, err := claim.ProjectToken(cfg.Project)
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +355,7 @@ func TestTheKeeperRetriesAControllerWhoseLaunchesRanOut(t *testing.T) {
 	failedAt := &atomic.Int64{}
 	failedAt.Store(-1)
 	log := slog.New(keeperSawFailure{Handler: quietLogger().Handler(), token: token,
-		spawns: func() int { return controllerSpawns(rt, token) }, failedAt: failedAt})
+		spawns: func() int { return controllerSpawns(rt, token) }, failedAt: failedAt, failed: func() { clock.pass(time.Hour) }})
 	d := startDaemonLogging(t, cfg, o, log)
 	testwait.Eventually(t, "the controller's refused launches to fail its claim", func() bool {
 		return failedAt.Load() >= 0

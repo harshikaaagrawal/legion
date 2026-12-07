@@ -49,7 +49,7 @@ func TestTheMergersAskEndsTheImplementersAskOfTheSameHead(t *testing.T) {
 			t.Fatalf("after the implementer's completion the issue is in %s, want retro", got)
 		}
 		why := record.ConflictCheckNotGreen
-		want := []record.MergeForwardMessage{implementerAsked(phase.Implementing, why), withdrawnIn(phase.Retro, why)}
+		want := []record.MergeForwardMessage{withChecks(implementerAsked(phase.Implementing, why), "ci"), withdrawnIn(phase.Retro, why)}
 		if got := mergeForwardMessages(t, pool); !reflect.DeepEqual(got, want) {
 			t.Errorf("after the move into the retro the merge-forward messages are %+v, want %+v", got, want)
 		}

@@ -120,17 +120,19 @@ type envoyEnvelope struct {
 	TraceID        string `json:"trace_id"`
 }
 
-// decodeMessage decodes the Envoy envelope first, then the subject's source-specific payload.
-// project is the daemon's Dispatch project: another project's issue event is a nil Fact. An issue
-// event's project is decided from the issue key its subject names before the envelope is read, so
-// a message of another project's that does not decode is no give-up of this daemon's, and no
-// record of it (every daemon hears every project's issue events). A name in neither form goes on to
-// the decode, which refuses it (errIssueNameInNeitherForm). repositories are its configured
-// repositories: a GitHub event whose payload names another repository is a nil Fact, whatever
-// subject carried it.
-func decodeMessage(subject, project string, repositories []ghrepo.Repository, data []byte) (decodedMessage, error) {
-	if key, legacy, ok := subjectforms.IssueEventKey(subject); ok && !projectIssueKey(key, project) {
-		return decodedMessage{LegacyName: legacy}, nil
+// decodeMessage checks the envelope, then decodes the subject's payload. An issue event of
+// another project is decided from the issue key its subject names before the envelope is read: it
+// is a ForeignIssue only where rankWatch, admission's watch of its rank read (nil for none), takes
+// it, and no fact otherwise, and one that does not decode is no fact either, so another project's
+// message is never a give-up of this daemon's (decodeWatchedForeignIssue). For GitHub, an event
+// outside the configured repositories is no fact.
+func decodeMessage(subject, project string, repositories []ghrepo.Repository, data []byte, rankWatch func(string, []string) bool) (decodedMessage, error) {
+	key, legacy, issueSubject := subjectforms.IssueEventKey(subject)
+	if issueSubject && !projectIssueKey(key, project) {
+		if rankWatch == nil {
+			return decodedMessage{LegacyName: legacy}, nil
+		}
+		return decodeWatchedForeignIssue(key, project, legacy, data, rankWatch), nil
 	}
 	var envelope envoyEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
@@ -143,7 +145,6 @@ func decodeMessage(subject, project string, repositories []ghrepo.Repository, da
 	var fact Fact
 	var unread []string
 	var err error
-	var legacy bool
 	var refused *checksRefusal
 	var foreign *foreignHead
 	switch {
@@ -156,7 +157,15 @@ func decodeMessage(subject, project string, repositories []ghrepo.Repository, da
 		if envelope.Source != "dispatch" {
 			return decodedMessage{}, fmt.Errorf("Dispatch subject has envelope source %q", envelope.Source)
 		}
-		fact, unread, legacy, err = decodeDispatchFact(subject, project, envelope.Payload)
+		if !issueSubject {
+			return decodedMessage{}, fmt.Errorf("%w: %s", errIssueNameInNeitherForm, subject)
+		}
+		fact, unread, err = decodeDispatchIssueEvent(key, project, envelope.Payload)
+	case strings.HasPrefix(subject, projectTopicPrefix):
+		if envelope.Source != "dispatch" {
+			return decodedMessage{}, fmt.Errorf("Dispatch subject has envelope source %q", envelope.Source)
+		}
+		fact, err = decodeProjectUpdate(subject, envelope.Payload)
 	case strings.HasPrefix(subject, "notifications.github."):
 		if envelope.Source != "github" {
 			return decodedMessage{}, fmt.Errorf("GitHub subject has envelope source %q", envelope.Source)
@@ -170,8 +179,24 @@ func decodeMessage(subject, project string, repositories []ghrepo.Repository, da
 	if err != nil {
 		return decodedMessage{}, err
 	}
-	return decodedMessage{Source: envelope.Source, EventID: envelope.factID(), Fact: fact, Unread: unread, LegacyName: legacy, Refused: refused,
+	eventID := envelope.factID()
+	if _, rank := fact.(ProjectUpdated); rank {
+		eventID = rankEventID(project, eventID)
+	}
+	return decodedMessage{Source: envelope.Source, EventID: eventID, Fact: fact, Unread: unread, LegacyName: legacy, Refused: refused,
 		ForeignHead: foreign}, nil
+}
+
+// rankEventID is the processed-event id of a rank input that more than one project's daemon
+// applies: a project's `project.updated`, which its own daemon and each daemon whose decision read
+// its setting hear, and another project's issue event a rank watch takes (ForeignIssue). The
+// processed events of every daemon of one database share one table keyed by source and event id
+// (record.Store.MarkProcessed), so the id names the daemon's own project: without it the first
+// daemon to apply the event would make it a duplicate for the others, and their decisions would
+// stand on an input that moved. An issue event of the daemon's own project keeps Dispatch's id,
+// since one daemon alone applies it.
+func rankEventID(project, eventID string) string {
+	return "rank:" + project + ":" + eventID
 }
 
 func (e envoyEnvelope) valid() error {
@@ -332,6 +357,62 @@ func roleOfProject(role, project string) (string, bool) {
 	return name, (legacy || named == project) && strings.HasPrefix(name, "legion-"+token+"-")
 }
 
+const projectTopicPrefix = "notifications.dispatch.project."
+
+func projectUpdatedSubject(project string) string {
+	return projectTopicPrefix + project + ".project.updated"
+}
+
+// decodeProjectUpdate reads the project and sequence from the event, not its subject.
+func decodeProjectUpdate(subject, payload string) (Fact, error) {
+	var event struct {
+		Type    string          `json:"type"`
+		Project string          `json:"project"`
+		Seq     int64           `json:"seq"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		return nil, fmt.Errorf("decode Dispatch project event: %w", err)
+	}
+	if event.Type != "project.updated" {
+		return nil, nil
+	}
+	if !claim.IsProjectKey(event.Project) || event.Seq <= 0 || subject != projectUpdatedSubject(event.Project) || !isJSONObject(event.Payload) {
+		return nil, fmt.Errorf("invalid Dispatch project.updated event")
+	}
+	return ProjectUpdated{Project: event.Project, Seq: event.Seq}, nil
+}
+
+// decodeWatchedForeignIssue is another project's issue event as admission's rank read takes it
+// (decodeMessage): a ForeignIssue of the fields that read needs, its key, sequence, status and
+// blockers, where watch takes the key or one of its blockers, and no fact otherwise. Another
+// project's message is never a give-up of this daemon's, so a message that does not decode, or
+// whose event names no issue row, is no fact too; an event type other than an issue's own
+// changes no rank. daemon is the daemon's own project, which the fact's processed-event id names
+// (rankEventID).
+func decodeWatchedForeignIssue(key, daemon string, legacy bool, data []byte, watch func(string, []string) bool) decodedMessage {
+	none := decodedMessage{LegacyName: legacy}
+	var envelope envoyEnvelope
+	if json.Unmarshal(data, &envelope) != nil || envelope.valid() != nil || envelope.Source != "dispatch" {
+		return none
+	}
+	var event struct {
+		Type     string `json:"type"`
+		IssueKey string `json:"issue_key"`
+		Seq      int64  `json:"seq"`
+		Payload  struct {
+			Status   string   `json:"status"`
+			Blockers []string `json:"blocked_by"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal([]byte(envelope.Payload), &event) != nil || !isIssueEvent(event.Type) ||
+		event.IssueKey != key || event.Seq <= 0 || event.Payload.Status == "" || !watch(key, event.Payload.Blockers) {
+		return none
+	}
+	fact := ForeignIssue{Key: key, Seq: event.Seq, Status: event.Payload.Status, Blockers: event.Payload.Blockers}
+	return decodedMessage{Source: envelope.Source, EventID: rankEventID(daemon, envelope.factID()), Fact: fact, LegacyName: legacy}
+}
+
 type dispatchEvent struct {
 	ID       int64  `json:"id"`
 	IssueKey string `json:"issue_key"`
@@ -363,18 +444,6 @@ func (e dispatchEvent) mark() record.EventMark {
 // broker token proves with it on (dispatch.WritesAs).
 func (e dispatchEvent) daemonActor() bool {
 	return e.Actor.Kind == "session" && e.Actor.ID == dispatch.DaemonSession(e.IssueKey)
-}
-
-// decodeDispatchFact decodes one Dispatch issue event of project from its name in either form
-// (subjectforms.IssueEventKey), reporting whether the name was the old one. A name that carries
-// its key in neither form is poison (errIssueNameInNeitherForm).
-func decodeDispatchFact(subject, project, payload string) (Fact, []string, bool, error) {
-	key, legacy, ok := subjectforms.IssueEventKey(subject)
-	if !ok {
-		return nil, nil, false, fmt.Errorf("%w: %s", errIssueNameInNeitherForm, subject)
-	}
-	fact, unread, err := decodeDispatchIssueEvent(key, project, payload)
-	return fact, unread, legacy, err
 }
 
 // decodeDispatchIssueEvent decodes one Dispatch event of issue key, for project. The stream carries
@@ -710,6 +779,7 @@ func decodeDispatchEvent(event dispatchEvent, unread *[]string) (Fact, error) {
 			ResultID string `json:"result_id"`
 			Check    string `json:"check_block_id"`
 			Verdict  string `json:"verdict"`
+			Commit   string `json:"commit_sha"`
 		}
 		if err := json.Unmarshal(event.Payload, &result); err != nil {
 			return nil, fmt.Errorf("decode Dispatch %s payload: %w", event.Type, err)
@@ -720,7 +790,7 @@ func decodeDispatchEvent(event dispatchEvent, unread *[]string) (Fact, error) {
 		if result.Check == "" {
 			*unread = append(*unread, event.Type+" has no check_block_id")
 		}
-		changed := DispatchResultChanged{Key: event.IssueKey, Seq: event.Seq, ResultID: result.ResultID, Check: result.Check}
+		changed := DispatchResultChanged{Key: event.IssueKey, Seq: event.Seq, ResultID: result.ResultID, Check: result.Check, Commit: result.Commit}
 		if event.Type == "result.recorded" {
 			if result.Verdict == "" {
 				*unread = append(*unread, "result.recorded has no verdict")

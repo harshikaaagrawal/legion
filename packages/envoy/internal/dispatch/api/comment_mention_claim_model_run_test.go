@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing/synctest"
@@ -17,6 +18,13 @@ import (
 // and what it checks): a run's bubble and the sender in it, the model's clock and the claim
 // rules it restates from their SQL, the statements of the sender's sends, re-reads and the
 // delivery sweep, and the start and settling of the sender's goroutines.
+
+// cmLogs is the discarding logger every model run's mention sender writes to. The sender logs
+// every lost answer and failed read at ERROR, which the model makes by the thousand; a handler
+// that is never enabled drops each record before slog builds it, where a text handler writing to
+// io.Discard formatted every one first. One logger serves every run, since a run is made for
+// every edge the search walks.
+var cmLogs = slog.New(slog.DiscardHandler)
 
 func newCmRun(v cmVariant, periods int, tracing bool) *cmRun {
 	lifetime, stop := context.WithCancel(context.Background())
@@ -43,7 +51,7 @@ func newCmRun(v cmVariant, periods int, tracing bool) *cmRun {
 			return false
 		}
 	}
-	r.sender = newMentionSender(lifetime, 1000*time.Hour,
+	r.sender = newMentionSender(lifetime, cmLogs, 1000*time.Hour,
 		func(_ context.Context, item mentionSend) (mentionSend, bool) {
 			reply := make(chan cmAnswer, 1)
 			if arrive(cmArrival{item: item, try: reply}) {

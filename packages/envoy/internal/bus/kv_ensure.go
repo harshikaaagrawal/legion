@@ -58,7 +58,8 @@ func namedRequest(request string, err error) error {
 // cluster electing a leader, or a member catching up, takes as long as the machine makes it take,
 // and no shorter clock may decide that a start failed. The error at the end of ctx or of the guard
 // names the step that was waiting and what it last read, with ctx's cause wrapped
-// (context.DeadlineExceeded, context.Canceled or the guard's errHangGuard).
+// (context.DeadlineExceeded, context.Canceled or the guard's errHangGuard). The guard is
+// startHangGuard unless the client that owns conn set another (WithStartHangGuard).
 //
 // A lookup or a create the server leaves unanswered is sent again rather than waited out for
 // longer (sentAgain): nats.go sends each request once, and a member answers neither while its
@@ -75,7 +76,7 @@ func namedRequest(request string, err error) error {
 // known-session bucket's open waits 2 s (internal/session/known.go, knownBucketOpenWait). That
 // wait bounds one send and not one step of this call: a step is sent again until it is answered,
 // ctx ends or the guard passes, and a send in flight then is abandoned with its answer dropped
-// (Bounded). So where the server answers nothing at all, the call costs startHangGuard and ends
+// (Bounded). So where the server answers nothing at all, the call costs its hang guard and ends
 // naming the step that drew no answer and how many sends it made.
 //
 // A request the server refuses under the connection's grant is not sent again, since it would be
@@ -124,14 +125,17 @@ func namedRequest(request string, err error) error {
 // Its lines, the WARNs of its waits and of a request it sends again, go where the client that owns
 // conn writes, and where slog.Default() points at each line when no client owns it (loggerOwning),
 // and its hang guard and the limits of its reads run on that client's clock, the real one when no
-// client owns conn (WithClock, ownClock): it looks that client up once (clientOwning).
+// client owns conn (WithClock, ownClock), and the guard is that client's (WithStartHangGuard,
+// ownStartGuard), startHangGuard when no client owns conn or it set none: it looks that client up
+// once (clientOwning).
 func EnsureKeyValue(ctx context.Context, conn *nats.Conn, js nats.JetStreamContext, config *nats.KeyValueConfig) (KeyValue, error) {
 	owner := clientOwning(conn)
-	return ensureKeyValue(withWaitClock(ctx, owner.ownClock()), owner.log(), startHangGuard, conn, js, config)
+	return ensureKeyValue(withWaitClock(ctx, owner.ownClock()), owner.log(), owner.ownStartGuard(), conn, js, config)
 }
 
 // ensureKeyValue is EnsureKeyValue with guard, its hang guard, named by the caller: a test of the
-// guard shortens it, and every other caller is EnsureKeyValue, which passes startHangGuard. Its
+// guard shortens it, and every other caller is EnsureKeyValue, which passes the start's hang guard
+// of the client that owns conn (ownStartGuard), startHangGuard unless that client set another. Its
 // lines go to logger. The guard and the limits of its reads run on the clock ctx carries
 // (withWaitClock), the real one when it carries none: EnsureKeyValue's is the clock of the client
 // that owns conn.
@@ -452,13 +456,14 @@ func copiesBehind(info *nats.StreamInfo, replicas int) string {
 // RequestTimeout, since a pass has no start behind it and its next tick asks again. Its lines go
 // where EnsureKeyValue's go: to the logger of the client that owns conn (loggerOwning), and its hang
 // guard and the limits of its reads run on that client's clock, the real one when no client owns
-// conn (WithClock, ownClock), the client looked up once (clientOwning).
+// conn (WithClock, ownClock), and the guard is that client's, startHangGuard unless it set another
+// (WithStartHangGuard, ownStartGuard), the client looked up once (clientOwning).
 func SetKeyValueMaxAge(ctx context.Context, conn *nats.Conn, js nats.JetStreamContext, bucket string, maxAge time.Duration) (time.Duration, error) {
 	if maxAge <= 0 {
 		return 0, nil
 	}
 	owner := clientOwning(conn)
-	ctx, cancel := hangGuard(withWaitClock(ctx, owner.ownClock()), startHangGuard)
+	ctx, cancel := hangGuard(withWaitClock(ctx, owner.ownClock()), owner.ownStartGuard())
 	defer cancel()
 	ctx = withReadLimit(ctx)
 	js = readsRefusals(conn, namedJetStream(conn, js))

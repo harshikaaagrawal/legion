@@ -29,17 +29,19 @@ name: Dispatch unit suite repeated
 # file and the row it was in.
 # why: .github/ci-notes/dispatch-unit-repeat.md#a-legs-deadline-and-what-a-stopped-leg-names
 #
-# Why a workflow of its own. GitHub starts a `schedule` from the default branch alone. It offers
-# `workflow_dispatch` only once the default branch holds the file. After that,
+# Why a workflow of its own. GitHub starts a `schedule` from the default branch alone, and offers
+# `workflow_dispatch` only once the default branch holds the file, which it does. So
 # `gh workflow run dispatch-unit-repeat.yaml --ref <branch>` runs a branch's copy, as
-# dispatch-browser-nightly.yaml says of its own. Until this file is on the default branch, the
-# `pull_request` trigger is the only way to run it. That trigger is filtered to this file, the tool
-# and its progress preload, and the web-cold lane's preload, so it also runs the job on a later
-# change to any of them before the merge, and on no other pull request. Main's ruleset does not
-# require its check, so it gates nothing. The other route was a job in
-# dispatch-browser-nightly.yaml. That would need a third cron there and an `if:` on that file's
-# two jobs, since both of its crons start every job. And a dispatch of that file to prove this job
+# dispatch-browser-nightly.yaml says of its own. The workflow takes no `pull_request` trigger: a
+# pull request that changes this file, the tool (packages/dispatch/e2e/tools/unit-repeat.ts), its
+# progress preload (packages/dispatch/e2e/tools/unit-repeat-progress.ts) or the web-cold lane's
+# preload (packages/dispatch/web/src/__tests__/hold-lazy-loads.ts) starts no run, and its author
+# runs that command when the change needs a run before the merge. Main's ruleset does not require
+# this workflow's check, so it gates nothing. The other route was a job in
+# dispatch-browser-nightly.yaml. That would need a third cron there and an `if:` on that file's two
+# jobs, since both of its crons start every job. And a dispatch of that file to prove this job
 # would start the eight-runner full browser lane beside it.
+# why: .github/ci-notes/dispatch-unit-repeat.md#why-a-pull-request-starts-no-run
 #
 # Why 20 reruns a web or harness leg and three legs a lane. Under one seed every rerun repeats one
 # order (Bun 1.4.4, measured when this workflow was written). So the reruns find a row that fails
@@ -78,11 +80,9 @@ name: Dispatch unit suite repeated
 # never adds it. A row that failed from the leg's load can pass there, and the same section of
 # docs/testing.md says what it needs.
 #
-# What it costs. One scheduled run a week of nine legs, one run of nine legs on each push to a pull
-# request that changes this file, the tool, its progress preload or the web-cold lane's preload,
-# and any `workflow_dispatch`. Every leg runs on a standard GitHub-hosted runner, and this
-# repository is public. GitHub's "Billing and usage" page
-# (https://docs.github.com/en/actions/concepts/billing-and-usage, which the runner pricing
+# What it costs. One scheduled run a week of nine legs, and any `workflow_dispatch`. Every leg runs
+# on a standard GitHub-hosted runner, and this repository is public. GitHub's "Billing and usage"
+# page (https://docs.github.com/en/actions/concepts/billing-and-usage, which the runner pricing
 # reference, https://docs.github.com/en/billing/reference/actions-runner-pricing, links) says:
 # "GitHub Actions usage is free for standard GitHub-hosted runners in public repositories". In
 # runner minutes, each leg's job rounded up to a whole minute as GitHub bills it, the 31 runs that
@@ -97,24 +97,15 @@ on:
     # would queue with them for the account's runners. Off the hour, as codeql.yaml's cron is.
     - cron: "23 9 * * 6"
   workflow_dispatch:
-  # This file, the tool and its progress preload, and the web-cold lane's preload alone: the run
-  # that proves a change to any of them before main has it.
-  pull_request:
-    paths:
-      - .github/workflows/dispatch-unit-repeat.yaml
-      - packages/dispatch/e2e/tools/unit-repeat.ts
-      - packages/dispatch/e2e/tools/unit-repeat-progress.ts
-      - packages/dispatch/web/src/__tests__/hold-lazy-loads.ts
 
-# A newer push to a pull request cancels the older run, waiting or running: its report answers
-# for a head the pull request no longer has. A running scheduled or dispatched run is never
-# cancelled. At most one more run of the group waits behind it, and a newer run replaces a waiting
+# A running scheduled or dispatched run is never cancelled, so each of its legs ends with its
+# report. At most one more run of the group waits behind it, and a newer run replaces a waiting
 # one. GitHub's "Control the concurrency of workflows and jobs" page says: "When a new job or
 # workflow run is queued, any existing pending job or workflow run in the same group is canceled
 # and replaced".
 concurrency:
   group: dispatch-unit-repeat-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 # The job clones the repository and uploads an artifact of its own run. Neither needs more.
 permissions:

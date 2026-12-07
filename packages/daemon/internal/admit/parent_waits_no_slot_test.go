@@ -630,6 +630,7 @@ func pnAsksTheBaseMergeRun(t *testing.T, path pnTestingPath, kind pnParentKind) 
 // the hand-over, the held list and the stalled measure). Every case runs through the workflow
 // engine and the admission pass as the daemon runs them.
 func TestParentWaitsHoldsNoSlotAndComesBack(t *testing.T) {
+	t.Parallel()
 	// The first case is the check's own run of the wait. Its first read is what the negative
 	// control fails at: with no child open, the implementer's completion moves the parent to
 	// testing, which keeps its slot.

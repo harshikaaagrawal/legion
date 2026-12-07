@@ -304,6 +304,7 @@ export function NodeRow({
       data-current-point={current}
       data-editable={editable ? "" : undefined}
       data-folded-count={folded}
+      data-issue-comment-result={node.type === "comment" ? node.source?.id : undefined}
       data-node-context={context ? "" : undefined}
       data-node-id={node.id}
       data-node-row=""

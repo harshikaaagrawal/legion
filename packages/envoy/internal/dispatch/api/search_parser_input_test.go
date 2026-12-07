@@ -195,6 +195,8 @@ func TestSearchHandsTheParserNoRunJoinedAcrossAnAskBlock(t *testing.T) {
 	// one run of 600; then a plain run of 600, which reaches the parser whole if a path reads the
 	// text raw, though it removes no ask block.
 	text := strings.Repeat(strings.Repeat("a_", 15)+":::ask{}:::", 40) + "\n\n" + strings.Repeat("a_", 600)
+	// A title that holds a plain run of 400, which the duplicate check reads for its snippet too.
+	retitled := "Parser input, retitled " + strings.Repeat("a_", 400)
 	const insertVersion = `insert into artifact_versions (artifact_id, number, markdown, authors) values ($1, 1, $2, '[]')`
 	for _, row := range []struct {
 		name      string
@@ -204,14 +206,14 @@ func TestSearchHandsTheParserNoRunJoinedAcrossAnAskBlock(t *testing.T) {
 	}{
 		{"a document version", insertVersion, []any{notesID, text}, []string{"artifact_versions_search"}},
 		{"a version of an issue's spec", insertVersion, []any{specID, text}, []string{"artifact_versions_search", "artifact_versions_issues_search"}},
-		{"a retitle of an issue with that spec", `update issues set title = $1 where key = 'PARSE-1'`, []any{"Parser input, retitled"}, []string{"issues_search"}},
+		{"a retitle of an issue with that spec", `update issues set title = $1 where key = 'PARSE-1'`, []any{retitled}, []string{"issues_search"}},
 		{"a comment", `insert into comments (issue_key, author, body) values ('PARSE-1', '` + actor + `', $1)`, []any{text}, []string{"comments_search"}},
 		{"an ask", `insert into asks (issue_key, author, question) values ('PARSE-1', '` + actor + `', $1)`, []any{text}, []string{"asks_search"}},
 		{"a message", `insert into messages (issue_key, author, body) values ('PARSE-1', '{"kind":"session","id":"s1"}', $1)`, []any{text}, []string{"messages_search"}},
 		// A statement's own call to search_vector has search_vector outermost.
 		{"the related-item picker", relatedTermsSQL, []any{"PARSE", text, "", nil, "Parser input"}, []string{"search_vector"}},
-		// The issue's own title, so the issue is a candidate and its spec is compared.
-		{"the duplicate check", duplicateEqualLexemesQuery, []any{"PARSE", "Parser input, retitled", text, []string{}, headlineOptions}, []string{"search_vector"}},
+		// The issue's own title, so the issue is a candidate, its spec is compared and its title read.
+		{"the duplicate check", duplicateEqualLexemesQuery, []any{"PARSE", retitled, text, []string{}}, []string{"search_vector"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			take()

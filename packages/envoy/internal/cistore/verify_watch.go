@@ -118,11 +118,14 @@ var errVerifyWatchEnded = errors.New("cistore: the watch of the verify requests 
 var errVerifyWatchDown = errors.New("cistore: the watch of the verify requests does not follow the bucket")
 
 // NewVerifyWatch returns the watch of the verify requests a process keeps, which watches nothing
-// until a writer bound over it lists them. Its watcher logs through logger.
-func NewVerifyWatch(logger *logging.Logger) *VerifyWatch {
+// until a writer bound over it lists them. Its watcher logs through logger. Any options are added
+// after the watch's own kvwatch options, so a test can drive the watcher's waits on a clock of its
+// own (kvwatch.WithAfterFunc, kvwatch.WithScanIdleAfterFunc, kvwatch.WithNow).
+func NewVerifyWatch(logger *logging.Logger, options ...kvwatch.Option) *VerifyWatch {
 	return &VerifyWatch{
 		logger:   logger,
 		requests: kvwatch.NewCopy(kvwatch.Rows[verifyEntry]{Decode: decodeVerifyRequest}),
+		options:  slices.Clone(options),
 	}
 }
 

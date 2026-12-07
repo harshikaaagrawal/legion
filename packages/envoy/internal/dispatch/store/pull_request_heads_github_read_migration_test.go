@@ -18,11 +18,9 @@ const pullRequestHeadsGitHubReadVersion = 20261130131122
 // (attribution_rule 0). A write of that release that changes no fact, and a stamp of checked_at
 // alone, keep the mark, and so does a write that names a new mark.
 func TestMigrationMarksNoStoredHeadAndAWriteOfTheReleaseBeforeTakesTheMarkAway(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	store := openEmptyTestStore(t)
-	if err := store.migrate(ctx, migrationsThrough(t, pullRequestHeadsGitHubReadVersion-1)); err != nil {
-		t.Fatalf("migrate through %d: %v", pullRequestHeadsGitHubReadVersion-1, err)
-	}
+	store := openMigratedTestStore(t, pullRequestHeadsGitHubReadVersion-1)
 	ahead := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	if _, err := store.Pool.Exec(ctx, `
 		insert into pull_request_heads (repo, number, head_sha, state, event_at, checked_at, attribution_rule)

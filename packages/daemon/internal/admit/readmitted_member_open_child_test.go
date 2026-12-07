@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sjawhar/legion/daemon/internal/claim"
+	"github.com/sjawhar/legion/daemon/internal/intake"
 	"github.com/sjawhar/legion/daemon/internal/phase"
 	"github.com/sjawhar/legion/daemon/internal/record"
 	"github.com/sjawhar/legion/daemon/internal/supervise"
@@ -32,6 +33,7 @@ const rmOpenChild = "LEGION-310"
 // role of it that ran, with no task, and the start of its step. The other members come back as
 // #5303 brings them back either way.
 func TestAReadmittedMemberWithAnOpenChildComesBackWaitingOnIt(t *testing.T) {
+	t.Parallel()
 	for _, run := range []struct {
 		name  string
 		first func(t *testing.T, pool *pgxpool.Pool, admission *Admission)
@@ -216,6 +218,7 @@ func stepStarts(t *testing.T, pool *pgxpool.Pool, key string) []record.StepRecor
 // The control row has no open Dispatch child anywhere: the member's worker is launched at the
 // promotion beside the root's, and the pass after it leaves the root in implementing, told nothing.
 func TestAPromotedCarriedRootStartsItsPhaseWhileAMemberUnderItWaitsOnItsChild(t *testing.T) {
+	t.Parallel()
 	for _, gate := range []struct {
 		name string
 		open bool
@@ -244,7 +247,12 @@ func TestAPromotedCarriedRootStartsItsPhaseWhileAMemberUnderItWaitsOnItsChild(t 
 					seedMirrorChild(t, pool, crOpenChild, "backlog", crMember)
 				}
 
-				spPass(t, pool, admission)
+				spPassBeforeRank(t, pool, admission)
+				ask := rankAsk(t, admission)
+				answer := buildTestRank(t, pool, admission, ask, record.PriorityFirst)
+				applyTestRank(t, pool, admission, intake.RankDecisionRead{Ask: ask, Answer: &answer})
+				// Inspect the promotion itself. A subsequent rank answer is another pass:
+				// it may stop the root on its open child before the outbox delivers this start.
 
 				// 1. The root's carried implementing starts, open child or not.
 				root := issue(t, pool, crRoot)
@@ -315,6 +323,7 @@ func TestAPromotedCarriedRootStartsItsPhaseWhileAMemberUnderItWaitsOnItsChild(t 
 // the stop does not leave the member to it (startsMembersThisPass). The control row is the same
 // tree with no open child, whose member stays in implementing, told nothing.
 func TestAMemberOfARootAnEarlierReleasePromotedStopsOnItsOpenChildOnTheFirstPass(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name  string
 		child bool

@@ -67,6 +67,7 @@ func senderArgs(text string) []string {
 // core.CheckSenderLimit refuses stops the constructor with the InputError naming listener's input,
 // before anything but the test's provider registers.
 func TestNatsHubListenerSenderMessageLimit(t *testing.T) {
+	t.Parallel()
 	for _, row := range senderLimitRenderings {
 		t.Run("gcp:NatsHub renders "+row.name, func(t *testing.T) {
 			args := exampleArgs()
@@ -96,6 +97,7 @@ func TestNatsHubListenerSenderMessageLimit(t *testing.T) {
 // environment exactly as tailnet.listener gives it. A limit core.CheckSenderLimit refuses stops
 // the constructor with the InputError naming tailnet.listener's input, before anything registers.
 func TestClusteredNatsHubListenerSenderMessageLimit(t *testing.T) {
+	t.Parallel()
 	for _, row := range senderLimitRenderings {
 		t.Run("gcp:ClusteredNatsHub renders "+row.name, func(t *testing.T) {
 			args := clusteredArgs()
@@ -126,6 +128,7 @@ func TestClusteredNatsHubListenerSenderMessageLimit(t *testing.T) {
 // before anything but the test's providers registers: the resolver checks it, since the
 // listener's environment renders only once natsUrl resolves, and names its refusals natsUrl's.
 func TestDispatchListenerSenderMessageLimit(t *testing.T) {
+	t.Parallel()
 	for _, row := range senderLimitRenderings {
 		t.Run("gcp:Dispatch renders "+row.name, func(t *testing.T) {
 			args := dispatchArgs()

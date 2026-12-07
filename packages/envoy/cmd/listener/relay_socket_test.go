@@ -20,6 +20,7 @@ import (
 	"github.com/sjawhar/envoy/internal/bus"
 	"github.com/sjawhar/envoy/internal/cipher/oauthwire"
 	"github.com/sjawhar/envoy/internal/ciphertoken"
+	"github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/logging"
 	"github.com/sjawhar/envoy/internal/testnats"
@@ -189,7 +190,7 @@ func TestAProbeOfASocketIsNeitherForwardedNorAnswered(t *testing.T) {
 
 	prober := rig.client
 	logger := logging.NewWithWriter("prober", &bytes.Buffer{})
-	if !probeSessionConnection(t.Context(), prober, session, logger) {
+	if !probeSessionConnection(t.Context(), clock.Real(), prober, session, logger) {
 		t.Fatal("the probe of a session whose socket subscribes its relay subject read stopped, want connected")
 	}
 	client.none(500*time.Millisecond, "the connection probe")
@@ -200,7 +201,7 @@ func TestAProbeOfASocketIsNeitherForwardedNorAnswered(t *testing.T) {
 	waitFor(t, "the replica to drop the socket's subscription", func() bool {
 		return rig.client.Connection().NumSubscriptions() == held
 	})
-	if probeSessionConnection(t.Context(), prober, session, logger) {
+	if probeSessionConnection(t.Context(), clock.Real(), prober, session, logger) {
 		t.Fatal("the probe of a session whose socket closed read connected, want stopped")
 	}
 }

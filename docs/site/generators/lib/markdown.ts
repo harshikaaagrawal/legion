@@ -33,18 +33,13 @@ export function fence(text: string): string {
 }
 
 interface Page {
-  /** Where the page goes under the content directory, such as `dispatch/reference/api.md`. */
   path: string;
   title: string;
   description: string;
-  /** The repository files the page is generated from, named in its opening notice. */
   sources: readonly string[];
-  /** The page's Markdown below the notice. */
   body: () => string;
 }
 
-/** Writes a generated page into the content directory the generator was given as its one
- *  argument: frontmatter, a notice naming the source files and the generator, then the body. */
 export function writePage({ path, title, description, sources, body }: Page): void {
   const generator = relative(REPO_ROOT, Bun.main);
   const [contentDir, ...extra] = process.argv.slice(2);

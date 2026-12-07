@@ -71,6 +71,7 @@ func TestEachCardRuleHasARowForEveryPhase(t *testing.T) {
 // and both columns, so such a table stops the package at start (PhaseColumns is read off Columns
 // then) rather than put a card in one column and its hours under another.
 func TestEachPhaseIsInOneColumn(t *testing.T) {
+	t.Parallel()
 	listed := 0
 	for _, column := range Columns {
 		for _, phase := range column.Phases {
@@ -115,6 +116,7 @@ func TestEachPhaseIsInOneColumn(t *testing.T) {
 // this change — an issue in the merger's hands — and a board that drew it nowhere would hide the
 // change's whole effect from the one view an operator watches.
 func TestTheWaitForAMergedIssuesChecksHasAColumnOfItsOwn(t *testing.T) {
+	t.Parallel()
 	column, named := PhaseColumns["verifying"]
 	if !named || column != "verifying" {
 		t.Fatalf("PhaseColumns[\"verifying\"] = %q (named %v), want the column %q of its own", column, named, "verifying")
@@ -186,6 +188,7 @@ var slotUseRows = []slotUseRow{
 // them, over a row for every phase; a P0 holder above the cap answers as every slot holder does
 // (slotUseRows).
 func TestSlotUseAnswersOneUsePerSlotState(t *testing.T) {
+	t.Parallel()
 	for _, want := range slotUseRows {
 		if use := SlotUse(want.phase, want.roles, want.slot, want.childWorks); use != want.use {
 			t.Errorf("%s: SlotUse(%s) = %q, want %q", want.name, want.phase, use, want.use)
@@ -341,6 +344,7 @@ var cardWaitingRows = []waitingRow{
 // the line nor the Queue holds it. The issues a blocker link holds, and a parent's open children,
 // are on every wait, whatever the reason the rule answers.
 func TestCardWaitingAnswersOneReasonPerWait(t *testing.T) {
+	t.Parallel()
 	for _, want := range cardWaitingRows {
 		waiting := CardWaiting(want.in)
 		if want.reason == "" {
@@ -419,6 +423,7 @@ var columnRows = []columnRow{
 // `admitted` and hold no slot, which is the fallback both the board and the stored facts read
 // here.
 func TestColumnAnswersTheQueueForEachStateOfTheWaitingLine(t *testing.T) {
+	t.Parallel()
 	for _, want := range columnRows {
 		if column := ColumnOf(want.phase, want.slot, want.queued); column != want.column {
 			t.Errorf("%s: ColumnOf(%s) = %q, want %q", want.name, want.phase, column, want.column)

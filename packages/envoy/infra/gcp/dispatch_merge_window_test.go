@@ -16,6 +16,7 @@ const dispatchMergeWindowImage = "example.invalid/envoy-merge-window@sha256:89ab
 // names none to the app; with it, the worker's Deployment, Service and NetworkPolicy render, and
 // the app's environment names the Service.
 func TestConstructMergeWindow(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		name := "absent"
 		if enabled {
@@ -84,6 +85,7 @@ func TestConstructMergeWindow(t *testing.T) {
 }
 
 func TestMergeWindowRepositoriesRender(t *testing.T) {
+	t.Parallel()
 	const variable = "DISPATCH_MERGE_WINDOW_REPOS"
 	for _, row := range []struct {
 		name      string
@@ -164,6 +166,7 @@ func TestMergeWindowRepositoriesRender(t *testing.T) {
 // is one of mergeWindowRepos, compared as Dispatch compares them, without case, named once, and
 // each cap is at least 1; anything else is refused, as Dispatch would refuse to start on it.
 func TestMergeWindowQueueCapsRender(t *testing.T) {
+	t.Parallel()
 	const variable = "DISPATCH_MERGE_WINDOW_QUEUE_CAPS"
 	for _, row := range []struct {
 		name      string
@@ -233,6 +236,7 @@ func TestMergeWindowQueueCapsRender(t *testing.T) {
 }
 
 func TestMergeWindowRepositoryRule(t *testing.T) {
+	t.Parallel()
 	conflictstest.RepositoryRule(t, func(t *testing.T, repo, want string) {
 		inputs := dispatchConstructBaseInputs()
 		inputs["mergeWindowImage"] = property.New(dispatchMergeWindowImage)

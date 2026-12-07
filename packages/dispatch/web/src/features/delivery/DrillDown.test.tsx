@@ -141,3 +141,27 @@ test("the drill-down writes the lead time as the PR list does", () => {
     cleanup();
   }
 });
+
+// A pull request merged before its repository's first recorded deploy reads deployed, but the
+// server sends `lead_timed: false`, so its drill-down shows no minutes. One not yet deployed
+// still says so, and a deployed one the server sends no `lead_timed` for shows its duration.
+test("the PR drill-down says a lead time is not measured for a pull request merged before the first recorded deploy", () => {
+  const deployed: DeliveryPR = {
+    ...pr,
+    deploy_run: 7,
+    deployed_at: "2024-06-01T03:00:00Z",
+    deployed_status: "deployed",
+  };
+  for (const [row, want] of [
+    [{ ...deployed, lead_timed: false }, "not measured: merged before the first recorded deploy"],
+    [{ ...pr, lead_timed: false }, "not yet deployed"],
+    [deployed, "2.0h"],
+  ] as const) {
+    renderDrillDown([], row);
+    try {
+      expect(detail("Lead time (merge→prod)").textContent, "PR drill-down lead time").toBe(want);
+    } finally {
+      cleanup();
+    }
+  }
+});

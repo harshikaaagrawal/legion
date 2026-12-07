@@ -360,6 +360,7 @@ func capFiller(t *testing.T, pool *pgxpool.Pool, root, key string) {
 // tick. A row that is passed over is the same fixture as a row that is repaired but for the one
 // field its why names, so no row reads a fixture the repair would never have acted on at all.
 func TestASlotWhoseWorkerHasNoTaskIsStartedAgain(t *testing.T) {
+	t.Parallel()
 	t.Run("the repair of a slot whose worker has no task", func(t *testing.T) {
 		rows := []slotRepairRow{
 			{name: "a claim the daemon suspended", root: "LEGION-510", key: "LEGION-511", stands: phase.Testing,
@@ -582,6 +583,7 @@ func theOwedStart(t *testing.T, pool *pgxpool.Pool, key string) record.OwedStart
 // The fixture is the third group's own stopped worker, with the retry's write between the stop
 // and the pass.
 func TestTheRetryOfAStoppedWorkerKeepsTheStartItWrote(t *testing.T) {
+	t.Parallel()
 	row := owedRepairRow{root: "LEGION-810", key: "LEGION-811", stands: phase.Implementing,
 		state: supervise.StateRetired, stoppedAfterTheRow: true, kept: true,
 		why: "the retry wrote this row after the stop, through the row the issue already owed, so it is the workflow's own next start of this worker"}

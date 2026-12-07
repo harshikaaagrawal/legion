@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"log/slog"
 	"os"
 	"runtime"
 	"slices"
@@ -758,18 +757,14 @@ func cmExplore(t *testing.T, v cmVariant, periods int) cmResult {
 // claim to lapse and the sweep to hand its send back, and CI guards what only they reach with
 // TestALostRefreshNeverRevivesALapsedClaim and TestAHandOffDuringASendsTryIsTriedAgainUnderItsClaim
 // on the database and TestAHandOffAfterTheRetryCheckIsNotDropped on a sender with stub statements.
+// Its runs search one after another: each search keeps every core busy (cmExplore's walkers), and
+// two side by side took no less time.
 func TestTheMentionSenderClaimModel(t *testing.T) {
-	// Not parallel: it swaps the default logger (slog.SetDefault).
+	t.Parallel()
 	if model.DeliveryClaimLapse != cmLapsePeriods*mentionClaimRefresh {
 		t.Fatalf("the model counts a claim's lease as %d refresh periods; model.DeliveryClaimLapse is %v and mentionClaimRefresh %v",
 			cmLapsePeriods, model.DeliveryClaimLapse, mentionClaimRefresh)
 	}
-	// The sender logs every lost answer and failed read at ERROR, which the model makes by the
-	// thousand. A handler that is never enabled drops each record before slog builds it; a text
-	// handler writing to io.Discard formatted every one first.
-	logs := slog.Default()
-	slog.SetDefault(slog.New(slog.DiscardHandler))
-	t.Cleanup(func() { slog.SetDefault(logs) })
 	type modelRun struct {
 		v       cmVariant
 		periods int

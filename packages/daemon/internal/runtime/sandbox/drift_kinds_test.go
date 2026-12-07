@@ -103,6 +103,14 @@ func facetCases() map[string]facetCase {
 				ExchangeAudience: testExchangeAudience}
 			o.DispatchURL, o.Dispatch.Broker = "https://dispatch.internal", true
 		}, kind: runtime.DriftExchangeIdentity},
+		// The same pod under a daemon that holds no Envoy bearer (Options.ListenerBroker): its
+		// roles would hold no credential for the listener, so a launch into it is refused until a
+		// round replaces it, and the drift breaks.
+		"the exchange identity a launch is refused for with no Envoy bearer": {before: enrolled, now: func(o *Options) {
+			o.AgentSecrets = &AgentSecrets{URL: "https://secrets.internal.example", Audience: "agent-secrets", TokenExpiry: time.Hour,
+				ExchangeAudience: testExchangeAudience}
+			o.ListenerBroker = true
+		}, kind: runtime.DriftExchangeIdentity},
 		"the session store": {now: func(o *Options) { o.SessionStore = cloudSQLStore }, kind: runtime.DriftSessionStore},
 		"an owner it lacks": {now: servingAddedOwner, kind: runtime.DriftGhOwner},
 		"a repository directory": {edit: func(t *testing.T, g *rig, r *Runtime, loc runtime.Locator) {

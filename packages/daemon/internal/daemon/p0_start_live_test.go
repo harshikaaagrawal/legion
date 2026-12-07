@@ -265,11 +265,12 @@ func holdsSlot(state api.State, key string) bool {
 	return slices.Contains(state.Admission.Active, key) && state.Issues[key].Slot != nil
 }
 
-// waitsFirst says whether the state shows key first in the admission line, holding no slot.
+// waitsFirst says whether key is first in the currently ranked admission line, holding no slot.
 func waitsFirst(state api.State, key string) bool {
 	waiting := state.Admission.Waiting
 	issue := state.Issues[key]
-	return len(waiting) > 0 && waiting[0] == key && issue.WaitingLine != nil && issue.Slot == nil
+	return state.Admission.Rank != nil && state.Admission.Rank.Unread == nil &&
+		len(waiting) > 0 && waiting[0] == key && issue.WaitingLine != nil && issue.Slot == nil
 }
 
 // priorityText is a priority of the state as Dispatch names it, P0 to P3, or "none" for a field

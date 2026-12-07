@@ -75,6 +75,115 @@ func TestDeleteBlockReportsUnknownAndUnremovableBlocks(t *testing.T) {
 	}
 }
 
+// heldExcept is the ids blockID's block and the blocks inside it carry, but for except: the held
+// a caller passes DeleteBlockKeeping where an earlier write of its edit put the blocks except
+// names inside that block.
+func heldExcept(t *testing.T, doc *Node, blockID string, except ...string) map[string]struct{} {
+	t.Helper()
+	valid, err := ValidateDocument(doc, "BlockDescendantIDs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := valid.BlockDescendantIDs(blockID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		held[id] = struct{}{}
+	}
+	for _, id := range except {
+		delete(held, id)
+	}
+	return held
+}
+
+// A delete of a block keeps the blocks inside it that held does not name, where the block stood:
+// a list keeps them as a list of its own under a new id, a list item whose kept blocks open with
+// a paragraph stays an item under a new id, one whose kept blocks are lists gives way to their
+// items, and a typed block gives way to its kept blocks. Kept blocks that cannot stand there - a
+// table's row outside the table - refuse the delete. A nil held keeps nothing, as DeleteBlock does.
+func TestDeleteBlockKeepingKeepsTheBlocksHeldDoesNotName(t *testing.T) {
+	t.Parallel()
+	id := func(node *Node) string {
+		blockID, _ := storedBlockID(node)
+		return blockID
+	}
+	items := parseFixture(t, "Intro.\n\n- one\n- two\n- three\n")
+	list := items.Children[1]
+	nested := parseFixture(t, "- one\n  - nested\n")
+	item := nested.Children[0].Children[0]
+	nestedItem := item.Children[1].Children[0]
+	requirement := parseFixture(t, ":::requirement{#r1}\nThe read succeeds.\n\nIt answers within a second.\n:::\n\nAfter.\n")
+	for _, test := range []struct {
+		name, block string
+		doc         *Node
+		held        map[string]struct{}
+		want        string
+	}{
+		{
+			name: "a list keeps an item it did not hold as a list of its own", doc: items, block: id(list),
+			held: heldExcept(t, items, id(list), id(list.Children[2]), id(list.Children[2].Children[0])),
+			want: "Intro.\n\n- three\n",
+		},
+		{
+			name: "a nil held keeps nothing", doc: items, block: id(list),
+			want: "Intro.\n",
+		},
+		{
+			name: "a list item whose kept blocks are a list gives way to its items", doc: nested, block: id(item),
+			held: heldExcept(t, nested, id(item), id(nestedItem), id(nestedItem.Children[0])),
+			want: "- nested\n",
+		},
+		{
+			name: "a typed block gives way to its kept paragraph", doc: requirement, block: "r1",
+			held: heldExcept(t, requirement, "r1", id(requirement.Children[0].Children[1])),
+			want: "It answers within a second.\n\nAfter.\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			valid, err := ValidateDocument(test.doc, "DeleteBlockKeeping")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := valid.DeleteBlockKeeping(test.block, test.held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRenderedMarkdown(t, out, test.want)
+			if _, _, found := findBlock(out, test.block); found {
+				t.Fatalf("the deleted block %q is still in %#v", test.block, out.Children)
+			}
+		})
+	}
+	// A list item holding a paragraph it did not hold keeps it as an item of its own, under a new
+	// id.
+	loose := parseFixture(t, "- one\n- two\n\n  Detail.\n")
+	second := loose.Children[0].Children[1]
+	valid, err := ValidateDocument(loose, "DeleteBlockKeeping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := valid.DeleteBlockKeeping(id(second), heldExcept(t, loose, id(second), id(second.Children[1])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := out.Children[0].Children
+	if len(kept) != 2 || kept[1].Type != "list_item" || id(kept[1]) == "" || id(kept[1]) == id(second) || TextContent(kept[1]) != "Detail." {
+		t.Fatalf("after deleting the item holding Detail. = %#v, want Detail. an item under a new id", kept)
+	}
+	// A row kept from a deleted table cannot stand outside it.
+	table := parseFixture(t, "| a |\n| --- |\n| b |\n| c |\n")
+	valid, err = ValidateDocument(table, "DeleteBlockKeeping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = valid.DeleteBlockKeeping(id(table.Children[0]), heldExcept(t, table, id(table.Children[0]), id(table.Children[0].Children[2])))
+	if !errors.Is(err, ErrKeptBlocksDoNotFit) || !errors.Is(err, ErrSchema) {
+		t.Fatalf("a table's kept row = %v, want ErrKeptBlocksDoNotFit and ErrSchema", err)
+	}
+}
+
 func TestDeleteTextblockRemovesTheBlockWhoseWholeTextIsDeleted(t *testing.T) {
 	sequentialBlockIDs(t)
 	const fixture = "- first item\n- second item\n\nA paragraph.\n\n| Key | Value |\n| --- | --- |\n| A10 | old |\n"
@@ -248,8 +357,8 @@ func TestMoveBlockRejectsABlockThatCannotStandAtDocumentLevel(t *testing.T) {
 }
 
 // A list item moved onto an anchor inside a list is relocated inside that list, beside the item
-// holding the anchor: the boundary an insert of list content takes there. The document-level move
-// could not take the item at all.
+// holding the anchor: the boundary an insert of list content takes there. The boundary any other
+// block takes there, beside the anchor inside the item holding it, could not take the item at all.
 func TestMoveBlockRelocatesAListItemInsideTheAnchorsList(t *testing.T) {
 	sequentialBlockIDs(t)
 	// b1 top list, b2 item a, b3 its paragraph, b4 nested list, b5 item x, b6 its paragraph,
@@ -291,7 +400,7 @@ func TestMoveBlockOntoAListsOwnBlockTakesTheItemIntoIt(t *testing.T) {
 // A caller names a list's item by the paragraph a listing shows it as (documentBlocks lists no
 // list_item of its own), so a move written against that paragraph moves the item. An item that
 // holds more than that paragraph is not taken that way: moving it by the paragraph's id would
-// carry the nested list nobody named, so it keeps the document-level move.
+// carry the nested list nobody named, so the paragraph moves alone.
 func TestMoveBlockTakesTheItemAParagraphIsTheWholeOf(t *testing.T) {
 	sequentialBlockIDs(t)
 	// b1 top list, b2 item a, b3 its paragraph, b4 nested list, b5 item x, b6 its paragraph,
@@ -308,7 +417,7 @@ func TestMoveBlockTakesTheItemAParagraphIsTheWholeOf(t *testing.T) {
 	assertRenderedMarkdown(t, out, "- a\n  - x\n  - b\n  - y\n")
 
 	// Item a holds its paragraph and the nested list, so naming its paragraph names that
-	// paragraph alone, which cannot stand at document level between two list items.
+	// paragraph alone, and taking it out would leave item a opening with its nested list.
 	if _, err := MoveBlock(doc, "b3", anchor, true); !errors.Is(err, ErrSchema) {
 		t.Fatalf("moving the paragraph of an item that holds a nested list = %v, want ErrSchema", err)
 	}
@@ -326,6 +435,52 @@ func TestMoveBlockRejectsAListAnchorTheMoveEmpties(t *testing.T) {
 	_, err = MoveBlock(doc, "b2", list, true)
 	if !errors.Is(err, ErrSchema) || !strings.Contains(err.Error(), "emptied") {
 		t.Fatalf("moving a list's only item into that list error = %v, want ErrSchema naming the emptied list", err)
+	}
+}
+
+// A move that empties the quote it anchored on has nowhere to put the block either, and says so,
+// though the quote stands in another quote, whose children an insert anchored there joins: taking
+// a nested quote's only paragraph out takes both quotes, the one holding the anchor included,
+// whether they stand at the document's level or in a typed block that keeps another block. The
+// refused move writes nothing.
+func TestMoveBlockRejectsAQuoteAnchorTheMoveEmpties(t *testing.T) {
+	t.Parallel()
+	const (
+		atDocumentLevel = "> > Only.\n\nAfter.\n"
+		inACallout      = ":::callout{#c1 kind=\"note\"}\n> > Only.\n\nKeep.\n:::\n"
+	)
+	for _, test := range []struct {
+		name, markdown string
+		after          bool
+	}{
+		{name: "after a nested quote at the document's level", markdown: atDocumentLevel, after: true},
+		{name: "before a nested quote at the document's level", markdown: atDocumentLevel},
+		{name: "after a nested quote in a callout", markdown: inACallout, after: true},
+		{name: "before a nested quote in a callout", markdown: inACallout},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			doc := parseFixture(t, test.markdown)
+			before := renderedMarkdown(t, doc)
+			moved, _ := blockOfText(t, doc, "Only.")
+			var quote string
+			Walk(doc, func(node *Node) bool {
+				if node.Type == "blockquote" && node.Children[0].Type == "paragraph" {
+					quote, _ = node.Attrs[BlockIDAttr].(string)
+				}
+				return quote == ""
+			})
+			anchor, err := blockRange(doc, quote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := MoveBlock(doc, moved, anchor, test.after)
+			if !errors.Is(err, ErrSchema) || !strings.Contains(err.Error(), "the anchor block was emptied") || out != nil {
+				t.Fatalf("moving a nested quote's only paragraph beside that quote = %v, %v; want ErrSchema naming the emptied anchor", out, err)
+			}
+			if after := renderedMarkdown(t, doc); after != before {
+				t.Fatalf("the refused move left the document %q, want %q", after, before)
+			}
+		})
 	}
 }
 

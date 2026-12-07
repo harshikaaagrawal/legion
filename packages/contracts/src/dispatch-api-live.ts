@@ -206,10 +206,9 @@ interface LiveAgentEvent<E extends string, D> {
   readonly data: D;
 }
 /** One message of a session's agent stream; `event` names what `data` is. The responder verdict
- *  is Dispatch's own. A replay's or a frame's data is the session's own JSON, which Dispatch
- *  relays and never parses, so it is `unknown` here: meant to be an `AgentStreamReplay` or an
- *  `AgentStreamFrame`, it is whatever the session published, and a page checks it before it
- *  renders it. */
+ *  is Dispatch's own. Replay and live output data come from the session. Dispatch adds timing
+ *  only to stamped live output; the page checks the `unknown` data as `AgentStreamReplay` or
+ *  `AgentStreamFrame` before rendering it. */
 export type LiveAgentFrame =
   | LiveAgentEvent<"responder", AgentStreamResponder>
   | LiveAgentEvent<"replay", unknown>
@@ -229,10 +228,11 @@ export interface LiveError {
   readonly code: string;
   readonly message: string;
 }
-/** Sent every heartbeat interval beside the socket's own ping, carrying nothing: a browser never
- *  shows a ping to the page, so this is how the page tells a quiet socket from a dead one. */
+/** Sent beside the socket's control ping, which the browser does not expose to the page. */
 export interface LiveHeartbeat {
   readonly type: "heartbeat";
+  /** The latest measured round trip in milliseconds; absent before a measurement. */
+  readonly round_trip_ms?: number;
 }
 export type LiveServerFrame =
   | DeliveryLiveSnapshot

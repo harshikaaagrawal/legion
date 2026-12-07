@@ -1,19 +1,11 @@
-// docs/site/media/broker/agent.ts
-//
-// Drives the rig's agent machine (docs/site/media/broker/rig.sh) from a script, for the
-// screenshots: starts a machine login and a secret request on the agent machine, and hands back
-// what each prints that a person acts on (flow.ts's `printed`: the machine login's code, the
-// request's page on the broker), so the browser side can approve it.
 import { type ChildProcess, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { printed, reason } from "./flow";
 
 export interface Running {
-  /** Resolves with the command's exit code and everything it printed, once it exits. */
   done: Promise<{ code: number | null; stdout: string; stderr: string }>;
   child: ChildProcess;
-  /** Everything the command has printed so far, stdout then stderr. */
   output: () => string;
 }
 
@@ -33,8 +25,6 @@ function run(agentExec: string, argv: string[], stdin: "ignore" | "pipe" = "igno
   return { child, done, output: () => stdout + stderr };
 }
 
-/** Polls a running command's output until `pattern` matches, failing with what it printed when
- *  it exits first or `timeoutMs` passes. */
 export async function waitForOutput(
   running: Running,
   pattern: RegExp,
@@ -55,7 +45,6 @@ export async function waitForOutput(
   throw new Error(`no ${what} in the agent's output:\n${running.output()}`);
 }
 
-/** `agent-secrets machine login` on the agent machine: resolves once it prints its code. */
 export async function startMachineLogin(agentExec: string): Promise<Running & { code: string }> {
   const running = run(agentExec, ["agent-secrets", "machine", "login"]);
   const match = await waitForOutput(running, printed.loginCode, "machine login code");

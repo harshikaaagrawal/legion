@@ -273,6 +273,21 @@ boardTest(
       "Global",
       "Project",
       "Board",
+      "Writing",
     ]);
+    // Writing, after the page's scopes, names the keys that move a list item and the two ways out
+    // of a list; they are no keymap bindings, so each always applies.
+    const writing = dialog.getByRole("region", { exact: true, name: "Writing" });
+    await expect(writing.getByRole("listitem")).toHaveCount(4);
+    for (const [label, keys] of [
+      ["Indent a list item", ["Tab"]],
+      ["Outdent a list item", ["Shift+Tab"]],
+      ["Leave a list to the next control", ["Control+M", "Tab"]],
+      ["Leave a list to the previous control", ["Control+M", "Shift+Tab"]],
+    ] as const) {
+      const row = writing.getByRole("listitem").filter({ hasText: label });
+      await expect(row.locator("kbd"), label).toHaveText([...keys]);
+      await expect(row, label).toHaveAttribute("data-enabled", "true");
+    }
   }
 );

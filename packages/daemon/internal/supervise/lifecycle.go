@@ -53,9 +53,11 @@ func (start StartWork) kept() StartWork {
 }
 
 // ErrStartLeft is a start the machine judged no longer the work of its claim's issue
-// (startHolds): the issue has left the phase or the run the start was queued for. The claim is
-// left exactly as it was, with no process started, and the start's runner finishes its row
-// without acting, as its own read would have had it come later (internal/daemon's outbox).
+// (startHolds): the issue has left the phase or the run the start was queued for. The decision
+// changes nothing of the claim and starts no process; the start's runner starts no process
+// either, and finishes its row once the claim has taken any re-admission the row carries
+// (Machine.TakeReadmission), which can end a hold of its failed launches (internal/daemon's
+// outbox).
 var ErrStartLeft = errors.New("the issue has left the phase or the run this start was queued for")
 
 // startHolds is ErrStartLeft where start's work is not the work of the claim's issue now, nil where
@@ -424,12 +426,16 @@ func (m *Machine) watchAgain() {
 // call TimerRelaunch makes again, and kind the wake kind relaunchLater's caller recorded for the
 // launch it retries, which is the stale-plugin lane's own for a retry of that lane's launch and
 // WakeLaunch for every other. The two are one value so that one assignment sets both and one
-// clears both, and neither is left standing without the other. That is all the one value holds:
-// kind is the caller's argument, not read off the intent retry restores, so the two agree only
-// because each caller of relaunchLater passes that intent's kind (relaunchLater).
+// clears both, and neither is left standing without the other. kind is the caller's argument, not
+// read off the intent retry restores, so the two agree only because each caller of relaunchLater
+// passes that intent's kind (relaunchLater).
 type waitingRelaunch struct {
 	retry func(context.Context) error
 	kind  WakeKind
+	// until is the moment a launch held for its claim's failed launches may run
+	// (waitOutLaunchFailures), which a retry a person or the controller asks puts the hold back
+	// at where it launched nothing (retryHeldLaunch); the zero time for every other retry.
+	until time.Time
 }
 
 // relaunchLater leaves a claim whose process is already let go waiting launching with no process,
@@ -439,9 +445,10 @@ type waitingRelaunch struct {
 // interval, a start the session store could not answer or that waits for its pod's update
 // round, each at its own minute (startWaitsForStore, startWaitsForPodRound), a row the rebuild
 // after a refused claim write found naming a launch no process carries, at the probe interval
-// (rebuild), and a request's revive the window after a refused claim write held back, at the
-// window's end (reviveAfterWindow). Nothing else would relaunch such a claim before a restart,
-// which takes it up from what the store last holds.
+// (rebuild), a request's revive the window after a refused claim write held back, at the
+// window's end (reviveAfterWindow), and a launch held for its claim's failed launches, at the
+// moment the oldest of them is an hour old (waitOutLaunchFailures). Nothing else would relaunch
+// such a claim before a restart, which takes it up from what the store last holds.
 //
 // kind is the wake kind of the launch relaunch retries, recorded with it. A retry of a launch of
 // the stale-plugin lane is that lane's launch still owed, so the machine keeps the credit of the
@@ -467,9 +474,10 @@ type waitingRelaunch struct {
 //     again under WakeLaunch, as below.
 //   - relaunchAtProbe reads it off the intent of the try's launch, the one its retry restores
 //     (launchFromTop).
-//   - startWaitsForStore and startWaitsForPodRound pass WakeLaunch whatever launch they retry,
-//     and their retries restore no intent: each waits on a fault outside the daemon or on a pod's
-//     round, which can take hours, and a credit held that long would stop the lane.
+//   - startWaitsForStore, startWaitsForPodRound and waitOutLaunchFailures pass WakeLaunch whatever
+//     launch they retry, and their retries restore no intent: each waits on a fault outside the
+//     daemon, on a pod's round or on the hour of a claim's failed launches, which can take hours or
+//     takes one, and a credit held that long would stop the lane.
 //   - rebuild and reviveAfterWindow pass WakeLaunch: the rebuild has given back the plugin intent
 //     with everything else the refused decision held (giveBackHeld), and a request's revive
 //     restores none.
@@ -516,6 +524,7 @@ func (c Claim) Gone() bool { return IsGone(c.State) }
 func (m *Machine) Retree(ctx context.Context, tree string) error {
 	m.mu.Lock()
 	defer m.unlock()
+	m.section = "Retree"
 	if err := m.rereadWait(); err != nil {
 		return err
 	}

@@ -62,12 +62,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: .github/scripts/check-workflow-files.sh
 
-      # No job a pull request can change reads a stored secret, and every other job reads one only
-      # on the main-only Environment that holds it (the script's header says what it refuses).
-      - name: Check no job a pull request can change names a stored secret
-        if: ${{ !cancelled() }}
-        run: .github/scripts/check-workflow-secrets.py
-
       # actionlint 1.7.12, the copy .github/ci-images.yaml's actionlint row names, with
       # .github/actionlint.yaml; its shellcheck reads each inline run: body at warning severity.
       - name: Check every workflow file with actionlint

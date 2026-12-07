@@ -112,11 +112,14 @@ func runsReport(t *testing.T) []byte {
 // lists a run's artifacts by name, and each one's download, a redirect to a storage of its own, and
 // the files at runsHead. The listing of ci-results.yaml answers the runs of runs created in the
 // window its created= names, both ends included, newest first and paged, as GitHub answers one, and
-// records each window it was asked for in asked; the push workflow lists none.
+// records each window it was asked for in asked; the push workflow lists none. A run add lists is
+// an hour older than now, the clock h's Reconciler lists runs up to (Reconciler.clock): ciClock's
+// moment, never the wall's, until a test gives the Reconciler a clock of its own (clockAt).
 type ciResultsRuns struct {
 	mu    sync.Mutex
 	runs  map[int64]map[string]any
 	asked []window
+	now   func() time.Time
 }
 
 // window is one created= range a listing asked for.
@@ -127,7 +130,7 @@ type window struct{ since, until time.Time }
 // own client, as ciReconciler does.
 func newCIResultsRuns(t *testing.T, h *harness) *ciResultsRuns {
 	t.Helper()
-	g := &ciResultsRuns{runs: map[int64]map[string]any{}}
+	g := &ciResultsRuns{runs: map[int64]map[string]any{}, now: h.reconciler.clock}
 	h.github.setGrant(map[string]string{"actions": "read", "checks": "read", "contents": "read", "metadata": "read", "pull_requests": "read"})
 	h.github.setRepository(rowRepository, gitHubRepository, repositoryID)
 	h.github.setRepository(gitHubRepository, gitHubRepository, repositoryID)
@@ -234,9 +237,9 @@ func newCIResultsRuns(t *testing.T, h *harness) *ciResultsRuns {
 }
 
 // add lists run id, a scheduled run of ci-results.yaml on main at runsHead with status, an hour
-// old.
+// older than the Reconciler's clock.
 func (g *ciResultsRuns) add(id int64, status string) {
-	g.addAt(id, status, time.Now().UTC().Add(-time.Hour))
+	g.addAt(id, status, g.now().UTC().Add(-time.Hour))
 }
 
 // addAt lists run id, a scheduled run of ci-results.yaml on main at runsHead with status, created
@@ -331,7 +334,7 @@ func TestAPassRecordsACIResultsRunNoEventBrought(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, verdictAppID)
 	runs := newCIResultsRuns(t, h)
-	start := time.Now().UTC()
+	start := h.reconciler.clock().UTC()
 	runs.addAt(8001, "completed", start.Add(-3*time.Hour))
 	runs.addAt(8002, "completed", start.Add(-2*time.Hour))
 	runs.addAt(8003, "in_progress", start.Add(-time.Hour))

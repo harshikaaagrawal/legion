@@ -381,7 +381,7 @@ test("the Inbox's ask card draws a reply of 8,000 list items without holding the
   }
 });
 
-// A hover card previews the target's body on one line (`MarkdownPreview`'s `paintOneLine`), so
+// A hover card previews the target's body on one line (`paintInlineMarkdown`), so
 // the 8,000 items read as their 8,000 `x` separated by 7,999 spaces. The body still has to be
 // parsed whole, which is what froze the tab of a reader who only pointed at a reference.
 test("a hover card of a comment of 8,000 list items draws without holding the main thread for a second", async ({

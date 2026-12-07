@@ -456,6 +456,7 @@ func await(t *testing.T, o pulumi.StringOutput) string {
 }
 
 func TestNatsHubRegistersEveryChildWithTheListedInputs(t *testing.T) {
+	t.Parallel()
 	var natsURL, instanceGroup string
 	m, err := run(t, exampleArgs(), func(h *gcp.NatsHub) {
 		natsURL, instanceGroup = await(t, h.NatsUrl), await(t, h.InstanceGroup)
@@ -469,6 +470,7 @@ func TestNatsHubRegistersEveryChildWithTheListedInputs(t *testing.T) {
 }
 
 func TestNatsHubDaemonUserGetsDaemonPermissions(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Users = []gcp.NATSUserArgs{{Name: "example-daemon", NKey: keyA, Daemon: true}}
 	args.Listener = nil
@@ -485,6 +487,7 @@ func TestNatsHubDaemonUserGetsDaemonPermissions(t *testing.T) {
 }
 
 func TestNatsHubOnTheConsumersNetworkCreatesNone(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Network = pulumi.StringPtr("example-network")
 	args.Subnetwork = pulumi.StringPtr("example-subnetwork")
@@ -496,6 +499,7 @@ func TestNatsHubOnTheConsumersNetworkCreatesNone(t *testing.T) {
 }
 
 func TestNatsHubNetworkFromAnOutputReachesTheFirewallAndTheTemplate(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Network = pulumi.String("example-network").ToStringOutput().ToStringPtrOutput()
 	m, err := run(t, args, nil, true)
@@ -505,6 +509,7 @@ func TestNatsHubNetworkFromAnOutputReachesTheFirewallAndTheTemplate(t *testing.T
 }
 
 func TestNatsHubGroupWaitsForTheKeyAndItsGrant(t *testing.T) {
+	t.Parallel()
 	m, err := run(t, exampleArgs(), nil, true)
 	require.NoError(t, err)
 
@@ -519,6 +524,7 @@ func TestNatsHubGroupWaitsForTheKeyAndItsGrant(t *testing.T) {
 }
 
 func TestNatsHubMachineTypeAndDiskReachTheTemplate(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.MachineType = pulumi.StringRef("e2-medium")
 	args.DiskType = pulumi.StringRef("pd-ssd")
@@ -541,6 +547,7 @@ func TestNatsHubMachineTypeAndDiskReachTheTemplate(t *testing.T) {
 // pulumi up waits for the group to be stable, which its VM is once healthy, so the group's create
 // and update timeouts are that delay after the provider's own 15 minutes.
 func TestNatsHubInitialDelayCoversTheFirstBootsFullRead(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		diskType *string
 		size     *int
@@ -580,6 +587,7 @@ func TestNatsHubInitialDelayCoversTheFirstBootsFullRead(t *testing.T) {
 // SetAutonaming), and each must stay RFC 1035 within 63 characters. The tailnet hostname and
 // natsUrl's host are a DNS label.
 func TestNatsHubDerivedNamesFitGCPForTheShortestAndLongestHostname(t *testing.T) {
+	t.Parallel()
 	rfc1035 := func(max int) *regexp.Regexp {
 		return regexp.MustCompile(fmt.Sprintf(`^[a-z](?:[-a-z0-9]{0,%d}[a-z0-9])?$`, max-2))
 	}

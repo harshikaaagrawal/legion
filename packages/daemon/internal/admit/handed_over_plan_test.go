@@ -24,6 +24,7 @@ import (
 // (TestAHandedOverChildCarriesItsPhaseGateAndPullRequest). The old generation's plan stays as it
 // was.
 func TestAHandedOverOrphanKeepsItsPlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))

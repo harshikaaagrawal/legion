@@ -24,11 +24,9 @@ const pullRequestHeadsOlderReadVersion = 20261130131124
 // write of the release before over its own row of the same second, record nothing. Each owe gives
 // the record a new revision.
 func TestMigrationOwesAReadWhereAnOlderAnswerReplacesANewerUnmarkedRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	store := openEmptyTestStore(t)
-	if err := store.migrate(ctx, migrationsThrough(t, pullRequestHeadsOlderReadVersion)); err != nil {
-		t.Fatalf("migrate to %d: %v", pullRequestHeadsOlderReadVersion, err)
-	}
+	store := openMigratedTestStore(t, pullRequestHeadsOlderReadVersion)
 	now := time.Now().UTC().Truncate(time.Second)
 	owed := func(number int) (string, int64) {
 		t.Helper()
@@ -125,6 +123,7 @@ func TestMigrationOwesAReadWhereAnOlderAnswerReplacesANewerUnmarkedRow(t *testin
 // test: at pullRequestHeadsOlderReadVersion the same write of the issue owes a read and takes the
 // mark away, so the test reads the change of the trigger.
 func TestAWriteOfTheIssueAloneOwesNoReadAndKeepsTheMark(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	type marks struct {
 		owed              string
@@ -132,10 +131,7 @@ func TestAWriteOfTheIssueAloneOwesNoReadAndKeepsTheMark(t *testing.T) {
 	}
 	writeTheIssue := func(t *testing.T, version int, set string) (before, after marks) {
 		t.Helper()
-		store := openEmptyTestStore(t)
-		if err := store.migrate(ctx, migrationsThrough(t, version)); err != nil {
-			t.Fatalf("migrate to %d: %v", version, err)
-		}
+		store := openMigratedTestStore(t, version)
 		if _, err := store.Pool.Exec(ctx, `
 			insert into projects (key, name, default_assignee) values ('ACME', 'Acme', 'alice@example.com');
 			insert into issues (key, project_key, number, title, status, created_by, rank) values

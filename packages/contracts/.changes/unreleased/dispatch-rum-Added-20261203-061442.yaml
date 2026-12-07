@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+  Live output frames can carry `publishedAt` and `relayedAt` in epoch milliseconds without changing their message time or order.
+  The live socket heartbeat can carry a measured `round_trip_ms`.
+time: 2026-12-03T06:14:42Z
+custom:
+  Issue: dispatch-rum

@@ -45,16 +45,11 @@ const (
 	PhaseDone          = "done"
 )
 
-// Edge is one row's key: the phase an issue stands in and the trigger it observes.
 type Edge struct {
 	From    string
 	Trigger string
 }
 
-// Table is the subset of packages/daemon/internal/workflow.Table this experiment drives:
-// the forward path from admitted to done, plus the backward edge from reviewing to
-// implementing that a rejected review takes. It is data, as Legion's own table is; the
-// workflow function below is the whole interpreter.
 var Table = map[Edge]string{
 	{From: PhaseAdmitted, Trigger: "gate_opened"}:              PhasePlanning,
 	{From: PhasePlanning, Trigger: "planner_completed"}:        PhaseImplementing,
@@ -69,8 +64,6 @@ var Table = map[Edge]string{
 	{From: PhaseAwaitingMerge, Trigger: "pull_request_merged"}: PhaseDone,
 }
 
-// Role is the agent role a phase prompts when an issue enters it. The phases where the
-// issue only waits -- awaiting_merge, done -- prompt nobody, so they have no entry.
 var Role = map[string]string{
 	PhasePlanning:     "planner",
 	PhaseImplementing: "implementer",
@@ -81,9 +74,6 @@ var Role = map[string]string{
 	PhaseMerging:      "merger",
 }
 
-// Script is the triggers the driver sends, in order: the forward path with one rejected
-// review, which sends the issue from reviewing back to implementing and so through
-// testing a second time.
 var Script = []string{
 	"gate_opened",
 	"planner_completed",
@@ -99,16 +89,11 @@ var Script = []string{
 	"pull_request_merged",
 }
 
-// Params is one issue's run.
 type Params struct {
-	// IssueID is the issue the workflow stands for, which the role prompts carry.
 	IssueID string
 }
 
-// Result is what the run did: where it ended, every phase it stood in, and how much it
-// took to get there.
 type Result struct {
-	// Phase is the phase the workflow ended in.
 	Phase string
 	// Path is every phase the issue stood in, admitted first, in order.
 	Path []string
@@ -116,13 +101,9 @@ type Result struct {
 	Triggers int
 	// Prompts is how many role prompts ran: one per entry into a phase that has a role.
 	Prompts int
-	// Ignored is the triggers no row of the table accepted in the phase they arrived in.
 	Ignored int
 }
 
-// PhaseWorkflow is Legion's issue lifecycle as one workflow: it stands in a phase, waits
-// for the trigger that moves it, prompts the role the new phase belongs to, and stops
-// when it reaches done. The whole interpreter is this function; the rows are data.
 func PhaseWorkflow(ctx workflow.Context, p Params) (*Result, error) {
 	res := &Result{Phase: PhaseAdmitted, Path: []string{PhaseAdmitted}}
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})

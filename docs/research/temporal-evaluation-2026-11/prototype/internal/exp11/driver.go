@@ -153,7 +153,6 @@ func runWait(ctx context.Context, cfg harness.Config, env *restatex.Env, service
 	harness.Fact("goroutines-the-attempt-left-behind-in-the-process-that-opened-the-wait",
 		"the process that ran the attempt keeps the HTTP/2 connection the server opened to it, so its goroutine count stays above its count at rest even once the handler is gone; the number that answers what an open wait costs is the replacement's, below")
 
-	// The wait across the death of the process that opened it.
 	killedPID := service.PID()
 	if err := service.Signal(syscall.SIGKILL); err != nil {
 		return nil, err
@@ -227,9 +226,6 @@ func runWait(ctx context.Context, cfg harness.Config, env *restatex.Env, service
 	return replacement, nil
 }
 
-// reportWaitCost prints what one open wait cost, split the way experiments 2 and 8
-// split it: timed: is a number this run measured, reasoned: is arithmetic over those
-// numbers and over the server's own configured defaults.
 func reportWaitCost(env *restatex.Env, waiting restatex.Invocation, journalEntries int, elapsed time.Duration, goroutines, inFlight string) {
 	harness.Fact("timed: journal-entries-for-one-open-wait", journalEntries)
 	harness.Fact("timed: journal-size-reported-by-the-server", waiting.JournalSize)
@@ -262,7 +258,6 @@ func reportWaitCost(env *restatex.Env, waiting restatex.Invocation, journalEntri
 		"it cannot make the wait cost anything by restarting: the process that opened the wait was killed and replaced during this run, and the wait neither ended nor was re-run -- what a pod holds for an open gate is nothing at all")
 }
 
-// runPause is the second half: Restate's `paused`, reached, listed, read and resumed.
 func runPause(ctx context.Context, env *restatex.Env, attemptFile, fixFile string) error {
 	harness.Fact("pause-policy", fmt.Sprintf("registered on %s with max-attempts %d, initial-interval %s, factor %.1f, max-interval %s, on-max-attempts pause",
 		PauseServiceName, PauseMaxAttempts, pauseInitialInterval, pauseFactor, pauseMaxInterval))
@@ -308,7 +303,6 @@ func runPause(ctx context.Context, env *restatex.Env, attemptFile, fixFile strin
 	harness.Fact("events-while-paused", restatex.JournalEventsSummary(events))
 	harness.Fact("why-it-paused-is-readable-from", "sys_journal_events: once an invocation is paused its sys_invocation_state row is gone, so last_failure reads empty and the failing attempts and the pause itself are only in the event rows")
 
-	// What an operator would do: list what has stopped and needs a person.
 	listed, err := env.Admin.Invocations(ctx, "status = 'paused'")
 	if err != nil {
 		return err
@@ -319,7 +313,6 @@ func runPause(ctx context.Context, env *restatex.Env, attemptFile, fixFile strin
 		harness.Fact("paused-invocation", fmt.Sprintf("%s %s %s", invocation.ID, invocation.Target, invocation))
 	}
 
-	// The person looks, fixes the thing, and resumes it.
 	if err := restatex.Touch(fixFile); err != nil {
 		return err
 	}
@@ -468,7 +461,6 @@ func orNone(value string) string {
 	return value
 }
 
-// wait sleeps, and gives up early when the experiment is interrupted.
 func wait(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

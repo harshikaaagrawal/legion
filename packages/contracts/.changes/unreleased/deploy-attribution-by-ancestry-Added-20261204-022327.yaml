@@ -1,0 +1,11 @@
+kind: Added
+body: |-
+  The Dispatch OpenAPI documents name the optional boolean `lead_timed` of each pull request
+  (`DeliveryPR`) that `GET /api/v1/delivery/timeline` and `GET /api/v2/delivery/timeline` answer
+  and the live socket's timeline frames carry: whether the measures count its lead times to
+  production. It is false for a pull request merged before its repository's first recorded deploy,
+  which reads deployed all the same, and for one with no deploy. Dispatch always sends it; a reader
+  takes it as true where it is absent, as from a Dispatch of the release before.
+time: 2026-12-04T02:23:27Z
+custom:
+    Issue: deploy-attribution-by-ancestry

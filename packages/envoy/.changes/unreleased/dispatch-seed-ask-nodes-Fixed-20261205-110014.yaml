@@ -1,0 +1,23 @@
+kind: Fixed
+body: |-
+  `dispatch-seed` states each ask on its graph node and each ask follower as that node's
+  `followed_by`, and each asks and ask_followers row names the ask's node, as the server's own
+  writers do. A Dispatch server that boots on a seeded database no longer runs the decisions
+  step's asks backfill over every seeded ask, which at `--scale 1` did not end in 90 minutes, so a
+  seeded measurement needs no test hook (`DISPATCH_TEST_HOLD_DECISIONS_STEP`). The seed's settle
+  step now refuses a data set on which `graphcensus.AsksOwed` answers true, and names that check.
+  A resolved ask the seed writes holds the resolution the resolve route records, and the seed's
+  answers and declines are written through `asks.Settle`, so each node states what its row holds.
+  The seed writes no open ask on an issue it writes closed: an ask its cycle leaves open there is
+  withdrawn, as a close withdraws it, and its settle step refuses a data set holding an issue
+  whose asks `api.RepairIssueAsks` would withdraw or restore. Each seeded ask's facts, and each
+  seeded answer and decline, are stated under the event that recorded them, so a server's
+  decisions step catches up nothing and moves no seeded ask. The seed runs the keyword fill
+  (`textversions.FillToHorizon`) to the newest event it wrote, so a Dispatch server on a seeded
+  database makes no keyword fill pass over the seeded log, and its settle step refuses a data set
+  whose fill cursor (`search_text_versions_fill`) stands before the newest event. No block ask
+  the seed writes names its issue's spec, so a server's decisions step finds no answered ask to
+  restore into a seeded spec and `/healthz` answers `decisions_step_owed` 0.
+time: 2026-12-05T11:00:14Z
+custom:
+    Issue: dispatch-seed-ask-nodes

@@ -195,22 +195,33 @@ func (a HoldAnswer) String() string {
 // commit. A stored answer answers first; else GitHub's compare of commit with merge
 // (githubapp.Client.CommitOnBranch with commit as its base side: `behind` and `identical` say the
 // commit holds the merge) is asked, and its answer stored in commit_holds and kept for good, a no
-// as a yes is, since two commits never change. A read that fails is stored nowhere and answers
-// HoldUnknown, so the next read asks GitHub again: a 403 or a 404 (the App cannot read the
-// repository, or the repository does not hold one of the commits) as a rate limit, a 5xx or a
-// timeout does. The repository is lowercased in the key, as branch_commits keys its own
-// (readBranchCommit), since one repository reaches here under GitHub's spelling and under the
-// lowercased one an issue's repository is stored under.
+// as a yes is, since two commits never change. GitHub's 422 `not_available`, a diff it cannot
+// build, is such a no, which CommitOnBranch answers as it answers `ahead`. A read that fails is
+// stored nowhere and answers HoldUnknown, so the next read asks GitHub again: a 403 or a 404 (the
+// App cannot read the repository, or the repository does not hold one of the commits) as a rate
+// limit, a 5xx or a timeout does. The repository is lowercased in the key, as branch_commits keys
+// its own (readBranchCommit), since one repository reaches here under GitHub's spelling and under
+// the lowercased one an issue's repository is stored under.
 func (c *Branches) CommitHolds(
 	ctx context.Context, pool *store.Pool, client *githubapp.Client, repoFull, commit, merge string, now time.Time, readOnly bool,
 ) HoldAnswer {
+	answer, _ := c.commitHolds(ctx, pool, client, repoFull, commit, merge, now, readOnly)
+	return answer
+}
+
+// commitHolds is CommitHolds with GitHub's failure beside HoldUnknown, and nil beside every other
+// answer, so the attribution step reads from the failure itself whether it is the pair's
+// (pairFailure) and asks GitHub nothing more to learn it.
+func (c *Branches) commitHolds(
+	ctx context.Context, pool *store.Pool, client *githubapp.Client, repoFull, commit, merge string, now time.Time, readOnly bool,
+) (HoldAnswer, error) {
 	var holds bool
 	err := pool.QueryRow(ctx, `
 		select holds from commit_holds where repo = lower($1) and commit_sha = $2 and merge_sha = $3
 	`, repoFull, commit, merge).Scan(&holds)
 	switch {
 	case err == nil:
-		return holdAnswerOf(holds)
+		return holdAnswerOf(holds), nil
 	case !errors.Is(err, pgx.ErrNoRows):
 		slog.Warn("dispatch: read whether a commit holds a merge", "repo", repoFull, "commit", commit, "merge", merge, "error", err)
 	}
@@ -222,19 +233,41 @@ func (c *Branches) CommitHolds(
 		if !cannotSeeRepository(err) {
 			slog.Warn("dispatch: ask whether a commit holds a merge", "repo", repoFull, "commit", commit, "merge", merge, "error", err)
 		}
-		return HoldUnknown
+		return HoldUnknown, err
 	}
 	if readOnly {
-		return holdAnswerOf(holds)
+		return holdAnswerOf(holds), nil
 	}
+	storeCommitHolds(ctx, pool, repoFull, commit, merge, holds, now)
+	return holdAnswerOf(holds), nil
+}
+
+// pairFailure reports whether err, the failure commitHolds answers beside HoldUnknown, is the
+// pair's, so that only the read of the deploy's commit can say whose failure it is
+// (firstHoldingDeploy). It reads the tag githubapp.Client.CommitOnBranch puts on the pair's
+// failures, githubapp.ErrCompareNotFound, and classes nothing itself: CommitOnBranch decides how
+// GitHub's answer to the compare is classed. Every failure without that tag is the repository's,
+// the compare's and those of the reads before it (repositoryRead's) alike. GitHub's 422
+// `not_available` is no failure but an answer, "does not hold", which commitHolds stores in
+// commit_holds as it stores any answer, so it never reaches here.
+func pairFailure(err error) bool {
+	return errors.Is(err, githubapp.ErrCompareNotFound)
+}
+
+// storeCommitHolds stores GitHub's answer for one pair, whether commit's history holds merge in
+// repoFull, in commit_holds under the repository in lower case, checked at now, and keeps it for
+// good: a pair that already has an answer keeps it. It is the one write of commit_holds, for the
+// compare's answer (CommitHolds) and for the attribution step's proof that the repository does not
+// hold commit (firstHoldingDeploy, from readDeployCommit's deployCommitAbsent). A write that fails
+// is logged and stores nothing, so the next read of the pair asks GitHub again.
+func storeCommitHolds(ctx context.Context, pool *store.Pool, repoFull, commit, merge string, holds bool, now time.Time) {
 	if _, err := pool.Exec(ctx, `
 		insert into commit_holds (repo, commit_sha, merge_sha, holds, checked_at)
 		values (lower($1), $2, $3, $4, $5)
 		on conflict (repo, commit_sha, merge_sha) do nothing
 	`, repoFull, commit, merge, holds, now); err != nil {
-		slog.Warn("dispatch: record whether a commit holds a merge", "repo", repoFull, "commit", commit, "merge", merge, "error", err)
+		slog.Warn("dispatch: record whether a commit holds a merge", "repo", repoFull, "commit", commit, "merge", merge, "holds", holds, "error", err)
 	}
-	return holdAnswerOf(holds)
 }
 
 // holdAnswerOf is GitHub's yes or no as a HoldAnswer.

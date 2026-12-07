@@ -16,11 +16,25 @@ import (
 // segmentsText is the text segments cover in source. Goldmark's own Segments.Value appends a
 // forced line feed into the buffer it reads, past the segment's end; this copies instead.
 func segmentsText(segments *gmtext.Segments, source []byte) string {
+	return segmentsTextPieces(segments, source, nil)
+}
+
+// segmentsTextPieces is segmentsText, and where pieces is not nil, it sets *pieces to the pieces
+// of that text it copies from source (sourcePiece), each segment's bytes, reusing its array. The
+// columns left of a tab a container took part of, written as spaces (Segment.Padding), and a line
+// feed goldmark forces (Segment.ForceNewline) are characters of the text that no piece holds.
+func segmentsTextPieces(segments *gmtext.Segments, source []byte, pieces *[]sourcePiece) string {
+	if pieces != nil {
+		*pieces = (*pieces)[:0]
+	}
 	var text strings.Builder
 	for index := 0; index < segments.Len(); index++ {
 		segment := segments.At(index)
 		text.WriteString(strings.Repeat(" ", segment.Padding))
 		value := source[segment.Start:segment.Stop]
+		if pieces != nil {
+			*pieces = appendPiece(*pieces, text.Len(), text.Len()+len(value), segment.Start)
+		}
 		text.Write(value)
 		if segment.ForceNewline && (len(value) == 0 || value[len(value)-1] != '\n') {
 			text.WriteByte('\n')
@@ -58,25 +72,30 @@ func (reader markdownReader) parse(source []byte, unclosedFrontmatter bool, budg
 // refuses it. A display reader's parse is marked as one (displayParseKey), since a block nested
 // past a bound is no refusal there (nestingRefusal).
 func (reader markdownReader) read(source []byte, unclosedFrontmatter bool, budget *WriteBudget, server int) (ast.Node, *parseCount, parser.Context, error) {
-	pc, count := readContext(unclosedFrontmatter, budget, server, reader.display)
+	pc, count := reader.readContext(unclosedFrontmatter, budget, server)
 	root, err := parseSource(reader.md.Parser(), source, pc)
 	return root, count, pc, err
 }
 
-// readContext is the context one parse of a document's markdown runs in - the front-matter opener
-// no line closes (frontmatterAttempt), the write's budget, and the count of what the parse makes on
-// it, nil for a budget that counts no elements - with that count. Every read of a document's
-// markdown starts here, the read-only reader of a body the parse refuses included
-// (FindDecisionCard), so each of them hands goldmark the same context and reads the same tree.
-func readContext(unclosedFrontmatter bool, budget *WriteBudget, server int, display bool) (parser.Context, *parseCount) {
+// readContext is the context one parse of a document's markdown with reader runs in - the
+// front-matter opener no line closes (frontmatterAttempt), the write's budget, the mark of a
+// display or a stored version's reader, and the count of what the parse makes on it, nil for a
+// budget that counts no elements - with that count. Every read of a document's markdown starts
+// here, the read-only reader of a body the parse refuses included (FindDecisionCard), so each of
+// them hands goldmark the same context and reads the same tree.
+func (reader markdownReader) readContext(unclosedFrontmatter bool, budget *WriteBudget, server int) (parser.Context, *parseCount) {
 	pc := parser.NewContext()
 	if unclosedFrontmatter {
 		pc.Set(unclosedFrontmatterKey, true)
 	}
 	// A display reader's parse is marked as one, since a block nested past a bound is no refusal
-	// there (nestingRefusal); every other reader of a document's markdown parses as a write does.
-	if display {
+	// there (nestingRefusal); every other reader refuses such a block as a write does.
+	if reader.display {
 		pc.Set(displayParseKey, true)
+	}
+	// A stored version's reader's parse is marked as one (parseStoredDirectiveOpen).
+	if reader.stored {
+		pc.Set(storedOpeningKey, true)
 	}
 	pc.Set(writeBudgetKey, budget)
 	return pc, budget.elements.countParse(pc, server)
@@ -463,11 +482,7 @@ func setPadding(reader gmtext.Reader, padding int) {
 }
 
 func lineFeedOnly(segment gmtext.Segment, source []byte) gmtext.Segment {
-	start := segment.Stop
-	if start > segment.Start && source[start-1] == '\n' {
-		start--
-	}
-	return gmtext.NewSegment(start, segment.Stop)
+	return gmtext.NewSegment(lineEnd(source, segment), segment.Stop)
 }
 
 var (
@@ -657,7 +672,9 @@ func parseSource(p parser.Parser, source []byte, context parser.Context) (ast.No
 // read it, before any bound is held against it, which a reader that answers no refusal reads
 // instead of the refusal (FindDecisionCard).
 func readSource(p parser.Parser, source []byte, context parser.Context) ast.Node {
-	context.Set(tabFreeKey, bytes.IndexByte(source, '\t') < 0)
+	tab := bytes.IndexByte(source, '\t')
+	scanWork.Add(indexByteWork(len(source), tab))
+	context.Set(tabFreeKey, tab < 0)
 	reader := &lastLineColumns{Reader: gmtext.NewReader(source)}
 	root := p.Parse(reader, parser.WithContext(context))
 	definitionsInPlace(root, context)
@@ -735,9 +752,23 @@ func (r *lastLineColumns) AdvanceAndSetPadding(n, padding int) {
 // taken from each end when both ends hold one and something else stands between, after the whole
 // span is put together. The columns left of a tab a container's marker took part of are written as
 // spaces, but that parser reads them as text, not spaces: they stand between the ends, and where
-// they end the span nothing is taken off. ok is false for a span on one line, whose goldmark
-// reading stands.
+// they end the span nothing is taken off. ok is false for a span goldmark reads as no text, or as
+// one text that its closer follows on the same line, whose goldmark reading stands: a span on one
+// line, but for one in a table cell that `\|` splits, which goldmark reads as more than one text.
 func multilineCodeSpanText(span *ast.CodeSpan, source []byte) (text string, ok bool) {
+	return multilineCodeSpanTextPieces(span, source, nil)
+}
+
+// multilineCodeSpanTextPieces is multilineCodeSpanText, and where pieces is not nil, it sets
+// *pieces to the pieces of that text it copies from source (sourcePiece), reusing its array: each
+// line's bytes, the character goldmark took off each end among them, and the whitespace before
+// each later line that goldmark's paragraph trimmed (untrimmedIndent). The columns left of a tab,
+// written as spaces, are characters of the text that no piece holds, and the character taken off
+// each end of the text is taken off its pieces too. Where ok is false, *pieces holds none.
+func multilineCodeSpanTextPieces(span *ast.CodeSpan, source []byte, pieces *[]sourcePiece) (text string, ok bool) {
+	if pieces != nil {
+		*pieces = (*pieces)[:0]
+	}
 	first, _ := span.FirstChild().(*ast.Text)
 	last, _ := span.LastChild().(*ast.Text)
 	if first == nil || last == nil {
@@ -755,9 +786,18 @@ func multilineCodeSpanText(span *ast.CodeSpan, source []byte) (text string, ok b
 	}
 	var content strings.Builder
 	split, endsSplit := false, false
+	// copied writes the bytes [from, to) of source to the text and, where pieces is not nil,
+	// records them as a piece of it.
+	copied := func(from, to int) {
+		if pieces != nil {
+			*pieces = appendPiece(*pieces, content.Len(), content.Len()+to-from, from)
+		}
+		content.Write(source[from:to])
+	}
 	indent := func(start int) {
 		columns, whitespace := untrimmedIndent(span, start, source)
-		content.WriteString(strings.Repeat(" ", columns) + whitespace)
+		content.WriteString(strings.Repeat(" ", columns))
+		copied(start-len(whitespace), start)
 		split = split || columns > 0
 		endsSplit = columns > 0 && whitespace == ""
 	}
@@ -772,7 +812,7 @@ func multilineCodeSpanText(span *ast.CodeSpan, source []byte) (text string, ok b
 		if child == span.LastChild() && trimmed {
 			to++
 		}
-		content.Write(source[from:to])
+		copied(from, to)
 		endsSplit = endsSplit && from == to
 	}
 	if closerAlone {
@@ -784,6 +824,9 @@ func multilineCodeSpanText(span *ast.CodeSpan, source []byte) (text string, ok b
 	text = content.String()
 	if !endsSplit && (codeSpanPadded(text) || split && len(text) >= 2 && isCodePadding(text[0]) && isCodePadding(text[len(text)-1])) {
 		text = text[1 : len(text)-1]
+		if pieces != nil {
+			*pieces = piecesWithin(*pieces, 1, len(text)+1)
+		}
 	}
 	return text, true
 }

@@ -371,18 +371,17 @@ async function drawWideBlocks(tabStops: boolean) {
     sheet.remove();
   };
   try {
-    const blocks = await waitFor(() => {
+    const blocks = () => {
       const pre = view.container.querySelector<HTMLElement>("[data-node-words] pre");
       const table = view.container.querySelector<HTMLElement>("[data-node-words] table");
       if (pre === null || table === null) throw new Error("the words draw no code block or table");
-      return { pre, table };
+      return [pre, table];
+    };
+    // Highlighting can replace pre with a clone, so always read the currently drawn blocks.
+    await waitFor(() => {
+      expect(blocks().map((block) => getComputedStyle(block).overflowX)).toEqual(["auto", "auto"]);
     });
-    // The rules apply, so each block scrolls as the browser draws it.
-    expect([blocks.pre, blocks.table].map((block) => getComputedStyle(block).overflowX)).toEqual([
-      "auto",
-      "auto",
-    ]);
-    return { ...blocks, close };
+    return { blocks, close };
   } catch (error) {
     close();
     throw error;
@@ -393,10 +392,10 @@ async function drawWideBlocks(tabStops: boolean) {
 // the tab order is a tab stop of its own: a node's words drawn out of the tab order take their
 // wide code block and table out of it, as styles.css makes each scroll.
 test("RowText out of the tab order takes its wide code block and table out of it", async () => {
-  const { close, pre, table } = await drawWideBlocks(false);
+  const { blocks, close } = await drawWideBlocks(false);
   try {
     await waitFor(() => {
-      expect([pre, table].map(outOfTabOrder)).toEqual([true, true]);
+      expect(blocks().map(outOfTabOrder)).toEqual([true, true]);
     });
   } finally {
     close();
@@ -406,9 +405,11 @@ test("RowText out of the tab order takes its wide code block and table out of it
 // A view with tab stops has no tree's keys, so a wide block keeps the tab stop Chromium gives it:
 // it is how a keyboard reaches its scroll.
 test("RowText with tabStops leaves its wide code block and table in the tab order, for the keyboard's scroll", async () => {
-  const { close, pre, table } = await drawWideBlocks(true);
+  const { blocks, close } = await drawWideBlocks(true);
   try {
-    expect([pre, table].map((block) => block.hasAttribute("tabindex"))).toEqual([false, false]);
+    await waitFor(() => {
+      expect(blocks().map((block) => block.hasAttribute("tabindex"))).toEqual([false, false]);
+    });
   } finally {
     close();
   }

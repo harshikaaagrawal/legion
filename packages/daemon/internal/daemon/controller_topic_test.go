@@ -48,13 +48,18 @@ func TestARunOutHoldReachesTheArchitectAloneAndAControllerCopysRetriesNeverResen
 	listener := newNoticeListener()
 	server := httptest.NewServer(listener)
 	t.Cleanup(server.Close)
-	cfg := workflowConfig(t, workflowNATS(t))
+	cfg := workflowConfigOn(t, workflowNATS(t), runOutDispatch)
 	cfg.EnvoyURL = server.URL
 	cfg.LaunchFailureLimit = 1
+	// No controller tick runs: the first is an hour after the runtime starts (controllerFirstWake,
+	// below) and the next an hour after that. A tick is an admission pass, and no pass may run
+	// once failed's tree is written (the wait before that write says why).
+	cfg.ControllerWakeInterval = time.Hour
 	rt := fake.NewRuntime()
 	rt.ScriptSpawn(fake.SpawnResult{Err: errors.New("pane launch failed")}, fake.SpawnResult{Err: errors.New("pane launch failed")})
 	o := fakeRuntime(rt, &built{})
 	o.workflowTokens = &workflowTokenRecorder{}
+	o.controllerFirstWake = time.Hour
 	d := startDaemon(t, cfg, o)
 
 	token, err := claim.ProjectToken(cfg.Project)
@@ -178,6 +183,28 @@ func TestARunOutHoldReachesTheArchitectAloneAndAControllerCopysRetriesNeverResen
 	// A tree architect's own launch runs out on another tree, whose root is not done: the
 	// controller is told from a row of its own, and its topic refuses the first two tries.
 	failed := cfg.Project + "-2"
+	// No admission pass may run from the moment failed's tree is written. The operator opens that
+	// tree, and a tree open under the operator is not live to admission (record's treeLive), so a
+	// pass would take failed out of the workflow as a slot holder it does not run and queue the
+	// release of its claim; one that came before the architect's failure would also park the root,
+	// whose failure then writes no controller copy (workflow's claimFailed). The steps below run no
+	// pass and no controller tick runs (above), which leaves the rank reader: its answer to a read
+	// that a pass of the held tree asked for is a pass of its own (admit's passFact). So the test
+	// first waits until no read is out, which the state shows as a rank with no unread reason.
+	//
+	// A pass asks for a read only where it finds the line's rank not current (admit's needRank,
+	// from promoteHolds), and needRank writes the unread reason into the stored rank state in the
+	// pass's own transaction before the ask is published on its commit (askRank). Only the
+	// reader's answer clears the reason (applyRankRead), and its commit ends the read and drops
+	// every ask published before it; the pass that answer runs writes the reason again where it
+	// asks once more. The state's unread is that stored reason, or one of its own where the stored
+	// decision does not cover the line and the slot holders as they stand (blockers'
+	// admissionRank). No unread therefore says that every read asked has been answered and its
+	// fact applied, and that a pass over the records as they stand asks for none. The board's
+	// decision has no hidden inputs (testrank.Decision), so no expiry, itself a pass, follows it.
+	settled(t, d, "answer every delivery rank read it asked for", func(s api.State) bool {
+		return s.Admission.Rank != nil && s.Admission.Rank.Unread == nil
+	})
 	runningTree(failed, treelifecycle.AuthorityOperator)
 	died := "worker-died on " + failed
 	listener.refuseFirstOf(controllerTopic, died, 2)
@@ -215,6 +242,40 @@ func TestARunOutHoldReachesTheArchitectAloneAndAControllerCopysRetriesNeverResen
 		t.Fatalf("the controller's payload = %+v with failure %+v, want %+v with failure %+v",
 			payload, payload.Failure, wantController, wantController.Failure)
 	}
+}
+
+// runOutDispatch is workflowDispatch's board with one read more, for the run-out test alone: the
+// row of the issue whose tree architect that test fails (<project>-2, its failed), GET
+// /api/v2/issues/<key>?exclude=artifacts, which it answers as Dispatch's row of an issue no claim
+// names, in the shape dispatch.Client.IssueRow decodes (dispatch's issueResponse). The test runs
+// no admission pass over that tree, but a release of its claim that a pass queued anyway reads
+// this row first (the outbox's releaseClaim) and finds no claim to release (judgeClaim), so the
+// row ends. workflowDispatch's answer to the read has no body, which the client cannot decode, a
+// failure that is not permanent, so the row would retry until the test's wait for the tree's
+// rows ran out. Every other call of the daemon's fails the test, as workflowDispatch's do.
+func runOutDispatch(t *testing.T, project string) string {
+	t.Helper()
+	failed := project + "-2"
+	return dispatchBoard(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case servedBootCall(t, w, r, project):
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/issues":
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode([]any{}); err != nil {
+				t.Errorf("write Dispatch issues: %v", err)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v2/issues/"+failed && r.URL.RawQuery == "exclude=artifacts":
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"key": failed, "project": project, "title": "held", "status": "in_progress", "rank": "U",
+				"last_seq": 1, "resolved_repo": "acme/widgets", "claim": nil,
+			}); err != nil {
+				t.Errorf("write Dispatch issue %s: %v", failed, err)
+			}
+		default:
+			t.Errorf("Dispatch request = %s %s", r.Method, r.URL.Path)
+		}
+	})
 }
 
 // noticeListener is the Envoy listener's publish route as the outbox uses it: it takes every

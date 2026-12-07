@@ -53,14 +53,9 @@ var (
 
 // FetchedRun is one workflow run's GitHub facts.
 //
-// Conclusion carries GitHub's raw conclusion string verbatim -- "success", "failure",
-// "cancelled", and values this package has no opinion on, such as "skipped", "neutral", or
-// "stale". A workflow run and a job draw from different GitHub conclusion vocabularies, and the
-// delivery_runs schema's check constraint accepts only "success", "failure", and "cancelled" for
-// a run (delivery_run_jobs accepts a wider set for a job). This package filters nothing: it is
-// the caller's job to map a run's Conclusion to DeliveryRunConclusion and drop or ignore a value
-// the schema's constraint would refuse, so an unrecognized or future GitHub conclusion value is
-// handled by that documented policy rather than causing this package to panic or guess.
+// Conclusion carries GitHub's raw conclusion verbatim. A run stores it only where delivery_runs'
+// check constraint accepts it (mapRunConclusionPtr), so a conclusion GitHub adds is stored as none
+// rather than refused.
 //
 // Path, Status, Repository and ReferencedWorkflows are what a CI-results reader holds a run to:
 // GitHub's path (the workflow file the run is of, .github/workflows/<file>), its status (queued,

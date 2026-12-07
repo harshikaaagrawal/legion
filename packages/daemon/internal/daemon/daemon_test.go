@@ -1202,6 +1202,52 @@ func TestTheStateNamesTheWakeThePacingHoldsUntilItRuns(t *testing.T) {
 	}
 }
 
+// A launch the daemon holds out of the pacing because its claim's launches failed
+// launch_failure_limit times within the hour is no wake the pacing holds: the state's
+// `wakesWaiting` does not list it, so the list still empties when a wave has gone out, and the
+// claim's own view names it, kind `launch-held`, due at the moment the hold ends. This restart
+// finds a launch the previous daemon did not finish whose claim's three failed launches, the
+// limit here, are all within the hour, so it holds that launch until the oldest of them is an
+// hour old.
+func TestTheStateNamesALaunchHeldForItsFailedLaunchesOnItsClaimAndNotAmongTheWakesWaiting(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	project, err := claim.ProjectToken(cfg.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := cfg.Project + "-7"
+	token, err := claim.NewToken(project, issue, claim.RolePlanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	failures := []time.Time{now.Add(-50 * time.Minute), now.Add(-40 * time.Minute), now.Add(-30 * time.Minute)}
+	putClaim(t, cfg, supervise.Claim{
+		Token: token, Project: project, Tree: issue, Issue: issue, Role: claim.RolePlanner,
+		Generation: 1, State: supervise.StateLaunching, PluginContract: api.DaemonAPIVersion(), LaunchFailureTimes: failures,
+	})
+	writePrompt(t, cfg, token)
+	rt := fake.NewRuntime()
+	d := startDaemon(t, cfg, fakeRuntime(rt, &built{}))
+
+	var state api.State
+	testwait.Eventually(t, "the state to name the held launch on its claim's view", func() bool {
+		state = d.state()
+		return state.Issues[issue].Workers[claim.RolePlanner].Claim.Wake != nil
+	})
+	held := state.Issues[issue].Workers[claim.RolePlanner].Claim.Wake
+	if until := failures[0].Add(time.Hour); held.Kind != supervise.WakeLaunchHeld || !held.DueAt.Equal(until) {
+		t.Fatalf("the planner's view names the wake %+v, want a %s wake due at %s, when the oldest failure is an hour old", *held, supervise.WakeLaunchHeld, until)
+	}
+	if state.WakesWaiting == nil || len(state.WakesWaiting) != 0 {
+		t.Fatalf("wakesWaiting = %+v, want an empty list: the pacing holds no wake, and the held launch is on its claim's view alone", state.WakesWaiting)
+	}
+	if launches := rt.CallsOf("Spawn"); len(launches) != 0 {
+		t.Fatalf("the restart launched %+v, want nothing inside the hour", launches)
+	}
+}
+
 // The other lane of the same wave (api.State.WakesWaiting): a re-admission whose architect is
 // already running writes it a catch-up in place of a launch, and that wake waits on its outbox row
 // rather than in a machine (record.Notice.PacedAt). The row here is one a release before the
@@ -2526,6 +2572,9 @@ func (r *workflowTokenRecorder) InstalledOwners(context.Context, appauth.AppRole
 // role-holder publication.
 func servedBootCall(t *testing.T, w http.ResponseWriter, r *http.Request, project string) bool {
 	t.Helper()
+	if serveFixtureRank(t, w, r, project, nil) {
+		return true
+	}
 	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/projects/") &&
 		strings.HasSuffix(r.URL.Path, "/gated-steps") {
 		w.WriteHeader(http.StatusNoContent)

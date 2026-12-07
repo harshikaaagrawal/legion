@@ -1,6 +1,7 @@
 package record
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -17,19 +18,9 @@ func linePartIssue(key, tree, status string, stands phase.Phase, rank string) Is
 		Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets"}
 }
 
-// Every entry of the waiting line says which part it stands in, why it stands there, where it
-// stands within that part and whether it already holds a slot, and each part's entries carry
-// what placed them there: a member of the returned part the moment its work came back and no
-// rank, a member of the starting part its tree root's Dispatch rank and no moment at all. The
-// issue's own rank and its tree root's key are no fields of the entry, since the entry's issue
-// holds both (LineEntry.RootRank), and the part is carried and not derived from the kind, which
-// is what the two first_phase entries here show: the tree's own root stands in the returned
-// part and its child in the starting one.
-//
-// The line holds one issue of every kind — an owed start, an answered root and a tree root's own
-// first phase in the returned part, a queued root and a child's first phase in the starting one
-// — and the words each entry gives for the wire (LineKind.String, LinePart.String) are read
-// beside the values, because those words are what a reader of the state branches on.
+// Waiting classifies each issue by part and kind and records whether it holds a slot.
+// Returned entries keep the moment their work came back. Starting entries are in key order
+// even when the board ranks differ. Only OrderLine assigns bands and places.
 func TestWaitingLinePartAndKeyOnEveryEntry(t *testing.T) {
 	base := time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)
 	opened, owedAt, answeredAt := base.Add(-3*time.Hour), base.Add(-2*time.Hour), base.Add(-time.Hour)
@@ -63,15 +54,15 @@ func TestWaitingLinePartAndKeyOnEveryEntry(t *testing.T) {
 	slots := []Slot{{Issue: "LEGION-10", Index: 0, AdmittedAt: opened}, {Issue: "LEGION-40", Index: 1, AdmittedAt: answeredAt}}
 
 	want := []LineEntry{
-		{Issue: issues[0], Kind: LineFirstPhase, Part: PartReturned, PartPlace: 1, Since: opened, Holds: true},
-		{Issue: issues[2], Kind: LineReturning, Part: PartReturned, PartPlace: 2, Since: owedAt},
-		{Issue: answered, Kind: LineAnswered, Part: PartReturned, PartPlace: 3, Since: answeredAt, Holds: true},
-		{Issue: issues[3], Kind: LineQueuedRoot, Part: PartStarting, PartPlace: 1, RootRank: "A"},
-		{Issue: issues[1], Kind: LineFirstPhase, Part: PartStarting, PartPlace: 2, RootRank: "M"},
+		{Issue: issues[0], Kind: LineFirstPhase, Part: PartReturned, Since: opened, Holds: true},
+		{Issue: issues[2], Kind: LineReturning, Part: PartReturned, Since: owedAt},
+		{Issue: answered, Kind: LineAnswered, Part: PartReturned, Since: answeredAt, Holds: true},
+		{Issue: issues[1], Kind: LineFirstPhase, Part: PartStarting},
+		{Issue: issues[3], Kind: LineQueuedRoot, Part: PartStarting},
 	}
 	words := []struct{ part, kind string }{
 		{"returned", "first_phase"}, {"returned", "returning"}, {"returned", "answered"},
-		{"starting", "queued_root"}, {"starting", "first_phase"},
+		{"starting", "first_phase"}, {"starting", "queued_root"},
 	}
 
 	line, _ := Waiting(issues, slots, facts)
@@ -80,12 +71,12 @@ func TestWaitingLinePartAndKeyOnEveryEntry(t *testing.T) {
 		for _, entry := range line {
 			got = append(got, entry.Issue.Key)
 		}
-		t.Fatalf("the line = %v, want the five members %v", got, []string{"LEGION-10", "LEGION-12", "LEGION-40", "LEGION-20", "LEGION-11"})
+		t.Fatalf("the line = %v, want the five members %v", got, []string{"LEGION-10", "LEGION-12", "LEGION-40", "LEGION-11", "LEGION-20"})
 	}
 	for i, entry := range line {
 		expected := want[i]
 		if entry.Issue.Key != expected.Issue.Key {
-			t.Fatalf("the line's %d member is %s, want %s: the returned part oldest first, then the board's rank",
+			t.Fatalf("the line's %d member is %s, want %s: returned oldest first, starting by key",
 				i+1, entry.Issue.Key, expected.Issue.Key)
 		}
 		if entry.Part != expected.Part || entry.Kind != expected.Kind ||
@@ -102,9 +93,33 @@ func TestWaitingLinePartAndKeyOnEveryEntry(t *testing.T) {
 			t.Errorf("%s came back at %v, want %v: the moment that placed it in its part",
 				entry.Issue.Key, entry.Since, expected.Since)
 		}
-		if entry.RootRank != expected.RootRank {
-			t.Errorf("%s carries root rank %q, want %q: the rank of the tree root that placed its part",
-				entry.Issue.Key, entry.RootRank, expected.RootRank)
+		if entry.Band != "" || entry.Priority != NoPriority {
+			t.Errorf("%s was assigned rank before Dispatch's decision: band %q, priority %q", entry.Issue.Key, entry.Band, entry.Priority)
+		}
+	}
+}
+
+func TestWaitingBreaksReturnedAgeTiesByOwedRowThenKey(t *testing.T) {
+	at := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	live := map[string]treelifecycle.Lifecycle{}
+	owed := map[string]OwedStart{}
+	var issues []Issue
+	for _, tc := range []struct {
+		key string
+		id  int64
+	}{{"LEGION-1", 42}, {"LEGION-3", 41}, {"LEGION-2", 41}} {
+		issues = append(issues, linePartIssue(tc.key, tc.key, "in_progress", phase.Testing, ""))
+		live[tc.key] = treelifecycle.Lifecycle{Tree: tc.key, Authority: treelifecycle.AuthorityWorkflow}
+		owed[tc.key] = OwedStart{Issue: tc.key, ID: tc.id, CreatedAt: at}
+	}
+	line, _ := Waiting(issues, nil, LineFacts{Lifecycles: live, Owed: owed})
+	want := []string{"LEGION-2", "LEGION-3", "LEGION-1"}
+	if got := keysOf(WaitingIssues(line)); !slices.Equal(got, want) {
+		t.Fatalf("returned line = %v, want %v for equal work return times", got, want)
+	}
+	for _, entry := range line {
+		if entry.Part != PartReturned || !entry.Since.Equal(at) {
+			t.Errorf("entry = %+v, want returned at %s", entry, at)
 		}
 	}
 }

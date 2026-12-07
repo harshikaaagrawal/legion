@@ -189,6 +189,15 @@ export function placeCaretAtEnd(editor: Locator): Promise<void> {
   return setEditorRange(editor, { extent: "end" });
 }
 
+/** Places the caret beside a quote in any Proof textbox, including a priority description. */
+export function placeCaretIn(
+  editor: Locator,
+  edge: "before" | "after",
+  quote: string
+): Promise<void> {
+  return setEditorRange(editor, { extent: edge, quote });
+}
+
 /** Over, before or after the first occurrence of `quote`, or the end of the last text a caret can
  * enter: a collaborator's cursor label and an atom's text sit in `contenteditable="false"`. */
 type EditorRange =

@@ -19,6 +19,7 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/capabilities"
 	"github.com/sjawhar/legion/daemon/internal/claim"
 	"github.com/sjawhar/legion/daemon/internal/config"
+	"github.com/sjawhar/legion/daemon/internal/intake"
 	"github.com/sjawhar/legion/daemon/internal/plan"
 	"github.com/sjawhar/legion/daemon/internal/record"
 	"github.com/sjawhar/legion/daemon/internal/runtime"
@@ -27,6 +28,7 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/supervise"
 	"github.com/sjawhar/legion/daemon/internal/testlog"
 	"github.com/sjawhar/legion/daemon/internal/testpg"
+	"github.com/sjawhar/legion/daemon/internal/testrank"
 	"github.com/sjawhar/legion/daemon/internal/treelifecycle"
 )
 
@@ -178,6 +180,8 @@ type harness struct {
 	tokens     *BootTokens
 	supervisor *testSupervisor
 	handler    http.Handler
+	// rankHandlers is the server's handler chain used to answer rank asks after a request.
+	rankHandlers []intake.Handler
 	// readied is each claim ClaimReady was told of, in order.
 	readied *[]supervise.Claim
 	// reported is each capability report CapabilityReported was told of, in order, and
@@ -318,8 +322,15 @@ func newHarnessIn(t *testing.T, relaunchable bool, deployment plan.Deployment) *
 	return h
 }
 
+// serveWith installs a server whose rank asks the harness also answers.
+func (h *harness) serveWith(options Options) {
+	h.rankHandlers = options.Handlers
+	h.handler = NewServer("127.0.0.1", 8437, options).Handler
+}
+
 // request sends one request through the server's own handler. A nil body sends none; a string is
 // sent as it is, anything else as its JSON.
+// After the server answers, the harness drains the configured handler chain's rank asks.
 func (h *harness) request(method, target string, body any, header http.Header) *httptest.ResponseRecorder {
 	h.t.Helper()
 	var reader io.Reader
@@ -340,6 +351,7 @@ func (h *harness) request(method, target string, body any, header http.Header) *
 	}
 	recorder := httptest.NewRecorder()
 	h.handler.ServeHTTP(recorder, req)
+	testrank.Drain(h.t, h.store.Pool(), h.rankHandlers...)
 	return recorder
 }
 

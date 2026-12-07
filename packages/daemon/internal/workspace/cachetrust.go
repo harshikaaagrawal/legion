@@ -17,8 +17,8 @@ import (
 
 // OwnCacheRepository takes the cache's bare repository before any cache git runs. It answers
 // whether a cache clone Fetch may fetch into is there. A repository the cache did not write is
-// removed without following its links, and a cache clone it made has interrupted locks and partial
-// packs cleared before it is reused.
+// removed without following its links, and a cache clone it made has interrupted locks (a left
+// packed-refs.new among them) and partial packs cleared before it is reused.
 func OwnCacheRepository(gitDir string, repo ghrepo.Repository, now time.Time, log func(string)) (bool, error) {
 	owner := filepath.Dir(gitDir)
 	if info, err := os.Lstat(owner); err == nil && info.Mode()&fs.ModeSymlink != 0 {
@@ -60,11 +60,14 @@ func removeForeignCache(path, what, why string, log func(string)) error {
 // holds only the keys those and cacheConfiguration write (cacheConfigKeys), whose hooks are git's
 // samples alone (none of which git runs), whose info holds only git's exclude, and whose objects
 // name no alternates. A regular file named `<file>.lock` anywhere in it is a lock a killed git left
-// beside a file it was replacing: git reads nothing of one, so it does not make the cache foreign,
-// and RemoveStaleCacheLocks removes it once the cache is taken. Fetch runs git in this repository
-// holding the provisioning token, so a repository in another shape could carry a hook,
-// configuration or link the fetch would run or follow. It reads the repository's files and runs
-// nothing in it.
+// beside a file it was replacing, and a regular packed-refs.new at its top is the file a git killed
+// while it wrote packed-refs left (a fetch's prune of a packed ref writes one): git only creates
+// and renames each and reads nothing of either, so neither makes the cache foreign, and
+// RemoveStaleCacheLocks removes both once the cache is taken. A packed-refs.new that is a directory
+// is refused, since git writes a file there; one under refs is a ref name, passed as every ref is.
+// Fetch runs git in this repository holding the provisioning token, so a repository in another
+// shape could carry a hook, configuration or link the fetch would run or follow. It reads the
+// repository's files and runs nothing in it.
 func foreignCache(gitDir string) (string, error) {
 	info, err := os.Lstat(gitDir)
 	if err != nil {
@@ -89,8 +92,12 @@ func foreignCache(gitDir string) (string, error) {
 			why = fmt.Sprintf("it holds %s, a %s", relative, rolefile.Kind(entry.Type()))
 			return filepath.SkipAll
 		}
-		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".lock") {
+		if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".lock") || relative == "packed-refs.new") {
 			return nil
+		}
+		if relative == "packed-refs.new" {
+			why = "it holds packed-refs.new, a directory where git writes a file"
+			return filepath.SkipAll
 		}
 		if refusal := cacheEntryRefusal(filepath.ToSlash(relative), entry.IsDir()); refusal != "" {
 			why = refusal

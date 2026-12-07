@@ -1215,6 +1215,7 @@ func TestARecoveryWhileTheConsumerIsBehindAdmitsOnceItCatchesUp(t *testing.T) {
 	w, client, installs, _, js := repositoryRigJS(t, installs, quickInstallReads)
 	engine, admission := rigHandlers(w)
 	w.bootID, w.holdPollInterval = "behind-boot", 10*time.Millisecond
+	startFixtureRankReader(t, w)
 	const first, second, unrelated = "LEGION-1400", "LEGION-1401", "LEGION-1499"
 	client.show(issue(unrelated, "acme/widgets", "backlog", false, "", 1))
 	repo := "acme/widgets"
@@ -1234,7 +1235,9 @@ func TestARecoveryWhileTheConsumerIsBehindAdmitsOnceItCatchesUp(t *testing.T) {
 	polled := make(chan struct{})
 	go func() { w.pollHoldRelease(run); close(polled) }()
 	t.Cleanup(func() { cancel(); <-done; <-polled })
-	testwait.Eventually(t, first+" admitted once the consumer caught up", func() bool { return recordedIssue(t, w, first) != nil })
+	testwait.Eventually(t, first+" admitted once the consumer caught up", func() bool {
+		return recordedIssue(t, w, first) != nil && slices.Contains(slotHolders(t, w.pool), first)
+	})
 	if n := rowCount(t, w, "select count(*) from slots where issue = '"+first+"'"); n != 1 {
 		t.Fatalf("%s holds %d slots, want one", first, n)
 	}
@@ -1247,7 +1250,9 @@ func TestARecoveryWhileTheConsumerIsBehindAdmitsOnceItCatchesUp(t *testing.T) {
 		t.Fatalf("%s recorded as %+v while orbit/gadgets' read fails", second, got)
 	}
 	installs.setFailing(nil, "implement orbit/gadgets")
-	testwait.Eventually(t, second+" admitted by the second recovery", func() bool { return recordedIssue(t, w, second) != nil })
+	testwait.Eventually(t, second+" admitted by the second recovery", func() bool {
+		return recordedIssue(t, w, second) != nil && slices.Contains(slotHolders(t, w.pool), second)
+	})
 }
 
 // The refresher reads GitHub again of its own for an issue's unread repository (its third job,

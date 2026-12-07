@@ -205,8 +205,10 @@ type Reconciler struct {
 	// the pairs it reads each run under. Nil reads no run, which is a test's Reconciler that is not
 	// about those runs.
 	CIResults *delivery.CIResults
-	// now is the clock the verify loop's backoffs are timed by, and time.Now when it is nil, which
-	// is every Reconciler but a test's.
+	// now is the Reconciler's clock (clock), and time.Now when it is nil, which is every Reconciler
+	// but a test's. Every wait, retry, interval and window the Reconciler keeps reads it, the end
+	// of a rate-limit stop (stopAt) included. A pass's deadline and pacing gaps are passClock's, and
+	// a pass's duration (Pass) and Verify's next answer read time.Now.
 	now func() time.Time
 	// passClock owns pass deadlines and pacing gaps. Nil uses clock.Real.
 	passClock clock.Clock
@@ -299,13 +301,15 @@ func (r *Reconciler) limited(ctx context.Context, under ...string) *stop {
 // stopAt is the stop a GitHub error ends the pass at, and nil for every other error.
 // githubapp.Client.request records GitHub's own limit in the shared ledger itself, so the pass
 // records nothing here; scope is what the request was budgeted under, which a limit GitHub
-// answered with rather than one already held does not carry.
-func stopAt(err error, scope string) *stop {
+// answered with rather than one already held does not carry. The stop ends the limit's wait after
+// the Reconciler's clock (clock), the clock a test sets, so the end the pass line names is a
+// moment of the test's own.
+func (r *Reconciler) stopAt(err error, scope string) *stop {
 	limited, ok := githubapp.AsRateLimit(err)
 	if !ok {
 		return nil
 	}
-	at := &stop{scope: limited.Scope, until: time.Now().Add(limited.Wait)}
+	at := &stop{scope: limited.Scope, until: r.clock().Add(limited.Wait)}
 	if at.scope == "" {
 		at.scope = scope
 	}
@@ -331,7 +335,7 @@ func remember[K comparable, V any](held *map[K]V, key K, value V) {
 	(*held)[key] = value
 }
 
-// clock is the time the verify loop's backoffs are timed by (Reconciler.now).
+// clock is the Reconciler's clock (Reconciler.now).
 func (r *Reconciler) clock() time.Time {
 	if r.now != nil {
 		return r.now()

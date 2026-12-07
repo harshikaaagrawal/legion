@@ -5,7 +5,7 @@ import (
 )
 
 // TestTheCollaboratorsViewFromRoleHoldersEqualsTheRegistryView proves that the collaborators view
-// that builds an issue's Legion agents from its role holders (issue_role_holders and its
+// that builds an issue's Legion agents from its role holders (issue_role_session_holders and its
 // issue.role_holders_changed events) answers, for the same data, exactly the bodies the view that
 // read them from the listener's Legion agent registry answered: for each case of
 // collaboratorsParityCases, GET /api/v1/issues/{key}/collaborators and GET

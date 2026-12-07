@@ -9,12 +9,14 @@ import {
 
 export function EmptyState({
   action,
+  elementTiming,
   label,
   marks,
   message,
   tabIndex,
 }: {
   action?: ReactNode;
+  elementTiming?: string;
   label: string;
   /** The marks a page finds the message by: the Inbox's `data-inbox-empty`. */
   marks?: Readonly<Record<`data-${string}`, string>>;
@@ -32,7 +34,7 @@ export function EmptyState({
       className={`rounded-xl border border-dashed px-4 py-6 text-center text-sm ${borderStrong} ${surfaceMutedBg} ${textMutedOnSurfaceMuted}${focusRing}`}
       tabIndex={tabIndex}
     >
-      <p>{message}</p>
+      <p {...{ elementtiming: elementTiming }}>{message}</p>
       {action === undefined ? null : <div className="mt-3">{action}</div>}
     </section>
   );

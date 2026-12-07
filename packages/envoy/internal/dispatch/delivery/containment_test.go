@@ -287,89 +287,11 @@ func TestARunsProductionJobIsTheSameInEveryListingOrder(t *testing.T) {
 	}
 }
 
-func TestFirstShippingApply(t *testing.T) {
-	t.Parallel()
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	mergedAt := base
-
-	t.Run("created one second after the merge counts", func(t *testing.T) {
-		applies := []Apply{
-			{RunID: 1, CompletedAt: base.Add(time.Hour), CreatedAt: mergedAt.Add(time.Second)},
-		}
-		got := FirstShippingApply(mergedAt, applies)
-		if got == nil || got.RunID != 1 {
-			t.Fatalf("expected the apply created after the merge to qualify, got %+v", got)
-		}
-	})
-
-	t.Run("created in the merge's own instant does not count (>)", func(t *testing.T) {
-		applies := []Apply{
-			{RunID: 1, CompletedAt: base.Add(time.Hour), CreatedAt: mergedAt},
-		}
-		got := FirstShippingApply(mergedAt, applies)
-		if got != nil {
-			t.Fatalf("expected no qualifying apply at the exclusive boundary, got %+v", got)
-		}
-	})
-
-	t.Run("earliest completing wins, not earliest creation", func(t *testing.T) {
-		applies := []Apply{
-			{RunID: 1, CompletedAt: base.Add(3 * time.Hour), CreatedAt: mergedAt.Add(time.Second)},
-			{RunID: 2, CompletedAt: base.Add(1 * time.Hour), CreatedAt: mergedAt.Add(2 * time.Hour)},
-		}
-		got := FirstShippingApply(mergedAt, applies)
-		if got == nil || got.RunID != 2 {
-			t.Fatalf("expected earliest-completing apply (run 2), got %+v", got)
-		}
-	})
-
-	t.Run("no qualifying apply returns nil", func(t *testing.T) {
-		applies := []Apply{
-			{RunID: 1, CompletedAt: base, CreatedAt: mergedAt.Add(-time.Hour)},
-		}
-		got := FirstShippingApply(mergedAt, applies)
-		if got != nil {
-			t.Fatalf("expected nil, got %+v", got)
-		}
-	})
-}
-
-// TestAShippingIndexShipsEveryPullRequestAsContainingRunDoes: over applies created and completing
-// in the same few seconds, in a shuffled order, so creations and completions tie with each other
-// and with the merges, the index answers for every merge from before the first creation to after
-// the last the apply ContainingRun answers, and nothing for a pull request of another repository
-// or one not merged.
-func TestAShippingIndexShipsEveryPullRequestAsContainingRunDoes(t *testing.T) {
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	second := func(n int) time.Time { return base.Add(time.Duration(n) * time.Second) }
-	var applies []Apply
-	for id := range 40 {
-		created := (id * 7) % 13
-		applies = append(applies, Apply{RunID: int64(100 + (id*11)%40), CreatedAt: second(created), CompletedAt: second(created + (id*5)%9)})
-	}
-	index := NewShippingIndex(applies)
-	const repo = "acme/widgets"
-	for merged := -1; merged <= 14; merged++ {
-		pr := DeliveryPullRequest{Repo: repo, Number: merged + 2, MergedAt: new(second(merged))}
-		want, got := ContainingRun(pr, repo, applies), index.Containing(pr, repo)
-		if (want == nil) != (got == nil) || (want != nil && *want != *got) {
-			t.Errorf("a pull request merged at second %d ships with %+v, want %+v", merged, got, want)
-		}
-		if other := index.Containing(pr, "acme/elsewhere"); other != nil {
-			t.Errorf("a pull request of another repository ships with %+v, want none", other)
-		}
-	}
-	if got := index.Containing(DeliveryPullRequest{Repo: repo, Number: 1}, repo); got != nil {
-		t.Errorf("a pull request not merged ships with %+v, want none", got)
-	}
-}
-
-// TestAppliesCompletingTogetherShipTheSameInEveryOrder: two production applies whose jobs completed
-// in the same second are ordered by run id, and the lower run id ships a pull request both could,
-// in every order the runs are listed in and every order the applies are handed over in. The live
-// hub narrows the runs it read as a preset window slides, so the input changes length and order
-// with no stored row changed; a pull request's deploy_run and a run's prs must not change with it.
-func TestAppliesCompletingTogetherShipTheSameInEveryOrder(t *testing.T) {
+// TestAppliesCompletingTogetherAreOrderedTheSameInEveryOrder: two production applies whose jobs
+// completed in the same second are ordered by run id, in every order the runs are listed in. The
+// live hub narrows the runs it read as a preset window slides, so the input changes length and
+// order with no stored row changed; the order of a window's deploys must not change with it.
+func TestAppliesCompletingTogetherAreOrderedTheSameInEveryOrder(t *testing.T) {
 	t.Parallel()
 	const jobName = "production / production-apply"
 	merged := time.Date(2026, 10, 16, 9, 0, 0, 0, time.UTC)
@@ -404,26 +326,12 @@ func TestAppliesCompletingTogetherShipTheSameInEveryOrder(t *testing.T) {
 			}
 		})
 	})
-	t.Run("FirstShippingApply", func(t *testing.T) {
-		applies := []Apply{
-			{RunID: 9, CompletedAt: completed, CreatedAt: merged.Add(time.Minute)},
-			{RunID: 7, CompletedAt: completed, CreatedAt: merged.Add(2 * time.Minute)},
-			{RunID: 8, CompletedAt: completed.Add(time.Second), CreatedAt: merged.Add(3 * time.Minute)},
-		}
-		ordertest.EveryOrder(applies, func(listed []Apply) {
-			if got := FirstShippingApply(merged, listed); got == nil || got.RunID != 7 {
-				t.Fatalf("FirstShippingApply of applies listed %v = %+v, want run 7, the lower run id of the two completing first", runIDs(listed), got)
-			}
-		})
-	})
 }
 
 // TestProductionAppliesReadsTheRunsCreation: an apply carries the run's creation (Created), never
 // its head commit's time, which a merge queue writes before the merge it carries is recorded, and
-// a row stored before created_at reads its start in its place. Run 1 is the merge queue's: its
-// head commit is timed ten minutes before the merge, and GitHub created it two minutes after, so
-// it ships the pull request the old head-commit rule handed to run 2. Run 3 is a re-run whose
-// start moved past the merge while its creation, and its head, came before it.
+// a row stored before created_at reads its start in its place. Run 3 is a re-run whose start moved
+// past the merge while its creation, and its head, came before it.
 func TestProductionAppliesReadsTheRunsCreation(t *testing.T) {
 	t.Parallel()
 	const jobName = "widgets-release / widgets-release"
@@ -446,61 +354,30 @@ func TestProductionAppliesReadsTheRunsCreation(t *testing.T) {
 	if !created[1].Equal(merged.Add(2*time.Minute)) || !created[2].Equal(merged.Add(25*time.Minute)) || !created[3].Equal(merged.Add(-30*time.Minute)) {
 		t.Fatalf("applies' creation = %v, want run 1's created_at, run 2's start (no created_at), run 3's created_at", created)
 	}
-	if got := FirstShippingApply(merged, judged.Applies); got == nil || got.RunID != 1 {
-		t.Fatalf("FirstShippingApply = %+v, want the merge queue's run 1", got)
-	}
 }
 
-func TestContainingRun(t *testing.T) {
-	t.Parallel()
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	mergedAt := base
-	applies := []Apply{
-		{RunID: 1, CompletedAt: base.Add(time.Hour), CreatedAt: mergedAt.Add(time.Second)},
-	}
-
-	t.Run("outside deploy repo is always nil", func(t *testing.T) {
-		pr := DeliveryPullRequest{Repo: "acme/other", MergedAt: new(mergedAt)}
-		got := ContainingRun(pr, "acme/widgets", applies)
-		if got != nil {
-			t.Fatalf("expected nil for PR outside deploy repo, got %+v", got)
-		}
-	})
-
-	t.Run("inside deploy repo delegates to FirstShippingApply", func(t *testing.T) {
-		pr := DeliveryPullRequest{Repo: "acme/widgets", MergedAt: new(mergedAt)}
-		got := ContainingRun(pr, "acme/widgets", applies)
-		if got == nil || got.RunID != 1 {
-			t.Fatalf("expected apply for run 1, got %+v", got)
-		}
-	})
-}
-
+// TestComputeDeployedStatus: a pull request of the deploy repository, or of a repository that has
+// a deploy, is deployed once a deploy is attributed to it and waiting until then; one of any other
+// repository is not tracked, whatever it holds.
 func TestComputeDeployedStatus(t *testing.T) {
 	t.Parallel()
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	apply := &Apply{RunID: 1, CompletedAt: base, CreatedAt: base}
-
-	t.Run("deployed in deploy repo", func(t *testing.T) {
-		pr := DeliveryPullRequest{Repo: "acme/widgets"}
-		if got := ComputeDeployedStatus(pr, "acme/widgets", apply); got != DeployedStatusDeployed {
-			t.Errorf("got %q, want deployed", got)
+	deployed := &PullRequestDeploy{DeployID: 1, DeployedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	deployedRepos := map[string]bool{"acme/legion": true}
+	for _, test := range []struct {
+		name string
+		pr   DeliveryPullRequest
+		want DeployedStatus
+	}{
+		{"deployed in the deploy repository", DeliveryPullRequest{Repo: "acme/widgets", Deploy: deployed}, DeployedStatusDeployed},
+		{"waiting in the deploy repository", DeliveryPullRequest{Repo: "acme/widgets"}, DeployedStatusWaiting},
+		{"deployed in a repository with deploys", DeliveryPullRequest{Repo: "Acme/Legion", Deploy: deployed}, DeployedStatusDeployed},
+		{"waiting in a repository with deploys", DeliveryPullRequest{Repo: "acme/legion"}, DeployedStatusWaiting},
+		{"not tracked elsewhere", DeliveryPullRequest{Repo: "acme/other"}, DeployedStatusNotTracked},
+	} {
+		if got := ComputeDeployedStatus(test.pr, "acme/widgets", deployedRepos); got != test.want {
+			t.Errorf("%s: got %q, want %q", test.name, got, test.want)
 		}
-	})
-
-	t.Run("waiting in deploy repo with nil apply", func(t *testing.T) {
-		pr := DeliveryPullRequest{Repo: "acme/widgets"}
-		if got := ComputeDeployedStatus(pr, "acme/widgets", nil); got != DeployedStatusWaiting {
-			t.Errorf("got %q, want waiting", got)
-		}
-	})
-
-	t.Run("not_tracked outside deploy repo even with nil apply", func(t *testing.T) {
-		pr := DeliveryPullRequest{Repo: "acme/other"}
-		if got := ComputeDeployedStatus(pr, "acme/widgets", nil); got != DeployedStatusNotTracked {
-			t.Errorf("got %q, want not_tracked (repo check independent of apply nilness)", got)
-		}
-	})
+	}
 }
 
 // TestTheJudgedJobNamesJudgeARunAsItsEveryJobDoes: given only a run's jobs that

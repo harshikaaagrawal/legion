@@ -68,10 +68,19 @@ func newNATSStart(wait time.Duration) *natsStart {
 // same bound. A connect made once the bound has passed gets no wait (a bound of zero or less): it
 // tries ten times, a second apart, whatever the error, as every connect did before the wait. A
 // dial that fails for another reason than a refusal gets those ten tries whatever is left of the
-// bound.
+// bound. Each connect takes storeRequestWait too, before the extra options, as its connection's
+// request wait (bus.WithRequestWait, whose doc names each wait it bounds), as the start's hang
+// guard of each bucket opened on its connection, its stream's ensure and its keeper's steps
+// (bus.WithStartHangGuard), and as the bound of each bucket read the bus bounds itself on it
+// (bus.WithBucketReadTimeout): a test build's wait (storeRequestWaitBuild), and 0 in every deployed
+// build, which keeps the bus's own waits: the defaults bus.WithRequestWait's doc names for the
+// request wait, 36 s for the start's hang guard and 10 s for the bucket reads; in a build whose
+// route budget is above production, listenerRequestWaitOptions' scaled bus.WithRequestWait comes
+// later in s.extra and wins over it for the request wait.
 func (s *natsStart) options() []bus.ConnectOption {
 	s.once.Do(func() { s.began = s.clock.Now() })
-	return append([]bus.ConnectOption{bus.WithCredentialWait(s.wait-s.clock.Now().Sub(s.began), s.refused, s.admitted)}, s.extra...)
+	wait := storeRequestWait()
+	return append([]bus.ConnectOption{bus.WithCredentialWait(s.wait-s.clock.Now().Sub(s.began), s.refused, s.admitted), bus.WithRequestWait(wait), bus.WithStartHangGuard(wait), bus.WithBucketReadTimeout(wait)}, s.extra...)
 }
 
 // refused records err as the last refusal of the credential.

@@ -20,13 +20,12 @@ const pullRequestHeadsReadOrderVersion = 20261130131128
 // through pullRequestHeadsReadStartVersion, which orders by the clocks: its case 1 (a later clock,
 // an earlier place) applies the older answer, and its case 3 skips the newer.
 func TestMigrationOrdersTheAnswersOfASecondByThePlaceOfTheirReads(t *testing.T) {
+	t.Parallel()
 	for _, through := range []int{pullRequestHeadsReadStartVersion, pullRequestHeadsReadOrderVersion} {
 		t.Run(map[int]string{pullRequestHeadsReadStartVersion: "before", pullRequestHeadsReadOrderVersion: "after"}[through], func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
-			store := openEmptyTestStore(t)
-			if err := store.migrate(ctx, migrationsThrough(t, through)); err != nil {
-				t.Fatalf("migrate to %d: %v", through, err)
-			}
+			store := openMigratedTestStore(t, through)
 			after := through == pullRequestHeadsReadOrderVersion
 			second := time.Now().UTC().Truncate(time.Second)
 			clock := second.Add(-time.Minute)

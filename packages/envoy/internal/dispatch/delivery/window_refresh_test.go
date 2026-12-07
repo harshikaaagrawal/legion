@@ -73,8 +73,8 @@ func TestARefusedWritersOnlyReadLeavesTheReviewsUnread(t *testing.T) {
 }
 
 // A refused writers-only read leaves #7's reviews unread only until a read answers them, also once
-// the approval it was to confirm is gone: alice's approval is dismissed, so the search no longer
-// returns #7 and Dispatch holds no approval of it, and the complete pass still reads #7 directly.
+// the approval it was to confirm is gone: alice's approval is dismissed, so the list does not
+// record #7 and Dispatch holds no approval of it, and the complete pass still reads #7 directly.
 // That read answers no opinion, which clears the mark, and ReadWindow then answers no #7, so #7
 // holds no conflicting pull request below it as unknown. Negative control: a pass that reads
 // directly only the pull requests with an approval or a queue place leaves #7's reviews unread,
@@ -99,7 +99,7 @@ func TestAnAnsweredReadClearsReviewsAWithdrawnApprovalLeftUnread(t *testing.T) {
 	withdrawn := windowTestPull(7, "main")
 	withdrawn["latestOpinionatedReviews"] = map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": []any{}}
 	fake.mu.Lock()
-	fake.direct[7], fake.directRefused = withdrawn, false
+	fake.pulls, fake.direct[7], fake.directRefused = []map[string]any{withdrawn}, withdrawn, false
 	fake.mu.Unlock()
 	if err := r.Pass(t.Context()); err != nil {
 		t.Fatalf("Pass: %v", err)
@@ -261,10 +261,11 @@ func windowReviewsUnread(t *testing.T, r *WindowReconcile, repo string, number i
 	return unread
 }
 
-// A refresh reads approvals before the queue. A rate limit at acme/widgets' queue read then stops
-// the refresh after #7's approval was read, and acme/gadgets' #8, which the refresh never reached,
-// reads as unknown until a complete pass reads it. Negative control: reading the queue first meets
-// the rate limit before #7's read, and leaves #8 an approval no writer gave rather than unknown.
+// A refresh reads approvals before the queue. A rate limit at acme/widgets' queue read then ends
+// acme/widgets' reads after #7's approval was read, and acme/gadgets, on the same installation, has
+// its read of #8 held by that limit before it is sent, so #8 reads as unknown until a complete pass
+// reads it. Negative control: reading the queue first meets the rate limit before #7's read, and
+// leaves #8 an approval no writer gave rather than unknown.
 func TestARateLimitedQueueReadLeavesUnreachedApprovalsUnread(t *testing.T) {
 	t.Parallel()
 	repos := []string{"acme/widgets", "acme/gadgets"}
@@ -433,7 +434,7 @@ func windowPassesRead(t *testing.T, r *WindowReconcile) int {
 }
 
 // A failed scheduled pass is followed a gap later by a refresh, with no wake: the approval the
-// failed pass did not reach counts. The pass fails at the approval search, so it records no
+// failed pass did not reach counts. The pass fails at the open pull request list, so it records no
 // repository. Negative control: a Run that waited for the next period after a failed pass would
 // make no refresh within this wait.
 func TestAFailedScheduledPassIsFollowedByARefresh(t *testing.T) {
@@ -441,7 +442,7 @@ func TestAFailedScheduledPassIsFollowedByARefresh(t *testing.T) {
 	r, fake := newWindowTestReconcile(t, &windowTestCI{present: true})
 	recordWindowApproval(t, r, "alice", 7, 7)
 	fake.mu.Lock()
-	fake.failSearchOf, fake.direct[7] = "acme/widgets", windowTestPull(7, "main")
+	fake.failListOf, fake.direct[7] = "acme/widgets", windowTestPull(7, "main")
 	fake.mu.Unlock()
 	lease := windowReconcileLeaseOf(t, r)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -452,7 +453,7 @@ func TestAFailedScheduledPassIsFollowedByARefresh(t *testing.T) {
 		return slices.Equal(windowReviewLines(t, r), []string{"#7 alice APPROVED"})
 	})
 	if n := windowPassesRead(t, r); n != 0 {
-		t.Fatalf("%d repositories recorded after a pass that failed its search, want none", n)
+		t.Fatalf("%d repositories recorded after a pass that failed its list, want none", n)
 	}
 }
 

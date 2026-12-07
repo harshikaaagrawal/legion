@@ -93,8 +93,10 @@ func ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migration Migrati
 // (textSettings), so Postgres reads the build as the census read it, and session_authorization,
 // role and search_path at the values that RESET gives them (resetSettings), so the build resolves
 // its names as the census did. The build itself runs with maintenance_work_mem at
-// IndexBuildMaintenanceWorkMem, which says why. Each takes its value whatever the session, a
-// connection option or a database default set. Each of the eight is read first and given its
+// IndexBuildMaintenanceWorkMem or the session's own, whichever is larger, and with
+// max_parallel_maintenance_workers at 0 (indexBuildMemory), which IndexBuildMaintenanceWorkMem
+// says why. Each takes its value whatever the session, a connection option or a database default
+// set. Each of the nine is read first and given its
 // value back on return, under diagnosisCleanupTimeout on l's Clock, so a caller that pinned the
 // session before it (PinSession) has the pinned values on return too, lock_timeout at l's Timeout
 // among them, whatever the build's own code set. The same lock watch diagnoses failures, the

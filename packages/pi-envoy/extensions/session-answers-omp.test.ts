@@ -711,7 +711,7 @@ test.skipIf(skipped)(
     expect(carriesList(first as Seen)).toBe(false);
     // Compared after JSON parsing: the text the model reads, not its escaped bytes.
     const list = lastListOf(second as Seen);
-    expect(list).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(list).toBe(sentList(renderSessionAnswers([item], { now: Date.now() }).text));
     expect(list).toContain(item.text);
   }
 );
@@ -736,7 +736,9 @@ test.skipIf(skipped)(
     const third_ = JSON.stringify(messagesOf(third as Seen));
     expect(third_).not.toContain("First question.");
     expect(third_).toContain(session.summary);
-    expect(listOf(third as Seen)).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(listOf(third as Seen)).toBe(
+      sentList(renderSessionAnswers([item], { now: Date.now() }).text)
+    );
   }
 );
 
@@ -759,7 +761,7 @@ test.skipIf(skipped)(
     expect(parentID).toBeString();
     const first = session.turns.find(isSubagentTurn);
     if (first === undefined) throw new Error("the subagent sent no Messages request");
-    expect(listOf(first)).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(listOf(first)).toBe(sentList(renderSessionAnswers([item], { now: Date.now() }).text));
     // Every read, the subagent's included, asked for the parent's list.
     expect(new Set(session.answers.map((request) => request.path))).toEqual(
       new Set([`/api/v1/agents/${parentID}/answers`])
@@ -815,7 +817,7 @@ test.skipIf(skipped)(
     const [first, ...rest] = session.turns;
     expect(rest).toEqual([]);
     const list = listOf(first as Seen);
-    expect(list).toBe(sentList(renderSessionAnswers(items, { now: Date.now() })));
+    expect(list).toBe(sentList(renderSessionAnswers(items, { now: Date.now() }).text));
     for (const item of items) expect(list).toContain(item.text);
   }
 );
@@ -852,7 +854,7 @@ test.skipIf(skipped)(
         `\n\n${leftOut} older items left out to stay under 8,000 characters: run \`dispatch answers\` to read every one in full.`
       )
     ).toBe(true);
-    expect(carried).toBe(sentList(renderSessionAnswers(items, { now: Date.now() })));
+    expect(carried).toBe(sentList(renderSessionAnswers(items, { now: Date.now() }).text));
   }
 );
 
@@ -918,7 +920,7 @@ test.skipIf(skipped)(
     const [cachedFirst, cachedSecond] = cached.turns;
     if (cachedFirst === undefined || cachedSecond === undefined) throw new Error("no turn 2");
     const placed = listOf(cachedFirst);
-    expect(placed).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(placed).toBe(sentList(renderSessionAnswers([item], { now: Date.now() }).text));
     expect(listOf(cachedSecond)).toBe(placed);
     expect(textOf(messagesOf(cachedSecond).at(-1))).toBe("Second question.");
     // Turn 2 sends turn 1's bytes again, which name no deadline, so the deadline the session
@@ -945,7 +947,7 @@ test.skipIf(skipped)(
     const carriedCache = cachedOf(carried);
     expect(carriedCache.reason).toBe(deadline);
     expect(carried).toBe(
-      sentList(renderSessionAnswers([item], { now: Date.now(), cached: carriedCache }))
+      sentList(renderSessionAnswers([item], { now: Date.now(), cached: carriedCache }).text)
     );
     heldNoLonger(sub, subFirst, carried);
   }
@@ -1005,11 +1007,11 @@ test.skipIf(skipped)(
       expect(JSON.stringify(messagesOf(next)[index])).not.toContain("cache_control");
     }
     // Each list shows a new item, so each went after its request's last message, and they differ.
-    const olderList = sentList(renderSessionAnswers([older], { now: Date.now() }));
+    const olderList = sentList(renderSessionAnswers([older], { now: Date.now() }).text);
     expect(lastListOf(n)).toBe(olderList);
     expect(lists.map(({ text }) => text)).toEqual([
       olderList,
-      sentList(renderSessionAnswers([newer, older], { now: Date.now() })),
+      sentList(renderSessionAnswers([newer, older], { now: Date.now() }).text),
     ]);
     // N's messages through its last cache_control-bearing one are N+1's first, the same content
     // once the anchors are set aside (`bare`), as in (o): that is the prefix N+1 reads from the
@@ -1063,7 +1065,7 @@ test.skipIf(skipped)(
       throw new Error("want three turns");
     }
     expect(rest).toEqual([]);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(lastListOf(first)).toBe(expected);
     const listAt = (request: Request) =>
       messagesOf(request).findIndex((message) => isSessionAnswersText(textOf(message)));
@@ -1147,10 +1149,10 @@ test.skipIf(skipped)(
     expect(textOf(messages[5]?.at(-1))).toBe(`${NO_ITEM}\n${REPLACES}`);
     const now = Date.now();
     expect(lists[6]?.map(({ text }) => text)).toEqual([
-      sentList(renderSessionAnswers([first], { now })),
-      sentList(renderSessionAnswers([second, first], { now })),
-      sentList(renderSessionAnswers([second, edited], { now })),
-      sentList(renderSessionAnswers([second], { now })),
+      sentList(renderSessionAnswers([first], { now }).text),
+      sentList(renderSessionAnswers([second, first], { now }).text),
+      sentList(renderSessionAnswers([second, edited], { now }).text),
+      sentList(renderSessionAnswers([second], { now }).text),
       `${NO_ITEM}\n${REPLACES}`,
     ]);
   }
@@ -1203,7 +1205,9 @@ test.skipIf(skipped)(
     expect(failure.text).toStartWith(FAILURE_MARKER);
     // The failure line alone, with no sentence after it.
     expect(failure.text).toEndWith("); run `dispatch answers`.]");
-    expect(lists[5]?.[1]?.text).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(lists[5]?.[1]?.text).toBe(
+      sentList(renderSessionAnswers([item], { now: Date.now() }).text)
+    );
 
     // A failed read that gives the cached list, with the same item, keeps the list sent where it
     // went, with its bytes, and adds nothing.
@@ -1221,7 +1225,7 @@ test.skipIf(skipped)(
     expect(listsOf(held)).toEqual(listsOf(read));
     expect(textOf(messagesOf(held).at(-1))).toBe("Second question.");
     expect(listsOf(read)[0]?.text).toBe(
-      sentList(renderSessionAnswers([item], { now: Date.now() }))
+      sentList(renderSessionAnswers([item], { now: Date.now() }).text)
     );
   }
 );
@@ -1252,7 +1256,7 @@ test.skipIf(skipped)(
     expect(textOf(messagesOf(resumed)[placed.index - 1])).toBe("First question.");
     expect(textOf(messagesOf(resumed).at(-1))).toBe("Fourth question.");
 
-    expect(placed.text).toBe(sentList(renderSessionAnswers([item], { now: Date.now() })));
+    expect(placed.text).toBe(sentList(renderSessionAnswers([item], { now: Date.now() }).text));
   }
 );
 
@@ -1377,7 +1381,7 @@ test.skipIf(skipped)(
     // The main loop's turns on both sides carry the list, read fresh: no read was left hanging.
     const [first, second, ...rest] = session.turns;
     expect(rest).toEqual([]);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(listOf(first as Seen)).toBe(expected);
     expect(listOf(second as Seen)).toBe(expected);
     // And waited on nothing by the session's own record (R4): one wait for each main turn's read,
@@ -1416,7 +1420,7 @@ test.skipIf(skipped)(
 
     const [first, second, ...rest] = session.turns;
     expect(rest).toEqual([]);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(listOf(first as Seen)).toBe(expected);
     expect(listOf(second as Seen)).toBe(expected);
   }
@@ -1465,7 +1469,7 @@ test.skipIf(skipped)(
     expect(textOf(compacted.at(-1))).toBe("Third question.");
     expect(shapeOf(compacted)).toEqual(shapeOf(withoutList(third)));
     expect(carriesList(compaction)).toBe(false);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(listOf(third)).toBe(expected);
     expect(listOf(fourth)).toBe(expected);
   }
@@ -1508,7 +1512,7 @@ test.skipIf(skipped)(
     expect(textOf(compacted.at(-1))).toContain("ENVOY-DELIVERY: CI finished.");
     expect(shapeOf(compacted)).toEqual(shapeOf(withoutList(delivered)));
     expect(carriesList(compaction)).toBe(false);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(listOf(delivered)).toBe(expected);
     expect(listOf(fourth)).toBe(expected);
   }
@@ -1552,7 +1556,7 @@ test.skipIf(skipped)(
     expect(JSON.stringify(compacted)).toContain("QUIET-ONE: a notice.");
     expect(JSON.stringify(compacted)).toContain("First question.");
     expect(carriesList(compaction)).toBe(false);
-    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }));
+    const expected = sentList(renderSessionAnswers([item], { now: Date.now() }).text);
     expect(listOf(first)).toBe(expected);
     expect(listOf(second)).toBe(expected);
   }

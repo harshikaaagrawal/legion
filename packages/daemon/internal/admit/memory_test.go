@@ -140,6 +140,7 @@ func pinnedSource(value uint64) func(uint64) (uint64, error) {
 // later pass under a changed mode leaves every row exactly as it stands: the tree runs under the
 // arms it was drawn, for as long as it lives.
 func TestAdmissionDrawsEachTreesMemoryGroupUnderTheProjectsMode(t *testing.T) {
+	t.Parallel()
 	const root = "LEGION-1"
 	for _, tc := range []struct {
 		name string
@@ -207,6 +208,7 @@ func TestAdmissionDrawsEachTreesMemoryGroupUnderTheProjectsMode(t *testing.T) {
 // after this release must hold what a tree opened before it holds, so this reads the whole row
 // and not the arm alone.
 func TestATreeOfAProjectThatDeclaresNothingIsRecordedAtTheMemoryExperiment(t *testing.T) {
+	t.Parallel()
 	const root = "LEGION-1"
 	pool := migratedPool(t)
 	admission, source := quietDrawing(t, 1)
@@ -239,6 +241,7 @@ func TestATreeOfAProjectThatDeclaresNothingIsRecordedAtTheMemoryExperiment(t *te
 // confirmed. Each of those passes runs under modes the operator has since changed and a source
 // that fails the test when it is read, so a second draw would be loud.
 func TestADrawnTreeKeepsItsMemoryGroupThroughEveryLaterPass(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	ctx := context.Background()
 	admission, source := quietDrawing(t, 1)
@@ -325,6 +328,7 @@ func TestADrawnTreeKeepsItsMemoryGroupThroughEveryLaterPass(t *testing.T) {
 // project the operator has moved to `off`, so a child that drew for itself would carry no arm at
 // all, drawn as `off`, at the later hour — three differences from what it must carry.
 func TestAHandedOverChildCarriesItsOldTreesMemoryGroupVerbatim(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, source := quietDrawing(t, 2)
 	admission.UseExperiments(declaring(config.ExperimentOn))
@@ -368,6 +372,7 @@ func TestAHandedOverChildCarriesItsOldTreesMemoryGroupVerbatim(t *testing.T) {
 // Nothing here is refused and nothing errors: such a tree simply runs without memory, as it has
 // all along.
 func TestARootWithNoMemoryBeforeThisReleaseIsNeverDrawnAndItsChildCarriesNone(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	ctx := context.Background()
 	admission, source := quietDrawing(t, 2)
@@ -433,6 +438,7 @@ func TestARootWithNoMemoryBeforeThisReleaseIsNeverDrawnAndItsChildCarriesNone(t 
 // may read, so a draw would be loud: the child would carry `memory` and `deep`, drawn as `on`, at
 // the hour of its hand-over, where the tree it left holds nothing at all.
 func TestAChildHandedOverFromAnUndrawnTreeIsNeverDrawn(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	ctx := context.Background()
 	admission, source := quietDrawing(t, 2)
@@ -495,6 +501,7 @@ func TestAChildHandedOverFromAnUndrawnTreeIsNeverDrawn(t *testing.T) {
 // tree — the one moment a lifecycle row is created — and draws it `memory` and `deep`, recorded as
 // `random` at the hour of that pass.
 func TestAChildHandedOverFromATreeNeverOpenedIsDrawnAtItsOwnFirstOpen(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, source := quietDrawing(t, 2)
 	admission.UseExperiments(declaring(config.ExperimentRandom))
@@ -546,6 +553,7 @@ func TestAChildHandedOverFromATreeNeverOpenedIsDrawnAtItsOwnFirstOpen(t *testing
 // read the old tree's lifecycle rows at the child's own first open would refuse the child its
 // draw in the run where the old root goes first, and draw it in the other.
 func TestAHandedOverChildsMemoryDoesNotTurnOnWhichRootIsPromotedFirst(t *testing.T) {
+	t.Parallel()
 	const root, child = "LEGION-1", "LEGION-2"
 	later := fixedNow.Add(time.Hour)
 	for _, tc := range []struct {

@@ -52,6 +52,7 @@ var routeLiteral = regexp.MustCompile(`"password":\s*"[^"]*"|nats://[^"\s,@/]+:[
 //     one with a wrong password are each refused, every peer logging the authentication failure.
 //     Control: the same server with no credential joins a server run on the env render.
 func TestClusteredNatsHubRouteAuthorizationRendersAndRuns(t *testing.T) {
+	t.Parallel()
 	keys := newLiveHubKeys(t)
 	control := renderClusteredHubArgs(t, keys, liveHubArgs(keys))
 	renders := map[string]*clusteredHubRender{}

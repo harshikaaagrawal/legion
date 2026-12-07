@@ -53,8 +53,10 @@
 # arm's cluster is deleted it removes that arm's own subdirectory, which kind delete cluster leaves.
 # .github/e2e-scripts.json marks this proof dispatch_only: e2e.yaml runs it on
 # `gh workflow run e2e.yaml --ref <branch> -f script=issue-pod-start-kind`, whose checkout is the
-# branch's head, for which worker-image.yaml publishes the head's image. Every kubectl call names
-# its arm's kubeconfig and context, so the caller's kubeconfig is never read, and each cluster is
+# branch's head, for which e2e.yaml's head-worker-image job first waits on a worker-image.yaml run
+# dispatched on the branch at that head (dispatching one when none is queued, running or
+# succeeded), which publishes the head's image. Every kubectl call names its arm's kubeconfig and
+# context, so the caller's kubeconfig is never read, and each cluster is
 # deleted on any exit. ISSUE_POD_START_EVIDENCE_DIR (ISSUE_POD_START_SMALL_EVIDENCE_DIR for
 # --small; default a fresh /tmp directory, kept and printed) keeps the transcript and, for each arm,
 # the legion.yaml, the driver's result, the second pod's manifest and its workspace-init log.

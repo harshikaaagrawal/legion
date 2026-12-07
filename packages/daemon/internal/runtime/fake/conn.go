@@ -40,10 +40,12 @@ type StartAtBranchRequest struct {
 	Timeout time.Duration
 }
 
-// WorkspaceWorkRead is one workspace read the daemon asked the agent's side to make.
+// WorkspaceWorkRead is one workspace read the daemon asked the agent's side to make, with the
+// merged heads its frame carried (shimwire.WorkspaceWork.MergedHeads).
 type WorkspaceWorkRead struct {
-	Issue   string
-	Timeout time.Duration
+	Issue       string
+	Timeout     time.Duration
+	MergedHeads []string
 }
 
 // Compaction is one compaction the daemon asked Oh My Pi for.
@@ -253,13 +255,20 @@ func (r compactRefusal) RefusalReason() string { return r.reason }
 func (c *Conn) FailCompact(err error) { c.fail("Compact", err) }
 
 // WorkspaceWork answers the daemon asking the agent's side whether its workspace holds work origin
-// does not hold: the reading SetWorkspaceWork gave it, recorded with the issue asked about. With
-// none given it fails, so a test that never expected the read sees the request go unanswered
-// rather than a workspace with no work.
-func (c *Conn) WorkspaceWork(_ context.Context, issue string, timeout time.Duration) (runtime.WorkspaceWork, error) {
+// does not hold: the reading SetWorkspaceWork gave it, recorded with the issue asked about and the
+// merged heads the read was sent. A frame the wire refuses — more heads than
+// shimwire.MaxWorkspaceWorkMergedHeads, or one that is not a commit id — is refused with
+// shimwire.ErrMalformedFrame before anything is recorded, as the stream refuses it before it sends.
+// With no reading given it fails, so a test that never expected the read sees the request go
+// unanswered rather than a workspace with no work.
+func (c *Conn) WorkspaceWork(_ context.Context, issue string, timeout time.Duration, mergedHeads []string) (runtime.WorkspaceWork, error) {
+	frame := shimwire.WorkspaceWork{ID: "fake", Issue: issue, TimeoutMs: int(timeout.Milliseconds()), MergedHeads: mergedHeads}
+	if err := frame.Validate(); err != nil {
+		return runtime.WorkspaceWork{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.workReads = append(c.workReads, WorkspaceWorkRead{Issue: issue, Timeout: timeout})
+	c.workReads = append(c.workReads, WorkspaceWorkRead{Issue: issue, Timeout: timeout, MergedHeads: slices.Clone(mergedHeads)})
 	if err := c.failures["WorkspaceWork"]; err != nil {
 		return runtime.WorkspaceWork{}, err
 	}

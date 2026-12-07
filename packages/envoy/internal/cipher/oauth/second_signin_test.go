@@ -55,6 +55,7 @@ func (secondSignIn) Principal(address string) string { return "second-sign-in:" 
 // trade without a DPoP-Holder proof is refused with the sign-in's own words, and its sign-in is
 // the one kind of trade the approve capability answers.
 func TestASecondSignInProviderIsHeldToTheHolderRule(t *testing.T) {
+	t.Parallel()
 	registry, err := identity.NewRegistry([]identity.Provider{secondSignIn{}}, nil)
 	if err != nil {
 		t.Fatalf("identity.NewRegistry: %v", err)
@@ -122,6 +123,7 @@ const approveTypeRefusal = "Only a person's sign-in is traded for the approve ca
 // such credential's; the registry refuses a launcher type whose provider writes no subject at
 // all (identity.NewRegistry), and this is the provider that writes one and leaves it empty.
 func TestALauncherSubjectIsNeverEmpty(t *testing.T) {
+	t.Parallel()
 	registry, err := identity.NewRegistry([]identity.Provider{secondSignIn{}}, nil)
 	if err != nil {
 		t.Fatalf("identity.NewRegistry: %v", err)

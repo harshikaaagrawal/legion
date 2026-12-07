@@ -384,7 +384,8 @@ func boundReason(text string) string {
 // A claim the machine refused as working that the view, read after that refusal, no longer
 // shows working — its turn ended, or another request suspended it — is answered as one that
 // moved under the request, with nothing of it changed (refuseMovedClaim), rather than read:
-// every answer of the shared read says the claim "is stored working", which it no longer is.
+// the shared read is for claims still stored working (its answers assume a working claim, or
+// report that its own running read left it no longer working).
 //
 // Where that shared read finds no process behind the claim, this door has no agent to ask and
 // no session to compact, so it answers as it answers every claim that runs none: the code of a

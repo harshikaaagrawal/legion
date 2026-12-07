@@ -31,6 +31,9 @@ interface RoomOptions extends Pick<CreateProofEditorOptions, "blockSchema" | "un
   observerAccess?: "comment" | "read";
 }
 
+/** The `withTwoEditors` options that open a room whose editors run shared Undo. */
+export const SHARED_UNDO = { awareness: true, undo: "shared" } as const;
+
 /** Opens separate replicas. The relay holds each update until `sync()`. */
 export async function withTwoEditors(
   markdown: string,

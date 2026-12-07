@@ -30,10 +30,6 @@ const (
 	goroutineStackBytes = 8192
 )
 
-// Run is experiment 17: a workflow that waits for an answer only a person can give.
-// It measures what the wait holds while nobody answers, kills the process that is
-// waiting and lets a replacement take over, then delivers the answer and shows the
-// workflow going on from where it waited.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -80,7 +76,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("wait-mechanism", "ctx.WaitForSingleEvent(\"approval\", -1s), answered by client.RaiseEvent from another process")
 	harness.Fact("unbounded-wait-available", "yes, with a timer behind it: a negative timeout still creates a durable timer, whose fire time the library sets to 9999-12-31T23:59:59Z, so an open-ended wait is a TimerCreated event and a NewEvents row that is invisible until that date")
 
-	// 1. The process that holds the gate.
 	first, err := startWorker(ctx, "gate1", workerBinary, cfg, schema, instanceID, workDir, true)
 	if err != nil {
 		return err
@@ -101,7 +96,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 		return err
 	}
 
-	// 2. What the wait holds, read from the process and from the database.
 	idle, err := dtx.ReadInstance(ctx, db, instanceID)
 	if err != nil {
 		return err
@@ -156,7 +150,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("held-while-waiting-row-bytes", bytes)
 	harness.Fact("connection-model-read-from-the-library", "durabletask-go holds one pgx pool per process, whose default size is one connection, and polls it with a backoff; there is no connection, no transaction and no listener per waiting instance")
 
-	// 3. Does the wait survive the process? The process is killed outright.
 	killedAt := time.Now()
 	if err := first.Signal(syscall.SIGKILL); err != nil {
 		return fmt.Errorf("kill gate1: %w", err)
@@ -233,8 +226,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("wait-resumed-in-the-replacement", resumedIn(decisionLines, second.PID()))
 	harness.Fact("indefinite-timer-left-behind", fmt.Sprintf("%d NewEvents row(s) after the answer: the library does not delete the timer it created for an unbounded wait, so the row stays until the instance is purged", len(finalEvents)))
 
-	// 5. What a wait of days costs, split into what this run timed and what it
-	// reasons.
 	reportCost(bytes, before, waiting, stillWaiting, backends, locks, int64(len(idleEvents)), answeredAt.Sub(askedAt))
 
 	harness.Fact("limit", "one gate on one PostgreSQL, waiting seconds rather than days, with one answer: it shows what a durabletask-go wait holds in a process and in a database and that the wait survives the process dying, while the cost of a real multi-day wait is arithmetic on this run's bytes and goroutines, not a wait this pod sat through")
@@ -306,7 +297,6 @@ func resumedIn(decisionLines []string, pid int) bool {
 	return false
 }
 
-// goroutineDelta is how many goroutines the one open wait added to its process.
 func goroutineDelta(before, after string) int {
 	b, errB := strconv.Atoi(before)
 	a, errA := strconv.Atoi(after)
@@ -316,7 +306,6 @@ func goroutineDelta(before, after string) int {
 	return a - b
 }
 
-// startWorker starts one cmd/dtworker process in experiment 17's mode.
 func startWorker(ctx context.Context, name, binary string, cfg harness.Config, schema, instanceID, workDir string, start bool) (*libx.Child, error) {
 	args := []string{
 		"-mode", "exp17",

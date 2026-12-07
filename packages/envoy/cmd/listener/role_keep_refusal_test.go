@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,27 +73,21 @@ func TestAHandoverEndsAtAForwardTheGrantRefuses(t *testing.T) {
 // the holder a second time, a second read of the session bucket, after a pause armed on its clock.
 //
 // The server reports its refusal of the cursor write on the connection and never answers the
-// write, so the write learns of it only once its wait for an acknowledgement ends (sendStored).
-// That wait runs on a clock the test moves (bus.WithPublishAcknowledgementClock), and the test
-// moves it only once the client has recorded the refusal, so what the handover meets is the
-// server's refusal and not the end of a wait. The client logs each report of the connection and
-// then records it, on the one goroutine nats.go runs the connection's callbacks on, in the order
-// the server sent them: the refusal of a marker published after the cursor's refusal was logged
-// is logged only once the cursor's refusal is recorded.
+// write. The write takes the refusal from the client's record the moment the client records it
+// (sendStored, which waits on the connection's refusal signal beside the write's own answer), so
+// what the handover meets is the server's refusal. The write's wait for its acknowledgement runs on
+// a fake clock nothing moves (bus.WithPublishAcknowledgementClock with a clocktest.Fake), so a
+// write that waited for its acknowledgement instead would never end, and the shared wait fails the
+// row.
 func TestAHandoverEndsAtAWalkTheGrantRefusesWhileItsHolderReadFailed(t *testing.T) {
 	t.Parallel()
 	const (
 		role   = "kept-handover-denied-unresolved"
 		holder = "ses_kept_handover_denied_unresolved"
-		marker = "envoy.test.kept-handover-denied-marker"
 	)
-	cursorSubject := bus.KeptRoleCursorSubject(role)
-	acknowledgements := clocktest.New(time.Now())
-	clientLog := &lockedBuffer{}
 	harness := newListenerDeliveryHarnessOn(t, deniedGrantClientWith(t, []bus.ConnectOption{
-		bus.WithPublishAcknowledgementClock(acknowledgements),
-		bus.WithLogger(slog.New(slog.NewTextHandler(clientLog, nil))),
-	}, cursorSubject, marker))
+		bus.WithPublishAcknowledgementClock(clocktest.New(time.Unix(0, 0))),
+	}, bus.KeptRoleCursorSubject(role)))
 	item := listenerTestEnvelope(contracts.RoleTopicPrefix+role, role+"-00")
 	if _, err := keepRoleMessage(harness.config, role, item); err != nil {
 		t.Fatalf("keep the copy; the listener log says why:\n%s", harness.logs.String())
@@ -122,20 +114,6 @@ func TestAHandoverEndsAtAWalkTheGrantRefusesWhileItsHolderReadFailed(t *testing.
 		_, err := handOverKeptRole(ctx, cfg, role, pastItsHour)
 		ended <- err
 	}()
-
-	refusalOf := func(subject string) func(string) bool {
-		return func(line string) bool {
-			return strings.Contains(line, "envoy nats async error") && strings.Contains(line, subject)
-		}
-	}
-	lines := clientLog.Stream()
-	testwait.Next(t, "the server's refusal of the walk's cursor write, in the client's log", lines, refusalOf(cursorSubject))
-	if err := harness.client.Conn.Publish(marker, nil); err != nil {
-		t.Fatalf("publish the marker the grant refuses: %v", err)
-	}
-	testwait.Next(t, "the server's refusal of the marker, in the client's log", lines, refusalOf(marker))
-	armed := acknowledgements.AwaitArmed(t, "the cursor write's wait for its acknowledgement", 1)
-	acknowledgements.Set(armed[len(armed)-1])
 
 	end := endedOrPaused(t, clk, roleKeepDrainRetryPause, ended)
 	if end.paused {

@@ -138,6 +138,39 @@ func TestWorkspaceWorkReadsTheIssuePodLayout(t *testing.T) {
 	}
 }
 
+// GitHub squash-merges a pull request into a new commit on main and deletes its branch, so after a
+// role's fetch the pull request's final head H is on no branch of origin, while the pod's clone
+// keeps it visible under the working copy a role left on it. The daemon names H in the frame, and
+// the shim's read leaves it out: no work, where the read given no head counts H and the idle
+// release would keep the pod for ever.
+func TestWorkspaceWorkLeavesOutTheMergedHeadsTheDaemonNames(t *testing.T) {
+	f := newWorkFixture(t)
+	f.write("feature.txt")
+	f.jj(f.ws, "commit", "-R", f.ws, "-m", "the pull request's change")
+	merged := f.commit("@-")
+	f.jj(f.ws, "bookmark", "set", "-R", f.ws, "legion/"+workIssue, "-r", "@-")
+	f.jj(f.ws, "git", "push", "-R", f.ws, "--bookmark", "legion/"+workIssue)
+	origin := "--git-dir=" + f.remote
+	squash := f.git(f.root, origin, "commit-tree", merged+"^{tree}", "-p", "main", "-m", "the pull request's change (#1)")
+	f.git(f.root, origin, "update-ref", "refs/heads/main", squash)
+	f.git(f.root, origin, "update-ref", "-d", "refs/heads/legion/"+workIssue)
+	f.jj(f.clone, "git", "fetch", "-R", f.clone)
+
+	for _, tc := range []struct {
+		name        string
+		mergedHeads []string
+		want        []string
+	}{
+		{"no merged head", nil, []string{merged}},
+		{"the merged head", []string{merged}, nil},
+	} {
+		got := f.read(tc.mergedHeads...)
+		if !got.OK || got.Changed || !slices.Equal(got.Commits, tc.want) || got.Count != len(tc.want) {
+			t.Errorf("the shim's read given %s = %+v, want no change and %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // The read the idle release makes counts a file a task's agent edited in its task's working copy
 // and no jj command has recorded yet: a task's working copy is another jj workspace of the issue's
 // clone, beside the issue's own (workspace.TaskDir), and jj counts its working copy
@@ -319,14 +352,14 @@ func (f *workFixture) ask(frame string, send func(p *peer)) {
 	}
 }
 
-// read is the real shim's answer to one workspace-work frame, asked over the daemon's end of the
-// worker stream, with the shim's environment naming the fixture's workspace. It also holds that Oh
-// My Pi read nothing of the read.
-func (f *workFixture) read() shimwire.WorkspaceWorkResult {
+// read is the real shim's answer to one workspace-work frame, given mergedHeads, asked over the
+// daemon's end of the worker stream, with the shim's environment naming the fixture's workspace. It
+// also holds that Oh My Pi read nothing of the read.
+func (f *workFixture) read(mergedHeads ...string) shimwire.WorkspaceWorkResult {
 	f.t.Helper()
 	var got shimwire.WorkspaceWorkResult
 	f.ask(shimwire.TypeWorkspaceWork, func(p *peer) {
-		p.send(f.t, shimwire.WorkspaceWork{ID: "read-1", Issue: workIssue, TimeoutMs: 120_000})
+		p.send(f.t, shimwire.WorkspaceWork{ID: "read-1", Issue: workIssue, TimeoutMs: 120_000, MergedHeads: mergedHeads})
 		var ok bool
 		got, ok = p.next(f.t).(shimwire.WorkspaceWorkResult)
 		if !ok || got.ID != "read-1" {

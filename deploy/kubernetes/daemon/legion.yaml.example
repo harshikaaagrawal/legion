@@ -41,6 +41,9 @@ pod_update_rounds_per_minute: 1        # pod-update rounds one sweep of the daem
 controller: operator                   # who runs the controller: operator (legion controller start,
                                        # the default) or daemon (a pod this daemon launches and keeps;
                                        # under runtime: tmux, a pane in a window of its own)
+# controller_p0: true                  # let the controller make work of this project P0 with its own
+#                                      # Dispatch credential, with no person's token; it needs
+#                                      # dispatch_token_broker: true. Off by default
 # controller_turn_bound_minutes: 90    # under controller: daemon, how long a controller turn may stay
 #                                      # open, steps or none, before the daemon ends that launch and
 #                                      # counts the end against the session; once the session has

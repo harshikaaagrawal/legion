@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,77 @@ func TestChatRefusesANonSuccessStatus(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), testQuestion) {
 		t.Errorf("Chat error = %v, want neither the token nor the question in it", err)
+	}
+}
+
+// roundTripFunc is an http.RoundTripper made of one function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// TestChatSendsA401OnceMoreWithTheTokenReadAgain: a 401 is sent again at once, signed with the
+// token the file holds by then, a file rewritten once the first send's answer came back
+// included; a second 401 fails the call after that one resend, and a 403 is never sent again.
+func TestChatSendsA401OnceMoreWithTheTokenReadAgain(t *testing.T) {
+	const first, second = "Bearer first-token", "Bearer second-token"
+	for _, row := range []struct {
+		name    string
+		replies []goingtest.Reply
+		// rewrite is whether the token file is rewritten once the first send's answer is back.
+		rewrite bool
+		// status is the status the call fails with, and 0 for a call that answers.
+		status int
+		sent   []string
+	}{
+		{name: "401-then-200", replies: []goingtest.Reply{{Status: http.StatusUnauthorized}, {Text: "an answer"}},
+			sent: []string{first, first}},
+		{name: "token-file-rewritten", replies: []goingtest.Reply{{Status: http.StatusUnauthorized}, {Text: "an answer"}},
+			rewrite: true, sent: []string{first, second}},
+		{name: "two-401s", replies: []goingtest.Reply{{Status: http.StatusUnauthorized}, {Status: http.StatusUnauthorized}, {Text: "an answer"}},
+			status: http.StatusUnauthorized, sent: []string{first, first}},
+		{name: "403-not-retried", replies: []goingtest.Reply{{Status: http.StatusForbidden}, {Text: "an answer"}},
+			status: http.StatusForbidden, sent: []string{first}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "chat-token")
+			if err := os.WriteFile(path, []byte("first-token\n"), 0o600); err != nil {
+				t.Fatalf("write token file: %v", err)
+			}
+			model := goingtest.NewModel(t, row.replies...)
+			sends := 0
+			rewriting := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				response, err := http.DefaultTransport.RoundTrip(request)
+				sends++
+				if row.rewrite && sends == 1 {
+					if err := os.WriteFile(path, []byte("second-token\n"), 0o600); err != nil {
+						t.Errorf("rewrite token file: %v", err)
+					}
+				}
+				return response, err
+			})
+			client := testClient(t, model, going.HTTPConfig{
+				Tokens: going.FileTokenSource{Path: path}, HTTPClient: &http.Client{Transport: rewriting},
+			})
+			var text strings.Builder
+			_, err := client.Chat(t.Context(), testRequest(), func(delta string) error {
+				text.WriteString(delta)
+				return nil
+			})
+			if row.status == 0 {
+				if err != nil || text.String() != "an answer" {
+					t.Fatalf("Chat = %q, %v; want the resend's answer", text.String(), err)
+				}
+			} else if want := "HTTP " + strconv.Itoa(row.status); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Chat error = %v, want it to name %s", err, want)
+			}
+			var sent []string
+			for _, request := range model.Requests() {
+				sent = append(sent, request.Authorization)
+			}
+			if !reflect.DeepEqual(sent, row.sent) {
+				t.Errorf("the sends carried %q, want %q", sent, row.sent)
+			}
+		})
 	}
 }
 

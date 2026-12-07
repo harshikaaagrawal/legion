@@ -44,18 +44,20 @@ beforeAll(() => {
 });
 
 describe("attributionInputs", () => {
-  it("reads the session id, the state directory, the trailer key and the workspace's repository", () => {
+  it("reads the session id, the state directory, the trailer key, the workspace's repository and the pane's identity", () => {
     expect(
       attributionInputs(ROOT_TRANSCRIPT, {
         LEGION_STATE_DIR: "/state",
         LEGION_ISSUE_TRAILER: "ACME-7",
         LEGION_WORKSPACE: WORKSPACE,
+        JJ_EMAIL: "1+legion-implementer[bot]@users.noreply.github.com",
       })
     ).toEqual({
       sessionId: ROOT_ID,
       stateDir: "/state",
       issueKey: "ACME-7",
       repository: REPOSITORY,
+      email: "1+legion-implementer[bot]@users.noreply.github.com",
     });
   });
 

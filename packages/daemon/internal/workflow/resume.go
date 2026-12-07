@@ -8,6 +8,7 @@ import (
 
 	"github.com/sjawhar/legion/daemon/internal/claim"
 	"github.com/sjawhar/legion/daemon/internal/intake"
+	"github.com/sjawhar/legion/daemon/internal/phase"
 	"github.com/sjawhar/legion/daemon/internal/record"
 	"github.com/sjawhar/legion/daemon/internal/supervise"
 )
@@ -289,10 +290,14 @@ func (e *Engine) startSuspendedOwner(ctx context.Context, tx pgx.Tx, owner suspe
 // waits for those issues as a term (closeMerged; D16, door 4). Each is re-read before its move: a
 // child's close may have moved the merged issues above it. An issue it moves is told close-waits
 // once, at that move. The sweep skips merges recorded as merges into the branches of other issues'
-// pull requests (record.PullRequest.MergedIntoIssueBase). Then it reads again and judges each
-// issue that stands in verifying (judgeEachVerifying): a read whose row a restart stopped runs
-// again as the durable row it is, and one queued where none stands answers a read the release
-// before never made. Nothing is told again of a wait that stood in verifying before the boot.
+// pull requests (record.PullRequest.MergedIntoIssueBase). Then it reads again, completes the merge
+// snapshot of each issue in verifying whose snapshot is not complete (record.Merge.Complete) from
+// its merged row (completeSnapshotFromRow), since a release before could enter verifying with
+// none, and judges each issue that stands in verifying (judgeEachVerifying): a read whose row a
+// restart stopped runs again as the durable row it is, and one queued where none stands answers a
+// read the release before never made. The read the boot asks of an issue whose snapshot its row
+// could not complete fills the fields that row lacks from GitHub (daemon's closeRead). Nothing is
+// told again of a wait that stood in verifying before the boot.
 func (e *Engine) sweepMerged(ctx context.Context, tx pgx.Tx) error {
 	issues, err := e.store.Issues(ctx, tx)
 	if err != nil {
@@ -319,20 +324,7 @@ func (e *Engine) sweepMerged(ctx context.Context, tx pgx.Tx) error {
 		if pr.MergedIntoIssueBase {
 			continue
 		}
-		if !issue.Merge.Merged() {
-			// A merge the release before recorded on the pull request's row alone, before the
-			// snapshot's column: the row is the evidence of it, and the snapshot is written from it
-			// as the merge's apply writes it, with the row's merged_at, which a row written before
-			// pull_requests had that column holds none of, so its time stays unknown.
-			if _, err := e.store.PutMergeSnapshot(ctx, tx, issue.Key, record.Merge{Number: pr.Number, Head: pr.HeadSHA, SHA: pr.MergeSHA, Base: pr.Base,
-				Repo: pr.Repo, MergedAt: pr.MergedAt}); err != nil {
-				return err
-			}
-			if issue, err = e.store.Issue(ctx, tx, listed.Key); err != nil || issue == nil {
-				return err
-			}
-		}
-		s, err := e.pullRequestScope(ctx, tx, *issue, *pr)
+		s, err := pullRequestScope(ctx, e.store, tx, *issue, *pr)
 		if err != nil {
 			return err
 		}
@@ -345,6 +337,22 @@ func (e *Engine) sweepMerged(ctx context.Context, tx pgx.Tx) error {
 	issues, err = e.store.Issues(ctx, tx)
 	if err != nil {
 		return err
+	}
+	// The list is read in this transaction just above, and the loop writes only the merge columns of
+	// the issue it reaches and the never-merged confirmation, which record.Issue does not hold, so
+	// each listed copy is the issue as it stands: no read again is needed.
+	for i := range issues {
+		issue := &issues[i]
+		if issue.Phase != phase.Verifying || issue.Merge.Complete() {
+			continue
+		}
+		pr, err := e.store.MergePullRequestRow(ctx, tx, issue.Key)
+		if err != nil {
+			return err
+		}
+		if err := e.completeSnapshotFromRow(ctx, tx, issue, pr); err != nil {
+			return err
+		}
 	}
 	return e.judgeEachVerifying(ctx, tx, issues)
 }

@@ -857,12 +857,9 @@ func TestACheckDispatchCouldNotPlaceIsReadAgainOnTheBackoff(t *testing.T) {
 	})
 }
 
-// After a second merge, the production check recorded for the earlier merge decides nothing: the
-// production term reads earlier_merge, and the close waits. A reason waits too, so the read opens
-// no check of the newest merge, which would stand in the term's place. The merger's completion of
-// the merged generation has not landed, so that reason starts no next change yet (changeDue) and
-// the issue stands where this case reads it.
-func TestAProductionCheckOfAnEarlierMergeDecidesNothing(t *testing.T) {
+// A pass for an earlier merge does not replace the newest merge's check. A reason holds the
+// newest check from opening. The merger still owes completion, so the reason starts no change.
+func TestAPassOfAnEarlierMergeDoesNotReplaceTheNewestCheck(t *testing.T) {
 	t.Parallel()
 	rig := newWaitRig(t, claim.RoleTester)
 	rig.seedRoot(phase.Merging, "retro")
@@ -873,8 +870,9 @@ func TestAProductionCheckOfAnEarlierMergeDecidesNothing(t *testing.T) {
 	rig.laterMerge()
 	rig.read(waitRoot, answerOf(waitRoot, nil, passing("c-after", waitLaterMerge)))
 	rig.stands(waitRoot, phase.Verifying, "testing")
-	if stored := rig.stored(waitRoot); stored.Production == nil || stored.Production.State != record.ProductionEarlierMerge {
-		t.Fatalf("the stored wait's production check = %+v, want earlier_merge", stored.Production)
+	if stored := rig.stored(waitRoot); stored.Production == nil || stored.Production.State != record.ProductionOpening ||
+		stored.Production.MergeSHA != waitLaterMerge || len(stored.ProductionChecks) != 0 {
+		t.Fatalf("stored production wait = %+v, want a check of the newest merge to open, without relisting the earlier pass", stored)
 	}
 }
 

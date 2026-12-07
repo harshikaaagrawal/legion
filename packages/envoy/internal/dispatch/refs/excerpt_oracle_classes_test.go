@@ -18,12 +18,13 @@ import (
 )
 
 // The tests of this file hold, with the statement oracle of excerpt_oracle_test.go, the histories
-// of dispatch://INFRA-7790's R3 in which the previous build writes the one database both builds
-// share during the roll, or after a rollback, and this build's answers may differ from those of a
-// twin database written by main's statements alone: class (a), where main's answer depends on the
-// timing of its unlocked reconciliation or marking, and class (b), where a write of main's stores
-// the cut of the text that writer read. Each test asserts the one difference R3 allows, or that
-// there is none, and that the next version write of the document makes both answer alike.
+// in which the previous build writes the one database both builds share during the roll, or after
+// a rollback, and this build's answers may differ from those of a twin database written by main's
+// statements alone: the two classes the oracle excepts from its rule that each read of excerpts
+// answers as main answers it, class (a), where main's answer depends on the timing of its unlocked
+// reconciliation or marking, and class (b), where a write of main's stores the cut of the text that
+// writer read. Each test asserts the one difference its class allows, or that there is none, and
+// that the next version write of the document makes both answer alike.
 
 // savedMention is the paragraph of the tests' documents that cites CORE-1, as their saved versions
 // hold it.
@@ -98,12 +99,12 @@ func (o *excerptOracle) unrecordedVersionIn(database *store.Store, document stri
 	o.history(database, document).cuts[number] = read
 }
 
-// owedSet is what s's reconciliation owes, as a set, which is what R3 compares of it rather than
-// the order its passes take the documents in (dispatch://INFRA-7790/artifact/plan-md): the owed
-// mentions, and the documents and versions its drift lists at the oracle's moment, read with a
-// limit above the number of documents, each a line opening with its document's name. It leaves out
-// whether a backoff row stands for a listed document, which, where the previous build deferred a
-// document it owed, is that build's record of its deferral and no answer of R3.
+// owedSet is what s's reconciliation owes, as a set, which is what the oracle compares of it rather
+// than the order its passes take the documents in: the owed mentions, and the documents and
+// versions its drift lists at the oracle's moment, read with a limit above the number of
+// documents, each a line opening with its document's name. It leaves out whether a backoff row
+// stands for a listed document, which, where the previous build deferred a document it owed, is
+// that build's record of its deferral and no answer the oracle holds alike.
 func (o *excerptOracle) owedSet(s excerptSide) []string {
 	o.t.Helper()
 	drifted, err := s.build.drifted(context.Background(), s.database.Pool, oracleDriftLimit, o.at)
@@ -646,8 +647,8 @@ func TestARestartsMarkingDelaysAnOwedDocumentByOnePass(t *testing.T) {
 // first database and 1 on the twin, the difference being exactly the 20 stale documents no pass has
 // reached; the drift read at the pass's limit of 20 lists those 20 on the first and owed on the twin:
 // the schedule, which pass takes a document, depends on how many documents sort before it and owe
-// too and is no answer of R3 (dispatch://INFRA-7790/artifact/plan-md), and the readings differ in
-// those 20 documents alone. Once the passes drain both, the whole drifts and every read are equal.
+// too and is no answer the oracle holds alike, and the readings differ in those 20 documents alone.
+// Once the passes drain both, the whole drifts and every read are equal.
 func TestALargeVersionOfADocumentARestartDelayedOwesTheSameRowsOnBoth(t *testing.T) {
 	t.Parallel()
 	h := newRestartDelay(t, 2*excerptPassBatch)
@@ -741,8 +742,7 @@ func TestADelayedPassRecordsTheLiveTextItReadsUntilTheNextVersionWrite(t *testin
 // the owed sets - the owed mentions and the documents and versions the drift lists - and not the
 // drift's BackedOff, the backoff row being that build's record of its deferral, which the next
 // record of the document deletes: the drift's BackedOff only tells the reconciliation to delete
-// that row once it records the document, and is no read R3 holds the builds to
-// (dispatch://INFRA-7790/artifact/plan-md).
+// that row once it records the document, and is no read the oracle holds the builds to alike.
 //
 // A first run: before the retry is due, a sibling that rebuild-refs adds is owed at version 2 on
 // both, and the drift lists the document on the twin alone; at the retry both list it; and after

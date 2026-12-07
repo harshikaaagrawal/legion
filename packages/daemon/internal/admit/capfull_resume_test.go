@@ -66,6 +66,7 @@ func carriedRootForProject(t *testing.T, pool *pgxpool.Pool, project, key string
 // tree stands at admitted waiting for its own first phase, and the handed-over root ranks
 // behind that child. Both want a row and the cap has none.
 func TestAHandedOverRootCarryingAWorkerPhaseWaitsForAFreeRow(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 
@@ -82,7 +83,7 @@ func TestAHandedOverRootCarryingAWorkerPhaseWaitsForAFreeRow(t *testing.T) {
 		Generation: 1, Status: "todo", Rank: "A1", HandedOver: true})
 	carriedRoot(t, pool, "LEGION-200", phase.Implementing, "B")
 
-	// Both candidates are in the line, the child first by its tree root's rank.
+	// Both candidates are in the line, the child first by its own board rank.
 	assertWaiting(t, pool, []string{"LEGION-101", "LEGION-200"})
 
 	tick(t, pool, admission, "tick")
@@ -121,6 +122,7 @@ func TestAHandedOverRootCarryingAWorkerPhaseWaitsForAFreeRow(t *testing.T) {
 // starts of the run it carries is the opening's own business (admit's startMidPhaseMembers), and
 // takes no row here either.
 func TestAHandedOverRootCarryingAFinishedPhaseTakesNoRow(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 

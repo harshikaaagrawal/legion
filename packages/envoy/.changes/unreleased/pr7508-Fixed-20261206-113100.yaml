@@ -1,0 +1,15 @@
+kind: Fixed
+body: |-
+  The session_titles boot scale test (`TestSessionTitlesBootScale`, run by
+  `scripts/session-titles-scale.sh`) builds its database as the release that carries
+  `session_titles` found it. That release is the one whose last migration is 20261117100016, and
+  the four migrations the timed span applies are 20261117100008, 20261117100010, 20261117100015 and
+  20261117100016. Setup now applies every shipped migration up to 20261117100016 but those four,
+  and the timed span applies the four with `store.MigrateThrough` at 20261117100016, which runs the
+  same internal runner as `store.Migrate`, stopped at that version. Setup used to apply every later
+  migration too, so 20261206010101 created `events_session_title()` before the withheld
+  20261117100015 did, and the span failed before the fill. The event floor, the session counts,
+  the payloads, every assertion and the 60 s bound are unchanged.
+time: 2026-12-06T11:31:00Z
+custom:
+  Issue: pr7508

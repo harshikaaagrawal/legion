@@ -14,7 +14,6 @@ import (
 // they are read the way DBOS reads them itself: from that table, falling back to the
 // old columns.
 type Workflow struct {
-	// Found is false when no row exists for the workflow at all.
 	Found bool
 	// ID, Name and Status are the workflow's identity and where it stands: PENDING,
 	// ENQUEUED, SUCCESS, ERROR, CANCELLED, MAX_RECOVERY_ATTEMPTS_EXCEEDED.
@@ -41,7 +40,6 @@ type Workflow struct {
 	StartedAt *int64
 }
 
-// String is the one-line form a fact prints.
 func (w Workflow) String() string {
 	if !w.Found {
 		return "no row"
@@ -51,7 +49,6 @@ func (w Workflow) String() string {
 		w.RecoveryAttempts, orNone(w.OwnerXID), orNil(w.Output), orNil(w.Error))
 }
 
-// ReadWorkflow reads one workflow_status row with SQL.
 func ReadWorkflow(ctx context.Context, pool dbos.Pool, schema, workflowID string) (Workflow, error) {
 	query := fmt.Sprintf(`SELECT s.workflow_uuid, COALESCE(s.name, ''), COALESCE(s.status, ''),
 		       COALESCE(s.executor_id, ''), COALESCE(s.application_version, ''),
@@ -92,12 +89,10 @@ type Step struct {
 	Serialization string
 }
 
-// String is the one-line form a fact prints.
 func (s Step) String() string {
 	return fmt.Sprintf("id=%d name=%s output=%s error=%s", s.ID, s.Name, orNil(s.Output), orNil(s.Error))
 }
 
-// ReadSteps reads every operation_outputs row of a workflow with SQL, in step order.
 func ReadSteps(ctx context.Context, pool dbos.Pool, schema, workflowID string) ([]Step, error) {
 	query := fmt.Sprintf(`SELECT function_id, function_name, output, error, COALESCE(serialization, '')
 		FROM %s.operation_outputs WHERE workflow_uuid = $1 ORDER BY function_id`, quote(schema))
@@ -120,7 +115,6 @@ func ReadSteps(ctx context.Context, pool dbos.Pool, schema, workflowID string) (
 	return steps, nil
 }
 
-// StepNames is the recorded steps as one line, for a fact.
 func StepNames(steps []Step) string {
 	if len(steps) == 0 {
 		return "none"
@@ -144,8 +138,6 @@ func CountNotifications(ctx context.Context, pool dbos.Pool, schema, workflowID 
 	return total, unconsumed, nil
 }
 
-// RowCounts is how many rows of each of DBOS's own tables one workflow occupies, which
-// is what a workflow standing still holds in the database.
 func RowCounts(ctx context.Context, pool dbos.Pool, schema, workflowID string) (string, error) {
 	tables := []string{"workflow_status", "workflow_input", "workflow_output", "operation_outputs", "notifications", "workflow_events", "streams"}
 	parts := make([]string, 0, len(tables))
@@ -164,9 +156,6 @@ func RowCounts(ctx context.Context, pool dbos.Pool, schema, workflowID string) (
 	return strings.Join(parts, " "), nil
 }
 
-// RowBytes is how many bytes of PostgreSQL row the workflow occupies across the tables
-// DBOS keeps it in. It is what one open wait costs in storage, measured rather than
-// estimated.
 func RowBytes(ctx context.Context, pool dbos.Pool, schema, workflowID string) (int64, error) {
 	query := fmt.Sprintf(`SELECT
 		  (SELECT COALESCE(sum(pg_column_size(s.*)), 0) FROM %s.workflow_status s WHERE s.workflow_uuid = $1)
@@ -191,13 +180,11 @@ type Backends struct {
 	IdleInTransaction int
 }
 
-// String is the one-line form a fact prints.
 func (b Backends) String() string {
 	return fmt.Sprintf("total=%d active=%d idle=%d idle-in-transaction=%d",
 		b.Total, b.Active, b.Idle, b.IdleInTransaction)
 }
 
-// ReadBackends counts the connections to the evaluation database by state.
 func ReadBackends(ctx context.Context, pool dbos.Pool) (Backends, error) {
 	rows, err := pool.Query(ctx, `SELECT COALESCE(state, 'unknown'), count(*)
 		FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1`)

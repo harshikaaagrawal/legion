@@ -1,0 +1,59 @@
+kind: Changed
+body: |-
+    The worker image pins the shared public leak check at `leak-check-v39` (`ARG LEAK_CHECK_TAG`),
+    in place of `leak-check-v33`, and `legion gh`'s list of reads is proven against `leak-check-v39`
+    (`ghroute.ReadsProvenCheckTag`, `ghroute.ReadsProvenCheckSHA256`), so calls that write nothing
+    still skip the visibility read and private-name pass in a pod on the new pin.
+
+    A pod on `leak-check-v39` differs from `leak-check-v33` in these ways (call forms and exit
+    statuses Legion reads are unchanged: 0 clean, 3 refused, 2 or anything else a setup failure, 4
+    stdin hand-off):
+
+    - The pod launcher now builds the check's verified bytecode pair (`public-leak-check.sh
+      --build-bytecode`) whenever the check's `--help` names `--build-bytecode`, running the check
+      only from its own copy of the served check, unpacked under the role homes volume, which
+      role-init covers in every role's namespace (in the controller's single-role pod, its own
+      private directory), and never from the staging copy under the scratch every role writes; it
+      writes the pair it built into the install before it lands, and passes each role the pair's
+      cache tag and digest in `LEGION_LEAK_CHECKER_BYTECODE_SHA256` (`leakguard.BytecodeCheckerVar`)
+      beside `LEGION_LEAK_CHECKER_MANIFEST_SHA256`. Each role's shim verifies the pair before
+      starting the agent (`leakguard.Installed`), and every guarded write verifies the pair and
+      copies it into the guard's private copy beside the four manifest files (`privateCopy`), so
+      calls load verified bytecode instead of compiling the module from source. A missing or
+      altered pair refuses the write. `CheckPod` refuses `LEGION_LEAK_CHECKER_BYTECODE_SHA256` in
+      `pod.env` and as a provider key, the tmux runtime refuses it in a launch spec, a pane variable
+      and a provider key, and the pod's launcher replaces any value a Kubernetes launch spec carries.
+    - Pre-push checks run `git ls-remote --symref <url> HEAD` and fetch the destination's
+      default-branch tip when the clone lacks it (writing no ref, tag, `FETCH_HEAD` or config), so
+      commits the destination already holds through a moved default branch are not scanned as new.
+    - Before a `gh` call, the check skips `gh alias list` whenever every `config.yml` it reads
+      holds Legion's exact `version: "1"\n` bytes (`ghconfig.Config`), and the launcher starts no
+      process before the Python interpreter.
+    - `gh release create`, `new` and `upload` stream every release asset to its end (including tar
+      archives and zstd streams; the worker image already carries `zstd`). Collected text past
+      64 MiB, truncated or ambiguous archives, or zstd without `zstd` on `PATH` exit 2, for private
+      repositories as well as public ones.
+    - Every `gh` write, text check and push to GitHub reads the check's held-target list via
+      `gh api` (routed through `legion gh`, cached 600 s under `$XDG_CACHE_HOME/public-leak-check/`,
+      bounded at 20 s, marked `PUBLIC_LEAK_CHECK_HELD_READ=1` so the nested check does not
+      recurse). Writes, texts and pushes to non-private destinations naming a held entry exit 3;
+      when the list cannot be read, writes or pushes to the check's four named public repositories
+      or a push whose GitHub path cannot be read exit 3; self-test failure exits 2. Calls that only
+      read skip the list read.
+    - A line whose only word is one quoted bubblewrap option now passes; `index-build` is a new
+      mode word, so a push to a remote named `index-build` is refused with exit 2.
+    - The check's self-test no longer draws a canary skipped by its own pattern.
+    - On each exit of a push check, refusals included, the check prints one line counting the
+      reviewed rows of other repositories in place of one line for each of them, and Legion's
+      refusal carries the lines the check printed (`reportLines`), so a refused push lists only
+      the reviewed rows of the pushed repository.
+
+    A deployment that names the check's manifest digest (`leak_check.manifest_sha256` in
+    `legion.yaml`, or `LEGION_LEAK_CHECK_MANIFEST_SHA256`) must set it to `leak-check-v39`'s
+    manifest digest, `9189e08df687374c02ad8fd766f57615d30ba9c2e34bdd32fd494de53b3363f8`, in the
+    same change as the image. Under the old digest, a pod on this image starts no role agent. A
+    downstream image that sets its own `LEGION_LEAK_CHECK_TAG` keeps that tag's check until its own
+    pin moves.
+time: 2026-12-03T17:10:00Z
+custom:
+    Issue: INFRA-5959

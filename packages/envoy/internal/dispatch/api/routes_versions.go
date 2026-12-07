@@ -474,6 +474,8 @@ type routeRow struct {
 	// RefusesClosedOwner is an upload the owner's closed state refuses before its body is
 	// spooled (refuseUploadToAClosedIssue).
 	RefusesClosedOwner bool
+	// NoRequestKey prevents a read-only computation from storing or replaying its answer.
+	NoRequestKey bool
 	// Replay is how a repeat of a keyed write that commits a recovery point is answered
 	// (keyedReplay), including uploads and writes that deliver to sessions. Nil for a route
 	// that commits no recovery point.

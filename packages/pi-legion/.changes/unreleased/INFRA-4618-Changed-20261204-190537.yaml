@@ -1,0 +1,5 @@
+kind: Changed
+body: The skill-scenario rig's `rebuild.ts` reads a case's session from the session archive that `SESSION_ARCHIVE` names when the session store no longer holds it, as for a session over 14 days old, and reads a session the store holds from the store alone.
+time: 2026-12-04T19:05:37.235737332Z
+custom:
+    Issue: INFRA-4618

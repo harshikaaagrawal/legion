@@ -1,51 +1,36 @@
-/** What `two-builds.multiprocess.e2e.ts` walks: every route of the router in `web/src/app.tsx`,
- *  each with the page component it renders, and the lazily loaded pieces that are no route of
- *  their own. A page whose chunk no walked route loads is a chunk the walk never asks the other
- *  build's process for, so `e2e/__tests__/two-builds-routes.test.ts` holds this list to the
- *  router: every `lazy()` page and every `<Route>` of `app.tsx` must be here, and nothing else.
+/** What `two-builds.multiprocess.e2e.ts` walks: every page route of the router, from `ROUTES` in
+ *  `web/src/route-data.ts`, which `web/src/app.tsx` maps over, each with the page component it
+ *  renders, and the lazily loaded pieces that are no route of their own. A page whose chunk no
+ *  walked route loads is a chunk the walk never asks the other build's process for, so the walk
+ *  holds one row for each path of each page entry, and `e2e/__tests__/two-builds-routes.test.ts`
+ *  holds `walkRoutes` to `ROUTES`.
  *
- *  This module holds data only, so the bun test can import it without Playwright. */
+ *  This module imports only `web/src/route-data.ts`, which imports nothing, so the bun tests and
+ *  the visual review import it without Playwright or the app. */
+import { ROUTES } from "../web/src/route-data";
 
-/** One `<Route>` of `app.tsx`: its `path` as the router writes it, and the component it renders. */
+/** One page route of the router: its `path` as `ROUTES` writes it, and the component it renders. */
 export interface WalkRoute {
   readonly path: string;
   readonly page: string;
 }
 
-export const walkRoutes = [
-  { page: "InboxPage", path: "/" },
-  { page: "AnswersPage", path: "/answers" },
-  { page: "AgentsPage", path: "/agents" },
-  { page: "LiveViewRoute", path: "/agents/workspace" },
-  { page: "BroadcastsPage", path: "/agents/broadcasts" },
-  { page: "BroadcastPage", path: "/agents/broadcasts/:id" },
-  // The live route renders nothing of its own: the walk still loads the live view's chunk,
-  // which `MountedLiveViews` imports as the address brings that view up.
-  { page: "LiveViewRoute", path: "/agents/:sessionId/live" },
-  { page: "AgentArtifactPage", path: "/agents/:sessionId/artifacts/:slug" },
-  { page: "MachinesPage", path: "/machines" },
-  { page: "MachinePage", path: "/machines/:machine" },
-  { page: "IssuePage", path: "/issues/:key/*" },
-  { page: "PrioritiesPage", path: "/priorities" },
-  { page: "PriorityPage", path: "/priorities/:id" },
-  { page: "ProjectPage", path: "/projects/:key" },
-  { page: "ProjectPage", path: "/projects/:key/architecture" },
-  { page: "ProjectPage", path: "/projects/:key/issues" },
-  { page: "ProjectPage", path: "/projects/:key/documents" },
-  { page: "DocumentPage", path: "/projects/:key/documents/:slug" },
-  { page: "InboxPage", path: "/credentials/*" },
-  { page: "MachineLoginRoute", path: "/credentials/machine" },
-  { page: "SettingsPage", path: "/settings" },
-  { page: "DeliveryPage", path: "/delivery" },
-  { page: "PipelinePage", path: "/pipeline" },
-  { page: "PersonPage", path: "/people/:login" },
-  { page: "NotFoundPage", path: "*" },
-] as const satisfies readonly WalkRoute[];
+/** One row for each path of each entry of `ROUTES` but the redirect, which renders no page of its
+ *  own. The live route renders nothing of its own either: the walk still loads the live view's
+ *  chunk, which `MountedLiveViews` imports as the address brings that view up. */
+export const walkRoutes = ROUTES.flatMap((route) =>
+  "redirectTo" in route ? [] : route.paths.map((path) => ({ page: route.component, path }))
+) satisfies readonly WalkRoute[];
 
-export type WalkRoutePath = (typeof walkRoutes)[number]["path"];
+/** Every path of the router, the redirect's included, as a union of its literal paths. */
+export type WalkRoutePath = (typeof ROUTES)[number]["paths"][number];
 
 /** The chunks a page loads only once it needs them, each named by what shows it has run. */
 export const lazyPieces = {
+  "code-highlighting":
+    "the syntax highlighter's Web Worker (features/refs/code-highlighting.worker.ts), with its " +
+    "engine, its two themes and the grammar of each language it is asked for, which a body " +
+    "holding a fenced block of a known language starts (features/refs/code-highlighting.ts)",
   dashboard:
     "today's Dashboard tab, visible inside #issue-dashboard-panel (features/issue/IssuePage.tsx)",
   echarts: "the delivery timeline's chart, echarts (features/delivery/Timeline.tsx)",

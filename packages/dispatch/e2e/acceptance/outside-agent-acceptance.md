@@ -350,7 +350,7 @@ A server at the port the model's whole line names that answers another word ends
 every C row UNKNOWN; with no answer, the leg waits at most 30 s.
 Codex 0.171.0 with `gpt-6.2-sol` runs no tool at all; with `-m gpt-5.5` it lists the plugin's tools
 behind `tool_search`, and the stand-in finds them there. `--no-daemon` runs the session in its own
-process, outside Codex's shared app server, where the plugin registers no session. In the main run
+process, outside Codex's shared app server. In the main run
 the model calls `dispatch whoami`, then `dispatch comment` on the scratch issue (the tailnet leg's,
 found by its title), then `sleep 2` until a request carries the probe's message (at most 60 times),
 then `envoy_send` to the probe's receiver. It logs each answer, and the leg judges the log.

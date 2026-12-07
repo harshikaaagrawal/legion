@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+  The broker's Go client (`cipherclient.NewDPoPTransport`) signs each DPoP proof for the request's
+  URL with no user name and no password, as it already drops the query and the fragment. Before, a
+  request URL that carried user info put its password in the proof's `htu` claim.
+time: 2026-12-05T18:19:34Z
+custom:
+  Issue: INFRA-3786

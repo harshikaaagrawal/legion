@@ -14,7 +14,7 @@ var _ = declareRow(func(s *server) routeRow {
 			"of one of its ancestors', by block id or, where a block id is not unique in that set, by its canonical " +
 			"reference (409 CHECK_AMBIGUOUS); any other is 400 UNKNOWN_CHECK, and a check CI proves 409 " +
 			"CHECK_PROVED_BY_CI. role is optional and never stored: the stored role is the role the recording session " +
-			"holds on {key}, as the Legion daemon last published it (GET /api/v2/issues/{key}/role-holder-set), and " +
+			"holds on {key}, as the Legion daemon last published it (GET /api/v2/issues/{key}/role-holder-session-set), and " +
 			"the empty string for a session that holds none and for a person. While the project of {key} records " +
 			"proven sessions (PATCH /api/v2/projects/<project>), a session's role is taken only from a credential " +
 			"that proves that session, and a credential that proves no session, such as the shared token, records " +

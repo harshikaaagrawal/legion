@@ -59,6 +59,7 @@ func timesNamed(told []string, ref string) int {
 // the one that owes the person an answer. Left under the old root, they wait under a root nobody
 // runs again and that architect is never told.
 func TestAChildHandedOverWithoutItsRunTakesTheDecisionKeptOnIt(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	const old, child, blocker = "LEGION-208", "LEGION-209", "LEGION-300"
@@ -101,6 +102,7 @@ func TestAChildHandedOverWithoutItsRunTakesTheDecisionKeptOnIt(t *testing.T) {
 // nobody's to hear are owed to the architect of the root it becomes: its start names them. Left
 // under the closed root, they stand where nothing names them again.
 func TestAnOrphanedParkedChildTakesTheDecisionKeptOnIt(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	const old, child = "LEGION-208", "LEGION-209"
@@ -140,6 +142,7 @@ func TestAnOrphanedParkedChildTakesTheDecisionKeptOnIt(t *testing.T) {
 // decision; a later ready of that architect drops that catch-up and names the decision again in
 // its own, once. Left under the adopted root, it would be named to nobody.
 func TestAnAdoptionIntoATreeWhoseArchitectRunsWritesItACatchUp(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const tree, queued = "LEGION-168", "LEGION-214"
@@ -191,6 +194,7 @@ func keptOwner(t *testing.T, pool *pgxpool.Pool, ref string) (issue, claimTree s
 // told, and the child's architect is told none of them: the grandchild is a tree of its own too,
 // and what was decided on it went with it, not with the parent that left beside it.
 func TestAGrandchildHandedOverBesideItsParentTakesTheDecisionKeptOnIt(t *testing.T) {
+	t.Parallel()
 	const old, child, grand = "LEGION-208", "LEGION-209", "LEGION-210"
 	childAsk, grandAsk := "dispatch://LEGION-209/ask/ask-1", "dispatch://LEGION-210/ask/ask-2"
 	for _, tc := range []struct {

@@ -30,7 +30,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/libx"
 )
 
-// The names this experiment's pieces are registered and recorded under.
 const (
 	WorkflowName  = "exp14HumanGateWorkflow"
 	AskActivity   = "ask-the-person"
@@ -41,7 +40,6 @@ const (
 	FieldPrefix = "gwworker"
 )
 
-// The timings this experiment runs the library with.
 const (
 	// StickyTimeout and CacheTTL are what keeps a waiting instance in a process:
 	// after the last workflow task the instance stays bound to that worker for
@@ -72,21 +70,17 @@ func QuestionFile(workDir string) string {
 	return filepath.Join(workDir, "exp14-question.log")
 }
 
-// DecisionFile is where the activity after the wait writes what the answer licensed.
 func DecisionFile(workDir string) string {
 	return filepath.Join(workDir, "exp14-decision.log")
 }
 
-// Params is one gate.
 type Params struct {
-	// IssueID is the issue whose question is waiting for a person.
 	IssueID string `json:"issueID"`
 	// QuestionFile and DecisionFile are where the two activities write their lines.
 	QuestionFile string `json:"questionFile"`
 	DecisionFile string `json:"decisionFile"`
 }
 
-// Result is what the gate did.
 type Result struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
@@ -125,7 +119,6 @@ func Ask(ctx context.Context, p Params) (string, error) {
 	return line, nil
 }
 
-// Apply is the activity after the wait: it records what the answer licensed.
 func Apply(ctx context.Context, p Params, answer string) (string, error) {
 	line := fmt.Sprintf("issue=%s answer=%s applied-by-pid=%d", p.IssueID, answer, os.Getpid())
 	if err := libx.AppendLine(p.DecisionFile, line); err != nil {
@@ -145,10 +138,6 @@ func Options(workerName string) gwx.Options {
 	}
 }
 
-// Worker is cmd/gwworker's experiment 14 mode. It hosts the gate, reports how many
-// goroutines this process holds before the workflow exists, once the workflow is
-// really waiting, and again once the library's stickiness and executor cache have
-// lapsed, and then waits to be stopped.
 func Worker(ctx context.Context, cfg libx.WorkerConfig) error {
 	db, err := libx.Open(ctx, cfg.DSN, cfg.Schema)
 	if err != nil {
@@ -209,8 +198,6 @@ func Worker(ctx context.Context, cfg libx.WorkerConfig) error {
 		libx.Field(FieldPrefix, "replacement-polling", true)
 	}
 
-	// Report what the process holds once the workflow is really inside the wait: the
-	// instance is active, its workflow task is done and no activity is outstanding.
 	if err := waitUntilWaiting(ctx, db, cfg.InstanceID); err != nil {
 		return err
 	}
@@ -224,9 +211,6 @@ func Worker(ctx context.Context, cfg libx.WorkerConfig) error {
 	return nil
 }
 
-// waitUntilWaiting blocks until the instance is blocked on its signal: the ask
-// activity has been recorded in history, nothing is pending, and no workflow task is
-// held.
 func waitUntilWaiting(ctx context.Context, db *sql.DB, instanceID string) error {
 	for {
 		instance, err := gwx.ReadInstance(ctx, db, instanceID)

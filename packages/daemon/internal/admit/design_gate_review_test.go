@@ -53,7 +53,7 @@ func applyFact(t *testing.T, pool *pgxpool.Pool, admission *Admission, id string
 	if _, ok := fact.(intake.GateRegistered); ok {
 		source = "api"
 	}
-	if _, err := intake.ApplyFact(context.Background(), pool, source, id, fact, admission.engine, admission); err != nil {
+	if _, err := applyRankedFact(t, context.Background(), pool, source, id, fact, admission.engine, admission); err != nil {
 		t.Fatalf("apply %s: %v", id, err)
 	}
 }
@@ -74,6 +74,7 @@ func gateNotices(t *testing.T, pool *pgxpool.Pool, key string, kind record.Notic
 // the changes request, so the root keeps its slot at admitted and its architect is told, whether a
 // gate was registered before or this is the first registration.
 func TestAChangesRequestBeforeRegistrationKeepsTheSlotAndTellsTheArchitect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		prior *record.DesignGate
@@ -120,6 +121,7 @@ func TestAChangesRequestBeforeRegistrationKeepsTheSlotAndTellsTheArchitect(t *te
 // A person who approved the spec before the architect registered it has the gate open at
 // registration: the root starts planning in its own slot.
 func TestARegistrationDispatchAlreadyApprovedKeepsTheRootsSlotAndStartsPlanning(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -141,6 +143,7 @@ func TestARegistrationDispatchAlreadyApprovedKeepsTheRootsSlotAndStartsPlanning(
 // still queues the gate seed at the gate's version: that read of Dispatch is what catches a
 // review whose own event was lost.
 func TestAStaleRegistrationStillQueuesItsGateSeed(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -167,6 +170,7 @@ func TestAStaleRegistrationStillQueuesItsGateSeed(t *testing.T) {
 // before it kept one). Another review at the same version is a new act of a person and is told,
 // with another reason or with the same one.
 func TestAChangesRequestIsToldOnceWhicheverReadCarriesIt(t *testing.T) {
+	t.Parallel()
 	changes := intake.DispatchArtifact{Key: "LEGION-100", ArtifactID: "artifact-root",
 		Kind: intake.DispatchArtifactChangesRequested, Version: 4, Reason: "name the rollback path", Mark: record.EventMark{Seq: 9, At: reviewedAt}}
 	seeded := changes
@@ -283,6 +287,7 @@ func TestAChangesRequestIsToldOnceWhicheverReadCarriesIt(t *testing.T) {
 // (record.Waiting's LineFirstPhase): a root whose steps are all open never stays at admitted
 // waiting for a gate fact that has already happened.
 func TestARegistrationDoesNotHideTheReviewTheGateAlreadyHolds(t *testing.T) {
+	t.Parallel()
 	reviewed := record.EventMark{Seq: 11, At: reviewedAt.Add(time.Minute)}
 	for _, tc := range []struct {
 		name  string
@@ -342,6 +347,7 @@ func TestARegistrationDoesNotHideTheReviewTheGateAlreadyHolds(t *testing.T) {
 // the changes request that superseded it does not reopen the gate, and a changes request delivered
 // after a newer approval does not close it or tell the architect.
 func TestAReviewAnotherSupersededChangesNoGateState(t *testing.T) {
+	t.Parallel()
 	superseded := record.EventMark{Seq: 18, At: reviewedAt.Add(-time.Minute)}
 	newer := record.EventMark{Seq: 19, At: reviewedAt}
 	for _, tc := range []struct {
@@ -419,6 +425,7 @@ func TestAReviewAnotherSupersededChangesNoGateState(t *testing.T) {
 // tells it again; a late changes request of an older version does not close a gate open at the
 // newer one, which would refuse READY while Dispatch shows the newer version approved.
 func TestAReviewOfAnOlderVersionChangesNoGateState(t *testing.T) {
+	t.Parallel()
 	reviewed := record.EventMark{Seq: 11, At: reviewedAt}
 	late := record.EventMark{Seq: 9, At: reviewedAt.Add(-time.Minute)}
 	for _, tc := range []struct {
@@ -467,6 +474,7 @@ func TestAReviewOfAnOlderVersionChangesNoGateState(t *testing.T) {
 // carried the approval to a version that holds nothing the person has not agreed to) opens the
 // gate at that later version, and the architect is told that version.
 func TestAnApprovalAtALaterVersionTellsTheArchitectThatVersion(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -481,6 +489,7 @@ func TestAnApprovalAtALaterVersionTellsTheArchitectThatVersion(t *testing.T) {
 // READY of the tree. The request is still the person's words, so the architect is told it, once,
 // whichever carries it.
 func TestAnArtifactEventChangesNoGateWhenTheDesignGateIsOff(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmissionWithGate(t, 1, config.DesignGateOff, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -507,6 +516,7 @@ func TestAnArtifactEventChangesNoGateWhenTheDesignGateIsOff(t *testing.T) {
 // A registration of a newer version keeps the gate's approval of an older version, as a version
 // event does, so a late changes request that approval answered is not told.
 func TestARegistrationKeepsAnOlderApprovalALateRequestItAnswered(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -538,6 +548,7 @@ func approvalOf(version int, mark record.EventMark) intake.DispatchArtifact {
 // time-only read wrote is completed by the live event, so a later approval whose transaction began
 // first but committed after the changes request is ordered by its sequence and opens the gate.
 func TestTheLiveEventCompletesATimeOnlyToldRecord(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -560,6 +571,7 @@ func TestTheLiveEventCompletesATimeOnlyToldRecord(t *testing.T) {
 // gave: a superseded changes request delivered late is then ordered by its sequence and changes
 // nothing, and a registration whose read began before the approval is the older reader.
 func TestAnApprovalReadAgainKeepsItsSequence(t *testing.T) {
+	t.Parallel()
 	t.Run("a superseded changes request delivered late", func(t *testing.T) {
 		pool := migratedPool(t)
 		admission := newAdmission(t, 1, nil)
@@ -600,6 +612,7 @@ func TestAnApprovalReadAgainKeepsItsSequence(t *testing.T) {
 // version keeps the sequence the live event gave, so a superseded changes request delivered late
 // changes nothing.
 func TestARegistrationRebuildKeepsTheApprovalsSequence(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -620,6 +633,7 @@ func TestARegistrationRebuildKeepsTheApprovalsSequence(t *testing.T) {
 // records (its live event lost) is ordered by its time, as before Dispatch kept the sequence, and
 // opens the gate.
 func TestATimeOnlyReadOfANewerApprovalOpensTheGate(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -636,6 +650,7 @@ func TestATimeOnlyReadOfANewerApprovalOpensTheGate(t *testing.T) {
 // older version delivered after the version that followed it, and one a newer changes request at
 // that version superseded. A redelivery of its event is one notice.
 func TestAStaleChangesRequestIsToldWithoutChangingTheGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		gate   record.DesignGate
@@ -690,6 +705,7 @@ func TestAStaleChangesRequestIsToldWithoutChangingTheGate(t *testing.T) {
 // (the person approved between request-approval and register_gate, and the live event opened the
 // gate first) tells the architect nothing again.
 func TestARegistrationOfAGateAlreadyOpenAtItsVersionTellsNoApprovalAgain(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")
@@ -710,6 +726,7 @@ func TestARegistrationOfAGateAlreadyOpenAtItsVersionTellsNoApprovalAgain(t *test
 // the gate was armed, whose review a read began before, or a gate at a version above the read's,
 // does not stay closed for the seed to keep closed, since no artifact event moves a gate under off.
 func TestARegistrationUnderTheGateOffApprovesWhateverTheGateHeld(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		gate record.DesignGate
@@ -737,6 +754,7 @@ func TestARegistrationUnderTheGateOffApprovesWhateverTheGateHeld(t *testing.T) {
 // start, the kept decision is weighed against the gate's approval by Dispatch's own order and not
 // by the daemon's clock (dispatch://INFRA-3136 R2).
 func TestADesignDecisionsNoticeCarriesDispatchsMarkOfTheReview(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := newAdmission(t, 1, nil)
 	seedSlotted(t, pool, "LEGION-100", "A")

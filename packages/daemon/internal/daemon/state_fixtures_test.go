@@ -420,6 +420,23 @@ func (s *seeding) published(project string, at time.Time) {
 	})
 }
 
+// ranked seeds the last decision Dispatch returned for the fixture's waiting line and holders,
+// read for the line's keys in waiting, the first of which in the decision's line is first. The
+// fixtures' returned issues stand in one band, so the bands give them in the line's own order.
+func (s *seeding) ranked(project string, readAt time.Time, first string, waiting []string, holders []record.RankHolder, bands ...record.RankBand) {
+	s.t.Helper()
+	var returned []string
+	for _, band := range bands {
+		returned = append(returned, band.Returned...)
+	}
+	s.in("the delivery rank decision", func(ctx context.Context, tx pgx.Tx) error {
+		return s.records.PutRankState(ctx, tx, project, record.RankState{Decision: &record.RankDecision{
+			Project: project, Setting: record.PriorityFirst, ReadAt: readAt, Bands: bands, First: first, Holders: holders,
+			Waiting: waiting, Returned: returned,
+		}})
+	})
+}
+
 // must fails the seed where a writer of the store refused what it was given.
 func (s *seeding) must(what string, err error) {
 	s.t.Helper()

@@ -920,12 +920,12 @@ func (s *Service) discardSuppressedSlot(room string, slot *suppressSlot) {
 }
 
 // consumeSuppressedPersistence takes the suppression slot of the writer whose update this is, and
-// reports whether the room's persistence leaves update to that writer. Slots are queued in the order
-// their writers prepare them, and updates reach the room's worker in the order ygo hands them on,
-// and the two need not agree: a published write and a settlement's repair each prepare a slot
-// before their transaction, and the document's lock can take the second one's first. So an update
-// takes its own slot wherever it stands in the queue: the one a repair's commit recorded it on
-// (recordSuppressedCommit), or the one a published write or a catch-up finished with it
+// reports whether the room's persistence leaves update to that writer (taken). Slots are queued in
+// the order their writers prepare them, and updates reach the room's worker in the order ygo hands
+// them on, and the two need not agree: a published write and a settlement's repair each prepare a
+// slot before their transaction, and the document's lock can take the second one's first. So an
+// update takes its own slot wherever it stands in the queue: the one a repair's commit recorded it
+// on (recordSuppressedCommit), or the one a published write or a catch-up finished with it
 // (finishSuppressedPersistence), both set before ygo hands the update on. It waits for that
 // slot's writer to finish, which holds off the worker's removal of the update's class
 // (finishUpdateClass) until then.
@@ -944,14 +944,21 @@ func (s *Service) discardSuppressedSlot(room string, slot *suppressSlot) {
 // update whose bytes match a repair's - a deletion leaves an update that carries no struct, only
 // its own deletes, so a browser's deletion of the items a repair deleted leaves the repair's bytes
 // - takes that repair's slot, and is stored all the same, its own class not being stored
-// (StoreUpdateContext).
-func (s *Service) consumeSuppressedPersistence(room string, update []byte) bool {
+// (StoreUpdateStored).
+//
+// A slot its writer discarded (discardSuppressedPersistence) is taken too, by that writer's own
+// committed update alone: the writer stored nothing of it - a block-id backfill whose store write
+// failed, a settlement that ends without storing its stamp - and the room's persistence does not
+// store it either. So taken answers for a discarded slot as for a finished one, and discarded is
+// true only for an update that took a discarded slot: an update no committed transaction holds
+// (StoreUpdateStored).
+func (s *Service) consumeSuppressedPersistence(room string, update []byte) (taken, discarded bool) {
 	for {
 		s.suppressMu.Lock()
 		slots := s.suppressed[room]
 		if len(slots) == 0 {
 			s.suppressMu.Unlock()
-			return false
+			return false, false
 		}
 		slot := slots[0]
 		for _, candidate := range slots {
@@ -981,20 +988,20 @@ func (s *Service) consumeSuppressedPersistence(room string, update []byte) bool 
 			// A discarded repair's slot is consumed by that repair's own update alone.
 			if !bytes.Equal(slot.committed, update) {
 				s.suppressMu.Unlock()
-				return false
+				return false, false
 			}
 			s.consumeSlotLocked(room, at)
-			discarded := slot.discarded
+			discarded = slot.discarded
 			s.suppressMu.Unlock()
-			return discarded
+			return discarded, discarded
 		}
 		if !bytes.Equal(slot.update, update) {
 			s.suppressMu.Unlock()
-			return false
+			return false, false
 		}
 		s.consumeSlotLocked(room, at)
 		s.suppressMu.Unlock()
-		return true
+		return true, false
 	}
 }
 
@@ -1185,6 +1192,16 @@ func New(deps Deps) *Service {
 	// update's call takes the room's queued updates with it into one transaction, a row each
 	// (room_appends.go), so the suppression slots still match one update apiece.
 	srv.PersistCoalesceWindow = -1
+	// A browser's edit is answered applied only once a committed transaction holds what the room
+	// integrated of it: ygo holds the SyncStatus of each frame a peer sends until the room's
+	// persistence has settled every commit the room made by then, and answers 1 only when the
+	// adapter reported each of them stored (StoreUpdateStored; room_appends.go, "The report").
+	// Once one commit of a room instance is reported not stored, each later answer of that
+	// instance is 0. The bytes a frame parks are outside the report (storeParked): their answer
+	// stays with ygo's AnswerParkedNotApplied, which is off, so ygo answers such a frame on the
+	// room's integrated commits alone. Only the answer waits: the room relays an update to its
+	// other peers as soon as it applies it.
+	srv.AnswerOnceStored = true
 	srv.CompactEvery = 200
 	// The rooms decode under the service's own cap (Service.maxPendingItems; see maxUpdateItems),
 	// which ygo reads as each room loads. It is also the most a room's peers can park in it, about

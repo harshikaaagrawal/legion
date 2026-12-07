@@ -1,0 +1,15 @@
+kind: Fixed
+body: |-
+  A project's delivery-rank setting is now stored in a table of its own, `project_rank_orders`,
+  keyed by the project's key, in place of a new column of `projects`. Adding that column took a
+  lock on `projects` that waited behind every read of the release still serving, so the roll could
+  stop on it. This release's migrations take no lock on `projects` beyond a reader's, so they roll
+  while the release before still serves. Each project reports the same `rank_order` as before, and
+  a project with no stored setting reports `priority_first`. Each project created from this
+  release on gets its row in the table, holding no setting, and a project created before it, or by
+  the release before while this one rolls, has no row. A database that ran the column keeps the
+  settings stored before this release's migrations ran: migration
+  `20261206233626_project_rank_orders_carry` copies them into the table.
+time: 2026-12-06T23:36:26Z
+custom:
+    Issue: INFRA-8306

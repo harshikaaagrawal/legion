@@ -32,9 +32,10 @@ legion issue
 legion issue status	--config string	--operator-token-file string	--port int	--sequence int64
 legion jj	hidden	words unread
 legion launcher	hidden	--connect string	--metadata-identity-provider string	--metadata-workload-pool string	--microvm bool	--pod-uid string	--private-dir string	--role stringArray	--roles-dir string	--sandbox string	--session-database string	--session-impersonate-service-account string	--session-instance string	--session-user string	--session-writer-audience string	--stop-grace duration	--test-postgres bool	--test-postgres-disk bool	--token-file string
+legion launcher pack-refs	hidden	--clone string	--fixed-root string	--home string	--home-mounts string	--microvm bool	--reviews-dir string	--roles-dir string	--status-fd int
 legion launcher role-init	hidden	--fixed-root string	--generation uint64	--home string	--home-mounts string	--microvm bool	--role string	--roles-dir string	--status-fd int
 legion launcher volume-trim-delete	hidden	--fixed-root string	--home string	--home-mounts string	--microvm bool	--roles-dir string
-legion launcher workspace-read	hidden	--all-heads bool	--budget-ms int64	--fixed-root string	--home string	--home-mounts string	--issue string	--microvm bool	--roles-dir string	--workspace string
+legion launcher workspace-read	hidden	--all-heads bool	--budget-ms int64	--fixed-root string	--home string	--home-mounts string	--issue string	--merged-head stringArray	--microvm bool	--roles-dir string	--workspace string
 legion leak-check	hidden
 legion leak-check pre-push	hidden
 legion leak-check text	hidden
@@ -48,6 +49,7 @@ legion project clear-p0-bound	--config string	--json bool	--operator-token-file 
 legion project pause	--config string	--json bool	--operator-token-file string	--port int	--reason string
 legion project resume	--config string	--json bool	--operator-token-file string	--port int
 legion project set-p0-bound	--bound int	--config string	--json bool	--none bool	--operator-token-file string	--port int	--reason string
+legion rank-readers	--config string	--dispatch-token-file string	--dispatch-url string	--since string
 legion restart
 legion sessions
 legion sessions import	--claims string	--dsn-file string	--tree string	--tree-volume string
@@ -55,6 +57,7 @@ legion start	--config string
 legion state	--config string	--json bool	--operator-token-file string	--port int
 legion status
 legion stop	--config string
+legion tree-waits	--compare string	--pr string
 legion version	--contracts bool
 legion worker-shim	hidden	--agent-secrets-bin string	--agent-secrets-key-dir string	--boot-token-file string	--connect string	--pod-safety bool	--pod-token-file string	--provider-env-dir string	--reap-orphans bool	--stop-grace duration	--warm-codegraph bool
 legion workspace-init	hidden

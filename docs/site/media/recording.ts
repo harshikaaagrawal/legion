@@ -1,5 +1,3 @@
-// What a walkthrough file (`walkthroughs/<name>.ts`) is made of, and the helpers its browser
-// sections act with. `walkthrough.ts` turns one into a narrated video.
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 
 /** One line of narration and where it starts in its section's clip: seconds into the clip, or
@@ -55,7 +53,6 @@ export interface Walkthrough<Seeded> {
   readonly poster?: "first" | "last";
 }
 
-/** How long the drawn pointer takes to glide to where the mouse moved. */
 const GLIDE_MS = 450;
 
 /**
@@ -117,9 +114,6 @@ export async function pointTo(page: Page, target: Locator): Promise<void> {
   await page.waitForTimeout(GLIDE_MS + 50);
 }
 
-/** Rings `target` with a drawn outline that moves there from whatever it ringed before, and waits
- *  for it to settle, leaving the pointer where it is. The ring is placed in the viewport, so any
- *  scroll fades it out. */
 export async function ring(page: Page, target: Locator): Promise<void> {
   const box = await target.boundingBox();
   if (box === null) throw new Error("ring: the target is not rendered");
@@ -174,8 +168,6 @@ export async function highlight(page: Page, target: Locator): Promise<void> {
   await Promise.all([ring(page, target), pointTo(page, target)]);
 }
 
-/** Scrolls the page under the pointer by `pixels` (down when positive) as one steady, visible
- *  movement: a wheel turn every frame, about 0.6 s for a screen's height. */
 export async function scrollBy(page: Page, pixels: number): Promise<void> {
   const steps = Math.max(1, Math.round(Math.abs(pixels) / 24));
   for (let step = 0; step < steps; step++) {

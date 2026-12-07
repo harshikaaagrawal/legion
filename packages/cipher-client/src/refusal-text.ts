@@ -69,6 +69,10 @@ const SCOPE_LIST = `${SCOPE_WORD}(?:, ${SCOPE_WORD}){0,7}`;
 /** The exchange policy's one sentence of what a session name may be (Go's `exchange.SessionRule`). */
 const SESSION_RULE =
   "a session name is printable, carries no whitespace, '\\*' or '>', and is at most [0-9]{1,4} bytes";
+/** The exchange policy's sentence refusing a session that only a Legion daemon's own entry fixes
+ *  (Go's `exchange.DaemonSessionRule`). */
+const DAEMON_SESSION_RULE =
+  "that opens legion-daemon:, which only a Legion daemon's own entry fixes, so no request names one for itself";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -136,6 +140,12 @@ const POLICY_REFUSAL_PATTERNS: readonly string[] = [
     K8S_ACCOUNT,
     NUMBER,
     SESSION_RULE
+  ),
+  policy(
+    "sessionInvalid",
+    "the registration of %s names a session %s",
+    K8S_ACCOUNT,
+    DAEMON_SESSION_RULE
   ),
   policy(
     "noEntry",
@@ -267,6 +277,7 @@ const POLICY_REFUSAL_PATTERNS: readonly string[] = [
     IDENTITY
   ),
   policy("sessionInvalid", "%s named a session of %d bytes; %s", IDENTITY, NUMBER, SESSION_RULE),
+  policy("sessionInvalid", "%s named a session %s", IDENTITY, DAEMON_SESSION_RULE),
   policy("claimMissing", "the subject token carries no %s claim", CLAIM),
   policy("claimMissing", "the subject token's %s claim is not a non-empty string", CLAIM),
   policy("claimMissing", "the subject token's %s claim is not %s", CLAIM, CLAIM_FORM),

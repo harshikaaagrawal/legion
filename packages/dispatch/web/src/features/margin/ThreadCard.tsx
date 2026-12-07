@@ -578,6 +578,7 @@ export function ThreadCard({
           onSelect?.();
         }}
         data-margin-item={thread.key}
+        data-issue-comment-result={root.issue_key === null ? undefined : root.id}
         data-testid={`margin-comment-${thread.key}`}
       >
         {rootSuggestion === null ? null : (
@@ -673,6 +674,7 @@ export function ThreadCard({
                       aria-current={reply.id === currentReplyId ? "true" : undefined}
                       className={`rounded-lg p-2 ${card}`}
                       data-reply=""
+                      data-issue-comment-result={reply.issue_key === null ? undefined : reply.id}
                       key={reply.id}
                       ref={reply === newestReply ? markRead : undefined}
                       style={{ marginLeft: "0px" }}

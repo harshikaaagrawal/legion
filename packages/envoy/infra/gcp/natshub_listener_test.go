@@ -22,6 +22,7 @@ const (
 // A hub without a listener registers no grant on a seed secret, and its group waits for the key's
 // grant alone.
 func TestNatsHubWithoutAListenerGrantsNoSeedSecret(t *testing.T) {
+	t.Parallel()
 	args := exampleArgs()
 	args.Listener = nil
 	m, err := run(t, args, nil, true)
@@ -42,6 +43,7 @@ func TestNatsHubWithoutAListenerGrantsNoSeedSecret(t *testing.T) {
 // address there: the hub resolves whether the name is set, where its shape is still checked, or
 // left out entirely.
 func TestNatsHubWithoutAListenerNeedsNoTailnetDnsName(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct{ name, tailnet string }{
 		{"with a tailnet DNS name", "example-tailnet.ts.net"},
 		{"without one", ""},
@@ -57,6 +59,7 @@ func TestNatsHubWithoutAListenerNeedsNoTailnetDnsName(t *testing.T) {
 // The resolver refuses every invalid listener or session user input as a core.InputError naming
 // it.
 func TestNatsHubResolverRefusesInvalidListenerAndSessionUserInputs(t *testing.T) {
+	t.Parallel()
 	user, err := nkeys.CreateUser()
 	require.NoError(t, err)
 	seed, err := user.Seed()
@@ -232,6 +235,7 @@ func TestNatsHubResolverRefusesInvalidListenerAndSessionUserInputs(t *testing.T)
 // holds, is refused as a core.InputError naming the input by its path, never the value, as
 // TestNatsHubRefusesASeedInAnyPlainInput refuses one in the hub's other plain inputs.
 func TestNatsHubRefusesASeedInTheListenersInputs(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	lower := strings.ToLower(seed)
 	digest := "@sha256:" + strings.Repeat("0", 64)

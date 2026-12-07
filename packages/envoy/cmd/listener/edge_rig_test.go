@@ -205,7 +205,14 @@ func newEdgeRig(t *testing.T) *edgeRig {
 // says: none is a listener in no edge mode, which the rows that hold every listener use.
 func newEdgeRigServing(t *testing.T, projects []string, configureRelay ...func(*sessionRelays)) *edgeRig {
 	t.Helper()
-	rig := newRelayRigUnowned(t, relayPauseFirst, relayPauseMax)
+	return newEdgeRigServingWith(t, projects, nil, configureRelay...)
+}
+
+// newEdgeRigServingWith is newEdgeRigServing with options on the listener's client
+// (newRelayRigUnownedWith).
+func newEdgeRigServingWith(t *testing.T, projects []string, options []bus.ConnectOption, configureRelay ...func(*sessionRelays)) *edgeRig {
+	t.Helper()
+	rig := newRelayRigUnownedWith(t, relayPauseFirst, relayPauseMax, options...)
 	for _, configure := range configureRelay {
 		configure(rig.relays)
 	}
@@ -218,7 +225,7 @@ func newEdgeRigServing(t *testing.T, projects []string, configureRelay ...func(*
 	logger := rig.harness.config.logger
 	reader := newEdgeRepositories(stand.server.URL, listenerBrokerAccount(edgeAccountToken), projects, newEdgeWithheldCounter(met), logger)
 	reader.now = clock.now
-	agents, err := legionagents.Open(t.Context(), rig.harness.client.Conn, legionagents.WithReplicas(1))
+	agents, err := legionagents.Open(t.Context(), rig.harness.client.Conn, legionagents.WithReplicas(1), legionagents.WithReadWait(untilGiveUp(t)), legionagents.WithOpenWait(untilGiveUp(t)))
 	if err != nil {
 		t.Fatalf("open the legion agent registry: %v", err)
 	}

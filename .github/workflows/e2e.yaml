@@ -27,6 +27,7 @@ name: E2E proofs
 # pull request's merge commit, for which no image is built, and the nightly main's head, whose
 # image release.yaml builds only for a push whose paths call it, and maybe not yet when the nightly
 # starts; such a proof runs the image of its checkout's own commit (shared-clone-kind.sh).
+# why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
 #
 # No hosted proof here needs a secret, and none may: no API key goes into
 # cybermonklabs/legion, and a smoke test which calls a model runs in the deployment repository on
@@ -80,6 +81,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       proofs: ${{ steps.read.outputs.proofs }}
+      # why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
+      head_worker_image: ${{ steps.read.outputs.head_worker_image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,11 +94,42 @@ jobs:
           REQUESTED: ${{ inputs.script }}
         run: .github/scripts/select-e2e-proofs.sh
 
+  # why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
+  head-worker-image:
+    needs: select
+    if: needs.select.outputs.head_worker_image == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45 # the build step's 42 and the checkout's 3
+    env:
+      JOB_TIMEOUT_MINUTES: 45 # this job's timeout-minutes, for gh-read.sh's wait (check-workflow-files.sh holds the two equal)
+    # why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Build this head's worker image
+        timeout-minutes: 42 # the build job of the run it waits on, reused or dispatched: worker-image.yaml's build job allows 30; 12 more for runners
+        env:
+          STEP_TIMEOUT_MINUTES: 42 # this step's timeout-minutes, for gh-read.sh's wait
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: .github/scripts/dispatch-worker-image.sh
+
   # One job per proof. Its limit is the script's own row, measured from that script's header with
   # headroom: child-adoption drives eleven steps of a whole booted daemon through its envelopes
   # and routes, and every proof builds its driver first.
   proof:
-    needs: select
+    # why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first
+    needs: [select, head-worker-image]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.head-worker-image.result == 'success' || needs.head-worker-image.result == 'skipped') }}
     name: ${{ matrix.proof }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout_minutes }}

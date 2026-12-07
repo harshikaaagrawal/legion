@@ -1095,7 +1095,7 @@ func installedCheck(t *testing.T, tag string) string {
 	}
 	dir := filepath.Join(t.TempDir(), "leak-check")
 	ctx := testwait.Context(t)
-	if err := leakguard.InstallServed(ctx, leakguard.ServedInstall{Dir: dir, Tag: tag, Body: body, Start: procgroup.NoReaper}); err != nil {
+	if _, err := leakguard.InstallServed(ctx, leakguard.ServedInstall{Dir: dir, BuildDir: t.TempDir(), Tag: tag, Body: body, Start: procgroup.NoReaper}); err != nil {
 		t.Fatal(err)
 	}
 	return dir

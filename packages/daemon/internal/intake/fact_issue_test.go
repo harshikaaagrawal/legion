@@ -23,6 +23,7 @@ func TestIssueOfAnswersEachFactThatNamesOneIssue(t *testing.T) {
 		"Handover":                Handover{Issue: issue},
 		"MergeQueueReadDone":      MergeQueueReadDone{Issue: issue},
 		"CloseChecksRead":         CloseChecksRead{Issue: issue},
+		"MergeSnapshotRead":       MergeSnapshotRead{Issue: issue},
 		"MergeRead":               MergeRead{Issue: issue},
 		"ConflictConfirmDone":     ConflictConfirmDone{Issue: issue},
 		"PullRequestMissing":      PullRequestMissing{Issue: issue},
@@ -57,6 +58,10 @@ func TestIssueOfAnswersEachFactThatNamesOneIssue(t *testing.T) {
 	namesNone := map[string]Fact{
 		"ChildAdoption":               ChildAdoption{Tree: issue, Children: []AdoptedChild{{Issue: issue}}},
 		"DispatchConsumerPosition":    DispatchConsumerPosition{},
+		"ProjectUpdated":              ProjectUpdated{Project: "LEGION"},
+		"ForeignIssue":                ForeignIssue{Key: "OTHER-1"},
+		"RankDecisionRead":            RankDecisionRead{Ask: RankAsk{Starting: []string{issue}}},
+		"RankExpired":                 RankExpired{},
 		"ControllerTick":              ControllerTick{},
 		"ControllerMemoryGuardKill":   ControllerMemoryGuardKill{},
 		"EntrySweep":                  EntrySweep{},

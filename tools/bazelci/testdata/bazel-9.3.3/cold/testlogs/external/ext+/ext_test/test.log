@@ -1,0 +1,4 @@
+exec ${PAGER:-/usr/bin/less} "$0" || exit 1
+Executing tests from @@ext+//:ext_test
+-----------------------------------------------------------------------------
+ext_test: passes

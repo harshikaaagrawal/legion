@@ -256,16 +256,25 @@ func TestAHandlerThatFinishedWhenTheConnectionWasReplacedIsRedoneByTheKeeperAndS
 func handlerFinishedDuringTheOutage(t *testing.T, replaceConnection bool) {
 	t.Helper()
 	pool, ctx := deliveryTestPool(t)
-	seedDeliverySettings(t, ctx, pool)
+	settings := seedDeliverySettings(t, ctx, pool)
 	seedDeployedIssues(t, ctx, pool)
 	merged, err := time.Parse(time.RFC3339, handlerFinishedMerged)
 	if err != nil {
 		t.Fatalf("parse the merge time: %v", err)
 	}
-	// A production deploy created after the merge, which is what makes the merged pull request
-	// shipped and so gives it an issue.deployed event to write: without it the row would read
-	// zero events whatever happened, and measure nothing.
+	// A production deploy created after the merge, recorded, and its attribution of the pull
+	// request, which the reconcile's attribution step stores once the deploy's commit is known to
+	// hold the merge: that is what makes the merged pull request shipped and so gives it an
+	// issue.deployed event to write once its row is written. Without them the row would read zero
+	// events whatever happened, and measure nothing.
 	seedDeployRun(t, ctx, pool, 9777, merged.Add(time.Hour), merged.Add(70*time.Minute), DeliveryJobConclusionSuccess)
+	if _, err := RecordProductionDeploys(ctx, pool, settings); err != nil {
+		t.Fatalf("record the deploy of run 9777: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `insert into pull_request_deploys (repo, number, merge_sha, deploy_id)
+		select 'acme/widgets', $1, $2, id from deploys where run_id = 9777`, handlerFinishedNumber, fmt.Sprintf("%040x", handlerFinishedNumber)); err != nil {
+		t.Fatalf("attribute acme/widgets#%d: %v", handlerFinishedNumber, err)
+	}
 
 	_, uri := testnats.Start(t)
 	proxy := testnats.StartProxy(t, uri)

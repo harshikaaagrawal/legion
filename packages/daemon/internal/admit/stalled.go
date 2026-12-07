@@ -155,6 +155,14 @@ func (a *Admission) tellStalledTrees(ctx context.Context, tx pgx.Tx, issues []re
 	if a.stalledTreeNotice <= 0 {
 		return nil
 	}
+	// A nonempty unread line gets one notice period from the daemon's stored
+	// wait start. If there is no stored wait yet, this pass starts one.
+	if !facts.RankCurrent && len(line) > 0 {
+		unread := facts.RankState.Unread
+		if unread == nil || unread.Since.IsZero() || facts.Now.Sub(unread.Since) <= a.stalledTreeNotice {
+			return nil
+		}
+	}
 	now := a.now()
 	// Step 1: the reading that costs no query. A root inside the bound here is inside it under
 	// any claim of its tree, so this is the whole of a working project's pass.
@@ -850,8 +858,8 @@ func (h lineHolds) waitsOnWorkOutsideItsTree(issue record.Issue) bool {
 //     which runs on this pass before the measure, so the two terms above can both fail on a
 //     project whose line is about to move; without this term such a project read as a deadlock
 //     on the very pass that promotes one of its issues. A line whose every entry waits on
-//     another issue, or needs a row while the cap is full, is no movement, and the term
-//     answers false for it.
+//     another issue, needs a row while the cap is full, or has no current rank decision
+//     cannot move through this term.
 //
 // The slot term is over every issue of the project, and never over the trees the pass is about
 // to tell. An issue of a tree nobody is telling — a tree inside the bound, a tree already
@@ -881,6 +889,9 @@ func (a *Admission) lineCanMove(issues []record.Issue, facts record.LineFacts, h
 		// This holder waits for nothing the daemon knows of: its worker can finish and give
 		// the slot back, so the project's line can move.
 		return true
+	}
+	if !facts.RankCurrent {
+		return false
 	}
 	for _, entry := range holds.line {
 		if len(blockers.LineWaitsOn(rows, entry)) == 0 && a.capLets(entry, held, facts, gate) {

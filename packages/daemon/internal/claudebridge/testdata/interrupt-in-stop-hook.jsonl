@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","model":"claude-haiku-4-5"}
+{"type":"user","isReplay":true}
+{"type":"control_response","response":{"subtype":"success","request_id":"int-1","response":{"still_queued":[]}}}
+{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"stop_hook_prevented"}

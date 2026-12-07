@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
 
 // What R1 of dispatch://INFRA-5791 reads the priorities read at: 200 reads of each form on one
@@ -329,7 +330,7 @@ func prioritiesReadSources(t *testing.T, corpus readCorpus, served prioritiesRea
 		fieldProbes, probes = prioritiesReadSummaryFieldProbes, prioritiesReadSummaryFieldProbes
 		chosen = `select issue_key from priority_members
 			where priority_id = any($1::text[]) and own and not inherited and closed_at is null
-				and status in (` + sqlStringList(priorityBacklogStatuses) + `)
+				and status in (` + store.QuoteLiterals(priorityBacklogStatuses) + `)
 			order by issue_key collate "C" limit 1`
 	}
 	var issue string

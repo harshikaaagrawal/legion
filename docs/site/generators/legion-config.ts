@@ -37,8 +37,6 @@ interface ConfigKey {
   nested: NestedKey[];
 }
 
-/** The key as an operator writes it, for a message about a row. A row with no name is named by its
- *  own JSON, since there is nothing else to call it by. */
 function written(row: Record<string, unknown>, group: string): string {
   if (typeof row.name !== "string" || row.name === "") return JSON.stringify(row);
   return group === "" ? row.name : `${group}.${row.name}`;
@@ -62,9 +60,6 @@ function checkRow(row: Record<string, unknown>, where: string): void {
   }
 }
 
-/** Runs `legion config reference --json` and returns the key table it prints, every row checked
- *  here: the helper checks no field, because every row of this table, nested rows included, must
- *  answer checkRow. */
 function readKeys(): ConfigKey[] {
   const keys = readTable("legion", ["config", "reference", "--json"], "keys", []);
   for (const key of keys) {
@@ -84,13 +79,10 @@ function readKeys(): ConfigKey[] {
   return keys as unknown as ConfigKey[];
 }
 
-/** A code span of a key's name, safe in a table cell. */
 function code(text: string): string {
   return inline(`\`${text}\``, true);
 }
 
-/** One row of the key table: what the key is called, what the daemon does without it, whether it
- *  is required, and the one line the key table carries for it. */
 function row(name: string, key: ConfigKey | NestedKey): string {
   const required = capitalized(key.required, true);
   return `| ${name} | ${key.default === "" ? "—" : inline(key.default, true)} | ${required} | ${inline(key.description, true)} |`;

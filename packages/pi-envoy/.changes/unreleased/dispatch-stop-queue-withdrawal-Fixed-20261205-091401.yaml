@@ -1,0 +1,30 @@
+kind: Fixed
+body: |-
+    Stop in Dispatch withdraws pending Sends and Asides before aborting an Oh My Pi turn on
+    hosts with queued-input withdrawal. Withdrawn inputs do not run later, post stale output,
+    or return as cards, including inputs waiting for pictures or host handoff. The stopped
+    answer names each withdrawn message. A private transcript entry records the stop if the write succeeds.
+    Withdrawal or record failures do not prevent the abort call.
+    They are logged separately from abort failures.
+    If host withdrawal throws, Stop reports no withdrawn messages and writes no withdrawal entry.
+    Withdrawn frames are recorded and settled only after the abort call returns successfully.
+    A synchronous abort exception releases them without either record, so they can be redelivered.
+    Accepted inputs still waiting for pictures or handoff stay canceled on this failure path.
+    A stopped answer that names withdrawals remains reportable for the initial five-second
+    deadline plus Dispatch's shared sixty-second late-answer window, and expires at that cutoff.
+    The warning for such an expired reply names each withdrawn message id.
+    Replies without withdrawals keep the five-second deadline. Stop never waits on the abort promise.
+    Automatic reference lists also exclude withdrawn message ids on fresh reads, cached reads,
+    and session rebuilds. A subagent's inherited list applies its parent's withdrawal records.
+    Other messages, answers and comments remain available. Dispatch history stays unchanged.
+    Historical lists use the kind/id identities the shared renderer actually showed.
+    An explicit omission at a cut records an empty snapshot and keeps its exact omission notice after Stop.
+    Empty or expired caches can still rebuild older lists after Stop, without counting an expired
+    server-omitted tail again. An older list with no structured source is left out with one warning
+    per session; an explicit omission at a cut is no such source. The request continues with the
+    current list, the omission notice or the failure line.
+    These hosts refuse a new model input before acceptance when 100 inputs are pending and
+    ask the person to resend later. Hosts without withdrawal keep their existing behavior.
+time: 2026-12-05T09:14:01Z
+custom:
+    Issue: dispatch-stop-queue-withdrawal

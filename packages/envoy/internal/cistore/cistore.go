@@ -237,15 +237,16 @@ type State struct {
 	VerifiedRev    uint64 `json:"verified_rev,omitempty"`
 	VerifiedStream int64  `json:"verified_stream,omitempty"`
 	// VerifyStopped is the snapshot (Hash) of the last settlement episode the summary loop gave up
-	// after verifyMaxAsks requests Dispatch did not answer (giveUp), VerifyStops how many episodes
-	// of that snapshot it gave up in a row, and VerifyRetryAt the millisecond from which a listener
-	// claims the head again: the give-up's backoff, verifyBackoff doubled at each give-up of the
-	// snapshot after its first, up to verifyBackoffMax (verifyBackoffAfter). VerifyRetryAt is zero
-	// for a give-up made once the head's last observation was the bucket's TTL old: that head is
-	// given up for good, and its record expires as an unanswered head's did before the backoff. While
-	// the record still hashes to VerifyStopped and VerifyRetryAt has not come, no listener claims the
-	// head (verifyStopped); a new observation, which moves the snapshot, ends the stop at once. A
-	// listener of an earlier release drops all three at its next write.
+	// (giveUp), its request deleted by Dispatch unanswered or its head's last observation the
+	// bucket's TTL old, VerifyStops how many episodes of that snapshot it gave up in a row, and
+	// VerifyRetryAt the millisecond from which a listener claims the head again: the give-up's
+	// backoff, verifyBackoff doubled at each give-up of the snapshot after its first, up to
+	// verifyBackoffMax (verifyBackoffAfter). VerifyRetryAt is zero for a give-up made once the
+	// head's last observation was the bucket's TTL old: that head is given up for good, and its
+	// record expires. While the record still hashes to VerifyStopped and VerifyRetryAt has not
+	// come, no listener claims the head (verifyStopped); a new observation, which moves the
+	// snapshot, ends the stop at once. A listener of an earlier release drops all three at its
+	// next write.
 	VerifyStopped string `json:"verify_stopped,omitempty"`
 	VerifyStops   int    `json:"verify_stops,omitempty"`
 	VerifyRetryAt int64  `json:"verify_retry_at,omitempty"`
@@ -465,9 +466,10 @@ type Store struct {
 	verify bool
 	// summaryObserver observes the natural summary passes when explicitly configured for a test.
 	summaryObserver SummaryObserver
-	// ttl is the expiry the store opened the bucket with (WithTTL): a head given up once its last
-	// observation is this old is given up for good (stopVerify). Zero, in a writer's store, which
-	// gives nothing up.
+	// ttl is the expiry the store opened the bucket with (WithTTL): a verify wait whose head's last
+	// observation is this old is given up at its next verifyTimeout (checkVerify), and a head given
+	// up once its last observation is this old is given up for good (stopVerify). Zero, in a
+	// writer's store, which gives nothing up.
 	ttl time.Duration
 	// maxAge is the MaxAge of the bucket in milliseconds, as the store last read it from the
 	// bucket's status (learnMaxAge, which the expiry sweep runs: keepExpiry), 0 until a read has
@@ -1492,21 +1494,30 @@ func (s *Store) ClaimSettlement(key, expectedHash string, expectedGeneration uin
 // another listener claimed again under a later generation holds a claim of its own, which this
 // holder has no right to publish.
 //
-// requested is the revision of the verify request the claim's holder wrote for this claim
-// (verify.go), and zero where it wrote none, which is a listener with ENVOY_CI_VERIFY off: that
-// check is the one every listener before verify made, and now and debounce are not read. A
-// request also needs the claim live at now, with more than claimMargin of its life left
+// requested is the revision of the one verify request the claim's holder wrote under this claim
+// (verify.go, verifyWait.requested), and zero where it wrote none, which is a listener with
+// ENVOY_CI_VERIFY off: that check is the one every listener before verify made, and now and
+// debounce are not read. An answer at or past requested authorizes however long after the request
+// it came: Dispatch reads a request's revision before it reads GitHub, so such an answer read
+// GitHub after a request written after the claim was taken, and anything that read brought that
+// changed the record moved its Generation and took the claim away. The holder writes its request
+// once and holds the claim while it waits, so a slow answer is never left below a newer request
+// of the same claim. Generation, not the snapshot, carries the claim: rearm moves it at the first
+// record change while a claim of that generation is held, not at later changes after that claim
+// was invalidated. It never comes back, so a record whose statuses change and return to what they
+// were is refused, though it hashes as it did.
+// A request also needs the claim live at now, with more than claimMargin of its life left
 // (claimLive), so an answer for a claim that has run out authorizes nothing whether or not a
 // replica has reclaimed it yet.
 // It also needs the record's VerifiedRev at or past requested and its VerifiedStream the identity
 // of the stream the bucket is held in now (read fresh, streamIdentity), so Dispatch read the head
-// from GitHub after the request, in the stream the request is of; VerifiedRev below the record's
-// own revision, which holds of every answer of the record's stream, since the answer's write lands
-// after the request it answers; and the record still ready to settle (settlementReady) on what
-// that read merged into it. A webhook the listener fails to write after this read, and a run
-// GitHub creates after it, come after the settlement, as a run created after a settlement always
-// did: their observation re-arms the record when it lands, and the head settles again,
-// superseding this one.
+// from GitHub after the claim's request, in the stream the request is of; VerifiedRev below
+// the record's own revision, which holds of every answer of the record's stream, since the
+// answer's write lands after the request it answers; and the record still ready to settle
+// (settlementReady) on what that read merged into it. A webhook the listener fails to write after
+// this read, and a run GitHub creates after it, come after the settlement, as a run created after
+// a settlement always did: their observation re-arms the record when it lands, and the head
+// settles again, superseding this one.
 func (s *Store) ClaimStillHeld(key string, generation uint64, hash string, requested uint64, now int64, debounce time.Duration) (State, bool, error) {
 	kv := s.kv()
 	entry, err := kv.GetFromLeader(context.Background(), key)

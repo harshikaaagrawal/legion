@@ -33,6 +33,29 @@ func TestComposeStepIsTheHeadlessMechanicsThePromptFileAndWorkerCommon(t *testin
 	}
 }
 
+func TestRolePromptFileCompositionKeepsEachStepsProtocol(t *testing.T) {
+	stateDir := t.TempDir()
+	composer, err := New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []claim.Role{claim.RolePlanner, claim.RoleImplementer, claim.RoleTester, claim.RoleReviewer} {
+		t.Run(string(role), func(t *testing.T) {
+			file := string(role) + ".md"
+			promptCopy := filepath.Join(stateDir, "role-prompts", file)
+			want := []string{
+				filepath.Join(stateDir, "prompts", "shared", "mechanics", "headless.md"),
+				promptCopy,
+				filepath.Join(stateDir, "prompts", "go", file),
+				filepath.Join(stateDir, "prompts", "go", "worker-common.md"),
+			}
+			if got := composer.ComposeStepWithPrompt(role, promptCopy).RolePromptPaths; !slices.Equal(got, want) {
+				t.Errorf("role prompt parts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // A broken role sequence drops the shared core, uses a root prompt for a child, or makes the Go
 // daemon's instructions win before the shared role instructions. The prompt paths are what every
 // launch concatenates into the one prompt file its agent reads, so their order is the contract. The

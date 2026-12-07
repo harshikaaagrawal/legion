@@ -16,7 +16,7 @@ import { PENDING_PICTURE_SETTLE_META } from "../src/file-insertion";
 import { BLOCK_ID_ATTR } from "../src/lib-headless.js";
 import { serverBlockSchema as blockSchema, blocks } from "./block-schema-fixture";
 import { typeText, withMarksEditor } from "./marks-editor";
-import { withTwoEditors } from "./two-editors";
+import { SHARED_UNDO, withTwoEditors } from "./two-editors";
 
 const ASK_DOC = "Intro\n\n:::ask{#a1}\nWhich one?\n\n- Option A\n- After\n:::\n";
 /** Every word of `ASK_DOC` and of the list a collaborator adds to its ask. */
@@ -733,7 +733,7 @@ test("P4b: a settlement cannot delete a stored image, another pending image or t
       expect(view.state.doc === before).toBe(false);
       expect(ydoc.getXmlFragment("prosemirror").toString()).not.toContain(pending);
     },
-    { blockSchema, undo: "shared", awareness: true }
+    { ...SHARED_UNDO, blockSchema }
   );
 });
 

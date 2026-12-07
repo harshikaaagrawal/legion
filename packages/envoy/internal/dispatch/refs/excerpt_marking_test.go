@@ -20,11 +20,11 @@ import (
 )
 
 // The tests of this file hold the writers that owe a mention's excerpt (MarkStaleExcerpts,
-// ClearExcerpts) to what main's statements (excerpt_oracle_test.go) owe, as dispatch://INFRA-7790
-// asks: the marking owes a document's stale rows only where its freshness is behind too, and owes
-// them as main's single update does, without reading refs whole; a version too large to cut owes
-// its rows without writing a row owed already, and still wakes the reconciliation; and that owe
-// waits for a reconciliation of the previous build writing one of its rows, as main's does.
+// ClearExcerpts) to what main's statements (excerpt_oracle_test.go) owe: the marking owes a
+// document's stale rows only where its freshness is behind too, and owes them as main's single
+// update does, without reading refs whole; a version too large to cut owes its rows without writing
+// a row owed already, and still wakes the reconciliation; and that owe waits for a reconciliation
+// of the previous build writing one of its rows, as main's does.
 
 // markedDocument is a document of the marking's fixture, written straight into the tables under a
 // fixed id, so that two databases hold it under one id and in one id order: the issue it belongs
@@ -177,21 +177,22 @@ func requireRefsReadThroughItsKey(t *testing.T, subject string, plan json.RawMes
 // version over an older freshness row, which owes nothing, and a document whose version was written
 // with no record, which owes its rows. One call at batch size 2 returns the count main's statement
 // returns on the twin, and leaves owed exactly the rows main's leaves owed there; each document that
-// holds a mention then has its freshness at its latest version. Three stale documents cite one
-// target, two of them in the first batch and one past it: after each batch commits, each
-// document's answer for that target is main's before its update (served) or after it (owed), the
-// documents of the batches committed so far owed and the others served, and after the call the
-// answer is main's after its update. Inside each batch, pg_locks holds the owner locks of that
-// batch's documents and no other.
+// holds a mention and no owed row after it then has its freshness at its latest version, and each
+// that holds an owed row keeps the freshness it had, so that rule 3 stays on for the recorder of
+// its latest version. Three stale documents cite one target, two of them in the first batch and
+// one past it: after each batch commits, each document's answer for that target is main's before
+// its update (served) or after it (owed), the documents of the batches committed so far owed and
+// the others served, and after the call the answer is main's after its update. Inside each batch,
+// pg_locks holds the owner locks of that batch's documents and no other.
 //
 // A document this build recorded, whose freshness is current and whose unchanged rows keep older
 // stamps, is not owed; main's statement run over it owes those rows, which is what a rollback
-// costs. A second call returns 0 and writes no row. Where version writes commit between two batches
-// - A has one stale mention and B two; at batch size 1, after A's batch commits, rendered versions
-// of A and then of B commit - the call returns 1 and nothing of either is owed after it, which is
-// main's answer for another order of the same commits: B's version commits before main's update
-// reaches B's rows, and A's version waits on the update's row lock (count 1, nothing owed after
-// A's version).
+// costs. A second call, which lists again each document the first left holding an owed row, returns
+// 0 and writes no row. Where version writes commit between two batches - A has one stale mention
+// and B two; at batch size 1, after A's batch commits, rendered versions of A and then of B commit
+// - the call returns 1 and nothing of either is owed after it, which is main's answer for another
+// order of the same commits: B's version commits before main's update reaches B's rows, and A's
+// version waits on the update's row lock (count 1, nothing owed after A's version).
 //
 // Its two statements read refs only through refs_pkey, never through a sequential scan or a
 // whole index, under the generic plan a prepared statement settles on and under bound values; a
@@ -327,10 +328,21 @@ func TestTheMarkingOwesWhatMainOwesAndReadsNoRefsScan(t *testing.T) {
 	if got := storedExcerptsOf(t, ours.Pool, false, cited); !maps.Equal(got, mainsAfter) {
 		t.Errorf("after the marking %s is answered with %v; main's answer after its update is %v", cited, got, mainsAfter)
 	}
+	// A document with a row owed or stamped below its latest version holds an owed row after the
+	// marking, and keeps the freshness it had; a later call lists it again.
+	var leftOwed []string
 	for _, document := range documents {
 		want := document.state.latest
+		for _, row := range document.state.rows {
+			if row.version < document.state.latest {
+				want = document.state.freshness
+			}
+		}
 		if document.gone {
 			want = 0
+		}
+		if want < document.state.latest {
+			leftOwed = append(leftOwed, document.id)
 		}
 		requireFreshness(t, ours.Pool, "the marking", document.id, want)
 	}
@@ -374,16 +386,21 @@ func TestTheMarkingOwesWhatMainOwesAndReadsNoRefsScan(t *testing.T) {
 			writeVersion(t, tx, document.id, 3, text, func(batch *store.WriteBatch) { record(batch, document.id, 3, text.excerpts) })
 		})
 	}
-	between := 0
+	var before []string
+	versioned := false
 	count, err = MarkStaleExcerpts(withStaleExcerptsSeams(ctx, staleExcerptsSeams{
 		batch: 1,
 		between: func(batch []string) {
-			between++
-			if between > 1 {
+			if versioned {
 				return
 			}
-			if !slices.Equal(batch, []string{a.id}) {
-				t.Fatalf("the first batch took %v; want A, %s, alone", batch, a.id)
+			if !slices.Contains(batch, a.id) {
+				before = append(before, batch...)
+				return
+			}
+			versioned = true
+			if !slices.Equal(batch, []string{a.id}) || !slices.Equal(before, leftOwed) {
+				t.Fatalf("the marking took %v and then %v; want each document the first call left holding an owed row, %v, and then A, %s, alone", before, batch, leftOwed, a.id)
 			}
 			versionOf(ours, a, aText, QueueRecordExcerpts)
 			versionOf(ours, b, bText, QueueRecordExcerpts)

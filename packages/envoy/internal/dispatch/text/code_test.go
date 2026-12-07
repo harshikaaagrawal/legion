@@ -1,10 +1,13 @@
 package text
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A body that writes the same party inside code and outside it names it: the occurrence outside
@@ -70,7 +73,7 @@ func TestCodeRangesAreOrderedAndDisjoint(t *testing.T) {
 // the fenced and the indented block, and none of the three spans around them.
 func TestCodeRangesTellABlockFromASpan(t *testing.T) {
 	body := "`a` and `b`\n\n```\nfenced `x`\n```\n\n    indented `y`\n\nlast `z`"
-	blocks, _ := codeBlocks(body)
+	blocks, _, _ := codeBlocks(body)
 	ranges := codeRanges(body)
 	exported := CodeRanges(body)
 	if len(exported) != len(ranges) || len(ranges) != 5 {
@@ -86,5 +89,72 @@ func TestCodeRangesTellABlockFromASpan(t *testing.T) {
 	}
 	if got := []bool{exported[0].Block, exported[1].Block, exported[2].Block, exported[3].Block, exported[4].Block}; !reflect.DeepEqual(got, []bool{false, false, true, true, false}) {
 		t.Errorf("CodeRanges(%q) tells blocks %v, want the fenced and the indented block alone", body, got)
+	}
+}
+
+// The Go reader's half of the shared code range table: in each body, whose inline raw HTML or
+// autolinks decide where a code span opens, codeRanges reads the code its row lists, which is what
+// pmdoc.ReadForDisplay and the browser editor's parse draw as code there. The table is generated
+// from `DISPATCH_CODE_RANGES` in `@legion/contracts`, which
+// `packages/contracts/src/dispatch-code-ranges.test.ts` holds this file to, and the dashboard's
+// codeRanges walks the same rows (code-ranges.test.ts); the table's doc comment says what each
+// group of rows shows.
+func TestCodeRangesMatchTheSharedCodeTable(t *testing.T) {
+	raw, err := os.ReadFile("testdata/dispatch-code-ranges.json")
+	if err != nil {
+		t.Fatalf("read table: %v", err)
+	}
+	var rows []struct {
+		Name string   `json:"name"`
+		Body string   `json:"body"`
+		Code []string `json:"code"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatalf("parse table: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("the shared code range table is empty")
+	}
+	for _, row := range rows {
+		t.Run(row.Name, func(t *testing.T) {
+			if got := codeTexts(row.Body); !reflect.DeepEqual(got, row.Code) {
+				t.Errorf("codeRanges(%q) reads the code %q; want %q", row.Body, got, row.Code)
+			}
+		})
+	}
+}
+
+// codeTexts is the text of each code range codeRanges reads in body, in order.
+func codeTexts(body string) []string {
+	var texts []string
+	for _, code := range codeRanges(body) {
+		texts = append(texts, body[code.start:code.end])
+	}
+	return texts
+}
+
+// A body near the 1 MiB request cap of openers that close nowhere inside their paragraph, each
+// kind's closer standing past a blank line, is read in one pass: a search for a closer answers
+// every later opener its answer covers, a declaration's passing every quote marker it skips. The
+// bound is generous for a loaded machine; a reader that searched again from every opener takes
+// minutes on these bodies.
+func TestCodeRangesReadUnclosedInlineHTMLInLinearTime(t *testing.T) {
+	const size = 1 << 20
+	for _, test := range []struct{ name, unit, tail string }{
+		{"comments", "<!-- ", "\n\n-->"},
+		{"processing instructions", "<? ", "\n\n?>"},
+		{"CDATA sections", "<![CDATA[ ", "\n\n]]>"},
+		{"declarations", "<!a ", "\n\nb>"},
+		{"declarations on quoted lines", "> <!a\n", "\nb>"},
+		{"open tags", "<a b='", "\n\n'>"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := strings.Repeat(test.unit, size/len(test.unit)) + test.tail
+			start := time.Now()
+			codeRanges(body)
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Errorf("codeRanges() took %s on a %d-byte body; want one pass", elapsed, len(body))
+			}
+		})
 	}
 }

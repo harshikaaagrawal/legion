@@ -28,7 +28,6 @@ func AppendLine(path, line string) error {
 	return f.Close()
 }
 
-// ReadLines is every line of a file, and no lines at all when the file does not exist.
 func ReadLines(path string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -44,8 +43,6 @@ func ReadLines(path string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// CountLines is how many lines a file holds, and zero when it does not exist. A
-// handler calls it to number its own attempt.
 func CountLines(path string) int {
 	lines, err := ReadLines(path)
 	if err != nil {
@@ -54,8 +51,6 @@ func CountLines(path string) int {
 	return len(lines)
 }
 
-// WaitForLines blocks until a file holds at least want lines, and returns the lines it
-// holds. It fails when timeout passes first, naming how many lines it did see.
 func WaitForLines(ctx context.Context, path string, want int, timeout time.Duration) ([]string, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -107,7 +102,6 @@ func Touch(path string) error {
 	return f.Close()
 }
 
-// Exists reports whether a path is there.
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

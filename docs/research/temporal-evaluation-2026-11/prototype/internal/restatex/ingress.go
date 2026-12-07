@@ -76,7 +76,6 @@ func (i *Ingress) Output(ctx context.Context, id string) (status string, body st
 	return resp.Status, oneLine(string(payload)), nil
 }
 
-// do is one ingress POST with a JSON body and an optional JSON reply.
 func (i *Ingress) do(ctx context.Context, path string, input, out any) error {
 	encoded, err := json.Marshal(input)
 	if err != nil {

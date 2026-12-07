@@ -12,7 +12,7 @@ import { createElement } from "react";
 import { keyedAttempt } from "../__tests__/keyed-attempt";
 import { boxTakes, rowsAsTyped, serverTakes } from "../__tests__/repository-rows";
 import { api } from "../api/client";
-import { repoParams } from "../api/paths";
+import { repoParams, storedRepoParams } from "../api/paths";
 import type { Project } from "../api/types";
 import { warmMarkdownRenderer } from "../features/refs/markdown-engine";
 import { ArchitectureSourcesSection } from "../features/settings/ArchitectureSourcesSection";
@@ -21,9 +21,9 @@ import { ProjectsSection } from "../features/settings/ProjectsSection";
 
 // Each place the web app reads a repository by the rule of `@legion/contracts` is held to its
 // shared table, which the server's own test holds `refs.ParseGitHubRepo` to, so a row added there
-// is checked at each of them: `repoParams`, the default-repository cell and the architecture
-// source form here, and RepoControl's list and box and the delivery settings' deploy repository
-// in their own test files.
+// is checked at each of them: `repoParams` and `storedRepoParams`, the default-repository cell
+// and the architecture source form here, and RepoControl's list and box and the delivery
+// settings' deploy repository in their own test files.
 
 // The file loads the shared renderer's Markdown engine, which loads lazily, before its first row,
 // whichever row that is, since the rows run in random order.
@@ -49,27 +49,58 @@ test("the boxes' pattern, as a browser compiles it, takes exactly the rows the s
   ).toEqual(serverTakes);
 });
 
-/** What `repoParams` does with `value`: the path parameters it answers, or the message it throws. */
-function paramsOf(value: string): { owner: string; repo: string } | string {
+const notOwnerRepo = "repository must be formatted as owner/repo";
+
+/** The path `params` builds for `value`, its two halves joined by `/` and read again by the rule,
+ *  as a route reads its `{owner}/{repo}` (`refs.ParseGitHubRepo`): the `owner/name` that read
+ *  answers, `null` where it refuses the path, or the message `params` throws. */
+function pathReadOf(
+  params: (repo: string) => { owner: string; repo: string },
+  value: string
+): string | null {
   try {
-    return repoParams(value);
+    const { owner, repo } = params(value);
+    const read = parseGitHubRepository(`${owner}/${repo}`);
+    return read === undefined ? null : `${read.owner}/${read.name}`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
 }
 
-// A repository addressed in a path is read as the server reads it, so the path names the
-// repository the server stores.
-test("repoParams answers each accepted row's halves, and refuses each refused row", () => {
-  expect(GITHUB_REPOSITORY_NAMES.map(({ value }) => ({ value, params: paramsOf(value) }))).toEqual(
-    GITHUB_REPOSITORY_NAMES.map(({ repository, value }) => ({
-      value,
-      params:
-        repository === null
-          ? "repository must be formatted as owner/repo"
-          : { owner: repository.owner, repo: repository.name },
-    }))
+// A route reads its path through `refs.ParseGitHubRepo`, which trims one trailing `.git`. The
+// path `repoParams` builds for a typed value, read that way, is the repository the server stores
+// for the value, `owner/x.git` for `owner/x.git.git` among them; a value the rule refuses throws.
+// Each read is keyed by its row's value, so a failure names the row.
+test("the path repoParams builds for each accepted row reads back as its repository, and each refused row throws", () => {
+  expect(
+    Object.fromEntries(
+      GITHUB_REPOSITORY_NAMES.map(({ value }) => [value, pathReadOf(repoParams, value)])
+    )
+  ).toEqual(
+    Object.fromEntries(
+      GITHUB_REPOSITORY_NAMES.map(({ repository, value }) => [
+        value,
+        repository === null ? notOwnerRepo : `${repository.owner}/${repository.name}`,
+      ])
+    )
   );
+});
+
+// A source's sync and delete name it by the stored name the server answers, which
+// `storedRepoParams` takes as it is: the path it builds for each accepted row's stored name, read
+// as the route reads it, is that same name. A value that read does not give back unchanged is no
+// stored name, and throws.
+test("the path storedRepoParams builds for each accepted row's stored name reads back as that name, and a value that is no stored name throws", () => {
+  const stored = GITHUB_REPOSITORY_NAMES.flatMap(({ repository }) =>
+    repository === null ? [] : [`${repository.owner}/${repository.name}`]
+  );
+  expect(
+    Object.fromEntries(stored.map((name) => [name, pathReadOf(storedRepoParams, name)]))
+  ).toEqual(Object.fromEntries(stored.map((name) => [name, name])));
+  const notStored = ["owner/X", "Owner/x", "a/b/c", "owner", "", "owner/.git"];
+  expect(
+    Object.fromEntries(notStored.map((value) => [value, pathReadOf(storedRepoParams, value)]))
+  ).toEqual(Object.fromEntries(notStored.map((value) => [value, notOwnerRepo])));
 });
 
 // One project a row, so no row's save reads a default an earlier row left: Save sends nothing

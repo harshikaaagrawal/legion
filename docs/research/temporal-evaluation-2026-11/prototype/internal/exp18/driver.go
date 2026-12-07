@@ -15,7 +15,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/libx"
 )
 
-// The driver's own timings.
 const (
 	recordWait = 30 * time.Second
 	// changeObserve is how long the changed code is left in front of the recorded
@@ -26,10 +25,6 @@ const (
 	settle         = 250 * time.Millisecond
 )
 
-// Run is experiment 18. It records runs under one version of a workflow, changes
-// that workflow by inserting an activity in the middle, and measures three things:
-// what the unguarded change does to a recorded run, what ctx.IsPatched does with the
-// same change, and what a versioned registry does with it.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -119,8 +114,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	old.Stop(ctx)
 	harness.Fact("old-deployment-stopped-before-the-change", true)
 
-	// 2. The unguarded change: the new code, and nothing else, in front of a run
-	// that recorded the old shape.
 	changedRegistry, err := Registry(ChangedWorkflow)
 	if err != nil {
 		return err
@@ -181,7 +174,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("is-the-history-corrupted", "no: the rows the old code recorded are still the run's history, in order; what the change costs is the rest of the run, not the record of what it did")
 	harness.Fact("changed-deployment-stopped", true)
 
-	// 3. The first documented alternative: the same change behind ctx.IsPatched.
 	patchedRegistry, err := Registry(PatchedWorkflow)
 	if err != nil {
 		return err
@@ -267,7 +259,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 		v2.Stop(ctx)
 		return err
 	}
-	// A new run under the same deployment takes the latest version.
 	if _, err := v2.Engine.Client.ScheduleNewWorkflow(ctx, WorkflowName,
 		api.WithInstanceID(api.InstanceID(fresh)),
 		api.WithInput(Params{SideEffectFile: steps, Instance: fresh})); err != nil {
@@ -381,8 +372,6 @@ func fetchFailure(ctx context.Context, dsn, schema, instanceID string) (string, 
 		metadata.GetFailureDetails().GetErrorMessage()), nil
 }
 
-// repeatedSteps names the steps a run performed more than once, which is how a fact
-// says that a change made the engine re-run work the old code had already recorded.
 func repeatedSteps(steps string) string {
 	seen := map[string]int{}
 	var again []string
@@ -421,7 +410,6 @@ func waitParked(ctx context.Context, db *sql.DB, instanceID string, timeout time
 	return nil
 }
 
-// outcome is the one-line answer to what the changed code did to the recorded run.
 func outcome(instance dtx.Instance, deliverRan bool, dequeues int) string {
 	switch {
 	case instance.RuntimeStatus == "COMPLETED" && deliverRan:
@@ -435,7 +423,6 @@ func outcome(instance dtx.Instance, deliverRan bool, dequeues int) string {
 	}
 }
 
-// stepsOf is the step names one instance performed, in order, as one line.
 func stepsOf(lines []string, instanceID string) string {
 	var names []string
 	for _, line := range lines {

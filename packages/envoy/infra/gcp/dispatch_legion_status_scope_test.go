@@ -13,6 +13,7 @@ import (
 // had (requireSwitchInputRendersOn). With parentStatusRule set too, it comes right after
 // DISPATCH_PARENT_STATUS_RULE, in each mode.
 func TestTheLegionStatusScopeInputRendersTheSetting(t *testing.T) {
+	t.Parallel()
 	requireSwitchInputRendersOn(t, "DISPATCH_LEGION_STATUS_SCOPE", func(a *gcp.DispatchArgs) { a.LegionStatusScope = true })
 	for _, mode := range dispatchSwitchModes {
 		t.Run(mode.name+" beside parentStatusRule", func(t *testing.T) {

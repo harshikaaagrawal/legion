@@ -105,11 +105,14 @@ func LockProjectArtifacts(ctx context.Context, tx pgx.Tx, project string) error 
 // store leaves such an address out, and the node returned is then the zero Uncaused. No row
 // stands at the address, since the slug is free under the owner lock the caller holds, so a node
 // there that is not gone stands behind no row: a document a build before this one removed,
-// stating nothing, live or at a state a later release marked it with (graphstore.Node's
-// Restates). The write states it gone and then live, both under the caller's event, so the new
-// document's node carries no statement of the removed one's as its own; it states the two
-// itself, so the node write states no state of its own beside them. A caller whose owner records
-// no event (an agent's conversation) leaves the node at the sentinel (graphstore.NoEvent).
+// stating nothing, live or at a state a later release marked it with. The write states it gone and
+// then live, both under the caller's event, so the new document's node carries no statement of the
+// removed one's as its own; it states the two itself, so the node write states no state of its
+// own beside them. Such a node is not restated (graphstore.Node's Restates), which would keep the
+// state a later release marked the removed document's node with: its row moves to live with the
+// statements, as the backfill writes a node another row left standing (graphcensus's
+// writeObjectBatch). A caller whose owner records no event (an agent's conversation) leaves the
+// node at the sentinel (graphstore.NoEvent).
 func QueueNewArtifact(ctx context.Context, ledger *Ledger, row NewArtifact) (model.Artifact, graphstore.Uncaused, error) {
 	if ledger == nil || ledger.tx == nil {
 		return model.Artifact{}, graphstore.Uncaused{}, errUnjoined
@@ -133,13 +136,15 @@ func QueueNewArtifact(ctx context.Context, ledger *Ledger, row NewArtifact) (mod
 	}
 	var documentNode graphstore.Uncaused
 	if graphstore.AddressFits(artifact.RefKey) {
-		node := graphstore.ArtifactNode(artifact.RefKey, artifact.Project, stringOf(row.Session), row.CreatedBy, artifact.CreatedAt)
+		// The document is the node this create makes (graphstore.Created).
+		node := graphstore.Created(graphstore.ArtifactNode(artifact.RefKey, artifact.Project, stringOf(row.Session), row.CreatedBy, artifact.CreatedAt))
 		held, found, err := graphstore.ReadNode(ctx, ledger.tx, graphstore.KindArtifact, artifact.RefKey)
 		if err != nil {
 			return model.Artifact{}, graphstore.Uncaused{}, err
 		}
 		var stated []graphstore.Tuple
 		if found && held.State != graphstore.StateGone {
+			node.Restates = false
 			for _, state := range []string{graphstore.StateGone, graphstore.StateLive} {
 				stated = append(stated, graphstore.Tuple{
 					FromKind: graphstore.KindArtifact, FromID: artifact.RefKey,

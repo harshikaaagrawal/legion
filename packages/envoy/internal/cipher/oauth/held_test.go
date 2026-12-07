@@ -150,6 +150,7 @@ func expectNothingMinted(t *testing.T, f *exchangeFixture, what string, before i
 // membership_held, and bob's is served; while Dispatch refuses the broker's own account every
 // trade is server_error.
 func TestHeldMachineLoginTokenExchangeIsRefused(t *testing.T) {
+	t.Parallel()
 	d := newHoldDispatch(t, nil, person, servedBob)
 	f := newExchangeFixture(t, d.configure)
 	adaKey, bobKey, endedKey := newKey(t), newKey(t), newKey(t)
@@ -195,6 +196,7 @@ func TestHeldMachineLoginTokenExchangeIsRefused(t *testing.T) {
 // server_error and bob's is served; while Dispatch refuses the broker's own account every trade
 // is server_error, though a sign-in naming no project asks Dispatch nothing else.
 func TestHeldPersonSignInTradeIsRefused(t *testing.T) {
+	t.Parallel()
 	d := newHoldDispatch(t, nil, person, servedBob)
 	f := newSignInFixtureWith(t, d.configure)
 	trade := func(login, session string, key *ecdsa.PrivateKey) (int, map[string]any) {
@@ -236,6 +238,7 @@ func TestHeldPersonSignInTradeIsRefused(t *testing.T) {
 // names nobody, which asks nothing even while Dispatch refuses the broker's own account. While the
 // gate can keep no answer the held person's pod is server_error.
 func TestHeldExchangeEntryIsRefused(t *testing.T) {
+	t.Parallel()
 	d := newHoldDispatch(t, map[string]projectaccesstest.Row{
 		project:      {Visibility: "private", Owner: person},
 		otherProject: {Visibility: "private", Owner: otherPerson},

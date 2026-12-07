@@ -34,6 +34,7 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/stream"
 	"github.com/sjawhar/legion/daemon/internal/supervise"
 	"github.com/sjawhar/legion/daemon/internal/testlog"
+	"github.com/sjawhar/legion/daemon/internal/testrank"
 	"github.com/sjawhar/legion/daemon/internal/treelifecycle"
 	"github.com/sjawhar/legion/daemon/internal/workflow"
 	"github.com/sjawhar/legion/daemon/internal/workspace"
@@ -838,7 +839,7 @@ type keptRun struct {
 	faults     keptFaultMarkers
 	delivering atomic.Int64
 	// seekToldAgainAfterAFailedWrite, seekDropBesideADeliveringTelling and seekSpentRehold each
-	// steer the drive to the fault state of one regression seed (41, 427 and 701), until that
+	// steer the drive to the fault state of one regression seed (41, 427 and 713), until that
 	// state's marker has fired, as seekHeldHandOver steers it to the hand-over: whenever a step of
 	// the way there is enabled, the drive takes that step rather than the generator's pick
 	// (faultSeekSteps), runRow and raceRow take the row the seek needs (soughtRow, soughtRace), a
@@ -850,7 +851,7 @@ type keptRun struct {
 	seekToldAgainAfterAFailedWrite   bool
 	seekDropBesideADeliveringTelling bool
 	seekSpentRehold                  bool
-	// spentHold is the tree whose architect the seek of seed 701's state holds at its launch once
+	// spentHold is the tree whose architect the seek of seed 713's state holds at its launch once
 	// that state's marker has fired (holdTheSpentState), nil until then and in every run whose
 	// seek is not seekSpentRehold: the drive leaves out each step that would end, refuse or
 	// relaunch that architect or give it a new launch (spentHolding, spentHoldOn).
@@ -862,7 +863,7 @@ type keptRun struct {
 	// step reads a plan computed at another moment. It is empty in every run without a seek.
 	seekPlan keptSeekPlan
 	// spentLines is the key of each line of reholdNotice's spent branch the outbox runner has
-	// logged (outboxLog), which the marker of seed 701's state reads (markSpentRehold).
+	// logged (outboxLog), which the marker of seed 713's state reads (markSpentRehold).
 	spentLines keptSpentLines
 }
 
@@ -1169,19 +1170,24 @@ func (r *keptRun) mirror(key, status string, seq int64, waits ...string) {
 // restart builds the supervisor and the outbox runner again over the claim store and the fake
 // runtime the run keeps: a daemon that died and booted, its memory gone and Postgres and the
 // stored claims as they were. The first call is the run's first boot, which restores nothing.
+// The boot relaunches each launch the daemon before it left unfinished, as the daemon's boot does
+// (supervision.launchUnfinished): an architect whose launch waits out the hour of its failed
+// launches is one, launching with no process, and its relaunch holds it
+// again for what is left of that hour, which the store kept.
 func (r *keptRun) restart() {
 	r.t.Helper()
 	first := r.sup == nil
 	if !first {
 		r.sup.stop()
 	}
+	answers := &workflowRuntime{pool: r.pool, records: r.records, engine: r.engine}
 	sup := newSupervisor(r.ctx, nil, "legion", r.stateDir, quietLogger())
 	sup.deps = supervise.Deps{
-		Runtime: r.rt, Conns: fake.NewConns(), Store: r.claims, Specs: outboxSpecs{}, Clock: stillClock{}, Log: quietLogger(),
+		Runtime: r.rt, Conns: fake.NewConns(), Store: r.claims, Specs: outboxSpecs{}, Clock: &hourClock{}, Log: quietLogger(),
 		// The daemon's own readings of whether a root architect's task may be sent and of what that
 		// task says now (workflowRuntime.rootHears, rootTask), over this run's pool and store.
-		RootHears:      (&workflowRuntime{pool: r.pool, records: r.records}).rootHears,
-		RootTask:       (&workflowRuntime{pool: r.pool, records: r.records}).rootTask,
+		RootHears:      answers.rootHears,
+		RootTask:       answers.rootTask,
 		Limits:         supervise.Limits{LaunchFailures: 2, PromptFailures: 2, PromptRetires: 2},
 		Timeouts:       supervise.Timeouts{Boot: time.Second, RegistrationIntervals: 2, RPC: time.Second, Probe: time.Second, Stop: time.Second, LaunchBackoff: time.Millisecond},
 		PluginContract: 24,
@@ -1193,8 +1199,10 @@ func (r *keptRun) restart() {
 		Worker: store.ForConcurrentWorker,
 	}
 	r.t.Cleanup(sup.stop)
+	var unfinished []claim.Token
 	if !first {
-		if _, err := sup.restore(r.ctx, r.storedClaims()); err != nil {
+		var err error
+		if unfinished, err = sup.restore(r.ctx, r.storedClaims()); err != nil {
 			r.fatalf("restore the stored claims: %v", err)
 		}
 	}
@@ -1206,6 +1214,12 @@ func (r *keptRun) restart() {
 		provision: func(context.Context, workspace.Request) (workspace.Workspace, error) {
 			return workspace.Workspace{Dir: r.t.TempDir(), Bookmark: "legion/" + keptRoot}, nil
 		},
+	}
+	if len(unfinished) > 0 {
+		boot := &supervision{log: quietLogger(), supervisor: sup, refreshGate: supervise.NewRefreshGate(0)}
+		refused := boot.launchUnfinished(r.ctx, waitingLaunches(unfinished))
+		r.waitMachines()
+		r.tracef("restart relaunched the unfinished launches %v, the store refusing the release of %d", unfinished, len(refused))
 	}
 }
 
@@ -1242,7 +1256,7 @@ func (r *keptRun) drive() {
 
 // enabled is every operation the model state allows now, in a fixed order so one seed always picks
 // the same one. While a fault seek has a step to take, it is the steps that seek allows
-// (faultSeekSteps); while the seek of seed 701's state holds that state open, the steps that would
+// (faultSeekSteps); while the seek of seed 713's state holds that state open, the steps that would
 // end it are left out (spentHolding, spentHoldOn).
 func (r *keptRun) enabled() []func() {
 	if sought := r.faultSeekSteps(); sought != nil {
@@ -1892,6 +1906,9 @@ func (r *keptRun) applyHandOverEventErr(member *keptTree, parent string) error {
 		r.engine, r.admission); err != nil {
 		return fmt.Errorf("apply the hand-over of %s: %w", member.key, err)
 	}
+	if err := r.readRank(); err != nil {
+		return err
+	}
 	carried := r.issueRecord(member.key)
 	if carried == nil || carried.Tree != member.key {
 		return fmt.Errorf("the handed-over member %s = %+v, want a tree of its own", member.key, carried)
@@ -1962,6 +1979,9 @@ func (r *keptRun) orphanChildErr() error {
 		r.engine, r.admission); err != nil {
 		return fmt.Errorf("apply the person's todo that orphans %s: %w", keptChild, err)
 	}
+	if err := r.readRank(); err != nil {
+		return err
+	}
 	orphan := r.issueRecord(keptChild)
 	if orphan == nil || orphan.Tree != keptChild {
 		return fmt.Errorf("the orphaned child = %+v, want a tree of its own", orphan)
@@ -2020,6 +2040,9 @@ func (r *keptRun) adoptQueued() {
 		r.engine, r.admission); err != nil {
 		r.fatalf("apply the person's re-parenting of %s under %s: %v", keptQueued, target.key, err)
 	}
+	if err := r.readRank(); err != nil {
+		r.fatalf("rank the re-parented line: %v", err)
+	}
 	joined := r.issueRecord(keptQueued)
 	if joined == nil {
 		r.fatalf("%s has no record after its re-parenting", keptQueued)
@@ -2071,6 +2094,9 @@ func (r *keptRun) closeTree() {
 	if _, err := intake.ApplyFact(r.ctx, r.pool, "linger", fmt.Sprintf("linger-close:%s:%d", keptRoot, generation),
 		intake.LingerExpired{Issue: keptRoot, Generation: generation}, r.engine, r.admission); err != nil {
 		r.fatalf("expire the linger of %s at generation %d: %v", keptRoot, generation, err)
+	}
+	if err := r.readRank(); err != nil {
+		r.fatalf("rank the line after the linger ended: %v", err)
 	}
 	logged := r.closeLog.since(mark)
 	r.counts.closes++
@@ -3404,8 +3430,11 @@ func (r *keptRun) restartDaemon() {
 // names it again while that refusal stands — a fresh catch-up would be refused too. What ends a
 // refusal in real life is the architect's next launch, so once nothing else is left to drive,
 // each such architect is relaunched once (relaunchAfterRefusal) and that launch's ready names
-// every unclaimed decision. Nothing else is relaxed: each is an operation of the machinery,
-// driven as every other step's is.
+// every unclaimed decision. And an architect whose refused launches filled its hour of failed
+// launches waits out that hour before the start rows' retries launch it, which in real life
+// the hour ends; here each step lets the hour of every such hold pass
+// first (passHeldHours). Nothing else is relaxed: each is an operation of the machinery, driven as
+// every other step's is.
 func (r *keptRun) quiesce() {
 	r.records.fails.Store(false)
 	r.rt.setRefuses(false)
@@ -3420,6 +3449,7 @@ func (r *keptRun) quiesce() {
 	r.noteMoves()
 	for range keptQuiesceBound {
 		r.step++
+		r.passHeldHours()
 		r.deliverRowsTheRunDoesNotDrive()
 		r.snapshotRows()
 		r.noteBefore()
@@ -3452,6 +3482,29 @@ func (r *keptRun) quiesce() {
 	r.fatalf("the rows and deliveries of %s did not drain in %d quiescence steps", strings.Join(r.rootKeys(), ", "), keptQuiesceBound)
 }
 
+// passHeldHours lets the hour pass of each architect whose launch is held for its failed launches
+// (supervise.WakeLaunchHeld): the clock moves past the hold's end and the hold's relaunch runs, as
+// the hour's end would raise it (hourClock.passTheHold). It answers whether it ended a hold.
+func (r *keptRun) passHeldHours() bool {
+	clock := r.sup.deps.Clock.(*hourClock)
+	passed := false
+	for _, tree := range r.roots {
+		machine, found := r.sup.Machine(tree.token)
+		if !found {
+			continue
+		}
+		held := machine.View().WakeWaiting
+		if held == nil || held.Kind != supervise.WakeLaunchHeld {
+			continue
+		}
+		r.tracef("the hour of %s's failed launches passes: its held launch is raised at %s", tree.key, held.At.Format(time.RFC3339Nano))
+		clock.passTheHold(held.At)
+		machine.Wait()
+		passed = true
+	}
+	return passed
+}
+
 // unblockAndPromote finishes the Dispatch issue this run's members wait on and applies a
 // controller tick, which is the pass admission makes of its own accord: every root the line held
 // out — the second root, and a child handed over without its run — takes a slot and is started,
@@ -3463,12 +3516,20 @@ func (r *keptRun) unblockAndPromote() {
 		intake.ControllerTick{}, r.engine, r.admission); err != nil {
 		r.fatalf("promote the roots the line held out: %v", err)
 	}
+	if err := r.readRank(); err != nil {
+		r.fatalf("rank the line after the blocker closed: %v", err)
+	}
 	for _, tree := range r.roots {
 		if stored := r.issueRecord(tree.key); stored != nil {
 			tree.issue = *stored
 		}
 	}
 	r.tracef("quiesce: %s is finished and the line promoted; last-row=%d", keptBlocker, r.lastRow())
+}
+
+// readRank answers admission's committed request without running an extra modeled step.
+func (r *keptRun) readRank() error {
+	return testrank.DrainAdmission(r.ctx, r.pool, r.admission, r.engine, r.admission)
 }
 
 // relaunchAfterRefusal ends one refusal the run met: the architect whose catch-up a holder's

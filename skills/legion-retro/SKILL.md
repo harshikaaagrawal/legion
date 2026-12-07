@@ -33,7 +33,7 @@ send the command and its output to the architect's topic on your `Legion address
 
 ## Steps
 
-1. **Read the evidence**: the issue, the results recorded against its checks (`dispatch results --issue <issue>`), the pull request, and the thread of each plan task in `plan.md`.
+1. **Read the evidence**: the issue, its check results (`dispatch results --issue <issue>`), the pull request, and the thread of each plan task in `plan.md`.
    Also read the tester's handoff (`dispatch handoff-read --issue <issue> --phase test`) where it has a tester step.
    Read the GitHub review of the last worker step's head where it has a reviewer step.
    A pass must stand at the last worker step's head for every `before_merge` check, and the body's `Checks` block carries each.
@@ -71,7 +71,7 @@ send the command and its output to the architect's topic on your `Legion address
    dispatch message --issue '<KEY>' --body-file - <<'EOF'
    ## Retro Complete
 
-   **Learnings:** the comment of step 3 (`dispatch://<KEY>/comment/<id>`), or none: <why no point qualified>.
+   **Learnings:** The retro comment records <what agents should do differently, in plain words> (dispatch://<KEY>/comment/<id>), or none: <why no point qualified>.
 
    **Key takeaways:**
    - <one to three reusable lessons>
@@ -90,7 +90,7 @@ send the command and its output to the architect's topic on your `Legion address
    EOF
    ```
 
-   A Dispatch comment or message never carries the `<!-- legion: … -->` footer. Dispatch records the session that wrote it, and only a pull-request comment or review needs the footer.
+   A Dispatch comment or message never carries the `<!-- legion: … -->` footer. Dispatch records the session that wrote it, and only a pull-request comment or review needs it.
 
 6. **Complete** with the `legion` tool's `handoff_complete`, its summary two sentences for the architect.
    In the same call, rate the plan the issue ran (its steps and the role that worked each, not the planner's `plan.md`):
@@ -106,4 +106,4 @@ send the command and its output to the architect's topic on your `Legion address
 
 - The comment and the message are posted, and the pull request's head is the head you found.
 
-- Your `handoff_complete` carries `plan_rating` and `plan_reason`, or neither where your `legion` tool's `handoff_complete` takes neither.
+- Your `handoff_complete` carries `plan_rating` and `plan_reason`, or neither where the tool takes neither.

@@ -1045,6 +1045,103 @@ func TestARelaunchRecordsNoTurnAtAParkedWakesTurnAfterACompactionLostItsProcess(
 	h.wantNoEnded()
 }
 
+// A real death of a process that a false death during a compaction had been taken for records
+// whether a turn ran when it died, and the relaunched process is told so: a death in a turn that
+// started after the false death is recorded as a death that cut that turn off, and the relaunch
+// says the turn was interrupted; a death before any turn is recorded as one that cut none, and the
+// relaunch says it was in none. The claim is idle, its process's own report names a subagent, and
+// its session is being compacted when the process is reported gone: the gone verdict drops the
+// compaction with the process and keeps it on the machine (judge, compactionLostProcess,
+// Machine.lostCompaction), so the false death records no turn. The pacing parks its relaunch,
+// whose turn the lifecycle recheck refuses, so the claim stands working over the process, and a
+// read then finds the process running, which ends the death and, where no turn has cleared the
+// dropped compaction, puts it back in flight, since it is still held (ReadProcess,
+// returnDroppedCompaction). In every row the compaction is held running until after the real death
+// has relaunched the claim, so no end of it moves the claim first; its end then finds no
+// compaction of the claim's and answers ErrCompactProcessGone (ownsCompaction).
+//
+// What the real death records of the working the claim stands in is endState's to read, and a
+// compaction with no turn started under it, in flight or dropped, reads that working as the idle
+// the compaction took the claim from. A turn that starts over the claim clears the dropped one
+// (turnStartedWhileBusy, as turnStarted and turnEnded clear it at a turn's start over a ready or
+// idle claim and at a turn's end), and a turn that starts under the one in flight is marked on it
+// (turnStartedWhileBusy, compacting.inTurn), so the death in that turn is recorded as one that
+// cut it off (endState). The first row's turn starts between the false death and the read, while
+// the dropped compaction stands, so only that start's clear keeps the turn from being read as the
+// idle, and the read finds no compaction to put back. The second row's starts after the read put
+// the compaction back in flight, so the turn is marked on it, and the real death drops it again
+// with that mark. With no turn started, the read puts the compaction back and the real death
+// drops it again with no turn under it, so the third row's death is recorded as no turn.
+//
+// The negative controls: without the three clears and without the give-back, the first and second
+// rows fail, the death recorded as one that cut no turn; with the clears of Machine.lostCompaction
+// taken out of turnStarted, turnStartedWhileBusy and turnEnded, the first row fails; and with a
+// plain clear of Machine.lostCompaction in reportedProcess's running branch in place of those
+// three clears, the third row fails, the death recorded as one that cut a turn though no turn ran.
+func TestARealDeathAfterAFalseDeathDuringACompactionRecordsWhetherATurnRan(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// turn starts a turn over the claim before the real death, and before starts it before
+		// the running read rather than after it.
+		turn, before bool
+		says         string
+	}{
+		{name: "a turn started before the running read", turn: true, before: true, says: saysTurnCut},
+		{name: "a turn started after the running read", turn: true, says: saysTurnCut},
+		{name: "no turn", says: saysNoTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pacedHarness(t, wakeRate)
+			h.reach(StateIdle)
+			h.reportActivity("subagent")
+			release, compacted := h.compactHeld()
+			kept := h.locator()
+			store := &unansweredCheckLaunchStore{memStore: h.store}
+			h.m.deps.Store = store
+
+			h.observe(runtime.Gone)
+			waiting := h.wantWaitingWake(WakeLaunch)
+			if e := h.claim().EndedWork; !e.Died || e.Turn || e.Generation != h.generation() {
+				t.Fatalf("premise: the false death recorded %+v, want a death of launch %d that cut off no turn", e, h.generation())
+			}
+			store.failing = true
+			h.advance(waiting.At.Sub(h.clock.Now()))
+			store.failing = false
+			if view := h.m.View(); view.State != StateWorking || view.Locator == nil || *view.Locator != kept || view.WakeWaiting != nil {
+				t.Fatalf("premise: after the refused relaunch the claim is %s over %+v naming wake %+v, want it working over %+v naming none",
+					view.State, view.Locator, view.WakeWaiting, kept)
+			}
+			if tc.turn && tc.before {
+				h.must(StreamTurnStart{Claim: h.token})
+			}
+			readRunning(t, h)
+			if c := h.claim(); c.State != StateWorking || c.Locator == nil || *c.Locator != kept || c.ProcessGone {
+				t.Fatalf("premise: after the read the claim is %s over %+v with ProcessGone %v, want it working over the process the read found running, %+v",
+					c.State, c.Locator, c.ProcessGone, kept)
+			}
+			if tc.turn && !tc.before {
+				h.must(StreamTurnStart{Claim: h.token})
+			}
+
+			died := h.generation()
+			h.observe(runtime.Gone)
+			h.advanceToTurn(h.m)
+
+			h.wantState(StateLaunching)
+			for whose, c := range map[string]Claim{"the claim": h.claim(), "the store": h.store.load(h.token)} {
+				if e := c.EndedWork; !e.Died || e.Generation != died || e.Turn != tc.turn {
+					t.Errorf("%s records the real death as %+v, want the death of launch %d with Turn %t", whose, e, died, tc.turn)
+				}
+			}
+			h.wantRelaunchTold(tc.says)
+			release()
+			if err := <-compacted; !errors.Is(err, ErrCompactProcessGone) {
+				t.Errorf("the compaction held through the real death answered %v, want ErrCompactProcessGone", err)
+			}
+		})
+	}
+}
+
 // A suspension held for a turn runs at that turn's end (turnEnded), and its stop cuts off no turn:
 // the turn is over, so the record reads the claim as the idle that end gives it
 // (suspendHeldAtEnd, endState), and the task that turn confirmed is no task cut off in its turn.

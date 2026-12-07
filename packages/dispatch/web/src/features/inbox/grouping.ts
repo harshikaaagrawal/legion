@@ -275,16 +275,21 @@ export function filterCounts(
  *  narrowing rather than ids sends it (`mark-all.ts`, `useInboxDismiss.ts`). */
 export type InboxFilters = Partial<Record<InboxFilterField, readonly string[]>>;
 
-/** Whether a row survives one filter field's chosen values; nothing chosen keeps every row. */
+/** Whether one filter field's chosen values narrow the list at all: nothing chosen - no list, or
+ *  an empty one - admits every value, and otherwise only a chosen one is admitted. */
+export function fieldNarrows(
+  chosen: readonly string[] | undefined
+): chosen is readonly [string, ...string[]] {
+  return chosen !== undefined && chosen.length > 0;
+}
+
+/** Whether a row survives one filter field's chosen values: nothing chosen keeps every row
+ *  (`fieldNarrows`), and otherwise the field's word for the row must be chosen. */
 export function inFieldFilter(
   row: InboxListRow,
   field: InboxFilterField,
   chosen: readonly string[] | undefined,
   viewer: string
 ): boolean {
-  return (
-    chosen === undefined ||
-    chosen.length === 0 ||
-    chosen.includes(dimensionValue(row, field, viewer))
-  );
+  return !fieldNarrows(chosen) || chosen.includes(dimensionValue(row, field, viewer));
 }

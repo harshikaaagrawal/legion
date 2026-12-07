@@ -1,0 +1,5 @@
+kind: Fixed
+body: The sweep's resend of the start that carries a person's answer to a tree root's architect, sent when the resume's own start did not reach the claim, now serves the tree's run, as every other start of that architect does. After a root's next change, the outbox no longer finishes that resend without acting, so the answer reaches the architect.
+time: 2026-12-06T00:11:28.386385967Z
+custom:
+    Issue: INFRA-6630

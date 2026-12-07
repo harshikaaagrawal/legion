@@ -223,11 +223,13 @@ func TestTheFillWritesANewEventWithinSixtySecondsOfTheHorizon(t *testing.T) {
 }
 
 // TestTheFillStartsAgainAfterTheEventLogIsReset resets the event log under a fill that wrote the
-// rows of about 100 events, in the two forms that empty it: `truncate events restart identity`,
+// rows of about 100 events, and a sweep of the spec-vector pass that marked its replaced issue
+// versions (SweepToEnd), in the two forms that empty it: `truncate events restart identity`,
 // after which the new log stands below the cursor, and the delete and sequence restart that
 // e2e/seed.ts runs, here refilled past the cursor, so the row at the cursor's id is another
-// event. The fill finds the reset, empties the table and its cursor and writes the new log from
-// its first event: no row of the old log is left, and the new events have exactly their rows.
+// event. The fill finds the reset, empties the table, its marks and its cursor and writes the new
+// log from its first event: no row and no mark of the old log is left, and the new events have
+// exactly their rows.
 func TestTheFillStartsAgainAfterTheEventLogIsReset(t *testing.T) {
 	t.Parallel()
 	for _, form := range []struct {
@@ -258,6 +260,12 @@ func TestTheFillStartsAgainAfterTheEventLogIsReset(t *testing.T) {
 				t.Fatalf("fill the old log: %v", err)
 			}
 			textversionstest.RequireOnlyRowsOf(t, database, before)
+			if _, err := SweepToEnd(ctx, database); err != nil {
+				t.Fatalf("sweep the old log's rows: %v", err)
+			}
+			if marks := countMarks(t, database); marks == 0 {
+				t.Fatal("the sweep of the old log's rows marked none, so the check that the reset empties the marks cannot fail")
+			}
 			left := readCursorRow(t, database)
 
 			for _, statement := range form.reset {
@@ -288,6 +296,9 @@ func TestTheFillStartsAgainAfterTheEventLogIsReset(t *testing.T) {
 			}
 			if oldRows != 0 {
 				t.Fatalf("%d rows of the old log's items are left", oldRows)
+			}
+			if marks := countMarks(t, database); marks != 0 {
+				t.Fatalf("search_text_versions_spec holds %d marks of the old log's rows; want none", marks)
 			}
 			textversionstest.RequireOnlyRowsOf(t, database, after)
 			end := readCursorRow(t, database)

@@ -20,10 +20,13 @@ import (
 )
 
 // TestWindowReconcileLive runs the production Pass, with its waits, against GitHub through gh
-// and its user token, and writes each read's first answer, every call and the pass's log lines to
-// DISPATCH_WINDOW_LIVE_DIR: the answers delivery/testdata/window_*.json hold, and the measurement
-// cmd/dispatch/README.md's "Merge window" gives. Only the installation token is the local
-// fixture's; no App private key is read. Set DISPATCH_WINDOW_LIVE=1 to run it, and
+// and gh's configured credential, and writes each read's first answer, every call and the pass's
+// log lines to DISPATCH_WINDOW_LIVE_DIR: the answers delivery/testdata/window_*.json hold, and the
+// measurement cmd/dispatch/README.md's "Merge window" gives. The reconcile's client holds the
+// local fixture's installation token, which reaches only the local proxy: each read the proxy
+// passes on, and each read of the closed-pull control and the stack schema, is a gh subprocess,
+// which sends GitHub whatever credential gh is configured with, never the fixture's token. No App
+// private key is read by the test. Set DISPATCH_WINDOW_LIVE=1 to run it, and
 // DISPATCH_WINDOW_LIVE_REPOS to read other repositories than cybermonklabs/legion.
 func TestWindowReconcileLive(t *testing.T) {
 	if os.Getenv("DISPATCH_WINDOW_LIVE") != "1" {
@@ -91,8 +94,8 @@ func TestWindowReconcileLive(t *testing.T) {
 			switch {
 			case strings.Contains(request.Query, "mergeQueue"):
 				kind = "queue"
-			case strings.Contains(request.Query, "search("):
-				kind = "search"
+			case strings.Contains(request.Query, "pullRequests(states:OPEN"):
+				kind = "open"
 			case strings.Contains(request.Query, "$cursor:String!"):
 				kind = "reviews"
 			default:
@@ -129,7 +132,7 @@ func TestWindowReconcileLive(t *testing.T) {
 		gh := append([]string{"gh"}, args...)
 		calls = append(calls, map[string]any{"kind": kind, "command": gh, "request": json.RawMessage(input), "elapsed_seconds": elapsed.Seconds(), "status": response.StatusCode})
 		if _, exists := captures[kind]; !exists {
-			about := fmt.Sprintf("GitHub's answer to the merge window reconcile's %s read, captured on %s by TestWindowReconcileLive (DISPATCH_WINDOW_LIVE=1) through gh's user token, not Dispatch's App installation token: `%s`", kind, time.Now().UTC().Format(time.DateOnly), strings.Join(gh, " "))
+			about := fmt.Sprintf("GitHub's answer to the merge window reconcile's %s read, captured on %s by TestWindowReconcileLive (DISPATCH_WINDOW_LIVE=1) through gh's configured credential, not the fixture's installation token: `%s`", kind, time.Now().UTC().Format(time.DateOnly), strings.Join(gh, " "))
 			if len(input) > 0 {
 				about += ", with request on its standard input"
 			}
@@ -165,7 +168,7 @@ func TestWindowReconcileLive(t *testing.T) {
 	for _, repo := range repos {
 		run(repo)
 	}
-	// A real closed pull request's retained approval, absent from the open search, exercises a
+	// A real closed pull request's retained approval, absent from the open list, exercises a
 	// direct read without changing any production GitHub state; the read finds it closed, so it
 	// leaves the retained set, and the next pass reads it no more.
 	for _, repo := range repos {
@@ -197,7 +200,7 @@ func TestWindowReconcileLive(t *testing.T) {
 	t.Logf("captured %d real GitHub calls in %s", len(calls), out)
 }
 
-// liveStackSchema captures GitHub's GraphQL schema of a pull request's stack, which the search and
+// liveStackSchema captures GitHub's GraphQL schema of a pull request's stack, which the list and
 // the direct read ask for (windowPullSelection) in place of a REST read of each pull request, and
 // every stacked pull request among the newest 1,000 of each repository, the most a search pages to.
 // Introspection allows two uses of __Type.fields in one query, so the schema is two queries.
@@ -248,8 +251,8 @@ func liveStackSchema(t *testing.T, ctx context.Context, repos []string) map[stri
 		}
 	}
 	return map[string]any{
-		"about": fmt.Sprintf("GitHub's GraphQL schema of pull request stacks and the stacked pull requests among the newest 1,000 of each repository read, captured on %s by TestWindowReconcileLive through gh's user token with the commands below; "+
-			"the PullRequest type is cut to its stack and stackEntry fields. The window reads stack{number baseRefName} in its search and direct reads. "+
+		"about": fmt.Sprintf("GitHub's GraphQL schema of pull request stacks and the stacked pull requests among the newest 1,000 of each repository read, captured on %s by TestWindowReconcileLive through gh's configured credential with the commands below; "+
+			"the PullRequest type is cut to its stack and stackEntry fields. The window reads stack{number baseRefName} in its list and direct reads. "+
 			"Where stacked lists no pull request for a repository, no stack object was there to capture, and its shape is this schema's.", time.Now().UTC().Format(time.DateOnly)),
 		"commands":  commands,
 		"responses": responses,

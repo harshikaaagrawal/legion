@@ -392,6 +392,57 @@ test("an architecture source saves after the GitHub App access check, fails inli
   }
 });
 
+// The server stores a typed `owner/x.git.git` as `owner/x.git`, and a route reads the name in its
+// path with one trailing `.git` trimmed, so the save, the refresh and the delete of that source
+// each address `x.git.git`.
+// SLOW(>=2s): A load of Settings, a save, the import a refresh runs, and a delete.
+test("an architecture source typed owner/x.git.git is listed as owner/x.git, and its refresh and delete reach that source", async ({
+  browser,
+}) => {
+  await createProject({ key: "CORE", name: "Core" });
+  const files = {
+    "api.md": "---\ntitle: HTTP API\ndepends_on: [store]\n---\nThe API surface.\n",
+    "store.md": "---\ntitle: Store\n---\nThe durable state.\n",
+  };
+  await seedFakeGithub({ "owner/x.git": { contents: "read", files, installation_id: 101 } });
+  const commit = createHash("sha1").update(JSON.stringify(files)).digest("hex");
+  const sourcePath = "/api/v1/projects/CORE/architecture-sources/owner/x.git.git";
+  const context = await asUser(browser, "alice");
+  const page = await context.newPage();
+  /** The ok answer to the `method` request whose URL ends with `path`. */
+  const answered = (method: string, path: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === method && response.url().endsWith(path) && response.ok()
+    );
+
+  try {
+    await page.goto("/settings");
+    await pick(page, "Source project", "CORE · Core");
+    await page.getByLabel("Source repository").fill("owner/x.git.git");
+    const saved = answered("PUT", sourcePath);
+    await page.getByRole("button", { name: "Add source" }).click();
+    await saved;
+    await expect(page.getByRole("cell", { exact: true, name: "owner/x.git" })).toBeVisible();
+
+    const synced = answered("POST", `${sourcePath}/sync`);
+    await page
+      .getByRole("button", { name: "Refresh architecture source owner/x.git for CORE" })
+      .click();
+    await synced;
+    await expect(page.getByText(`Synced ${commit.slice(0, 12)} · 2 components`)).toBeVisible();
+
+    const deleted = answered("DELETE", sourcePath);
+    await page
+      .getByRole("button", { name: "Delete architecture source owner/x.git for CORE" })
+      .click();
+    await deleted;
+    await expect(page.getByText("No architecture sources yet.")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test("Refresh imports the architecture model and a rejected model keeps the previous import", async ({
   browser,
 }, testInfo) => {

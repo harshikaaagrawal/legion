@@ -6,6 +6,7 @@ import type { PhoneRowParts } from "../../components/ControlRow";
 import { ShellNavigationButton } from "../shell/shell-navigation";
 import { InboxCountBadge } from "./InboxCountBadge";
 import { PhoneShape, phoneControl } from "./phone-controls";
+import { useDrawnInboxCount } from "./useInboxCount";
 
 /**
  * The Inbox page's one bar on a phone, one line of 44 px that scrolls away with the list. In
@@ -20,9 +21,12 @@ import { PhoneShape, phoneControl } from "./phone-controls";
  * its search box (`searchBox`) and the props of Inbox options (`options`), which opens the row's
  * panel over the list - Answered by you, the Inbox section switch, Filter, Mark all read and
  * View. Its badge counts the narrowings even when the panel is closed.
+ *
+ * The name's count is the shell's one Inbox number, with no number while a read it adds up has
+ * not answered, as the navigation's badge draws none then. The bar reads the number itself, so a
+ * fetch of it draws the bar again and not the Inbox page.
  */
 export function PhoneInboxBar({
-  count,
   main,
   narrowingCount,
   onCloseSearch,
@@ -31,8 +35,6 @@ export function PhoneInboxBar({
   searchBox,
   searching,
 }: {
-  /** The shell's one Inbox number. */
-  count: number;
   /** The control row's main action, drawn last. */
   main: PhoneRowParts["main"];
   /** How many narrowings Filter lists, not counting the Inbox section switch. */
@@ -47,6 +49,8 @@ export function PhoneInboxBar({
   searching: boolean;
 }): ReactNode {
   const searchButton = useRef<HTMLButtonElement>(null);
+  const inbox = useDrawnInboxCount();
+  const count = inbox.count ?? 0;
   return (
     <header className="flex h-11 min-w-0 items-center gap-1" data-inbox-phone-bar="">
       <ShellNavigationButton className={`-ml-2.5 ${phoneControl}`} />
@@ -67,7 +71,10 @@ export function PhoneInboxBar({
         </>
       ) : (
         <>
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">
+          <h1
+            className="min-w-0 flex-1 truncate text-base font-semibold"
+            data-inbox-count-pending={inbox.pending || undefined}
+          >
             Inbox
             {count === 0 ? null : " "}
             <InboxCountBadge count={count} />

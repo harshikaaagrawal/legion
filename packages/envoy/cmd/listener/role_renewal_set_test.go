@@ -196,7 +196,7 @@ func TestTheSetReadFromTheStoreRenewsOnTheRegistrationsConflictPath(t *testing.T
 		return total
 	}
 	start := count()
-	// The mark runs on the goroutine the renewal's bounded read runs on (bus.Bounded).
+	// The mark runs on the goroutine the renewal's bounded read runs on (bus.BoundedOn).
 	var atRenewal atomic.Int64
 	atRenewal.Store(-1)
 	setRegistryRoleKV(t, registry, renewalMarkKV{

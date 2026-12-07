@@ -95,14 +95,30 @@ function relayed(
   raw: string,
   recipient = "ses_claude",
   delivered = 1,
-): void {
+): string {
+  // Distinct nanosecond stamps identify frames even when they arrive in the same millisecond.
+  const storedAt = new Date().toISOString().replace("Z", `${String(seq).padStart(6, "0")}Z`)
   nats.emitRelay(recipient, {
     subject: legacyAgentSubject(recipient),
     delivered,
     seq,
     raw,
+    storedAt,
     reply: `_INBOX.${seq}`,
   })
+  return storedAt
+}
+
+function expectedRelayTiming(request: unknown, storedAt: string) {
+  const elapsed =
+    typeof request === "object" && request !== null && "plugin_receipt_to_accept_ms" in request
+      ? request.plugin_receipt_to_accept_ms
+      : undefined
+  expect(elapsed).toBeWithin(0, Infinity)
+  return {
+    envoy_stored_at: storedAt,
+    plugin_receipt_to_accept_ms: elapsed,
+  }
 }
 
 interface RecordedReply {
@@ -344,8 +360,8 @@ async function paneSendHarness(
   const modCalls: ModCallName[] = []
   const firstWrite = Promise.withResolvers<void>()
   const secondWrite = Promise.withResolvers<void>()
-  const notifier: ChannelNotifier = {
-    async notification(notification) {
+  const notifier = {
+    async notification(notification: ChannelNotification): Promise<"taken"> {
       switch (writes.push(notification)) {
         case 1:
           await firstWrite.promise
@@ -354,6 +370,7 @@ async function paneSendHarness(
           await secondWrite.promise
           break
       }
+      return "taken"
     },
   }
   const server = Bun.serve({
@@ -432,11 +449,12 @@ async function paneSendHarness(
                 sideTurns.push(question)
                 return question
               },
-              deliver: ({ content, dispatchMessageId }) =>
-                notifier.notification({
+              deliver: async ({ content, dispatchMessageId }) => {
+                await notifier.notification({
                   content,
                   ...(dispatchMessageId === undefined ? {} : { eventId: dispatchMessageId }),
-                }),
+                })
+              },
               expect: () => undefined,
             })
           }
@@ -502,7 +520,7 @@ for (const first of ["Send", "card"] as const) {
     const firstWriteId = first === "Send" ? FIRST_SEND : firstEvent
     const messageIds = first === "Send" ? [FIRST_SEND, SECOND_SEND] : [SECOND_SEND]
     try {
-      relayed(
+      const firstStoredAt = relayed(
         nats,
         1,
         first === "Send"
@@ -510,7 +528,11 @@ for (const first of ["Send", "card"] as const) {
           : deliveryRaw,
       )
       await waitFor(async () => writes.length === 1, "Claude's first write to start")
-      relayed(nats, 2, listenerSend("second", { messageId: SECOND_SEND, recipient }))
+      const secondStoredAt = relayed(
+        nats,
+        2,
+        listenerSend("second", { messageId: SECOND_SEND, recipient }),
+      )
       await waitFor(
         async () => accepts.length === messageIds.length,
         "the second frame's accept request at Dispatch before confirming the first write",
@@ -519,7 +541,13 @@ for (const first of ["Send", "card"] as const) {
       expect(accepts).toEqual(
         messageIds.map((messageId, i) => ({
           messageId,
-          request: { actor: { id: recipient, kind: "session" } },
+          request: {
+            actor: { id: recipient, kind: "session" },
+            ...expectedRelayTiming(
+              accepts[i]?.request,
+              first === "Send" && i === 0 ? firstStoredAt : secondStoredAt,
+            ),
+          },
           handled: messageIds.slice(0, i + 1).map((id) => handledAttemptKey(id, 1)),
         })),
       )
@@ -583,8 +611,8 @@ async function sendsAcrossClear(host: "Claude Code" | "Codex"): Promise<void> {
   try {
     relayed(nats, 1, deliveryRaw)
     await waitFor(async () => writes.length === 1, "the old session's card to start writing")
-    relayed(nats, 2, preparedSend)
-    relayed(nats, 3, acceptingSend)
+    const preparedStoredAt = relayed(nats, 2, preparedSend)
+    const acceptingStoredAt = relayed(nats, 3, acceptingSend)
     relayed(nats, 4, listenerSend("waiting", { messageId: waitingSend, recipient: oldId }))
     await waitFor(
       async () => accepts.length === 2 && nats.repliesOn("_INBOX.4").includes("received"),
@@ -597,7 +625,12 @@ async function sendsAcrossClear(host: "Claude Code" | "Codex"): Promise<void> {
     expect(nats.repliesOn("_INBOX.4")).toEqual(["received", "nak"])
     expect(await nats.settled("_INBOX.2")).toBe("nak")
     expect(replies).toEqual([movedSendReply(FIRST_SEND, oldId)])
-    relayed(nats, 5, listenerSend("after-clear", { messageId: newSend, recipient: nextId }), nextId)
+    const newStoredAt = relayed(
+      nats,
+      5,
+      listenerSend("after-clear", { messageId: newSend, recipient: nextId }),
+      nextId,
+    )
     accept.resolve()
     expect(await nats.settled("_INBOX.3")).toBe("nak")
     const expectedReplies = [movedSendReply(FIRST_SEND, oldId), movedSendReply(SECOND_SEND, oldId)]
@@ -610,17 +643,26 @@ async function sendsAcrossClear(host: "Claude Code" | "Codex"): Promise<void> {
     expect(accepts).toEqual([
       {
         messageId: FIRST_SEND,
-        request: { actor: { kind: "session", id: oldId } },
+        request: {
+          actor: { kind: "session", id: oldId },
+          ...expectedRelayTiming(accepts[0]?.request, preparedStoredAt),
+        },
         handled: [handledAttemptKey(FIRST_SEND, 1)],
       },
       {
         messageId: SECOND_SEND,
-        request: { actor: { kind: "session", id: oldId } },
+        request: {
+          actor: { kind: "session", id: oldId },
+          ...expectedRelayTiming(accepts[1]?.request, acceptingStoredAt),
+        },
         handled: [handledAttemptKey(FIRST_SEND, 1), handledAttemptKey(SECOND_SEND, 1)],
       },
       {
         messageId: newSend,
-        request: { actor: { kind: "session", id: nextId } },
+        request: {
+          actor: { kind: "session", id: nextId },
+          ...expectedRelayTiming(accepts[2]?.request, newStoredAt),
+        },
         handled: [handledAttemptKey(newSend, 1)],
       },
     ])
@@ -779,9 +821,12 @@ for (const host of ["Claude Code", "Codex"] as const) {
     try {
       relayed(nats, 1, deliveryRaw)
       await waitFor(async () => writes.length === 1, "the old session's card to start writing")
-      relayed(nats, 2, command)
+      const storedAt = relayed(nats, 2, command)
       await waitFor(async () => accepts.length === 1, "Dispatch to take the slash command accept")
-      expect(accepts[0]?.request).toEqual({ actor: { kind: "session", id: recipient } })
+      expect(accepts[0]?.request).toEqual({
+        actor: { kind: "session", id: recipient },
+        ...expectedRelayTiming(accepts[0]?.request, storedAt),
+      })
       expect(replies).toEqual([])
       expect(modCalls).toEqual([])
 

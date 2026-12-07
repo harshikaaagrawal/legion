@@ -33,6 +33,7 @@ import (
 // The carry's new branch is treated as delivered at the same boundary as the other
 // admission tests (runBranchRows), so it cannot mask the new start's slot requirement.
 func TestTheBindingEndsWhereTheApprovalOfTheCurrentHeadNoLongerHolds(t *testing.T) {
+	t.Parallel()
 	const work, competitor = pathsChild, "LEGION-300"
 	setup := func(t *testing.T, withPlan, member bool) (*pgxpool.Pool, *Admission, record.SlotBinding, record.Slot) {
 		t.Helper()

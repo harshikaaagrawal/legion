@@ -326,38 +326,73 @@ other session on the machine: the file `ENVOY_CONFIG_FILE` names, else
 `~/.codex`) the plugin reads the session's transcript, writes only to the state directory Codex
 gives each plugin (`plugins/data/`), and adds to Codex's message queue through `codex queue`;
 it never touches Codex's configuration.
-Measured on Codex CLI 0.154.0.
 
-Which sessions get Envoy depends on how Codex runs them.
-A session in a `codex` process of its own (the terminal on 0.154.0, `codex exec`) registers with
-Envoy and gets everything below.
-Codex's shared app server runs several sessions in one process: `codex agents` (with or without `--no-daemon`), a plain `codex` that joins a running app server, and on 0.170.0 every terminal session, which runs in a background `codex app-server --managed-daemon`.
-The plugin cannot tell those sessions' Envoy traffic apart, so there it registers none of them:
-they get no Envoy messages and do not show on the Agents page, and the hook tells the model so.
-Everything else still runs there: the `dispatch` tool, as the session that calls it, and the
-`SessionStart` hooks (the open-asks summary, the dispatch-first skill and the answers list).
-A fork (`/side`, `/btw`) is never registered: its session's registration stays where it was.
-Neither is an ephemeral session (`codex exec --ephemeral`), which no message could reach.
+Envoy supports Codex sessions in the shared app server, including plain `codex` and
+`codex agents`, and sessions in their own process, including `codex --no-daemon` and
+`codex exec`. Each shared thread has its own registration, inbox and live conversation.
+A fork (`/side`, `/btw`) or an ephemeral session (`codex exec --ephemeral`) keeps no transcript
+and does not register.
 
 - `codex/.codex-plugin/plugin.json` names the skills and one MCP server,
   `bun ./dist/envoy-channel.js --host codex`, run in the plugin's own directory (`"cwd": "./"`;
   Codex expands no `${PLUGIN_ROOT}` in a server's arguments). Codex hands a plugin's server only
   `HOME`, `PATH` and a few more, so `env_vars` names the ones the server reads.
-- The session appears on the Agents page at its first prompt, not when the terminal opens: Codex
-  gives the MCP server no session id, and its `SessionStart` hook, which runs at the first prompt
-  and again after `/new`, records the id under the `codex` process both are children of
-  (`hooks/codex-hook.ts`, `src/codex/codex-session-record.ts`). Codex starts one MCP server per
-  thread, so a `/new` or a fork starts another; one server per `codex` process owns the session
-  (`src/codex/codex-owner.ts`) and the others stand by, serving only their thread's `dispatch`
-  calls. After `/new`, the owner moves the registration to the new session at its first prompt.
-  Until then, a message to the old session can still be queued into it, since Codex runs the old
-  thread's `SessionEnd` hook only when it unloads that thread: `thread_unload_delay` (60 s by
-  default, and configurable) after the thread is idle with no subscriber, and after it has
-  stopped that thread's servers. Until every server started before the new thread's has exited,
-  the new thread's own Envoy tools (`envoy_send` and the rest) answer that another server serves
-  the session; messages to it arrive meanwhile, and its `dispatch` tool works.
-  A fork or an ephemeral session (`codex exec --ephemeral`) keeps no transcript and is never
-  registered, since Codex refuses `codex queue` for an ephemeral thread.
+- At the first prompt, the trusted `SessionStart` hook records the thread id. One plugin server
+  in the process registers the threads and serves Envoy tool calls from their MCP servers.
+  Each shared thread shows on the Agents page with its directory name and short id. It leaves
+  when Codex unloads it and registers again under the same id when resumed.
+  SessionStart limits its shared-record gate acquisition to three seconds, before Codex's 20-second hook timeout.
+  The hook says why the thread was not recorded and never publishes that timed-out record later.
+  Other record-write failures keep their original diagnostic, even if the acquisition signal expires before the write fails.
+  Codex unloads a thread after `thread_unload_delay_secs` of idle time with no connected client.
+  The default is 60 seconds. A message can start a turn while the thread is still loaded.
+  While threads are loaded, a standby process keeps delivering messages if Codex stops the
+  owner's MCP process. The trusted startup hook also starts an owner if
+  a first prompt arrives with no MCP process. The standby exits when the last thread unloads
+  or Codex stops the app server.
+  This also applies when an ephemeral first thread started the MCP process: unloading that
+  thread leaves every recorded, loaded thread registered and receiving messages.
+  The owner keeps a separate standby process while threads are loaded, also when another thread's plugin server stands by.
+  A thread's own plugin server stops with the app server, so only the separate standby deregisters the threads after a stop.
+  When Codex stops the app server, the standby first deregisters every thread of that app server, including the threads an owner kept registered for it, but only once it reads that the app server exited.
+  A standby that cannot read whether the app server exited leaves those registrations and writes a warning.
+  A separate standby that starts after its app server has exited also deletes that app server's recorded registrations, as it does after an exit it watched.
+  Failed standby starts retry after one second, doubling the delay up to one minute.
+  Publishing the standby's ownership entry resets this delay. Spawning a process alone does not.
+  During shutdown, one successor attempt bypasses this delay after any current provision operation finishes.
+  This exception applies only while a recorded thread still needs a successor.
+  When Codex stops the owner's MCP process, the owner keeps the loaded threads registered at once only for a separate standby that published its entry.
+  Otherwise, also beside another thread's plugin server, it starts a separate standby and waits for its entry with a five-second startup deadline.
+  If the app server exits first, the owner deregisters the threads.
+  Expiry reports the missing publication instead of waiting indefinitely.
+  If the app server still runs then, another thread's plugin server takes over; with none, the owner deregisters the threads.
+  Child failure or no remaining loaded threads also ends this wait, and the owner then deregisters the threads.
+  An ended thread deregisters without waiting for a successor that only its loaded siblings need.
+  Shared-record scans read one record or end marker at a time. Only the elected owner's
+  reconciliation loop collects ended records, after the runtime has finished and every saved
+  registration has been removed by a successful, client-instance-guarded DELETE. Failed or
+  disabled cleanup retains those files and the record. Collection skips those retained records
+  unless they have markers from older generations to remove.
+  The owner also removes records and end markers from a prior app-server incarnation at the same PID.
+  It rechecks those records under the current incarnation's gate, so a replacement survives a stale scan.
+  Prior-incarnation registration files remain as local evidence. The scan does not queue remote deregistration for them.
+  If a record is already absent, collection removes its orphan end markers even when registration evidence remains.
+  Record replacement, final registration publication and collection share a short cross-process gate for that app-server incarnation.
+  Dead ticket holders, including Linux zombies, cannot block the gate.
+  A live temporary publisher prevents incomplete tickets from being ignored, regardless of their age.
+  Failed ticket release does not change a completed mutation's result or replace its error.
+  The process reports the first release failure and retries autonomously, even without another acquisition.
+  These retries block later same-process publications until the exact ticket is removed or disproved.
+  A waiting hook can still cancel before publication.
+  SessionEnd never waits for the gate. It publishes
+  an immutable marker for the generation it captured, without recreating a missing directory.
+  Collection rechecks the generation and removes the record before its matching marker, so a
+  concurrent resume survives and a crash cannot make an ended record appear live.
+  Markers for older generations can be removed while the current generation remains loaded;
+  its record, its own marker and every registration file remain untouched.
+- In a process of its own, `/new` moves the registration at the new thread's first prompt.
+  The new thread can receive messages and call `dispatch` while its MCP server waits for ownership.
+  Its Envoy tools become available when its MCP server takes over.
 - The `dispatch` tool acts as the thread whose turn called it, which Codex names on every tool
   call (`_meta.threadId`), and runs in the directory that thread's newest turn ran in.
 - A message reaches an idle session through `codex queue`, which Codex takes as a new turn a few
@@ -378,8 +413,204 @@ Neither is an ephemeral session (`codex exec --ephemeral`), which no message cou
   plugin's tool; the Envoy tools are asked about as usual. The `dispatch` command itself takes host
   `codex` from `CODEX_THREAD_ID`, for a shell that can reach Dispatch.
 
+### Native Codex checks
+
 `tests/codex-real.test.ts` runs the real binary (`LEGION_TEST_CODEX=<path to codex>`) against a
 stand-in model; it skips without one, and nothing in CI installs Codex.
+
+`scripts/check-codex-shared.sh <case>` runs the shared app-server checks with pinned Codex binaries.
+Set `LEGION_TEST_PG_DSN` to a test Postgres server.
+The check creates and drops its own database through the shared Dispatch fixture.
+It exits 1 if any version fails, even if another version is unknown.
+With no failures, it exits 2 (`UNKNOWN`) for a missing prerequisite, a skipped case, or a version that a `CODEX_SHARED_VERSION_UNKNOWN` marker (below) makes UNKNOWN.
+It exits 0 only when all versions pass.
+The cases `listed`, `terminals`, `delivered`, `isolated`, `ended`, `resumed`, `first-prompt`, `ephemeral-first`, `stopped` and `own-process`
+run on Codex 0.164.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0 and 0.174.0.
+The `ended` case starts B only after A's first turn ends and an owner entry is published.
+It requires A's plugin server to be the owner before A unloads.
+After that unload, it checks B's listing and nonce delivery, not the successor's identity.
+It prints the observed successor PID and command.
+The `first-prompt` case waits for A's MCP server and all earlier standbys to stop before B's first prompt.
+The `single-mcp` case runs on 0.172.0, 0.173.0 and 0.174.0, with B's first prompt after A's first turn ends.
+It requires exactly one plugin MCP server and observes a standby start.
+After A unloads, A must leave both rosters while B stays listed and receives its nonce.
+No plugin MCP child of that shared app server may still be alive when B's model request arrives.
+After B unloads, B must leave both rosters and every observed standby must exit.
+The `concurrent-start` case runs on the same three versions, with both first prompts at once.
+It prints the plugin MCP server count without asserting it, requires exactly one row per thread in both rosters,
+checks concurrent nonce delivery only to each target, and checks B's listing and delivery after A unloads.
+The `ephemeral-first` case starts an ephemeral thread E before the recorded thread A.
+It checks that E never appears in either roster, including during E's initial turn.
+When E unloads and its MCP server exits, A must stay listed once in both rosters and receive its nonce.
+After A unloads, every observed plugin process, including standbys, must exit within ten seconds of
+its `SessionEnd` hook, before teardown stops any process.
+The `stopped` case runs four times on each version, and all four runs must pass: each of two orders once as it is and once Held.
+The After-the-owner order starts B only after A's first turn ends and an owner entry is published.
+The Together order starts B before A's first prompt and gives both first prompts at once; on 0.164.0, 0.170.0 and 0.171.0 it first waits up to ten seconds for both threads' plugin servers to publish live entries.
+A Held run builds the plugin with one change of the test's own: each separate standby (`--codex-standby`) waits until the shared app server has exited before it does anything else, and the run says so before its threads start.
+Each run then runs `codex app-server daemon stop`.
+Within ten seconds of the app server's exit, neither thread may be in either roster, and every plugin process, including standbys, must have exited, before teardown stops any process.
+Before the stop, each run prints every plugin process with its command line, and the server entries in `codex-servers/<app server pid>/` and the thread records in `codex-sessions/<app server pid>/` it read, each with the time it was written.
+It prints the start of each `SessionEnd` hook that ran, the time the app server exited and when each thread had left both rosters.
+It reads both rosters the moment it reads the app server's exit and prints whether each thread was still listed then.
+For each DELETE of a thread's session, it prints when, relative to the stop and the exit, and the plugin process that sent it: a plugin server, or a standby (`--codex-standby`), named as the waiting standby when it had published its entry before the stop and as the late standby when it started after the exit.
+A Together run confirms its order when live entries of two of the case's plugin servers (on 0.164.0, 0.170.0 and 0.171.0, each thread's own) were in place before the first thread record was written.
+A Together run always runs the stop and its check, so a thread still listed after the stop fails it whatever its order.
+A Together attempt that passes its checks but cannot confirm its order is UNKNOWN, and the run makes another attempt.
+A thread counts as listed at the exit when it is in the listener's `GET /v1/sessions` then, because Dispatch's list is a copy that lags it.
+On every version, a Held attempt that passes its checks with no thread listed at the exit is UNKNOWN, and the run makes another attempt.
+An app server still running ten seconds after the stop is Codex's own hang: the case stops it by its PID, prints that attempt as UNKNOWN and makes another attempt, and a second hang leaves the run UNKNOWN.
+A run makes at most four attempts, and only its last attempt is judged.
+A version fails if any run fails; otherwise a run that ends UNKNOWN leaves that version UNKNOWN, so the case does not pass.
+On 0.164.0, `ended` and the CLI load in `resumed` use `codex resume <thread id> <nonce>` in tmux;
+other versions use `codex queue --resume`.
+The 0.164.0 `terminals` case records the exit status and refusal of `codex agents --no-daemon`
+and checks the other three launches.
+Each `terminals` row prints `<row> served by <version>`.
+For plain `codex` and `codex agents`, this is the shared app server's version.
+For `codex agents --no-daemon`, it is that process's own version.
+The `own-process` case also checks interactive Codex 0.154.0.
+Every own-process launch must receive its nonce in the original tool turn's first request
+containing the completed `sleep 4` tool output, including interactive launches.
+Each `own-process` row prints its parent process's version as soon as the harness finds the plugin server.
+A version mismatch prints `CODEX_SHARED_VERSION_UNKNOWN` as soon as the row finds its plugin server, and the check reads that marker anywhere in the log.
+So one mismatched row makes the whole `own-process` run UNKNOWN, a later row's failure on its own binary's version included.
+For `codex agents`, the terminal check presses `n` to start a task.
+It repeats at most once every 750 ms while the footer shows `n new`.
+The split Command Center of 0.174.0 can hide that hint, so the check presses `n` once there.
+It reads the composer on the cursor's line, after any indent or the split view's `│` divider.
+It waits for the complete prompt to appear in the active composer before pressing Enter.
+If a terminal row exceeds its ten-second bound on a node with other workloads, rerun the case once
+in an isolated Job.
+Record the original run and its load beside that rerun; a second result over the bound fails the check.
+
+Before its first `codex` command, each case writes `{"updater":{"autoUpdateEnabled":false}}` to `app-server-daemon/settings.json` in its fresh Codex home.
+This disables automatic app-server updates.
+Otherwise, Codex checks for a new release after five minutes and can restart the server on that release.
+With automatic updates off, a daemon start launches no updater.
+Cleanup reports `CODEX_SHARED_UPDATER <value> in CODEX_HOME <path>`.
+`none` means no updater PID record exists or its process has ended.
+A PID means cleanup stopped a verified updater.
+An invalid record fails cleanup instead of producing a state line.
+
+The plugin logs its parent executable when it starts.
+The runner executes a recorded path with `--version` once, when a row or the case end first needs its version.
+At case end, the runner prints `CODEX_SHARED_SERVED_BY <reported version>` with the plugin and parent PIDs.
+Readable versions have the form `codex-cli <version>`.
+An unreadable version is `unreadable`.
+Each version's verdict line, and each run's line in `stopped`, ends with `(served by <versions>)`, or `(served by unknown)` when the run printed none.
+The case's final `PASS` line lists the versions it ran on, with no such suffix.
+A run that another version, or a version that could not be read, served prints a `CODEX_SHARED_VERSION_UNKNOWN` marker, which makes it UNKNOWN whether its assertions passed or failed.
+A shared case with no plugin server prints that marker only when its assertions passed, so it is UNKNOWN when they passed and stays FAIL when they failed, since no other version is in evidence.
+The grouped `own-process` check allows both binaries' versions, but each row must use its own binary's version.
+In `stopped`, a version marker does not permit another attempt.
+
+Terminals can create hidden title threads that copy user messages, including nonces.
+The stand-in model returns valid title JSON and waits for registration only before an actual standalone tool call.
+It records exempted requests in `title-requests.jsonl` under the fixture's scratch directory.
+Each title evidence line prints the unique request number, thread id, `thread_source` and log path.
+A request leaves the conversation checks only when all three conditions hold:
+
+- Its real `x-codex-turn-metadata` header sets `thread_source` to exactly `thread_title`.
+- Its thread id is absent from the case's native start/resume results and the plugin's `SessionStart` records.
+- Neither the listener nor Dispatch lists its thread id.
+
+Later roster reads and the final guard reject any exempted title thread that becomes a case thread or appears in either roster.
+All other requests stay in the conversation checks, with the same nonce assertions and time bounds.
+Before success, the case closes model intake and awaits every callback, including its guard and logging failures.
+Permission-only fault tests report skipped when run as root, which can read mode-000 files.
+The missing-record and invalid-JSON assertions still run independently.
+
+Use `--no-trust` as a negative control: registration-dependent cases must fail when Codex does not trust the hooks.
+Use `--plugin-ref <commit>` to build the plugin from that commit instead of the working copy.
+The check requires Linux x64, Bun, npm, Go, Git and tar.
+The `terminals`, `own-process`, `ended` and `resumed` cases also require tmux.
+
+Native case cleanup first runs `codex app-server daemon stop` normally.
+If the managed server remains alive after ten seconds, cleanup prints the elapsed time, server PID and observed live plugin PIDs and commands.
+It also handles a daemon-stop subprocess that still waits after the server exits.
+An empty plugin list is printed as `[]`.
+
+Cleanup verifies process ownership before stopping exact PIDs and waits for their exit with a bound.
+The daemon-stop subprocess has file-backed output and a bounded stop, so inherited output writers cannot hold cleanup open.
+Cleanup also stops any test-owned updater that starts despite the setting.
+Native daemon stop leaves that updater running.
+Cleanup stops only a live `codex app-server daemon pid-update-loop` whose `CODEX_HOME` matches the test home.
+An unreadable or invalid PID record fails cleanup, as does an unverified live process.
+These failures produce no `CODEX_SHARED_UPDATER` state line.
+This handles a native Codex shutdown hang reproduced without Envoy installed.
+It does not change Envoy's product shutdown or the conversation assertions and bounds.
+
+### Published Codex smoke
+
+After release, `scripts/smoke-codex-shared.sh` checks the published plugin with an operator in an interactive terminal.
+Install the requested Codex binary on `PATH`.
+The smoke accepts six environment inputs:
+
+- `CODEX_SMOKE_VERSION`: required binary version, default `0.171.0`.
+- `CODEX_SMOKE_MODEL`: model for both terminals, the resumed thread and `codex agents`, default `gpt-5.5`.
+- `CODEX_SMOKE_CONFIG`: optional path to a readable, valid Codex `config.toml` for your provider and authentication.
+- `CODEX_ENVOY_VERSION`: optional `@sjawhar/codex-envoy` npm release to install instead of the published marketplace plugin.
+- `CODEX_SMOKE_MISROUTE_SECOND`: default `0`. Set `1` to send the second nonce to the first thread. This negative control must fail.
+- `CODEX_SMOKE_NO_HOLD`: default `0`. Set `1` to leave Codex's automatic app-server updates on. This negative control, run past the updater's switch to a newer release, must read UNKNOWN at the next row and name the new version. Any other value reads UNKNOWN.
+
+The smoke copies the supplied config into its fresh `CODEX_HOME` before plugin installation, without changing the source file.
+With a supplied config, it runs no `codex login` command, including `login status`.
+An unreadable or invalid config stops the smoke without a login attempt.
+Without this input, the smoke retains its interactive Codex login behavior.
+
+Right after it makes its fresh `CODEX_HOME`, before any `codex` command, the smoke writes `{"updater":{"autoUpdateEnabled":false}}` to `app-server-daemon/settings.json` there, which turns Codex's automatic app-server updates off.
+Without that setting, Codex's managed updater installs the newest stable release about five minutes after the shared app server starts and restarts the server on that release, so the later rows would check a version other than the requested one.
+With automatic updates off, a daemon start launches no updater.
+
+Once the first and second threads have answered, the smoke reads the shared app server's PID from `app-server-daemon/daemon.pid`, and its start time and version through `/proc`.
+A version other than `CODEX_SMOKE_VERSION` reads UNKNOWN, and the line ends with `(app server <version>)`, the version it read.
+From then on, each row's verdict line ends with `(app server <version>)`, the version of that server.
+Before a row prints its verdict, PASS, FAIL or UNKNOWN, the smoke reads the app server again.
+A row that another app server served, with another PID, start time or version, reads UNKNOWN whatever the row's own checks found.
+Its line names the version that served it and ends with `(app server <version>)` for that version.
+When the smoke cannot read the app server, in L1 or in a later row, the line reads UNKNOWN and ends with `(app server unknown)`.
+
+The smoke reads a thread's reply from the three records of its rollout that hold the assistant's text:
+
+- a `response_item` message with role `assistant`, which Codex writes in every history mode;
+- an `event_msg` record of type `agent_message`, which only the legacy history mode writes;
+- an `event_msg` record of type `item_completed` whose item is an `AgentMessage`, which the default paginated history mode writes.
+
+Text of a user or developer message, a tool, another agent or reasoning never counts, because the Envoy message that carries a nonce reaches the thread as a user message.
+
+L2 judges each of its two threads, and L5 its one thread, from the replies in the thread's rollout:
+
+- UNKNOWN, naming the thread, when the smoke can read no reply there, including when the rollout is missing or unreadable.
+- FAIL when no reply holds the thread's own nonce, or when a reply holds the nonce sent to the other thread of L2.
+- PASS otherwise.
+
+L2 reads FAIL when either thread fails, even if the other thread's reply cannot be read, and reads UNKNOWN only when no thread fails and one or both cannot be read.
+
+Each thread has answered its first prompt before it is judged, so a rollout the smoke can read always holds a reply.
+The misroute control therefore reads FAIL, not UNKNOWN: the second thread's rollout holds its first reply, but not its nonce.
+
+For L5, the smoke opens `codex agents` in a window of its own.
+The operator presses `n` in that overview window to start exactly one new task, sends it a first prompt and waits for the answer.
+The command center can start that task in the directory of the task selected in its list, so the smoke does not look for it by directory.
+It takes the one thread that has an answer in its rollout and had no rollout before the window opened.
+No such thread, or more than one, reads UNKNOWN.
+
+The smoke requires Linux with readable `/proc` process files, plus `codex`, `dispatch`, `jq` and `tmux`.
+Installing a specific plugin release also requires `npm` and `tar`.
+On exit, it stops its tmux server and runs native daemon stop.
+It then reads the native updater's PID record and verifies its command, exact `CODEX_HOME` and process start time through `/proc`.
+Only that verified updater receives SIGTERM, followed by SIGKILL if it remains alive after five seconds.
+Both waits are bounded to five seconds. An exited updater, including a zombie, needs no signal.
+If ownership cannot be verified or the updater does not stop, cleanup reports failure and retains the temporary home.
+Cleanup failure changes a successful smoke's exit status to 1 and preserves an existing failure or unknown status.
+
+```bash
+CODEX_SMOKE_VERSION=0.172.0 \
+CODEX_SMOKE_MODEL=example-model \
+CODEX_SMOKE_CONFIG="$HOME/.config/codex/smoke.toml" \
+  bash scripts/smoke-codex-shared.sh
+```
 
 ## Skills
 
@@ -483,9 +714,11 @@ every third-party package they inline, written from Bun's metafile by
   run it are named in its header, and the jobs that extract the checked tar into their own CI
   checkout in `release-push.sh`'s `extract-built` paragraph. Pull-request CI runs it, so a skill
   file that is executable, a symlink or named with a space, or a bundle `BUNDLE_ENTRYPOINTS` no
-  longer names, fails there instead of failing every release on main. The private-name check of
-  the build runs in a job of its own after the pack (`verify-build.sh`'s header names both), since
-  it reads the deployment's term list, which no job that runs dependency code holds.
+  longer names, fails there instead of failing every release on main. Pull-request CI runs the
+  private-name check of the build public-only in `ci-job-claude-envoy.yaml`'s `claude-envoy` job,
+  over the tarball that job packs; the release runs it with the deployment's term list in
+  `release.yaml`'s `claude_envoy_names`, a job of its own after the pack, since no job that runs
+  dependency code holds that list (`verify-build.sh`'s header names both).
 - The build is `Bun.build`, target `bun`, `minify: false`, no sourcemap, notices included. Minification is off entirely, not case by case: the partial-disable form (`{whitespace: false, identifiers: false, syntax: false}`) still routes through Bun 1.3.14's minifying code-generation path, which picks a non-deterministic CJS/ESM interop check on repeated builds of this exact module graph — on top of the syntax minifier's own separate bug, truncating constant-folded multi-operand string concatenation in CI builds, that made the partial form necessary before this. A plain `false` bypasses that whole path; whitespace and identifiers stay readable as a side effect, so independent changes still merge at line level.
 - The build runs only on the Bun version pinned in the repo-root `.bun-version`, because
   the bundler's own output depends on the exact Bun build, not only the declared version. Two
@@ -584,6 +817,15 @@ mod: the first mod instance to name itself holds it, and a second Claude Code pr
 the same session id is refused and stops, so one conversation is in the live view and a person's
 Send has one place to go.
 
+The mod starts separate event and request workers from `session.start`.
+Hooks queue events and wake the event worker, so HTTP calls do not inherit a cancelled turn's context.
+The event worker sends batches in order and can reconnect while the request worker holds its existing poll.
+Both workers share one bounded reconnect attempt.
+The request worker consumes each poll response before starting another poll, without abandoning requests or repeating session operations.
+A failed event batch is dropped rather than replayed.
+An aborted turn is confirmed by its named `turn-complete` event, after the writer finishes any withdrawal note.
+A tmux Stop whose three seconds pass before that event cancels the armed withdrawal and waits for the mod's answer until four seconds after the press: where the mod already committed the withdrawal, it answers once the note is appended, and the Stop is answered as stopped.
+
 A person's own message from Dispatch's Agents page becomes the session's own user turn
 (`src/user-turn-router.ts`): the frame is only a candidate, and what makes a turn is Dispatch
 recording that this session accepted that attempt, whose stored body is what is injected. During
@@ -592,6 +834,18 @@ session is idle it is the prompt of a new turn, in the person's own words. A `/`
 the command it is and its output is the reply on Dispatch; `/model` and `/effort` set what they
 name; a BTW is answered off to the side and adds nothing to the conversation. Every other frame
 arrives as the rendered card that names its sender.
+
+After Stop in a verified tmux pane, the first Dispatch slash command uses a fresh random recovery marker.
+The prompt hook consumes only the exact guarded marker, without adding it to the transcript or starting a model turn.
+A prompt is a marker only when the whole of it is `claude-envoy-recovery-` and a UUID: one that merely contains that prefix, such as a pasted log line, is submitted as typed, and a whole marker no guarded Send owns is dropped.
+Changed input, a replacement slash command or added arguments refuse the delivery.
+Marker admission and command submission keep the three-second deadline and the idle/readiness checks.
+The plugin restores the previous draft and cursor before submitting the stored command through Claude Code's command API.
+Claude Code resolves aliases itself, including `/cost` to `/usage`, without a plugin alias list.
+The command then keeps its normal waiting, completion and no-output replies.
+A native panel still waits for input at the terminal.
+Claude Code shows `Prompt dropped by a hook: Dispatch is submitting your command.` because the hook consumes the internal marker.
+That notice does not confirm command completion.
 
 The plugin reads one envoy.json: `$CLAUDE_CONFIG_DIR/envoy.json` when `CLAUDE_CONFIG_DIR` is set,
 else the file `ENVOY_CONFIG_FILE` names, else `${XDG_CONFIG_HOME:-~/.config}/legion/envoy.json`,

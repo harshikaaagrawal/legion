@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+  The secrets broker's `BROKER_TEST_SECOND` (unset, a second is a second) and `BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL` (unset, `2s`) and `agent-secrets renew`'s `AGENT_SECRETS_RENEW_TEST_SECOND` (unset, production's backoffs) are test-only time settings that only a build with `-tags cipher_test_time_unit`, which only the tests make, takes. Every ordinary `cipherd` refuses its two settings at start, before it opens its database; every `cipherd` also refuses them in a cluster (`KUBERNETES_SERVICE_HOST` set) and on any production secret store. Every ordinary `agent-secrets renew` refuses `AGENT_SECRETS_RENEW_TEST_SECOND` from the environment before it sends anything, and every `agent-secrets` command refuses it in the settings file; no other `agent-secrets` command reads it. Each refusal names the setting. `BROKER_LEASE_TEST_SECONDS` is removed and refused naming it: a local stack's broker, an ordinary build, now runs on `BROKER_LEASE_SECONDS` and its floor.
+time: 2026-12-03T20:33:00Z
+custom:
+  Issue: INFRA-6802

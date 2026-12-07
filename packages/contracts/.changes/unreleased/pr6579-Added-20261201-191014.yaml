@@ -1,0 +1,5 @@
+kind: Added
+body: '`DISPATCH_CODE_RANGES`, a table of bodies and the code ranges each reads, which `packages/envoy/internal/dispatch/text`''s `codeRanges` and the dashboard''s `code-ranges.ts` are both held to, through its generated copy `text/testdata/dispatch-code-ranges.json` on the Go side: its rows are the inline raw HTML and autolink shapes, where the construct that starts first hides what it holds.'
+time: 2026-12-01T19:10:14.629920644Z
+custom:
+    Issue: pr6579

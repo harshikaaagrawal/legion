@@ -7,8 +7,9 @@
 #
 #   * whether the pin is the newest tar of Ubuntu 26.04's security pocket, resolute-security main,
 #     read through apt from the archive's signed Sources index, and whether that index gives the
-#     pin's two SHA-256s. For a newer version it prints the three ARG lines to paste, so that the
-#     bump is one commit. The tar of resolute-updates main is printed as a fact, and moves no pin.
+#     pin's two SHA-256s. For a newer version it prints the three ARG lines to paste and says to
+#     set ARG UBUNTU_SNAPSHOT to that commit's UTC time, so that the bump is one commit. The tar of
+#     resolute-updates main is printed as a fact, and moves no pin.
 #   * whether the stock tars of Debian 13 and of Ubuntu 26.04 still fail the image's tar checks
 #     (packages/daemon/docker/tar/tar-check.sh), with openat2 answering and under openat2-enosys,
 #     each in the one shape that makes the custom tar needed. Debian's passes every case but the

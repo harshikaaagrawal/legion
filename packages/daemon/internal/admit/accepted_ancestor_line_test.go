@@ -21,6 +21,7 @@ import (
 // (record.Store.TreeIssues, record.AcceptedAncestorOf) and see it. So the hold has to survive a
 // gap in the chain: an ancestor the walk cannot resolve is not an ancestor that is not there.
 func TestAnIssueBeneathAnAcceptedAncestorIsHeldThoughTheParentBetweenThemIsDone(t *testing.T) {
+	t.Parallel()
 	root, between, grandchild := "LEGION-10", "LEGION-11", "LEGION-12"
 	parentOfChild, parentOfGrandchild := root, between
 	// The root's own reviewed head is accepted and its merge awaited; the grandchild is the

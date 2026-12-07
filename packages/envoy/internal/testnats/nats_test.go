@@ -95,8 +95,8 @@ const shortDeadline = 4 * time.Second
 // sender armed just before it sends 100 ms later, so the value comes while receive waits (unless
 // the machine holds the goroutine 100 ms between the two), and a receive whose end had passed, as
 // the shared give-up has, would find none and fail. The span a request of MaxWait or
-// RequestTimeout waits (left) is about half of what is left, where the shared give-up would leave
-// a millisecond, and Context's deadline lies between halfway to the deadline and the deadline,
+// RequestTimeout waits (left) is half of what is left, where the shared give-up would leave a
+// millisecond, and Context's deadline lies between halfway to the deadline and the deadline,
 // where testwait.Context's has passed. A fact that never holds fails until at its end, halfway to
 // the deadline and not before, naming what it waited for and testDeadline.
 func TestTheWaitsOnAServersOwnFactEndHalfwayToAShortDeadline(t *testing.T) {
@@ -108,9 +108,16 @@ func TestTheWaitsOnAServersOwnFactEndHalfwayToAShortDeadline(t *testing.T) {
 	if giveUp, _ := testwait.GiveUpAt(short); giveUp.After(began) {
 		t.Fatalf("control: the shared wait gives up at %s, after the row began at %s: the row's deadline leaves it time, and the row proves nothing", giveUp, began)
 	}
-	if span := left(short); span < shortDeadline/4 {
-		t.Errorf("left gives a request %s with less than %s of the deadline left, want about half of it", span, shortDeadline)
-	}
+	// left reads the clock twice: to set its end halfway to the deadline (testDeadline), and to
+	// measure what is left to that end. The row calls it in a testing/synctest bubble
+	// (testwait.Bubble), on a deadline of the bubble's clock, which nothing between the two reads
+	// moves, so the span is exactly half of shortDeadline whatever the machine does.
+	testwait.Bubble(t, func(t testing.TB) {
+		bubbled := deadlineRecorder{fatalRecorder: &fatalRecorder{TB: t}, deadline: time.Now().Add(shortDeadline)}
+		if span := left(bubbled); span != shortDeadline/2 {
+			t.Errorf("left gives a request %s with %s of its deadline left, want half of it, %s", span, shortDeadline, shortDeadline/2)
+		}
+	})
 	halfway := began.Add(shortDeadline / 2)
 	if deadline, ok := Context(short).Deadline(); !ok || deadline.Before(halfway) || !deadline.Before(short.deadline) {
 		t.Errorf("Context with %s of its deadline left has deadline %s (reported %t), want one from halfway to it, %s, to it, %s",
@@ -145,8 +152,8 @@ func TestTheWaitsOnAServersOwnFactEndHalfwayToAShortDeadline(t *testing.T) {
 		until(never, end, "a fact that never holds", func() (string, bool) { return "not yet", false })
 	}()
 	testwait.Receive(t, "the wait on a fact that never holds to fail", failed)
-	if at := time.Now(); at.Before(end.end) {
-		t.Errorf("the wait on a fact that never holds failed at %s, before its end %s", at.Format(time.RFC3339Nano), end)
+	if never.failedAt.Before(end.end) {
+		t.Errorf("the wait on a fact that never holds failed at %s, before its end %s", never.failedAt.Format(time.RFC3339Nano), end)
 	}
 	for _, want := range []string{"gave up waiting for a fact that never holds at ", "short of the test binary's deadline (testDeadline); last read: not yet"} {
 		if !strings.Contains(never.message, want) {
@@ -333,15 +340,21 @@ func openConnections(t *testing.T, cid uint64) int {
 }
 
 // fatalRecorder is t with Fatal recorded and the goroutine ended, as t.Fatal does, and with its
-// test's deadline, which the shared wait and testDeadline read.
+// test's deadline, which the shared wait and testDeadline read. failedAt is the moment Fatal or
+// Fatalf was called, on the goroutine that failed, so a row compares the failure itself with a
+// give-up and not the moment its own goroutine saw the failing one end.
 type fatalRecorder struct {
 	testing.TB
-	message string
+	message  string
+	failedAt time.Time
 }
 
-func (f *fatalRecorder) Fatal(args ...any) { f.message = fmt.Sprint(args...); runtime.Goexit() }
+func (f *fatalRecorder) Fatal(args ...any) {
+	f.failedAt, f.message = time.Now(), fmt.Sprint(args...)
+	runtime.Goexit()
+}
 func (f *fatalRecorder) Fatalf(format string, args ...any) {
-	f.message = fmt.Sprintf(format, args...)
+	f.failedAt, f.message = time.Now(), fmt.Sprintf(format, args...)
 	runtime.Goexit()
 }
 

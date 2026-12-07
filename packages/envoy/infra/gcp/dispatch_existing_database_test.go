@@ -51,6 +51,7 @@ func proxyConnectionName(t *testing.T, m *pulumitest.Mocks) any {
 // whole registration set, so any of the three registered while an instance is named, or any
 // resource the default does not register, is a line it does not hold.
 func TestDispatchExistingDatabaseInstanceRegistersNoInstanceOfItsOwn(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, existingDatabaseInstanceArgs(), true)
 	require.NoError(t, err)
 	require.Equal(t, dispatchGoldenWithout(t, []dispatchResourceName{
@@ -68,6 +69,7 @@ func TestDispatchExistingDatabaseInstanceRegistersNoInstanceOfItsOwn(t *testing.
 // token and the listener's token. A switch to existingDatabaseInstance therefore replaces none of
 // them.
 func TestDispatchExistingDatabaseInstanceKeepsEveryGeneratedPassword(t *testing.T) {
+	t.Parallel()
 	defaults, err := runDispatch(t, dispatchArgs(), true)
 	require.NoError(t, err)
 	m, err := runDispatch(t, existingDatabaseInstanceArgs(), true)
@@ -90,6 +92,7 @@ func TestDispatchExistingDatabaseInstanceKeepsEveryGeneratedPassword(t *testing.
 // the component makes no instance to restart. In the default path both still wait for the
 // component's own instance (TestDispatchTheFrontDoorWaitsForTheDatabaseInstance holds why).
 func TestDispatchExistingDatabaseInstanceIsWhatTheProxyConnectsTo(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, existingDatabaseInstanceArgs(), true)
 	require.NoError(t, err)
 	require.Equal(t, replicaConnectionName, proxyConnectionName(t, m))
@@ -117,6 +120,7 @@ func TestDispatchExistingDatabaseInstanceIsWhatTheProxyConnectsTo(t *testing.T) 
 // several sent, databaseVersion, databaseTier, databaseAvailabilityType and databaseWaitsFor are
 // judged in that order. existingDatabaseInstance alone resolves.
 func TestDispatchResolverRefusesADatabaseInputBesideAnExistingInstance(t *testing.T) {
+	t.Parallel()
 	const replaces = " configures the Cloud SQL instance the component makes, which existingDatabaseInstance replaces: unset it, or unset existingDatabaseInstance"
 	for _, row := range []struct {
 		name, input string
@@ -166,6 +170,7 @@ func TestDispatchResolverRefusesADatabaseInputBesideAnExistingInstance(t *testin
 // stack. A domain-scoped project's instance, whose connection name has four parts, is taken, and
 // its name is what the proxy connects to.
 func TestDispatchRefusesAnExistingDatabaseInstanceThatIsNoConnectionName(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct{ name, value string }{
 		{"two parts", "example-project:example-replica"},
 		{"five parts", "example.com:example-project:us-central1:example-replica:example-extra"},

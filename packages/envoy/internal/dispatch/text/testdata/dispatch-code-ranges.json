@@ -1,0 +1,157 @@
+[
+  {
+    "name": "an open tag holding a backtick in an attribute value",
+    "body": "x <a title='`'> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "an open tag of several attributes, spaced around its `=`",
+    "body": "x <a b c = '`' /> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "an open tag crossing a line",
+    "body": "x <a\ntitle=\"`\"> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a comment",
+    "body": "x <!-- ` --> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a comment closing at its first `-->`",
+    "body": "x <!-- `-->` `a*` w",
+    "code": [
+      "` `"
+    ]
+  },
+  {
+    "name": "a processing instruction",
+    "body": "x <? ` ?> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a declaration",
+    "body": "x <!DOCTYPE `> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a declaration at a lowercase letter",
+    "body": "x <!doctype `> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a CDATA section",
+    "body": "x <![CDATA[ ` ]]> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a URI autolink",
+    "body": "x <http://a.example/`> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "an email autolink",
+    "body": "x <a`b@example.com> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a code span opening before the `<` and holding it",
+    "body": "x `<!--` y <!-- ` --> `z`",
+    "code": [
+      "`<!--`",
+      "`z`"
+    ]
+  },
+  {
+    "name": "an open tag crossing a quoted line, past its marker",
+    "body": "> x <a\n> title='`'> `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a declaration crossing a quoted line, past its marker",
+    "body": "> x <!A\n> `b` > `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "a closing tag crossing a line",
+    "body": "x </a\n    > `y` z",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "no closing tag: a backtick after its space",
+    "body": "x </a `y` z>",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "the comment `<!-->`",
+    "body": "x <!--> `y` -->",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "the comment `<!--->`",
+    "body": "x <!---> `y` -->",
+    "code": [
+      "`y`"
+    ]
+  },
+  {
+    "name": "no open tag: a backtick in an unquoted value",
+    "body": "x <a b=`> `y` z",
+    "code": [
+      "`> `"
+    ]
+  },
+  {
+    "name": "no email autolink: a label ending in `-`",
+    "body": "x <a`b@c-.d> `y` z",
+    "code": [
+      "`b@c-.d> `"
+    ]
+  },
+  {
+    "name": "an escaped `<`",
+    "body": "x \\<!-- ` --> `y` z",
+    "code": [
+      "` --> `"
+    ]
+  },
+  {
+    "name": "a comment no `-->` closes inside its paragraph",
+    "body": "x <!-- `y`\n\n-->",
+    "code": [
+      "`y`"
+    ]
+  }
+]

@@ -100,6 +100,7 @@ func startsAt(starts []record.SuperviseRequest) []string {
 // run (readSlotHolders, record.Store.RoleRuns). A start of the tree's run queued before the change
 // and not yet run is such a start, and the sweep writes none beside it.
 func TestTheSweepWritesNoSecondStartForARootArchitectWhoseStartOfTheTreesRunIsQueuedAfterItsRootsNextChange(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const root = "ACME-1"
@@ -122,6 +123,7 @@ func TestTheSweepWritesNoSecondStartForARootArchitectWhoseStartOfTheTreesRunIsQu
 // After the root's next change that run is still the tree's run, so a start of it queued before
 // the change is the start that wakes the claim, and the report names nothing.
 func TestStrandedLeavesOutAFailedRootArchitectWhoseStartOfTheTreesRunIsQueuedAfterItsRootsNextChange(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const root = "ACME-2"
 	fixture := architectWakeRoot(root)
@@ -144,6 +146,7 @@ func TestStrandedLeavesOutAFailedRootArchitectWhoseStartOfTheTreesRunIsQueuedAft
 // architect whose queued start a newer suspend undoes is one nothing will wake, and the report
 // names it.
 func TestStrandedNamesAFailedRootArchitectWhoseStartOfTheTreesRunAStopOfTheRootsGenerationUndoes(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	const root = "ACME-3"
 	fixture := architectWakeRoot(root)

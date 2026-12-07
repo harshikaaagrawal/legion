@@ -54,6 +54,7 @@ func passCounted(t *testing.T, cap int) (*Admission, *passReads) {
 // the one fact lock, so a repository's pushes and workflow runs queued every consumer's facts
 // behind passes that decided nothing new.
 func TestAGitHubFactThatWritesNoRecordRunsNoAdmissionPass(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		fact intake.Fact
@@ -85,6 +86,7 @@ func TestAGitHubFactThatWritesNoRecordRunsNoAdmissionPass(t *testing.T) {
 // for the free slot. The pass reads the project's live records once, since promoting that root
 // writes nothing that makes them stale.
 func TestAFactThatWritesAnIssueRecordRunsOnePassThatPromotesTheLine(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, reads := passCounted(t, 2)
 	seedSlottedInPhase(t, pool, testProject, "LEGION-PR", "A", phase.Implementing, nil)
@@ -96,6 +98,8 @@ func TestAFactThatWritesAnIssueRecordRunsOnePassThatPromotesTheLine(t *testing.T
 		}
 	})
 	seedWaiting(t, pool, "LEGION-ROOT", "B")
+	// Take the rank without granting a slot, before counting the push's own pass.
+	tick(t, pool, quiet(t, 0), "rank")
 
 	applyAsTheDaemon(t, pool, admission, "github", "push", intake.Push{Repo: "acme/widgets", Branch: "legion/LEGION-PR",
 		Before: "1111111", After: "2222222", Pusher: "someone", Sender: "someone"}, admission.engine)
@@ -118,6 +122,7 @@ func TestAFactThatWritesAnIssueRecordRunsOnePassThatPromotesTheLine(t *testing.T
 // found the root behind the stream and held it, and the position fact the daemon's poll applies
 // once the consumer gets there admits it into the free slot.
 func TestADispatchPositionAtAHeldRootsTargetRunsThePassThatReleasesIt(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, reads := passCounted(t, 1)
 	putIssue(t, pool, record.Issue{Key: "LEGION-HELD", Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets",
@@ -151,10 +156,12 @@ func TestADispatchPositionAtAHeldRootsTargetRunsThePassThatReleasesIt(t *testing
 // promotes the root waiting for the free slot. Before the phase row and the movement kept the
 // mark, such a completion ran no pass.
 func TestACompletionThatWritesItsPhaseRowAloneRunsThePass(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission, reads := passCounted(t, 2)
 	seedSlottedInPhase(t, pool, testProject, "LEGION-208", "A", phase.Testing, nil)
 	seedWaiting(t, pool, "LEGION-ROOT", "B")
+	tick(t, pool, quiet(t, 0), "rank")
 
 	applyAsTheDaemon(t, pool, admission, "api", "tester-handoff", intake.HandoffComplete{Issue: "LEGION-208",
 		Role: claim.RoleTester, Generation: 1, HandoffRecord: "handoff-test"}, admission.engine)
@@ -176,6 +183,7 @@ func TestACompletionThatWritesItsPhaseRowAloneRunsThePass(t *testing.T) {
 // next fact that writes nothing still runs the pass, and the root the hold kept out takes the
 // free slot. The resume's own pass is not applied here, as where it failed.
 func TestACatchUpReleaseAPauseHeldBackIsOwedThePassAfterTheResume(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	seedWaiting(t, pool, "LEGION-HELD", "A")

@@ -1,0 +1,16 @@
+kind: Added
+body: |-
+  Each merge keeps its own production check. The daemon waits for all checks of the current
+  generation before closing the issue. A report, wake, bound or claim failure affects the check
+  it identifies. A carried hand-over keeps both recorded passes and outstanding checks. An
+  upgrade binds queued check deadlines to the check they already serve. State and issue records
+  list open checks under `productionChecks` in entry `20261205161145`. `legion state` counts them
+  all. Before rolling back, follow the migration's way back and review the issues whose older
+  checks it removes.
+  A claim that fails before its pending look starts counts against the pending look's check.
+  In `verifying`, a claim serving a look gets `CHECK_LOOK_NOT_SERVED` if it omits the check
+  opening, even if the plugin sends a commit. A merger serves no look and still completes its
+  phase in `verifying`.
+time: 2026-11-28T20:58:53Z
+custom:
+    Issue: INFRA-4116

@@ -14,6 +14,7 @@ import (
 // preview. This change holds name to dns1035LabelRule, the rule the serviceName input already
 // takes (clusteredhub.go), since name is the same class of input.
 func TestClusteredNatsHubRefusesANameThatIsNoDNS1035Label(t *testing.T) {
+	t.Parallel()
 	type A = gcp.ClusteredNatsHubArgs
 	requireClusteredRefusals(t, []clusteredRefusal{
 		{"a name starting with a digit", func(a *A) { a.Name = "9nats" }, "name", []string{`name "9nats"`, "DNS-1035"}},

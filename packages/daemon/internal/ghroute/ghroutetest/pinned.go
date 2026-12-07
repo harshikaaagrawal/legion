@@ -3,9 +3,9 @@ package ghroutetest
 import "strings"
 
 // PinnedCheckPortSHA256 is the sha256 of the public_leak_check.py PinnedCheckReads was ported
-// from, leak-check-v33's. ghroute's TestGhReadsAreProvenAgainstThePinnedCheck fails while it is
+// from, leak-check-v39's. ghroute's TestGhReadsAreProvenAgainstThePinnedCheck fails while it is
 // not ghroute.ReadsProvenCheckSHA256, so a bump of the pin fails until this port moves with it.
-const PinnedCheckPortSHA256 = "2e9049bfe5969e039878ae88d72dbc844a843f2d7a4819124456f3dd6c2dd1c3"
+const PinnedCheckPortSHA256 = "719e40385612c3f9ba707a9a45e7244315534c51f3952f8366c88a2d1b0e9221"
 
 // PinnedCheckReads says whether the pinned check, the public_leak_check.py whose sha256 is
 // PinnedCheckPortSHA256, reads argv, a gh call's arguments, as a read in its gh_guard: whether it
@@ -19,6 +19,12 @@ const PinnedCheckPortSHA256 = "2e9049bfe5969e039878ae88d72dbc844a843f2d7a4819124
 // words after -R/--repo values and other options are read by is_read, and which the check
 // refuses, so no read, where they are not; then `gh api` (pinnedAPIRead); and any other call by
 // is_read over its first two words (pinnedIsRead).
+//
+// The check also reads its held list (held_list), with a gh read of its own where the list's
+// cache is older than its bound: just before it asks gh's aliases, for each call it asks them
+// for, where its refusal reaches a public place (report_kinds), and otherwise only for a call it
+// does not read as a read. That read looks up no target and decides nothing of whether the call
+// is a read, so this leaves it out.
 //
 // Five parts differ from the check. Two are stricter here: a GraphQL call is never a read here,
 // where the check reads a query with no mutation as one, and `gh secret`, which the check lets go
@@ -34,10 +40,12 @@ const PinnedCheckPortSHA256 = "2e9049bfe5969e039878ae88d72dbc844a843f2d7a4819124
 // (`pr pv2` for the key `pr pv2`), so a call that the check matches more widely, such as
 // `pr view pv2` for that key, reaches the check. The check exits 2 where it cannot read gh's
 // aliases: no gh to run, a working directory that is gone, a LEGION_GH_OWNERS_DIR it cannot list,
-// or a `gh alias list` that fails or does not answer within its bound (read_gh_aliases). And the
-// check exits 2 on a missing or unreadable file an argument names (file_ok), which this never
-// looks for, so `api --input f --input= repos/acme/widgets/pulls` with no file f is a read here.
-// No call the tests count as a read meets any of the five.
+// or a `gh alias list` that fails or does not answer within its bound (read_gh_aliases). Where
+// every config.yml it would read the aliases from holds exactly the bytes Legion writes there
+// (POD_GH_CONFIG, ghconfig.Config), it runs no `gh alias list` and finds no alias, as this reads
+// every call. And the check exits 2 on a missing or unreadable file an argument names (file_ok),
+// which this never looks for, so `api --input f --input= repos/acme/widgets/pulls` with no file f
+// is a read here. No call the tests count as a read meets any of the five.
 //
 // The guard calls the check as `gh-guard -- <argv>`, and `gh-guard` alone for a call of no words
 // (leakguard's modeArgv). The check's main() takes out the one `--` the guard writes after the mode

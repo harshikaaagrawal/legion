@@ -1,0 +1,18 @@
+kind: Fixed
+body: |-
+  Migration `20261203165018_question_map_revisions` creates no trigger on `messages`, so it runs
+  while the release before it reads and writes `messages`. Its first text created two triggers on
+  `messages`, and `create trigger` waits on every open writer of the table, so the migration run
+  stopped behind the old release's writes. The migration now moves a message's question-map
+  revisions through the body of `messages_search_items_queue()`, which it replaces with no lock on
+  `messages`. A database that ran the first text keeps its two triggers and works as before: the
+  migration's `-- replaces:` line accepts it, so the new text does not run there, and those
+  triggers move the same revisions. The migration also creates no trigger on the nine other tables
+  a question map reads: nine migrations after it, `20261203165019` to `20261203165027`, create
+  them, one table each, so no migration transaction holds one of those tables' locks while it
+  waits for another's and closes a lock cycle with the old release's writes, as one transaction
+  that created them all could. On a database that ran the first text they replace those triggers
+  with the same definitions.
+time: 2026-12-06T10:43:07Z
+custom:
+    Issue: INFRA-8213

@@ -12,11 +12,11 @@ Read this when `skill://legion-worker/references/findings.md` sends you here for
    ```bash
    dispatch comment --issue '<THAT KEY>' --mention 'role:legion-<project>-<key of that tree, lower case>-architect' --body-file - <<'EOF'
    Clear defect from <your role token>
-   <what went wrong, where and to whom, with the numbers; dispatch://<KEY> it came from; the repository and component; the fix; why you do not make it yourself>
+   <what went wrong, where and to whom, with the numbers; the issue it came from, in plain words, with its dispatch://<KEY> link after them; the repository and component; the fix; why you do not make it yourself>
    EOF
    ```
 
-For the controller, post the same comment on that project's report issue (the issue the deployment instructions name for Legion's reports, else the project's `Legion daily report`; a closed one takes a comment too, and with none, your own issue), with `--mention 'role:legion-<project>-controller'`. The controller replies under it and mentions your role. `Filed dispatch://<KEY>` names the issue it filed. On `Not filed: dispatch://<KEY>; role:<token> is mentioned here`, write nothing. On `Not filed: it stops your work, so it is yours to fix`, fix it. On any other `Not filed:` reply, open the ask yourself (`skill://legion-worker/references/findings.md`, step 3 of its first section).
+For the controller, post the same comment on that project's report issue (the issue the deployment instructions name for Legion's reports, else the project's `Legion daily report`; a closed one takes a comment too, and with none, your own issue), with `--mention 'role:legion-<project>-controller'`. The controller replies under it and mentions your role. A `Filed` reply names the issue it filed or put the evidence on by its link. On a reply that starts `Not filed: Legion already works on` (or the older `Not filed: dispatch://<KEY>; role:<token> is mentioned here`), write nothing. On `Not filed: it stops your work, so it is yours to fix`, fix it. On any other `Not filed:` reply, open the ask yourself (`skill://legion-worker/references/findings.md`, step 3 of its first section).
 
 Apart from that reply, file nothing and wait for nothing. A production check's result names your comment, `dispatch://<KEY>/comment/<id>`.
 
@@ -27,6 +27,6 @@ Apart from that reply, file nothing and wait for nothing. A production check's r
 ```bash
 dispatch comment --issue '<KEY>' --mention 'role:legion-<project>-controller' --body-file - <<'EOF'
 Action on an agent
-<KEY> <role>: <the action: stop, retry, suspend, resume the agent, compact, or start it in a fresh session>, because <what you observed, with the numbers and when>
+The <role> for the issue that <what it delivers> (dispatch://<KEY>) needs this action: <stop, retry, suspend, resume the agent, compact, or start it in a fresh session>. <What you observed, with the numbers and when.>
 EOF
 ```

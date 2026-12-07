@@ -41,6 +41,7 @@ func stillHeld(admission *Admission) map[string]intake.DispatchIssue {
 }
 
 func TestAReleaseClearsOnlyTheHoldsItApplied(t *testing.T) {
+	t.Parallel()
 	admission, releasing := lateRelease(t)
 	admission.refreshHeldSummary(intake.DispatchIssue{Key: "LEGION-1", Status: "backlog", Seq: 7})
 
@@ -56,6 +57,7 @@ func TestAReleaseClearsOnlyTheHoldsItApplied(t *testing.T) {
 
 // The rehold writes the summary the release applied, so only the hold itself tells the two apart.
 func TestAReholdSinceTheReleaseStaysHeld(t *testing.T) {
+	t.Parallel()
 	admission, releasing := lateRelease(t)
 	admission.holdDeferred(map[string]intake.DispatchIssue{"LEGION-1": {Key: "LEGION-1", Status: "todo", Seq: 5}}, 20)
 

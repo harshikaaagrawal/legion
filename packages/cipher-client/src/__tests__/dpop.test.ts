@@ -70,6 +70,15 @@ test("a query and a fragment are no part of the target URI", async () => {
   expect(part(compact, 1).htu).toBe("https://dispatch.test/api/v1/issues");
 });
 
+test("user info is no part of the target URI, so a URL's password never reaches a proof", async () => {
+  // An http(s) target URI carries no userinfo (RFC 9110 Section 4.2.4), and a proof goes to the
+  // server that answers the request, so a password left in htu would go with each proof.
+  const key = await newDpopKey();
+  const url = `https://reader:${fixtureSecret("pw")}@dispatch.test/api/v1/issues?limit=5`;
+  const compact = await key.proof({ method: "GET", url });
+  expect(part(compact, 1).htu).toBe("https://dispatch.test/api/v1/issues");
+});
+
 test("each proof carries a jti of its own", async () => {
   const key = await newDpopKey();
   const first = part(await key.proof({ method: "GET", url: "https://dispatch.test/a" }), 1);

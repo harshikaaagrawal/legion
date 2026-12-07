@@ -22,17 +22,11 @@ const (
 	waitTimeout     = 60 * time.Second
 )
 
-// The files of Legion's own engine this experiment quotes the size of, relative to the
-// repository root.
 var legionSources = []string{
 	"packages/daemon/internal/workflow/table.go",
 	"packages/daemon/internal/workflow/engine.go",
 }
 
-// Run is experiment 1: it runs Legion's lifecycle as one workflow, drives it with the
-// twelve triggers of Script -- which include a rejected review, so the issue goes
-// backwards from reviewing to implementing and through testing a second time -- and
-// checks the run's own history for the evidence.
 func Run(ctx context.Context, cfg harness.Config) error {
 	c, err := harness.Dial(ctx, cfg, dialTimeout)
 	if err != nil {
@@ -132,7 +126,6 @@ func Drive(ctx context.Context, c client.Client, workflowID string) (int, error)
 	return len(Script), nil
 }
 
-// HasStep reports whether the path ever went straight from one phase to another.
 func HasStep(path []string, from, to string) bool {
 	for i := 0; i+1 < len(path); i++ {
 		if path[i] == from && path[i+1] == to {
@@ -142,7 +135,6 @@ func HasStep(path []string, from, to string) bool {
 	return false
 }
 
-// Entries is how often the path entered a phase.
 func Entries(path []string, phase string) int {
 	entries := 0
 	for _, stood := range path {

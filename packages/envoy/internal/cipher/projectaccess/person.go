@@ -14,15 +14,24 @@ import (
 	"github.com/sjawhar/envoy/internal/cipher/record"
 )
 
-// failureTTL is how long a read of the person route that failed is the answer to the next reads
-// of the same person, MemberKind's, Person's and the hold gate's alike, counted from when the
-// failure came back: while Dispatch does not answer, those reads fail at once rather than each
-// waiting up to requestTimeout for a call of its own. It is also how long a call may be in flight
-// before a later read of the same person stops joining it and answers errStillAsking at once, so a
-// Dispatch that hangs does not make every check wait its own bound for the one ten-second call. One
-// person route answers a trade's membership decision and its hold, so both retry at this one short
-// bound. A failure is no answer, and the read is asked again once it passes.
+// failureTTL is Client.FailureTTL where the broker sets none: how long a read of the person route
+// that failed is the answer to the next reads of the same person, MemberKind's, Person's and the
+// hold gate's alike, counted from when the failure came back: while Dispatch does not answer, those
+// reads fail at once rather than each waiting up to requestTimeout for a call of its own. It is
+// also how long a call may be in flight before a later read of the same person stops joining it and
+// answers errStillAsking at once, so a Dispatch that hangs does not make every check wait its own
+// bound for the one ten-second call. One person route answers a trade's membership decision and its
+// hold, so both retry at this one short bound. A failure is no answer, and the read is asked again
+// once it passes.
 const failureTTL = 2 * time.Second
+
+// failureTTL is c.FailureTTL where it is set, and the 2 s failureTTL where it is not.
+func (c *Client) failureTTL() time.Duration {
+	if c.FailureTTL > 0 {
+		return c.FailureTTL
+	}
+	return failureTTL
+}
 
 // cachedPerson is one answer of the person route: the member kind as Dispatch answered it, held
 // as Dispatch answered it (nil for an answer with no held field, from a Dispatch older than the
@@ -109,7 +118,7 @@ func (c *Client) MemberKind(ctx context.Context, person string) (string, error) 
 	}
 	answer, err := c.personAnswer(ctx, person, func(cached cachedPerson) time.Duration {
 		if !knownKind(cached.kind) {
-			return failureTTL
+			return c.failureTTL()
 		}
 		return CacheTTL
 	})
@@ -216,7 +225,8 @@ func (c *Client) personAnswer(ctx context.Context, person string, keep func(cach
 		c.mu.Unlock()
 		return cachedPerson{}, fmt.Errorf("%w: %s", ErrNotCached, person)
 	}
-	if failed, ok := c.failures[person]; ok && c.now().Sub(failed.at) < failureTTL {
+	ttl := c.failureTTL()
+	if failed, ok := c.failures[person]; ok && c.now().Sub(failed.at) < ttl {
 		c.mu.Unlock()
 		return cachedPerson{}, failed.err
 	}
@@ -226,9 +236,9 @@ func (c *Client) personAnswer(ctx context.Context, person string, keep func(cach
 		flight = &personFlight{done: make(chan struct{}), startedAt: c.now()}
 		c.flights[person] = flight
 		go c.askPerson(context.WithoutCancel(ctx), person, flight)
-	case c.now().Sub(flight.startedAt) >= failureTTL:
+	case c.now().Sub(flight.startedAt) >= ttl:
 		c.mu.Unlock()
-		return cachedPerson{}, fmt.Errorf("%w: dispatch has been asked about %s for over %s with no answer", errStillAsking, person, failureTTL)
+		return cachedPerson{}, fmt.Errorf("%w: dispatch has been asked about %s for over %s with no answer", errStillAsking, person, ttl)
 	}
 	hook := c.joined
 	c.mu.Unlock()

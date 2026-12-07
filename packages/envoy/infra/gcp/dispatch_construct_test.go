@@ -93,6 +93,7 @@ func constructDispatchOnMocks(t *testing.T, m *pulumitest.Mocks, inputs map[stri
 // the program declares. The component resolves every one of them and still renders what the
 // front door needs, down to the serve.json the golden holds.
 func TestConstructTakesDispatchInputsFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["agentSecretsUrl"] = property.New("https://example-broker.internal.example")
 	inputs["agentSecretsAudience"] = property.New("example-broker-audience")
@@ -121,6 +122,7 @@ func TestConstructTakesDispatchInputsFromAnotherResource(t *testing.T) {
 // Construct decodes the identity's three plain fields before registration. Without a key input
 // the front door still renders, but the component must not register an auth-key Secret.
 func TestConstructTakesADispatchTailnetIdentity(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["tailnetIdentity"] = property.New(property.NewMap(map[string]property.Value{
 		"clientId":             property.New(dispatchTailnetClientID),
@@ -153,6 +155,7 @@ func dispatchConstructChildURN(typ, name string) string {
 // dependencies it carries do, so the direct path cannot show this: only Construct takes an input
 // with a consumer's dependencies on it, as a real consumer's output arrives.
 func TestConstructOrdersTheDatabaseInstanceAfterDatabaseWaitsFor(t *testing.T) {
+	t.Parallel()
 	instance := func(t *testing.T, m *pulumitest.Mocks) pulumitest.Registration {
 		t.Helper()
 		return m.Named(t, "gcp:sql/databaseInstance:DatabaseInstance", "example-dispatch")
@@ -193,6 +196,7 @@ func TestConstructOrdersTheDatabaseInstanceAfterDatabaseWaitsFor(t *testing.T) {
 // TestConstructOrdersTheDatabaseInstanceAfterDatabaseWaitsFor measures, is the supported way to
 // order the Cloud SQL instance, and the only one.
 func TestConstructComponentDependsOnDoesNotReachTheChildren(t *testing.T) {
+	t.Parallel()
 	m, _, err := constructDispatch(t, dispatchConstructBaseInputs(), false, upstream)
 	require.NoError(t, err)
 
@@ -203,6 +207,7 @@ func TestConstructComponentDependsOnDoesNotReachTheChildren(t *testing.T) {
 }
 
 func TestConstructAcceptsUnknownDispatchInputsUnderPreview(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["agentSecretsUrl"] = property.New("https://example-broker.internal.example")
 	inputs["agentSecretsAudience"] = property.New("example-broker-audience")
@@ -215,6 +220,7 @@ func TestConstructAcceptsUnknownDispatchInputsUnderPreview(t *testing.T) {
 }
 
 func TestConstructRefusesDispatchPlainInputFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["hostname"] = property.New("example-dispatch").WithDependencies([]resource.URN{upstream})
 	for _, key := range []string{"tailnetAuthKey", "natsUrl", "natsSeedSecret", "signInClientSecret"} {
@@ -228,6 +234,7 @@ func TestConstructRefusesDispatchPlainInputFromAnotherResource(t *testing.T) {
 // replicas is a plain *int: Construct refuses another resource's output there, as it does for
 // every plain input, before anything registers.
 func TestConstructRefusesDispatchReplicasFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["replicas"] = property.New(3.0).WithDependencies([]resource.URN{upstream})
 	for _, key := range []string{"tailnetAuthKey", "natsUrl", "natsSeedSecret", "signInClientSecret"} {
@@ -240,6 +247,7 @@ func TestConstructRefusesDispatchReplicasFromAnotherResource(t *testing.T) {
 
 // pprofPort is a plain *int, refused from another resource's output as replicas is.
 func TestConstructRefusesDispatchPprofPortFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	inputs["pprofPort"] = property.New(6060.0).WithDependencies([]resource.URN{upstream})
 	for _, key := range []string{"tailnetAuthKey", "natsUrl", "natsSeedSecret", "signInClientSecret"} {
@@ -253,6 +261,7 @@ func TestConstructRefusesDispatchPprofPortFromAnotherResource(t *testing.T) {
 // appCpu, appMemory, proxyCpu, proxyMemory, appEphemeralStorage and proxyEphemeralStorage are
 // plain strings, refused from another resource's output as replicas is.
 func TestConstructRefusesDispatchAppResourcesFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"appCpu", "appMemory", "proxyCpu", "proxyMemory", "appEphemeralStorage", "proxyEphemeralStorage"} {
 		t.Run(input, func(t *testing.T) {
 			inputs := dispatchConstructInputs()
@@ -271,6 +280,7 @@ func TestConstructRefusesDispatchAppResourcesFromAnotherResource(t *testing.T) {
 // listener's replica counts and the three budgets plain *ints, each refused from another
 // resource's output as replicas is.
 func TestConstructRefusesDispatchDisruptionInputsFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	for input, value := range map[string]property.Value{
 		"priorityClassName":        property.New("example-priority"),
 		"databaseAvailabilityType": property.New("REGIONAL"),
@@ -302,6 +312,7 @@ func TestConstructRefusesDispatchDisruptionInputsFromAnotherResource(t *testing.
 // (TestConstructRefusesDispatchPlainInputFromAnotherResource): a seed in an entry is refused naming
 // the entry's path, before any child is registered with it.
 func TestConstructRefusesASeedInADispatchInput(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	// refused sends value as key, beside the inputs of a whole deployment, and requires the
 	// refusal to name path and never the value, and no child to hold the value.
@@ -359,6 +370,7 @@ func TestConstructRefusesASeedInADispatchInput(t *testing.T) {
 // unknown, as a replica made in the same update is, and the component previews
 // (packages/envoy/infra/AGENTS.md, "Writing a component").
 func TestConstructTakesAnExistingDatabaseInstanceFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["existingDatabaseInstance"] = property.New(replicaConnectionName).WithDependencies([]resource.URN{upstream})
 	m, response, err := constructDispatch(t, inputs, false)
@@ -415,6 +427,7 @@ func listenerEnv(t *testing.T, m *pulumitest.Mocks) map[string]any {
 // a managed identity's outputs: Construct takes them from another resource and renders them as
 // they resolve.
 func TestConstructTakesAzureInputsFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	for _, form := range azureConstructForms {
 		t.Run(form.name, func(t *testing.T) {
 			inputs := dispatchConstructBaseInputs()
@@ -445,6 +458,7 @@ func TestConstructTakesAzureInputsFromAnotherResource(t *testing.T) {
 // in the same update): the resolver judges them by being set, so the component previews, with the
 // unknown values rendered as unknown and the key form's accessor registered.
 func TestConstructAcceptsUnknownAzureInputsUnderPreview(t *testing.T) {
+	t.Parallel()
 	for _, form := range azureConstructForms {
 		t.Run(form.name, func(t *testing.T) {
 			inputs := dispatchConstructBaseInputs()
@@ -469,6 +483,7 @@ func TestConstructAcceptsUnknownAzureInputsUnderPreview(t *testing.T) {
 
 // A refused Azure configuration fails Construct before anything registers.
 func TestConstructRefusesAnAzureMisconfigurationBeforeRegistering(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["azureEmbedEndpoint"] = property.New(azureEmbedEndpoint).WithDependencies([]resource.URN{upstream})
 	inputs["azureTenantId"] = property.New(azureTenantID).WithDependencies([]resource.URN{upstream})
@@ -482,6 +497,7 @@ func TestConstructRefusesAnAzureMisconfigurationBeforeRegistering(t *testing.T) 
 // only once they resolve: a value holding an nkey seed is refused then, naming the input and never
 // the value, so no child is registered with it.
 func TestConstructRefusesASeedInAnAzureInput(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	lower := strings.ToLower(seed)
 	for _, row := range []struct {
@@ -539,6 +555,7 @@ var answererConstructForms = []struct {
 // path are Inputs, typically an Azure resource's or a secret store's outputs: Construct takes
 // them from another resource and renders them as they resolve.
 func TestConstructTakesAnswererInputsFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	for _, form := range answererConstructForms {
 		t.Run(form.name, func(t *testing.T) {
 			inputs := dispatchConstructBaseInputs()
@@ -575,6 +592,7 @@ func TestConstructTakesAnswererInputsFromAnotherResource(t *testing.T) {
 // are created in the same update): the resolver judges them by being set, so the component
 // previews, with the unknown values rendered as unknown.
 func TestConstructAcceptsUnknownAnswererInputsUnderPreview(t *testing.T) {
+	t.Parallel()
 	for _, form := range answererConstructForms {
 		t.Run(form.name, func(t *testing.T) {
 			inputs := dispatchConstructBaseInputs()
@@ -604,6 +622,7 @@ func TestConstructAcceptsUnknownAnswererInputsUnderPreview(t *testing.T) {
 // read only once they resolve: a value holding an nkey seed is refused then, naming the input and
 // never the value, so no child is registered with it.
 func TestConstructRefusesASeedInAnAnswererInput(t *testing.T) {
+	t.Parallel()
 	seed, _ := testnats.User(t)
 	lower := strings.ToLower(seed)
 	for _, row := range []struct {
@@ -649,6 +668,7 @@ const dispatchAPIV1End = "2027-01-01T00:00:00Z"
 // (TestDispatchPodMatchesGolden pins that pod whole). It arrives over the wire a consumer's SDK
 // uses, which is how a deployment arms the end with an envoy-infra release alone.
 func TestConstructRendersTheAPIV1End(t *testing.T) {
+	t.Parallel()
 	unset, _, err := constructDispatch(t, dispatchConstructBaseInputs(), false)
 	require.NoError(t, err)
 	require.NotContains(t, appEnv(t, unset), "DISPATCH_API_V1_END")
@@ -676,6 +696,7 @@ func TestConstructRendersTheAPIV1End(t *testing.T) {
 // input set. Only the app's pods run as that account: the listener's and the front door's run as
 // accounts of their own, so no other pod of the component can project a token the subject names.
 func TestConstructOutputsTheServiceAccountIssuerAndSubject(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name, namespace, subject string
 	}{
@@ -713,6 +734,7 @@ func TestConstructOutputsTheServiceAccountIssuerAndSubject(t *testing.T) {
 // account under. It is no secret, and it is the uid the API server gave the account the app's
 // pods run as, not the listener's or the front door's.
 func TestConstructOutputsTheServiceAccountUid(t *testing.T) {
+	t.Parallel()
 	m, response, err := constructDispatch(t, dispatchConstructBaseInputs(), false)
 	require.NoError(t, err)
 	uid, ok := response.State.GetOk("serviceAccountUid")
@@ -730,6 +752,7 @@ func TestConstructOutputsTheServiceAccountUid(t *testing.T) {
 // the component and the input, before anything registers, and never quotes a secret one
 // (provider's TestConstructRefusesAFractionInEveryIntegerInput covers every component's).
 func TestConstructRefusesAFractionalDispatchInteger(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"replicas", "pprofPort", "azureEmbedTokensPerMinute", "azureChatTokensPerMinute", "preStopSeconds", "terminationGracePeriodSeconds"} {
 		for _, row := range []struct {
 			value property.Value
@@ -754,6 +777,7 @@ func TestConstructRefusesAFractionalDispatchInteger(t *testing.T) {
 
 // A whole number sent as a float, as every JSON number is, still decodes: 3.0 replicas is 3.
 func TestConstructTakesAWholeDispatchIntegerSentAsAFloat(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["replicas"] = property.New(3.0)
 	m, _, err := constructDispatch(t, inputs, false)
@@ -783,6 +807,7 @@ func constructDispatchClusterOnly(t *testing.T, dryRun bool) (*pulumitest.Mocks,
 // update, while "" is the same in both and is what a consumer already reads as "not applied".
 // Hence the preview row: an empty string must be the same value there as in an update.
 func TestConstructOutputsTheClusterOnlyState(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name   string
 		dryRun bool
@@ -816,6 +841,7 @@ func TestConstructOutputsTheClusterOnlyState(t *testing.T) {
 // turning the mode on is refused rather than deleting what it would no longer build.
 // TestDispatchClusterOnlyRefusesEveryDispatchInput holds the refusal for every such input.
 func TestConstructRefusesADispatchInputWithClusterOnly(t *testing.T) {
+	t.Parallel()
 	m, _, err := constructDispatch(t, map[string]property.Value{
 		"clusterOnly": property.New(true),
 		"region":      property.New("us-central1"),
@@ -836,6 +862,7 @@ func TestConstructRefusesADispatchInputWithClusterOnly(t *testing.T) {
 // the principal output is existingClusterPrincipal, the one the component's own cluster gives,
 // since a cluster in the same project shares its Workload Identity pool.
 func TestConstructTakesAnExistingCluster(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name    string
 		preview bool
@@ -877,6 +904,7 @@ func TestConstructTakesAnExistingCluster(t *testing.T) {
 // another resource's output, whole or only its name, naming existingCluster before anything
 // registers, as it refuses every plain input.
 func TestConstructRefusesAnExistingClusterFromAnotherResource(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name  string
 		value property.Value
@@ -904,6 +932,7 @@ func TestConstructRefusesAnExistingClusterFromAnotherResource(t *testing.T) {
 // address and a declaration holding no front-door resource at all, as dispatchSandboxFrontDoor
 // names them.
 func TestConstructDispatchSandbox(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructInputs()
 	// The eight inputs of the two groups, from the groups' own lists, so a group that gains an
 	// input leaves it out of this call too.

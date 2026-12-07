@@ -71,6 +71,7 @@ import {
 } from "@legion/proof-editor/mermaid";
 
 import { dangerText } from "../../theme/shell-classes";
+import { drawnSources } from "./drawn-sources";
 import type { DrawnSource, MermaidRequest } from "./mermaid-render.worker";
 import { rememberUpTo, type WorkerJob, WorkerQueue } from "./worker-queue";
 
@@ -251,13 +252,7 @@ const mermaidQueue = new WorkerQueue<WorkerJob, DrawnSource, MermaidDrawing>({
   },
 });
 
-const drawnSources = new WeakMap<Node, HTMLPreElement>();
 const drawnBlocks = new WeakSet<HTMLPreElement>();
-
-/** A drawn figure stands for the source block it replaced. */
-export function drawnMermaidSource(node: Node): HTMLPreElement | undefined {
-  return drawnSources.get(node);
-}
 
 /** Replaces `pre` with its drawn figure, moving `pre` itself into the source disclosure; with no
  *  renderer (`unavailable`) it leaves `pre` as code. `key` is the source's key, under which an

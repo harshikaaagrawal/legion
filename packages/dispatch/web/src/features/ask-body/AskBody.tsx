@@ -8,6 +8,8 @@ import { QueryError } from "../../components/QueryError";
 import { RefusableButton } from "../../components/RefusableButton";
 import { Dot, KindBullet } from "../../components/RowMarks";
 import { useTooltips } from "../../components/tooltips";
+import { TIMING_ACTION } from "../../lib/timing-contract";
+import { usePressCapture } from "../../lib/usePressCapture";
 import {
   growingField,
   inlineWarningText,
@@ -249,6 +251,7 @@ export function AskBody({
   const uploadOwner = askUploadOwner(displayedAsk, askOwner);
   const uploading = upload.pending > 0;
   const answerFieldRef = useRef<MentionFieldHandle | null>(null);
+  const answerPress = usePressCapture();
   // Picking Request changes moves the person straight to the field the server insists on. The
   // form keeps whether the field stood for a reason at the last commit
   // (`reasonFieldShownBefore`), so the field takes the focus as it comes to, and a body drawn
@@ -364,11 +367,15 @@ export function AskBody({
           }
           held={refusing}
           look="secondary"
-          onPress={() => sendAnswer(answerText)}
+          onPress={() => sendAnswer(answerText, answerPress.take())}
           onRefusedPress={refusedPress.anyway}
           refusal={answerRefusal}
           refusalShownBy={reasonId.anyway}
-          wordsMark={marks?.pageChrome}
+          wordsMark={{
+            ...marks?.pageChrome,
+            "data-dd-action-name": TIMING_ACTION.askAnswer,
+            "data-timing-submit": "",
+          }}
         >
           {ASK_FORM_WORDS.answer_anyway}
         </RefusableButton>
@@ -383,7 +390,11 @@ export function AskBody({
           refusal={answerRefusal}
           refusalShownBy={reasonId.answer}
           type="submit"
-          wordsMark={marks?.pageChrome}
+          wordsMark={{
+            ...marks?.pageChrome,
+            "data-dd-action-name": TIMING_ACTION.askAnswer,
+            "data-timing-submit": "",
+          }}
         >
           {answerLabel}
         </RefusableButton>
@@ -648,11 +659,16 @@ export function AskBody({
       {/* The options, and under them the answer box, which always stands in place. */}
       <form
         className="mt-3 space-y-3"
+        data-ask-answer-at={displayedAsk.answer?.at}
+        data-ask-answer-form={displayedAsk.id}
+        onClickCapture={answerPress.onClickCapture}
+        onKeyDownCapture={answerPress.onKeyDownCapture}
         // While the body refuses a submit sends nothing: a press of Answer, or Enter in an
         // option, still reaches it then (`refusing`).
         onSubmit={(event) => {
+          const press = answerPress.take(event);
           if (refusing) event.preventDefault();
-          else submit(event);
+          else submit(event, press);
         }}
         ref={trackForm}
         {...marks?.authorText}

@@ -130,26 +130,32 @@ func TestAPublishForwardStoredPastItsFenceIsAnsweredByWhatItsWithdrawalFinds(t *
 			if wantMarks := map[bool]int{true: 1, false: 0}[tc.wantStatus == http.StatusGatewayTimeout]; marks != wantMarks {
 				t.Fatalf("the kept lane holds %d withdrawal marks of %s, want %d", marks, eventID, wantMarks)
 			}
+			retryEventID := func(retry *httptest.ResponseRecorder) string {
+				delivered := requireAnswered(t, "the sender's retry", retry, b)
+				if delivered.EventID == "" || delivered.EventID == eventID {
+					t.Fatalf("the sender's retry answered with event id %q, want a new id distinct from %q", delivered.EventID, eventID)
+				}
+				return delivered.EventID
+			}
+			isMessage := func(frame relayedFrame) bool { return frame.item.PayloadSummary == message }
+			wantEvent := eventID
 			if tc.wantStatus == http.StatusGatewayTimeout {
 				retry := rig.send(rig.mux, http.MethodPost, "/v1/messages/publish", body)
-				var delivered listenerwire.PublishResponse
-				if err := json.Unmarshal(retry.Body.Bytes(), &delivered); err != nil || retry.Code != http.StatusOK || delivered.Holder != b {
-					t.Fatalf("the sender's retry answered %d %s, want 200 naming the new holder %s", retry.Code, retry.Body.String(), b)
-				}
+				wantEvent = retryEventID(retry)
 			}
 			rig.sweep(rig.cfg(), role)
 			rig.sweep(rig.cfg(), role)
-			got := crashDrain(next, 3*time.Second)
+			// Wait for the expected frame, then watch for any extra deliveries.
+			got := crashAwaitEvents(t, next, []string{wantEvent}, isMessage, "the role's holder "+b)
+			got = append(got, crashDrain(next, 3*time.Second)...)
 			received := len(framesOf(got, message))
 			if received != 1 {
 				t.Fatalf("the role's holder %s received the message %d times (frames %v), want exactly once", b, received, frameEvents(got))
 			}
 			if tc.wantStatus == http.StatusServiceUnavailable {
 				retry := rig.send(rig.mux, http.MethodPost, "/v1/messages/publish", body)
-				if retry.Code != http.StatusOK {
-					t.Fatalf("the sender's retry answered %d %s, want 200", retry.Code, retry.Body.String())
-				}
-				again := crashDrain(next, 3*time.Second)
+				again := crashAwaitEvents(t, next, []string{retryEventID(retry)}, isMessage, "the role's holder "+b+", from the retry")
+				again = append(again, crashDrain(next, 3*time.Second)...)
 				events := map[string]bool{}
 				for _, frame := range framesOf(append(got, again...), message) {
 					events[frame.item.EventID] = true
@@ -189,16 +195,18 @@ func TestALateForwardWhoseHolderStillHoldsTheRoleIsNotWithdrawn(t *testing.T) {
 	case <-time.After(2 * time.Minute):
 		t.Fatal("the held publish was not answered within 2 minutes of its release")
 	}
-	if first.Code != http.StatusOK {
-		t.Fatalf("the held publish answered %d %s, want 200: its holder %s still holds the role", first.Code, first.Body.String(), a)
-	}
+	delivered := requireAnswered(t, "the held publish", first, a)
 	if marks := withdrawalMarks(t, rig, role, ""); marks != 0 {
 		t.Fatalf("the kept lane holds %d withdrawal marks of a forward whose holder still holds the role, want none", marks)
 	}
 	rig.claim(rig.mux, b, role)
 	rig.sweep(rig.cfg(), role)
 	rig.sweep(rig.cfg(), role)
-	received := len(framesOf(crashDrain(next, 3*time.Second), message))
+	got := crashAwaitEvents(t, next, []string{delivered.EventID}, func(frame relayedFrame) bool {
+		return frame.item.PayloadSummary == message
+	}, b+", from the takeover's copy")
+	got = append(got, crashDrain(next, 3*time.Second)...)
+	received := len(framesOf(got, message))
 	if received != 1 {
 		t.Fatalf("the role's new holder %s received the message %d times, want once from the takeover's copy", b, received)
 	}

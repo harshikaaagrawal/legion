@@ -1,0 +1,51 @@
+{
+	"ImportPath": "example.com/fix/nothere",
+	"DepOnly": true,
+	"Incomplete": true,
+	"Stale": true,
+	"StaleReason": "build ID mismatch",
+	"Error": {
+		"ImportStack": [
+			"example.com/fix/missing"
+		],
+		"Pos": "missing/m.go:3:8",
+		"Err": "no required module provides package example.com/fix/nothere; to add it:\n\tgo get example.com/fix/nothere"
+	}
+}
+{
+	"Dir": "/work/fix/missing",
+	"ImportPath": "example.com/fix/missing",
+	"Name": "missing",
+	"Root": "/work/fix",
+	"Module": {
+		"Path": "example.com/fix",
+		"Main": true,
+		"Dir": "/work/fix",
+		"GoMod": "/work/fix/go.mod",
+		"GoVersion": "1.27.3"
+	},
+	"Match": [
+		"./missing/..."
+	],
+	"Incomplete": true,
+	"Stale": true,
+	"StaleReason": "stale dependency: example.com/fix/nothere",
+	"GoFiles": [
+		"m.go"
+	],
+	"Imports": [
+		"example.com/fix/nothere"
+	],
+	"Deps": [
+		"example.com/fix/nothere"
+	],
+	"DepsErrors": [
+		{
+			"ImportStack": [
+				"example.com/fix/missing"
+			],
+			"Pos": "missing/m.go:3:8",
+			"Err": "no required module provides package example.com/fix/nothere; to add it:\n\tgo get example.com/fix/nothere"
+		}
+	]
+}

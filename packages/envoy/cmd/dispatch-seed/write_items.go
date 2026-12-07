@@ -8,6 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sjawhar/envoy/internal/dispatch/api"
+	"github.com/sjawhar/envoy/internal/dispatch/asks"
+	"github.com/sjawhar/envoy/internal/dispatch/docs"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/refs"
@@ -42,47 +45,64 @@ const askQuestionBlock = "b1"
 // (api/asks.go), because its payload carries the question the row was written with. Every read
 // of an ask resolves that event (events.OpenedEventIDs, through api.attachOpenedEventIDs) and
 // fails the whole request when the ask has none, so an ask written without one answers 500 on
-// every route that lists or reads it.
+// every route that lists or reads it. It is also the cause of everything the ask's node states
+// (askStoreWrite), as the create route's ask.opened is: the batch states the nodes before its rows
+// and copies the events after them, which graph_tuples and graph_nodes allow, since neither names
+// its source_event by a foreign key.
+//
+// Each asks row and each ask_followers row names its ask's node (node_kind and node_address), as
+// the server's create and follow mark theirs (api's createAskFor, asks' queueFollow), and the node
+// states what the row projects (askStoreWrite, writeFollowerNodes) before the row is written. A
+// row that named no node is one the decisions step's first phase states and marks before a server
+// serves (graphcensus.BackfillAsks, wherever graphcensus.AsksOwed answers true): over a seed at
+// production's tenfold that boot did not end in 90 minutes. settleOwedWork refuses a data set that
+// still owes it (checkNoAsksOwed).
 func (r *seedRun) writeAsks(ctx context.Context) error {
 	seqs := r.askEventSeqs()
 	// An ask costs a part index as a comment costs a block index, so the asks go in the smaller
 	// batches the indexed items are written in.
 	return r.inBatches(ctx, "asks", len(r.plan.asks), batchItems, func(ctx context.Context, tx pgx.Tx, from, to int) error {
-		mentions := newMentionRows("ask")
-		followers := make([][]any, 0, to-from)
-		followerNodes := make([]graphstore.Node, 0, to-from)
-		followed := map[string]struct{}{}
-		opened := make([][]any, 0, to-from)
-		// Each ask's node goes in before any row of the batch, in its project, as the server's
-		// ask create writes it; the seed records no event of it here, so it takes the sentinel.
-		// The owner lock of every ask of the batch comes first, in owner key order, as the
-		// store's lock order has it: the window write below takes each ask's owner lock
-		// (refs.WriteItemWindows), which a batch holding the asks' nodes would otherwise take
-		// after them.
-		nodes := make([]graphstore.Node, 0, to-from)
+		// Every ask of the batch is drawn first, in plan order (drawAsk takes all of one ask's
+		// draws, so every run at one scale draws the same values and writes the same rows): its
+		// node states the answer or the resolution its row holds, and the node goes in before the
+		// row.
+		batch := make([]askRow, 0, to-from)
 		owners := make([]store.Owner, 0, to-from)
 		for index := from; index < to; index++ {
-			ask := r.plan.asks[index]
-			nodes = append(nodes, graphstore.AskNode(ask.ID, r.itemProject(ask.Issue, ask.Document), nil, seedAuthor, ask.CreatedAt))
-			if owner := r.askOwner(ask); owner != nil {
+			row, err := r.drawAsk(index)
+			if err != nil {
+				return err
+			}
+			batch = append(batch, row)
+			if owner := r.askOwner(row.plan); owner != nil {
 				owners = append(owners, *owner)
 			}
 		}
+		// Each ask's node and what it states go in before any row of the batch, in its project,
+		// as the server's ask create writes them, under the ask's opening event, which the batch
+		// copies after its rows (askStoreWrite). The owner lock of every ask of the batch comes
+		// first, in owner key order, as the store's lock order has it: the window write below
+		// takes each ask's owner lock (refs.WriteItemWindows), which a batch holding the asks'
+		// nodes would otherwise take after them.
 		if err := store.LockOwners(ctx, tx, owners...); err != nil {
 			return fmt.Errorf("the asks' owners: %w", err)
 		}
-		if err := graphstore.Write(ctx, tx, nodes, nil); err != nil {
+		nodes, tuples, marked, err := r.askStoreWrite(batch)
+		if err != nil {
+			return err
+		}
+		if err := graphstore.Write(ctx, tx, nodes, tuples); err != nil {
 			return fmt.Errorf("the asks' nodes: %w", err)
 		}
-		for index := from; index < to; index++ {
-			ask := r.plan.asks[index]
-			mention := ""
-			if nth := share(index, len(r.plan.asks), r.sizes.AskMentions); nth > 0 {
-				mention = r.plan.mentionText(index%len(mentionKinds), index)
-			}
-			question := r.plan.askQuestion(r.random, mention, itemBodyBytes)
-			options := r.plan.askOptions(r.random, ask.Options)
-			var issueKey, anchor, blockID *string
+		mentions := newMentionRows("ask")
+		followers := make([][]any, 0, len(batch))
+		followerNodes := make([]graphstore.Node, 0, len(batch))
+		followedBy := make([]graphstore.Tuple, 0, len(batch))
+		followed := map[string]struct{}{}
+		opened := make([][]any, 0, len(batch))
+		for position, row := range batch {
+			ask, index := row.plan, row.index
+			var issueKey, blockID *string
 			var artifactID, blockArtifact *string
 			if ask.Issue >= 0 {
 				issueKey = &r.plan.issues[ask.Issue].Key
@@ -90,58 +110,49 @@ func (r *seedRun) writeAsks(ctx context.Context) error {
 			if ask.Document >= 0 {
 				artifactID = &r.plan.documents[ask.Document].ID
 			}
-			var anchorValue *model.Anchor
-			if ask.Anchored {
-				document := r.plan.documents[ask.Document]
-				block := firstParagraphBlock
-				if ask.TableRow {
-					block = r.tableRow
-				}
-				value := anchorJSON(document.ID, block, document.Versions, r.plan.vocabulary.phrase(r.random, 4))
-				anchor = &value
-				// The payload carries the anchor the row holds, read back with the server's own
-				// reader of a stored anchor, so the two cannot describe different marks.
-				anchorValue = &model.Anchor{}
-				if err := model.DecodeAnchor([]byte(value), anchorValue); err != nil {
-					return fmt.Errorf("ask %s: decode the anchor it is written with: %w", ask.ID, err)
-				}
-			}
 			if ask.BlockDoc >= 0 {
 				blockArtifact = &r.plan.documents[ask.BlockDoc].ID
 				blockID = &r.plan.asks[index].BlockID
 			}
-			var answer *model.AskAnswer
-			var resolution any
-			switch ask.State {
-			case "answered":
-				given := r.askAnswer(ask, options)
-				answer = &given
-			case "resolved":
-				resolution = fmt.Sprintf(`{"reason":%q,"by":%s}`, r.plan.vocabulary.phrase(r.random, 4), seedActor)
-			}
-			optionsJSON, err := json.Marshal(options)
+			optionsJSON, err := json.Marshal(row.options)
 			if err != nil {
 				return fmt.Errorf("ask %s: encode its options: %w", ask.ID, err)
 			}
-			var answerJSON any
-			if answer != nil {
-				encoded, err := json.Marshal(answer)
+			var answerJSON, resolutionJSON any
+			if row.answer != nil {
+				encoded, err := json.Marshal(row.answer)
 				if err != nil {
 					return fmt.Errorf("ask %s: encode its answer: %w", ask.ID, err)
 				}
 				answerJSON = string(encoded)
 			}
+			if row.resolution != nil {
+				encoded, err := json.Marshal(row.resolution)
+				if err != nil {
+					return fmt.Errorf("ask %s: encode its resolution: %w", ask.ID, err)
+				}
+				resolutionJSON = string(encoded)
+			}
+			nodeKind, nodeAddress := graphstore.AskRowNode(ask.ID, marked[position])
 			if _, err := tx.Exec(ctx, `
 				insert into asks (id, issue_key, artifact_id, author, question, options, multiple, urgency,
-				                  anchor, state, answer, resolution, created_at, kind, block_id, block_artifact_id)
-				values ($1, $2, $3, $4::jsonb, $5, $6::jsonb, false, 'med', $7::jsonb, $8, $9::jsonb, $10::jsonb, $11, 'question', $12, $13)
-			`, ask.ID, issueKey, artifactID, seedActor, question, string(optionsJSON), anchor, ask.State,
-				answerJSON, resolution, ask.CreatedAt, blockID, blockArtifact); err != nil {
+				                  anchor, state, answer, resolution, created_at, kind, block_id, block_artifact_id,
+				                  node_kind, node_address)
+				values ($1, $2, $3, $4::jsonb, $5, $6::jsonb, false, 'med', $7::jsonb, $8, $9::jsonb, $10::jsonb, $11, 'question', $12, $13,
+				        $14, $15)
+			`, ask.ID, issueKey, artifactID, seedActor, row.question, string(optionsJSON), row.anchor, ask.State,
+				answerJSON, resolutionJSON, ask.CreatedAt, blockID, blockArtifact, nodeKind, nodeAddress); err != nil {
 				return fmt.Errorf("ask %s: %w", ask.ID, err)
 			}
-			mentions.add(ask.ID, text.Refs(text.ExtractAt(question, seedOrigins)), ask.CreatedAt)
+			mentions.add(ask.ID, text.Refs(text.ExtractAt(row.question, seedOrigins)), ask.CreatedAt)
 			if index < r.sizes.AskFollowers {
-				followers = append(followers, []any{ask.ID, ask.Follower, ask.CreatedAt})
+				// The follower row names the ask's node, written above, and the node states the
+				// relation the row projects, as a follow marks a new row of an ask whose node the
+				// store holds (asks' queueFollow): followed_by to the session, dated at the row's
+				// since and made by the seed's person, who adds every seeded follower.
+				followers = append(followers, []any{ask.ID, ask.Follower, ask.CreatedAt, graphstore.KindAsk, ask.ID})
+				followedBy = append(followedBy,
+					asks.FollowedBy(ask.ID, ask.Follower, true, seedAuthor, ask.CreatedAt, graphstore.NoEvent))
 				if _, written := followed[ask.Follower]; !written {
 					followed[ask.Follower] = struct{}{}
 					followerNodes = append(followerNodes,
@@ -156,10 +167,10 @@ func (r *seedRun) writeAsks(ctx context.Context) error {
 				BlockArtifactID: blockArtifact,
 				Author:          seedAuthor,
 				Kind:            "question",
-				Question:        question,
-				Options:         options,
+				Question:        row.question,
+				Options:         row.options,
 				Urgency:         "med",
-				Anchor:          anchorValue,
+				Anchor:          row.anchorValue,
 				State:           "open",
 				CreatedAt:       ask.CreatedAt,
 			}
@@ -180,23 +191,24 @@ func (r *seedRun) writeAsks(ctx context.Context) error {
 			// ask's own, which is the time its row was last written (coalesce(edited_at,
 			// created_at)), so a re-index of it would date its parts as this one did.
 			stored := opening
-			stored.State, stored.Answer = ask.State, answer
+			stored.State, stored.Answer = ask.State, row.answer
 			if err := indexAskParts(ctx, tx, stored, ask.CreatedAt); err != nil {
 				return err
 			}
 			// The event is owned by the ask's own owner and dated at the ask, as one appended
 			// with the ask is, and it is published (`notify` false, `published_at` set) like
-			// every other event the seed writes.
+			// every other event the seed writes. Its id is the one askStoreWrite stated the ask's
+			// node and facts under.
 			opened = append(opened, []any{
-				r.askEventIDBase() + int64(index) + 1, issueKey, artifactID, nil, seqs[index],
+				r.askOpenedEventID(index), issueKey, artifactID, nil, seqs[index],
 				"ask.opened", seedActor, payload, false, ask.CreatedAt, ask.CreatedAt,
 			})
 		}
-		if err := writeFollowerNodes(ctx, tx, followerNodes); err != nil {
+		if err := writeFollowerNodes(ctx, tx, followerNodes, followedBy); err != nil {
 			return err
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"ask_followers"},
-			[]string{"ask_id", "session_id", "since"}, pgx.CopyFromRows(followers)); err != nil {
+			[]string{"ask_id", "session_id", "since", "node_kind", "node_address"}, pgx.CopyFromRows(followers)); err != nil {
 			return fmt.Errorf("ask followers: %w", err)
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"events"}, eventColumns, pgx.CopyFromRows(opened)); err != nil {
@@ -204,6 +216,170 @@ func (r *seedRun) writeAsks(ctx context.Context) error {
 		}
 		return mentions.write(ctx, tx)
 	})
+}
+
+// askOpenedEventID is the id of the opening event (`ask.opened`) of the ask at index of the plan,
+// which writeAsks copies at the end of the ask's batch: the opening events take the ids past the
+// filler events (askEventIDBase), one for each ask in plan order.
+func (r *seedRun) askOpenedEventID(index int) int64 {
+	return r.askEventIDBase() + int64(index) + 1
+}
+
+// askRow is one ask of a batch as writeAsks draws it before the batch writes anything: the plan's
+// ask and its index there, the text its row holds - its question, its options and its anchor, as
+// the row stores it and as the model reads it back - and the answer state it holds, an answer for
+// an answered ask and a resolution for a resolved one.
+type askRow struct {
+	plan        askPlan
+	index       int
+	question    string
+	options     []model.AskOption
+	anchor      *string
+	anchorValue *model.Anchor
+	answer      *model.AskAnswer
+	resolution  *model.AskResolution
+}
+
+// drawAsk draws the ask at index of the plan: its question, its options, its anchor's words, and
+// its answer or its resolution, in that order, from the run's random source.
+//
+// A resolved ask holds the resolution the resolve route records (api's recordResolution, through
+// docs.WriteAskResolution), and an ask the plan withdrew (askPlan.Withdrawn) the one its issue's
+// close records instead (api's planWithdrawal), each built by the server's builder of a close's
+// resolution (docs.AskResolution). The withdrawal draws nothing from the run's source: the cycle
+// of the plan's states left the ask open, and an open ask draws nothing here, so every later draw
+// of the run falls where it did. The ask's node states the resolution either way (askStoreWrite),
+// and every read of a marked ask's resolution reads it from there. A decline is a delivery's
+// (transitionAsk).
+func (r *seedRun) drawAsk(index int) (askRow, error) {
+	ask := r.plan.asks[index]
+	row := askRow{plan: ask, index: index}
+	mention := ""
+	if nth := share(index, len(r.plan.asks), r.sizes.AskMentions); nth > 0 {
+		mention = r.plan.mentionText(index%len(mentionKinds), index)
+	}
+	row.question = r.plan.askQuestion(r.random, mention, itemBodyBytes)
+	row.options = r.plan.askOptions(r.random, ask.Options)
+	if ask.Anchored {
+		document := r.plan.documents[ask.Document]
+		block := firstParagraphBlock
+		if ask.TableRow {
+			block = r.tableRow
+		}
+		value := anchorJSON(document.ID, block, document.Versions, r.plan.vocabulary.phrase(r.random, 4))
+		row.anchor = &value
+		// The payload carries the anchor the row holds, read back with the server's own
+		// reader of a stored anchor, so the two cannot describe different marks.
+		row.anchorValue = &model.Anchor{}
+		if err := model.DecodeAnchor([]byte(value), row.anchorValue); err != nil {
+			return askRow{}, fmt.Errorf("ask %s: decode the anchor it is written with: %w", ask.ID, err)
+		}
+	}
+	switch ask.State {
+	case asks.StateAnswered:
+		given := r.askAnswer(ask, row.options)
+		row.answer = &given
+	case asks.StateResolved:
+		var resolution model.AskResolution
+		if ask.Withdrawn {
+			resolution = docs.AskResolution(model.AskResolutionWithdrawn, api.WithdrawnReason(r.plan.issues[ask.Issue].Key), seedAuthor, ask.CreatedAt)
+		} else {
+			resolution = docs.AskResolution("resolved", r.plan.vocabulary.phrase(r.random, 4), seedAuthor, ask.CreatedAt)
+		}
+		row.resolution = &resolution
+	}
+	return row, nil
+}
+
+// askStoreWrite is what the asks of batch are in the node and tuple store, and whether each ask's
+// row names its node, as commentStoreWrite is for a batch of comments: all of it drawn from the
+// plan and the batch's draws alone, so the batch states it before it writes a row.
+//
+// An ask is stated as the server's create states it (graphstore.AskFacts, which api's createAskFor
+// writes before the row): its node - project-visible, live, in its owner's project, made by the
+// seed's person at the row's own time - the documents it is anchored to, owned by and part of
+// (askPlaces), and who asked it. AskFacts answers whether the row names the node: not where a
+// document's address is past the store's bound, which no seeded address is. An ask the seed writes
+// answered or resolved, and whose row names its node, is stated beside that as the one writer of
+// an answer state states the answer state a marked row holds (asks.Settle), through the builder
+// the boot step's backfill states a row's answer state with (asks.AnswerFacts): its answer state,
+// the answer's words, selection and time and the person who gave it, or the resolution. That
+// answer and that resolution are the seed's person's at the ask's own time (drawAsk, askAnswer),
+// so each is stated by that person then.
+//
+// All of it is stated under the ask's opening event (askOpenedEventID), which the batch copies
+// after its rows, as the server's own writers name the event that recorded what they state: the
+// create states the ask's node and facts under its ask.opened (api's openAsk, through
+// graphstore.QueueCaused), and the boot step's backfill states a row's create facts under its
+// ask.opened and its answer state under the newest event that wrote it (graphcensus.BackfillAsks'
+// writeAskBatch), which for a seeded ask is its opening: the seed writes no other event of an ask
+// it writes answered or resolved. The decisions step's catch-up (docs.DecisionStep: caughtUpRead,
+// applyCaughtUpEvent) settles an ask to the state each of its events records where no tuple of its
+// node names that event as its source_event, unless the node's newest answer_state names a newer
+// one. An ask.opened records the ask open, so facts at the sentinel would have a server's first
+// tick reopen every ask the seed writes answered or resolved.
+//
+// The person who asked and the person who answered are one node, the seed's author's, which every
+// batch writes again: it goes among the batch's nodes once, under the opening event of the first
+// ask that names it, and it restates the person (graphstore.Node's Restates), as commentStoreWrite
+// writes the comments' author and as the backfill's ask batch writes each person once.
+func (r *seedRun) askStoreWrite(batch []askRow) ([]graphstore.Node, []graphstore.Tuple, []bool, error) {
+	nodes := make([]graphstore.Node, 0, len(batch)+1)
+	tuples := make([]graphstore.Tuple, 0, 4*len(batch))
+	marked := make([]bool, len(batch))
+	people := map[[2]string]struct{}{}
+	addPeople := func(made []graphstore.Node) {
+		for _, node := range made {
+			key := [2]string{node.Kind, node.ID}
+			if _, held := people[key]; held {
+				continue
+			}
+			people[key] = struct{}{}
+			node.Restates = true
+			nodes = append(nodes, node)
+		}
+	}
+	for position, row := range batch {
+		ask := row.plan
+		made, facts, fits := graphstore.AskFacts(ask.ID, r.itemProject(ask.Issue, ask.Document), nil, seedAuthor,
+			ask.CreatedAt, r.askOpenedEventID(row.index), r.askPlaces(ask))
+		nodes = append(nodes, made[0])
+		addPeople(made[1:])
+		tuples = append(tuples, facts...)
+		marked[position] = fits
+		if !fits || ask.State == asks.StateOpen {
+			continue
+		}
+		answerers, answerFacts, err := asks.AnswerFacts(ask.ID, ask.State, row.answer, row.resolution, seedAuthor,
+			ask.CreatedAt, r.askOpenedEventID(row.index))
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("ask %s: %w", ask.ID, err)
+		}
+		addPeople(answerers)
+		tuples = append(tuples, answerFacts...)
+	}
+	return nodes, tuples, marked, nil
+}
+
+// askPlaces is the addresses of the documents ask relates to (graphstore.AskPlaces), drawn from
+// the plan as its row's columns name those documents and as graphstore.ReadAskPlaces would read
+// them off the row: its owner is the document an ask on no issue belongs to (artifact_id), its
+// document the one holding its block (block_artifact_id), and its anchor the document holding its
+// block, else the document its anchor quotes, which for a seeded ask is the document it belongs to
+// (drawAsk's anchorJSON).
+func (r *seedRun) askPlaces(ask askPlan) graphstore.AskPlaces {
+	var places graphstore.AskPlaces
+	if ask.Document >= 0 {
+		places.Owner = r.plan.documents[ask.Document].RefKey
+		if ask.Anchored {
+			places.Anchor = places.Owner
+		}
+	}
+	if ask.BlockDoc >= 0 {
+		places.Document = r.plan.documents[ask.BlockDoc].RefKey
+		places.Anchor = places.Document
+	}
+	return places
 }
 
 // itemProject is the project of an item of the plan: its issue's, or its document's where it
@@ -234,23 +410,27 @@ func (r *seedRun) askOwner(ask askPlan) *store.Owner {
 	return store.OwnerOf(issueKey, artifactID)
 }
 
-// writeFollowerNodes writes the session nodes of the followers one ask batch copies. A session
-// that follows an ask is a node of the store from the write that adds it (asks.Follow), and the
-// batch's copy of the follower rows reaches no asks.Follow: so the batch writes each follower's
-// node beside that copy, at the sentinel, as every write of the seed's is. A follower an earlier
+// writeFollowerNodes writes the session nodes of the followers one ask batch copies, and relations,
+// the followed_by of each follower row's ask to its session. A session that follows an ask is a
+// node of the store from the write that adds it (asks.Follow), and the batch's copy of the
+// follower rows reaches no asks.Follow: so the batch writes each follower's node and the relation
+// its row projects before that copy, at the sentinel, as graphcensus' follower pass states a row
+// it finds no event for (backfillAskFollowers): the seed writes no follower event, which is all
+// the decisions step's catch-up reads of a follower (applyCaughtUpEvent). A follower an earlier
 // batch wrote is written again, so each node restates its session (graphstore.Node's Restates):
-// the seed owns no session's state or visibility, so a node written again keeps the ones the
-// store holds, and a node the store does not hold yet is made as graphstore.SessionNode states
-// it. Without it a seeded ask's followed_by edges would answer no node in any read, and the
-// census would report every follower. The nodes go in one graphstore.Write, which takes their
-// rows in ascending (kind, id) and appends their base attributes after them; the follower rows
-// carry no foreign key into the store, so where the copy falls beside this moves no lock of the
+// the seed owns no session's state or visibility, so a node written again keeps the ones the store
+// holds, and a node the store does not hold yet is made as graphstore.SessionNode states it.
+// Without it a seeded ask's followed_by edges would answer no node in any read, and the census
+// would report every follower. The nodes and the relations go in one graphstore.Write, which takes
+// the node rows in ascending (kind, id) and appends their base attributes and the relations after
+// them. A follower row names its ask's node, which the batch wrote before its asks rows
+// (askStoreWrite), and no session's, so where the copy falls beside this moves no lock of the
 // store's order.
-func writeFollowerNodes(ctx context.Context, tx pgx.Tx, nodes []graphstore.Node) error {
+func writeFollowerNodes(ctx context.Context, tx pgx.Tx, nodes []graphstore.Node, relations []graphstore.Tuple) error {
 	for index := range nodes {
 		nodes[index].Restates = true
 	}
-	if err := graphstore.Write(ctx, tx, nodes, nil); err != nil {
+	if err := graphstore.Write(ctx, tx, nodes, relations); err != nil {
 		return fmt.Errorf("the ask followers' nodes: %w", err)
 	}
 	return nil
@@ -260,21 +440,21 @@ func writeFollowerNodes(ctx context.Context, tx pgx.Tx, nodes []graphstore.Node)
 // answer it holds - at `at`, with the server's own indexer, in the caller's transaction. The
 // seed's transaction joins no write phase of anyone's, so it reads the index the ask holds - none
 // for an ask whose row was just inserted, the parts it was written with for an ask a delivery
-// answers (writeDeliveries) - plans the parts against it and runs the plan's statements at once,
-// as a batch of their own, the way a writer that queues no write phase indexes an item it wrote
-// (refs.IndexItem). The parts are read through a reader of the ask's own (refs.NewReader), as
-// every other write of an ask reads them.
+// answers or declines (writeDeliveries) - plans the parts against it and runs the plan's
+// statements at once, as a batch of their own, the way a writer that queues no write phase indexes
+// an item it wrote (refs.IndexItem). The parts are read through a reader of the ask's own
+// (refs.NewReader), as every other write of an ask reads them.
 //
 // A write of the parts alone reconciles the question's own references after them and settles the
 // ask's row of the forms queue there (refs.Replacement.SettlingForms), as the server's write of an
-// answer does. It plans them with no read of its own (refs.PlanReplaceFrom), against the edges the
-// read of the ask's index found (refs.ItemIndex.HeldRefs), and for each of its two callers those
-// are every edge the ask holds. An ask whose row writeAsks has just inserted holds none: its
-// mentions are written after its parts, at the end of the batch, and the read of an index the ask
-// does not hold yet returns before it reads any reference, so it finds none. An ask that a
-// delivery answers (transitionAsk) is one writeAsks indexed, and the read of an indexed ask's
-// index reads its references, with the predicate refs.HeldTargets reads them by, in the statement
-// that reads its parts' links.
+// answer or a resolution does. It plans them with no read of its own (refs.PlanReplaceFrom),
+// against the edges the read of the ask's index found (refs.ItemIndex.HeldRefs), and for each of
+// its two callers those are every edge the ask holds. An ask whose row writeAsks has just inserted
+// holds none: its mentions are written after its parts, at the end of the batch, and the read of
+// an index the ask does not hold yet returns before it reads any reference, so it finds none. An
+// ask that a delivery answers or declines (transitionAsk) is one writeAsks indexed, and the read
+// of an indexed ask's index reads its references, with the predicate refs.HeldTargets reads them
+// by, in the statement that reads its parts' links.
 func indexAskParts(ctx context.Context, tx pgx.Tx, ask model.Ask, at time.Time) error {
 	partIndex, err := refs.ReadItemIndex(ctx, tx, refs.ItemAsk, ask.ID)
 	if err != nil {
@@ -508,8 +688,8 @@ func (r *seedRun) commentStoreWrite(from, to int) ([]graphstore.Node, []graphsto
 			}
 		}
 		var node graphstore.Node
-		node, tuples = graphstore.CommentFacts(tuples, comment.ID, seedAuthor, comment.CreatedAt, graphstore.NoEvent, anchor, owner,
-			r.itemProject(comment.Issue, comment.Document), nil)
+		node, tuples = graphstore.CommentFacts(tuples, comment.ID, seedAuthor, comment.CreatedAt, graphstore.NoEvent,
+			anchor, owner, r.itemProject(comment.Issue, comment.Document), nil)
 		nodes = append(nodes, node)
 		made, facts, _ := graphstore.AuthorFacts(graphstore.KindComment, comment.ID, seedAuthor, comment.CreatedAt, graphstore.NoEvent)
 		if index == from {

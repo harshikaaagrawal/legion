@@ -518,7 +518,13 @@ test("a decision's chip naming a deleted comment stays inside its row at 360 px,
         }
         const id = seeded.comment.slice(seeded.comment.lastIndexOf("/") + 1);
         // A comment is no block, so the link's target names none.
-        const to = { ...link.to, block_id: undefined, id, kind: "comment", ref: seeded.comment };
+        const to = {
+          ...link.to,
+          block_id: undefined,
+          id,
+          kind: "comment" as const,
+          ref: seeded.comment,
+        };
         tied.shaped = [...(tied.shaped ?? []), { ...link, to }];
         await route.fulfill({ json: read, response });
       }

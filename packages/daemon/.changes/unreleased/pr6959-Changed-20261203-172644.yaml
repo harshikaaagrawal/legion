@@ -1,0 +1,17 @@
+kind: Changed
+body: |-
+    The worker image applies a patch to the `@bopstack/pi-codegraph` plugin it installs
+    (`packages/daemon/docker/omp-plugins/patches`), so no text that the `codegraph` tool gives a
+    session, a task subagent's included, tells it to run `init`, `index`, `sync` or `unlock`, or to
+    build, sync or repair the CodeGraph index. The block the tool adds to the system prompt, its
+    description and parameters, its `help` answer, its guards, and the CodeGraph CLI's advice that
+    it passes on in an answer now say that only the launcher's warm-up builds the index, and that a
+    session reads a changed file, or a project with no index, from the source. The tool keeps every
+    action, and each answer keeps its facts. An answer whose CLI warned that a build runs carries
+    that warning before the output, so a truncated answer keeps it, and a failed answer with no
+    output carries its error once. A build-only stage of the image, `codegraph-text-check`, runs the
+    patch's tests against the trees the image ships, so a bump of the plugin or of the CLI that
+    drops the patch, or that adds or changes an advice line, fails the image build.
+time: 2026-12-03T17:26:44Z
+custom:
+    Issue: pr6959

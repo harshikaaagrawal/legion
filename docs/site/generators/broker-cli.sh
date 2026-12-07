@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# docs/site/generators/broker-cli.sh <content dir>
-#
-# Writes <content dir>/broker/reference/cli.md: the help agent-secrets and agent-secrets-helper
-# print, every form of it, captured from the binaries on PATH (docs/site/scripts/build-binaries.sh
-# builds them from this checkout). The forms come from agent-secrets --help itself, and a form
-# whose -h does not exit 0 fails the build, so the page cannot leave one out.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib/fence.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/fence.sh"
@@ -18,7 +12,6 @@ trap 'rm -f "$out.tmp"' EXIT
 # AGENT_SECRETS_KEY_DIR, so each binary runs with PATH alone.
 clean() { env -i PATH="$PATH" "$@" 2>&1; }
 
-# help prints one form's help, refusing a form whose help exits nonzero.
 help() {
   local text
   if ! text="$(clean "$@")"; then
@@ -29,14 +22,12 @@ help() {
   printf '%s\n' "$text"
 }
 
-# fenced prints text in a code block that no line of the text can close early.
 fenced() {
   local ticks
   ticks=$(fence <<<"$1")
   printf '%stext\n%s\n%s\n' "$ticks" "$1" "$ticks"
 }
 
-# form_help prints one form's help in a fenced block.
 form_help() {
   local text
   text="$(help "$@")"

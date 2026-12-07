@@ -138,7 +138,7 @@ func callerName(by supervise.SuspendSource) string {
 // agent, and a retry would then relaunch it past that hold.
 func (s *server) stopAgent(w http.ResponseWriter, r *http.Request) {
 	s.agentEventAction(w, r, stopOp, func(_ http.ResponseWriter, _ *http.Request, target claimTarget) (supervise.Event, bool) {
-		return supervise.RequestStop{Claim: target.token, By: target.by}, true
+		return supervise.RequestStop{Claim: target.token, By: target.by, Asked: true}, true
 	})
 }
 
@@ -151,7 +151,7 @@ func (s *server) stopAgent(w http.ResponseWriter, r *http.Request) {
 // holds is refused (SUSPENDED_BY_OPERATOR).
 func (s *server) suspendAgent(w http.ResponseWriter, r *http.Request) {
 	s.agentEventAction(w, r, suspendOp, func(_ http.ResponseWriter, _ *http.Request, target claimTarget) (supervise.Event, bool) {
-		return supervise.RequestSuspend{Claim: target.token, Reason: callerName(target.by) + " suspended it", By: target.by}, true
+		return supervise.RequestSuspend{Claim: target.token, Reason: callerName(target.by) + " suspended it", By: target.by, Asked: true}, true
 	})
 }
 

@@ -53,6 +53,7 @@ var (
 // both make that cluster: it is what lets a RoleBinding's Group subject name a Google group nested
 // in gke-security-groups. The resolver takes the value, and m.One holds each run to one Cluster.
 func TestDispatchSetsTheRbacSecurityGroup(t *testing.T) {
+	t.Parallel()
 	for _, mode := range dispatchRbacModes {
 		t.Run(mode.name, func(t *testing.T) {
 			args := mode.args()
@@ -78,6 +79,7 @@ func TestDispatchSetsTheRbacSecurityGroup(t *testing.T) {
 // should that pattern or dispatchDomainShaped change. The last row holds clusterOnly to the same
 // rule. Each engine run declares the providers its mode's program does, and those alone register.
 func TestDispatchRefusesTheRbacSecurityGroup(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name  string
 		mode  dispatchRbacSecurityGroupMode
@@ -116,6 +118,7 @@ func TestDispatchRefusesTheRbacSecurityGroup(t *testing.T) {
 // Unset, rbacSecurityGroup puts no authenticatorGroupsConfig in the Cluster's inputs at all, in
 // either mode, rather than an empty one.
 func TestDispatchRendersNoRbacSecurityGroupWhenUnset(t *testing.T) {
+	t.Parallel()
 	for _, mode := range dispatchRbacModes {
 		t.Run(mode.name, func(t *testing.T) {
 			m, err := mode.run(t, mode.args())
@@ -135,6 +138,7 @@ func TestDispatchRendersNoRbacSecurityGroupWhenUnset(t *testing.T) {
 // update or a replace to the derivation (deriveDispatchPlan), which runs no provider's diff. Both
 // modes make the cluster, so both are held.
 func TestDispatchRbacSecurityGroupChangesOnlyTheCluster(t *testing.T) {
+	t.Parallel()
 	cluster := dispatchPlanKey{clusterType, "example-dispatch", dispatchURN}
 	want := dispatchPlanStep{op: stepChanged, differ: []string{"inputs.authenticatorGroupsConfig", "propertyDependencies.authenticatorGroupsConfig"}}
 	for _, mode := range dispatchRbacModes {

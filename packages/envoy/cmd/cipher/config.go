@@ -93,7 +93,9 @@ func clientConfigPath() string {
 // broker this machine proves its identity to, so it is held as OpenSSH holds a user's own
 // configuration: whoever but its user (and root, who can change any file) could change it could
 // point the machine at a broker of their own. Owning the file covers its directory too: a file
-// someone else put in its place is theirs.
+// someone else put in its place is theirs. A line that sets AGENT_SECRETS_RENEW_TEST_SECOND, a
+// test's setting that only the environment gives (renewModel), is refused naming the setting; any
+// other key the file does not take is refused without naming the key.
 func loadClientConfig() error {
 	clientConfig = nil
 	path := clientConfigPath()
@@ -147,6 +149,10 @@ func loadClientConfig() error {
 		switch {
 		case !ok:
 			return fmt.Errorf("%s line %d is not KEY=value", path, n)
+		case key == renewTestSecondVar:
+			// Named, as no other key the file does not take is: it is this client's own name, and
+			// a test's setting no file may hold. Its value is not printed.
+			return fmt.Errorf("%s line %d sets %s, which is for tests alone and never allowed in the settings file; remove it", path, n, renewTestSecondVar)
 		case !slices.Contains(clientConfigKeys, key):
 			// The key is not printed: a token pasted into the file as a line of its own reads as
 			// a key up to its first '='.

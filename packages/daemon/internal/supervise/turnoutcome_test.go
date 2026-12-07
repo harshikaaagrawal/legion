@@ -3,6 +3,7 @@ package supervise
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sjawhar/legion/daemon/internal/claim"
 	"github.com/sjawhar/legion/daemon/internal/runtime"
@@ -269,7 +270,9 @@ func TestTheRefusedRunCarriesAcrossAGenerationThatResumesTheSameSession(t *testi
 // session (`--fresh-session`, the controller's fresh_session) leaves the recorded session behind,
 // whatever failed the claim. Each row states which it wants. With freshSession as at 9e30e970,
 // which started a new session for a run that reached launch_failure_limit, the 429 and no-status
-// rows that ask for nothing start a new session and fail.
+// rows that ask for nothing start a new session and fail. The workflow's retry (RequestRetry)
+// leaves the hour of the claim's failed launches (Claim.LaunchFailureTimes), which the deaths
+// filled, so each row it retries comes after that hour; an operator's retry starts it over.
 func TestARetryResumesTheRecordedSessionUnlessItAsksForANewOne(t *testing.T) {
 	const run = 20
 	const newSessionLine = "supervise: retrying in a new session"
@@ -335,9 +338,13 @@ func TestARetryResumesTheRecordedSessionUnlessItAsksForANewOne(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := tc.claim(t)
+			ev := tc.retry(h.token)
+			if _, workflow := ev.(RequestRetry); workflow {
+				h.advance(time.Hour)
+			}
 			resumes, spawns := len(h.calls("Resume")), len(h.calls("Spawn"))
 
-			h.must(tc.retry(h.token))
+			h.must(ev)
 
 			h.wantState(StateLaunching)
 			lines := h.records.of(newSessionLine)

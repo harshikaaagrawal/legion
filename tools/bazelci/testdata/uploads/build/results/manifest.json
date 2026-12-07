@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "origin": {
+    "repository": "cybermonklabs/legion",
+    "head_sha": "d679cfeb6efb6d31582c7a8b5ec4502cc63be8fd",
+    "event": "capture",
+    "run_id": 1,
+    "attempt": 1,
+    "job": "capture",
+    "invocation": "build-0000",
+    "architecture": "x64",
+    "command": "test",
+    "bazel_uuid": "c5098dee-30d6-4a63-8832-e767510a7024"
+  },
+  "directories": [
+    {
+      "path": "testlogs/d000001",
+      "source": "/legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/pass_test",
+      "origins": [
+        {
+          "bep_event": 23,
+          "output": 0
+        }
+      ],
+      "members": [
+        {
+          "path": "testlogs/d000001/test.cache_status",
+          "sha256": "4ddcb6f9335396eccac2911fa4730d48d9c8822ca0045de886432c4ccc612f9e",
+          "bytes": 172
+        },
+        {
+          "path": "testlogs/d000001/test.log",
+          "sha256": "4493367bf2912ffafdf13a59cd441529f415039e00005a941d96fcdba0572a33",
+          "bytes": 174
+        },
+        {
+          "path": "testlogs/d000001/test.xml",
+          "sha256": "e02ba61337741d72fa4cca8299e4b0d55fbd65cfb624c7874f944ab364284daf",
+          "bytes": 527
+        }
+      ]
+    }
+  ],
+  "results": [
+    {
+      "result": {
+        "label": "//:pass_test",
+        "configuration": "c5c171101b26aaaa46afb6c1101587724450fc2447cb97ced43593e790c16a43",
+        "run": 1,
+        "shard": 1,
+        "attempt": 1
+      },
+      "bep_event": 23,
+      "reports": [
+        {
+          "output": 0,
+          "reference": {
+            "name": "test.log",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/pass_test/test.log"
+          },
+          "path": "testlogs/d000001/test.log",
+          "directory": "testlogs/d000001",
+          "sha256": "4493367bf2912ffafdf13a59cd441529f415039e00005a941d96fcdba0572a33",
+          "bytes": 174
+        },
+        {
+          "output": 1,
+          "reference": {
+            "name": "test.xml",
+            "uri": "file:///legion/scratch/tmp/infra-7803/bazel-root/24ae75e2f8df1fcca995afb2f0da922f/execroot/_main/bazel-out/k8-fastbuild/testlogs/pass_test/test.xml"
+          },
+          "path": "testlogs/d000001/test.xml",
+          "directory": "testlogs/d000001",
+          "sha256": "e02ba61337741d72fa4cca8299e4b0d55fbd65cfb624c7874f944ab364284daf",
+          "bytes": 527
+        }
+      ]
+    }
+  ]
+}

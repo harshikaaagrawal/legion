@@ -30,6 +30,7 @@ const listenerLoopback = "http://127.0.0.1:9020"
 // so a run that never reached it cannot stand for one that did. The test needs curl and grep on
 // this machine, as the listener's image carries them, and fails, never skips, without one.
 func TestClusteredNatsHubListenerStartupProbePassesOnlyOnTheSample(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"curl", "grep"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("%s is not on PATH; the listener's image carries it, and this test fails rather than skips", tool)

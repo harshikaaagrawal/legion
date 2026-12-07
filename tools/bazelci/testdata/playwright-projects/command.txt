@@ -1,0 +1,5 @@
+# Playwright 1.64.1's --reporter=json report of capture-playwright-projects/projects.e2e.ts with retries: 1 in the projects chromium and firefox: a file suite with a describe suite inside it, whose one row fails on its first try in chromium and passes on its retry, beside rows that pass and a skipped row.
+# write /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/package.json: {"name":"bazel-capture-playwright-projects","private":true}
+(cd /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects && bun add --exact @playwright/test@1.64.1)
+# copy capture-playwright-projects/playwright.config.ts and capture-playwright-projects/projects.e2e.ts into /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects
+(cd /legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects && PLAYWRIGHT_JSON_OUTPUT_FILE=/legion/scratch/tmp/infra-7803/uploader/tools/bazelci/testdata/playwright-projects/report.json CAPTURE_MARKER_DIR=/legion/scratch/tmp/tmp.mvbQgK3MKm/playwright-projects/markers bunx playwright test --reporter=json)

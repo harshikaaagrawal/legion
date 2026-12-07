@@ -58,11 +58,19 @@ var ErrCompactNotEnded = errors.New("the compaction ended and the claim could no
 // So compactEnded never ran: the claim was not given back and the task it owes was not sent.
 //
 // What happens to the claim next is its own path's, and that path is not always a relaunch. A
-// claim whose death the daemon relaunches is sent the owed task when its agent is ready again
-// (sendPending). An agent whose death failed its claim runs again only on a retry, the workflow's
-// or one the operator or the controller asks (retry, askedRetry), and an agent a held suspension
-// stopped runs again only on a resume that may lift it: the operator's lifts every one, and the
-// controller's every one but the operator's own (Claim.HeldAgainst). The task waits for that.
+// process found gone that a later verdict finds alive, before anything let it go and where no
+// turn started or ended over the claim since the drop, did not die: that verdict gives the claim
+// back with the end this answered, as compactEnded would have, and sends the task it owes
+// (judge, ReadProcess, returnDroppedCompaction); one found at a stale address is relaunched
+// instead, at the sweep's report of it, and the relaunch's ready sends the task (repoint). A turn
+// that starts or ends over the claim clears the dropped compaction first (turnStarted,
+// turnStartedWhileBusy, turnEnded), so no verdict gives that compaction back, and the end of such
+// a turn gives the claim back itself. A claim whose death the daemon relaunches is sent the owed
+// task when its agent is ready again (sendPending). An agent whose death failed its claim runs
+// again only on a retry, the workflow's or one the operator or the controller asks (retry,
+// askedRetry), and an agent a held suspension stopped runs again only on a resume that may lift
+// it: the operator's lifts every one, and the controller's every one but the operator's own
+// (Claim.HeldAgainst). The task waits for that.
 var ErrCompactProcessGone = errors.New("the claim lost its process while its session was being compacted, so it was not given back and the task it owes was not sent")
 
 // ErrCompactSuspended is a compaction whose end found a suspension held over the claim: one
@@ -108,6 +116,12 @@ type compacting struct {
 	// compaction ends. The claim is left working for
 	// that turn and its end gives the claim back (compactEnded, turnEnded).
 	inTurn bool
+	// ended is the end that reached the compaction while a gone verdict had dropped it
+	// (Machine.lostCompaction), nil for none: the fence answered that end ErrCompactProcessGone
+	// and gave the claim nothing back (Machine.fence), and keeps it here for a verdict that finds
+	// the process alive after all, which gives the claim back with it as compactEnded gives it
+	// back with its own (returnDroppedCompaction).
+	ended *CompactEnded
 }
 
 // Compact compacts the claim's Oh My Pi session and sends the task it owes again. It is no event
@@ -215,7 +229,10 @@ func (m *Machine) compaction() (compacting, bool) {
 //
 // A compaction is the claim's own when the claim still records one, since a process let go and
 // a process found gone each drop it (letGo, compactionLostProcess), and when it is the one this
-// end names, since launchTries' bump leaves an earlier generation's behind.
+// end names, since launchTries' bump leaves an earlier generation's behind. A verdict that finds
+// a process found gone running after all can put the compaction dropped with it back before its
+// end comes, and that end is the claim's own again (returnDroppedCompaction); an end that came
+// while the compaction was dropped was not, and is kept for that verdict (compacting.ended).
 //
 // A process still running that a parked launch is to replace is no such loss: the compaction
 // ran over a live session, so the claim records it to the end, that end gives the claim back
@@ -241,26 +258,120 @@ func (m *Machine) ownsCompaction(generation uint64) bool {
 // asked for in that window would be refused as one already running, after Machine.Compact had
 // already answered the first caller that its compaction was over (api's refuseState).
 //
-// The one reader it is kept for is the record of what the process's end cut off (recordEnd),
-// which runs after the drop: in the death or the displacement that follows it, and again at the
-// let-go, which a parked relaunch makes at the wake's turn. The compaction put the claim in
-// working with no turn running (compactStart), and with nothing left to say so that record would
-// read the working as a turn cut off and tell the next process its turn was interrupted. So the
-// dropped compaction stays on the machine for that record alone until the let-go clears it
-// (Machine.lostCompaction, endState), and a second gone verdict over the same dead process,
-// which finds no compaction in flight, leaves it as it is.
+// It is kept on the machine (Machine.lostCompaction) for three readers. The first is endState,
+// which reads it, as it reads compacting, to tell the working the compaction left from a turn's
+// for each of its own readers: the record of what the process's end cut off (recordEnd), the
+// controller keeper's end of a turn open past its bound (endTurnPastBound) and the stall
+// backstop's end of a stalled turn (backstopStalledTurn). The record runs after the drop: in the
+// death or the displacement that follows it, and again at the let-go, which a parked relaunch
+// makes at the wake's turn. The compaction put the claim in working with no turn running
+// (compactStart), and with nothing left to say so that record would read the working as a turn
+// cut off and tell the next process its turn was interrupted. The second is the fence, which
+// keeps on it the compaction's end that comes while it is dropped (Machine.fence,
+// compacting.ended). The third is a verdict over the same process that finds it running after
+// all, which ends the death and gives the claim the compaction back (returnDroppedCompaction).
+// So the dropped compaction stays on the machine until a turn starts over the claim
+// (turnStarted, turnStartedWhileBusy), a turn's end takes the claim out of working (turnEnded),
+// the let-go clears it (letGo) or a running verdict gives it back; a second gone verdict over
+// the same dead process, which finds no compaction in flight, leaves it as it is.
 //
-// What the drop gives up is the compaction's one reader that is not its end or that record: a
-// late agent_end from the dead connection is no longer recorded on the compaction
-// (turnStartedWhileBusy, turnEnded) but read as the end of the claim's own turn, which writes the
-// turn's end line and idles the claim. Nothing is sent on it, since every send of a claim whose
-// launch waits its turn waits with it (sendPending's launchWaits), and the wake's turn relaunches
-// an idle claim exactly as it relaunches a working one. The record then reads the idle claim as
-// it stands.
+// What the drop gives up is the compaction's one reader that is not its end, endState, the fence
+// or the running verdict: a late agent_end from the dead connection is no longer recorded on the
+// compaction (turnStartedWhileBusy, turnEnded) but read as the end of the claim's own turn, which
+// writes the turn's end line and idles the claim. Nothing is sent on it, since every send of a
+// claim whose launch waits its turn waits with it (sendPending's launchWaits), and the wake's turn
+// relaunches an idle claim exactly as it relaunches a working one. The record then reads the idle
+// claim as it stands.
 func (m *Machine) compactionLostProcess() {
 	if m.compacting != nil {
 		m.lostCompaction, m.compacting = m.compacting, nil
 	}
+}
+
+// returnDroppedCompaction gives the claim back the compaction a gone verdict dropped with its
+// process (compactionLostProcess, Machine.lostCompaction), where a verdict of kind finds that
+// process running after all. The death was false, so the compaction ran over a live session, and
+// its end owes the claim what the end of a compaction no death touched owes it: the claim back in
+// the state the compaction took it from, over the same process at the same generation, and the
+// task it owes sent again (compactEnded). Its callers are the two places a running verdict is
+// read, judge and ReadProcess, each after what that verdict cleared is written (reportedProcess,
+// writeCleared): a clear whose write failed ends the verdict before this. Where the rule owes that
+// write, a later running verdict makes the return — for a compaction whose end is still to come,
+// the next report that finds the process running (judge) or the next read that finds it alive
+// (ReadProcess), and for a kept end, the next verdict of runtime.Alive, judge's or ReadProcess's.
+// Where the store refused it, the machine is built again from the store, which forgets the
+// dropped compaction, as a refused write of the give-back does (below).
+//
+// It gives nothing back where the verdict says the process is not running, where no compaction was
+// dropped or a turn has cleared it since — a turn that starts or ends over the claim says its
+// working is a turn's (turnStarted, turnStartedWhileBusy, turnEnded) — and where the claim holds
+// another compaction or has moved past the generation the dropped one was taken at.
+//
+// Where the compaction's end is still to come, the compaction is put back in flight at every
+// running verdict this is called with, so its end is the claim's own (ownsCompaction) and runs
+// compactEnded, and Machine.Compact answers as for a compaction that ran. That is memory only, as
+// the drop is. judge calls this at every running verdict, so the runtime's report puts the
+// compaction back at runtime.Alive and at a stale address alike: over a stale address judge
+// leaves the process to a launch already waiting over it or repoints it, the compaction runs on
+// with its process until that relaunch lets the process go, and the task its end owes waits for
+// the relaunch's turn (sendPending's launchWaits). ReadProcess calls this at runtime.Alive alone
+// (its doc says why).
+//
+// Where the end came while the compaction was dropped, the fence answered it
+// ErrCompactProcessGone and kept it on the compaction (compacting.ended), and the claim is given
+// back with that end here: compactEnded's give-back (compactionOver), which writes the claim and
+// sends the task it owes. That is made only at a verdict of runtime.Alive: a process at a stale
+// address is one a relaunch replaces (repoint, or a launch already waiting over it), and the task
+// waits for the relaunch's turn rather than going to the process that relaunch replaces. So over
+// a stale address the kept end stays on the machine until a turn starts or ends over the claim
+// (turnStarted, turnStartedWhileBusy, turnEnded) or the let-go of that relaunch clears it
+// (letGo), and the relaunch's ready sends the task (sendPending). The dropped compaction goes
+// from the machine at the give-back, as compactEnded takes the one in flight off it. A write the
+// store refused builds the machine again from the store (settleRefusal), which forgets the
+// dropped compaction: the claim stored working is then the one a restart reads, whose agent's
+// answer to the daemon's ask that it is in no turn ends that working and sends the task (build's
+// askFirst, askTurnOver).
+//
+// judge makes the give-back inside the frame Handle puts around every decision. ReadProcess makes
+// it outside Handle (outsideHandle), as StartedBy makes its start, so the give-back is framed here
+// as Handle frames a decision: a project pause's hold whose pause has ended is dropped and the
+// pending task settled before it (dropEndedPauseHold, settle), a settle that fails or leaves a
+// refusal standing makes no give-back and leaves the dropped compaction as it is, and the task is
+// settled again after it where no refusal stands.
+//
+// A held suspension that the give-back runs (ErrCompactSuspended) is no failure of the verdict:
+// it is the end's own answer, as at compactEnded, and its caller (Machine.Compact) was answered
+// already, ErrCompactProcessGone.
+func (m *Machine) returnDroppedCompaction(ctx context.Context, kind runtime.ObservationKind, outsideHandle bool) error {
+	lost := m.lostCompaction
+	if processReadOf(kind) != ProcessRuns || lost == nil || m.compacting != nil || lost.generation != m.claim.Generation {
+		return nil
+	}
+	if lost.ended == nil {
+		m.compacting, m.lostCompaction = lost, nil
+		return nil
+	}
+	if kind != runtime.Alive {
+		return nil
+	}
+	if outsideHandle {
+		m.dropEndedPauseHold()
+		if err := m.settle(ctx); err != nil {
+			return err
+		}
+		if m.refusal != nil {
+			return m.refusal.err
+		}
+	}
+	m.lostCompaction = nil
+	err := m.compactionOver(ctx, *lost, *lost.ended)
+	if errors.Is(err, ErrCompactSuspended) {
+		err = nil
+	}
+	if outsideHandle && m.refusal == nil {
+		err = errors.Join(err, m.settle(ctx))
+	}
+	return err
 }
 
 // compactStart takes the claim for a compaction: it is working until the compaction ends
@@ -431,11 +542,23 @@ func compactStart(m *Machine, ctx context.Context, _ Event) error {
 // CompactResponse) — would be false of both. The hold that runs here stops a process in no
 // turn, so what its let-go records reads the claim in the state the compaction gives it back
 // in (compacting.back, suspendHeldAtEnd), and the next process is not told a turn was cut off.
+//
+// The give-back is compactionOver's, which this end shares with a verdict that finds running
+// the process a gone verdict had dropped the compaction with, where the compaction's end came
+// while it was dropped (returnDroppedCompaction): the claim is given back one way whichever of
+// the two makes it.
 func compactEnded(m *Machine, ctx context.Context, ev Event) error {
-	ended := ev.(CompactEnded)
 	// The fence let this end through, so the claim holds the compaction it names (ownsCompaction).
 	run := *m.compacting
 	m.compacting = nil
+	return m.compactionOver(ctx, run, ev.(CompactEnded))
+}
+
+// compactionOver gives the claim back from run, the compaction that ended answers, which is off
+// the machine already: what compactEnded's doc says of the give-back is this. Its callers are
+// that end and a verdict that finds running the process of a compaction a gone verdict dropped,
+// with the end the fence kept on that compaction (returnDroppedCompaction).
+func (m *Machine) compactionOver(ctx context.Context, run compacting, ended CompactEnded) error {
 	m.disarm(TimerPromptRetry)
 	if ended.Compacted {
 		m.claim.ProviderErrorRun = 0

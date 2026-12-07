@@ -55,7 +55,7 @@ func (a *armedAtCall) record() {
 	a.decided = a.fake.Armed()
 }
 
-// lastDecision is what the row's clock held armed at the stub's last call.
+// lastDecision is what the auth service's clock held armed at the stub's last call.
 func (a *armedAtCall) lastDecision() []time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -166,24 +166,33 @@ func serviceToken(_ context.Context, raw string) (identity.Caller, error) {
 // in the server's own words, a connection with no credential not admitted, and a service's grant
 // served.
 //
-// One clocktest.Fake holds every moment of the admission and of --wait: the probe's wait, the
-// session's connection proof (signed at its client's Now), the stub broker's and the service
-// token's stamps, the auth service's checks of them (Deps.Now) and each request's decision budget
+// The service's clocktest.Fake holds the stub broker's and service token's stamps, the auth
+// service's checks of them (Deps.Now), and each request's decision budget and the heartbeat
 // (Deps.Clock). It starts five minutes behind the wall clock's present, read once, which is outside
 // the auth service's one-minute proof tolerance, so a proof signed on the wall clock is refused,
 // and inside every life of an hour, which the hub's own check of a user's expiry reads on the wall
-// clock. The fake moves only past --wait, once the connection was admitted and its subscribe
-// flushed, so issuance, signing and both checks read one moment and no budget ends unless a row
-// moves it.
+// clock. Each invocation gets a separate probe fake at the service fake's present for its session's
+// connection proof (signed at its client's Now) and --wait. Neither fake moves until the
+// connection was admitted and its subscribe flushed, so a session's issuance, signing and both
+// checks read one moment, and then each moves only to --wait's moment, 1 s, so no request's budget
+// ends while its decision runs.
 //
 // A served row reads, through the probe's flushed hook, that the connection had recorded no error
 // when its subscribe was flushed (nats.go records a refusal on its read loop before the PONG that
-// ends the flush), awaits --wait armed on the fake, moves the fake there and reads served. A
-// refused row receives the probe's answer with the fake never moved, so the refusal came through
-// the error handler, not at the wait's end. The session and service-grant rows also read, from the
-// auth service's stubs, that each request's budget was armed on the fake at the row's start plus
-// decideBudget's 1.5 s. Each row runs with the hook and again without it, since the hook decides
-// nothing.
+// ends the flush), awaits --wait armed on the probe fake, moves both fakes there and reads served.
+// A refused row receives the probe's answer with the probe fake never moved, so the refusal came
+// through the error handler, not at the wait's end. The session and service-grant rows also read,
+// from the auth service's stubs, that each request's budget was armed on the service fake at the
+// variant's start plus decideBudget's 1.5 s. Each served variant moves the service fake on by
+// --wait once its probe's wait is armed, so each budget-checked variant after the first starts
+// after the moment the service started: a budget armed from that moment, a stale reading of the
+// service's clock, fails the check from the second served variant on. The auth service's check that
+// the hub has given up on a request reads this fake too, carrying a reading of the hub's clock
+// forward on it, so from the first request to the last the fake must move less than the hub's
+// authorization timeout and hubWholeSeconds add up to, 4 s, or the auth service can drop a later
+// request and the probe report it not admitted: with --wait at 1 s, the served variants before the
+// last request move it 3 s. Each row runs with the hook and again without it, since the hook
+// decides nothing and runs before the probe arms --wait.
 func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 	at := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
 	fake := clocktest.New(at)
@@ -221,8 +230,8 @@ func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 		args   []string
 		exit   int
 		output []string
-		// decided is the stub that reads what the fake held armed during the row's decision, for
-		// a row whose budget it checks.
+		// decided is the stub that reads what the service fake held armed during the row's
+		// decision, for a row whose budget it checks.
 		decided func() []time.Time
 	}{
 		{"a session's own channel", []string{"--subscribe", "notifications.envoy.deliver.ses_a"}, exitServed,
@@ -242,6 +251,7 @@ func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 				hooked := variant.hooked
 				t.Run(variant.name, func(t *testing.T) {
 					start := fake.Now()
+					probeFake := clocktest.New(start)
 					flushedErr := make(chan error, 1)
 					var flushed func(error)
 					if hooked {
@@ -250,12 +260,12 @@ func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 					var stdout, stderr bytes.Buffer
 					done := make(chan int, 1)
 					go func() {
-						done <- run(fake, flushed, append([]string{"--servers", url, "--wait", wait.String()}, row.args...), getenv, &stdout, &stderr)
+						done <- run(probeFake, flushed, append([]string{"--servers", url, "--wait", wait.String()}, row.args...), getenv, &stdout, &stderr)
 					}()
 					exit, exited := 0, false
 					if row.exit == exitServed {
-						// --wait armed on the fake, or the probe's exit before it, as a probe the
-						// hub did not admit makes.
+						// --wait armed on the probe fake, or the probe's exit before it, as a probe
+						// the hub did not admit makes.
 						waitAt := start.Add(wait)
 						testwait.Until(t, "the probe's --wait armed for "+waitAt.Format(time.RFC3339Nano)+", or its exit", func() (string, bool) {
 							select {
@@ -264,14 +274,15 @@ func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 								return "the probe exited", true
 							default:
 							}
-							armed := fake.Armed()
-							return fmt.Sprintf("the fake holds timers due at %v", armed), slices.ContainsFunc(armed, waitAt.Equal)
+							armed := probeFake.Armed()
+							return fmt.Sprintf("the probe fake holds timers due at %v", armed), slices.ContainsFunc(armed, waitAt.Equal)
 						})
 						if !exited {
 							if hooked {
 								require.NoError(t, testwait.Receive(t, "the probe's flush of its subscribe", flushedErr),
 									"the connection had recorded an error when its subscribe was flushed")
 							}
+							probeFake.Set(waitAt)
 							fake.Set(waitAt)
 						}
 					}
@@ -280,14 +291,14 @@ func TestNatsprobeSaysWhatTheHubAnswered(t *testing.T) {
 					}
 					require.Equal(t, row.exit, exit, "stdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
 					if row.exit != exitServed {
-						require.Equal(t, start, fake.Now(), "the row's clock moved, so the answer may have come at the wait's end")
+						require.Equal(t, start, probeFake.Now(), "the probe's clock moved, so the answer may have come at the wait's end")
 					}
 					for _, line := range row.output {
 						require.Contains(t, stdout.String(), line)
 					}
 					require.NotContains(t, stdout.String()+stderr.String(), "tok-")
 					if row.decided != nil {
-						// decideBudget, 1.5 s, armed on the row's clock as the decision began.
+						// decideBudget, 1.5 s, armed on the service's clock as the decision began.
 						budget := start.Add(1500 * time.Millisecond)
 						require.True(t, slices.ContainsFunc(row.decided(), budget.Equal),
 							"the auth service's clock held %v during the decision, want the request's budget armed at %s", row.decided(), budget)

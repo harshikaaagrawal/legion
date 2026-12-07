@@ -11,7 +11,8 @@
  * each message it keeps. A `custom_message` entry is how the host writes a custom message, an
  * Envoy card among them, and is read back as the host's own `customMessageEntryMessage` rebuilds
  * it (`packages/tui/src/chat/transcript-entry.ts` at the pinned tag): `role: "custom"`, its type,
- * content, display, details and tag, stamped with the entry's time, which the host writes from the
+ * content, display, details and tag (and `startedTurn` on one that started a turn, which the
+ * stream does not read), stamped with the entry's time, which the host writes from the
  * message's own (`appendCustomMessageEntry`). Its content and details are read from the entry when
  * the stream asks for them, and only then: a card's details for its slot, its content for the
  * slot of a card that names no id, and both when `restore` copies a card it keeps. Any other entry

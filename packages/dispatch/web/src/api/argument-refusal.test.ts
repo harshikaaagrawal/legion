@@ -3,13 +3,13 @@ import { expect, test } from "bun:test";
 import { createApiClient, type DispatchApiClient } from "./client";
 
 // An argument the client itself refuses - a path parameter the route pattern has no value for
-// (`routeUrl`), a repository that is not `owner/repo` (`repoParams`) - reaches the caller as a
-// rejected promise, never as a synchronous throw, and no request is sent. A caller holds a
-// refusal on the promise the call answers with: the write store catches a refused write on the
-// promise the press returns, so a refusal thrown before any promise exists is caught nowhere and
-// the press hangs. Every method below reaches one of the two refusals in its own frame, by
-// building its URL there or by reading one of its arguments there, so each is held to that
-// contract by name.
+// (`routeUrl`), a repository that is not `owner/repo` (`repoParams`, `storedRepoParams`) -
+// reaches the caller as a rejected promise, never as a synchronous throw, and no request is
+// sent. A caller holds a refusal on the promise the call answers with: the write store catches
+// a refused write on the promise the press returns, so a refusal thrown before any promise
+// exists is caught nowhere and the press hangs. Every method below reaches one of the two
+// refusals in its own frame, by building its URL there or by reading one of its arguments
+// there, so each is held to that contract by name.
 
 /** One call of one method with an argument the client refuses, and the message the refusal
  *  carries. The call is held as a thunk so a method that refuses synchronously throws inside the

@@ -1,0 +1,13 @@
+kind: Changed
+body: |-
+  An issue version in Dispatch's keyword table of past text (`search_text_versions`) that a later
+  version of the same issue replaced now stores its spec's words once, since the spec version's
+  own vector already holds them: a background pass of the keyword fill narrows such versions,
+  those already stored included, and writes nothing while a process of an earlier build serves,
+  and a search at a past time answers as before. Before a rollback to a build before migration
+  `20261202072449_search_text_versions_spec`, run `envoy-dispatch keyword-versions-restore`,
+  which writes every narrowed version whole again, and roll back only once it exits 0 with
+  `failed=0`.
+time: 2026-12-02T12:59:17Z
+custom:
+    Issue: INFRA-7359

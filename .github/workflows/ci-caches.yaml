@@ -940,7 +940,8 @@ jobs:
           REF: ${{ github.ref }}
         run: .github/scripts/cache-superseded.sh build
 
-  # The elan home airlock-lean restores, keyed on the content of the lean-toolchain the model names.
+  # The elan home ci-job-formal-models.yaml's Lean legs and ci-results.yaml's job formal-models
+  # restore, keyed on the airlock model's Lean toolchain pin.
   # why: .github/ci-notes/ci-caches.md#the-elan-home
   elan:
     if: inputs.only != 'dispatch-builds'
@@ -964,8 +965,8 @@ jobs:
         uses: ./.github/actions/install-elan
 
       # The build is what downloads the toolchain lean-toolchain names, so the entry holds what
-      # airlock-lean will find rather than elan alone.
-      - name: Build what airlock-lean builds
+      # formal-models will find rather than elan alone.
+      - name: Build the airlock Lean model
         if: steps.elan-cache.outputs.cache-hit != 'true'
         run: lake build
         working-directory: packages/envoy/internal/cipher/proxyrules/lean

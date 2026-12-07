@@ -14,7 +14,11 @@
     "job's limit, measured from the script's header with headroom. A hosted row may carry",
     "`dispatch_only: true`: a label run and the nightly pass over it, and only a",
     "`workflow_dispatch` at a branch runs it, on that branch's head, since it runs the image of",
-    "its checkout's own commit, which a merge commit never has and main's head may not have yet."
+    "its checkout's own commit, which a merge commit never has and main's head may not have yet.",
+    "Such a row may also carry `head_worker_image: true` when its proof reads the worker image of",
+    "its checkout's own commit: e2e.yaml then has worker-image.yaml build that image before the",
+    "proof starts.",
+    "why: .github/ci-notes/ci-job-worker-image.md#why-a-kind-proof-dispatches-the-build-of-its-own-head-first"
   ],
   "hosted": [
     {
@@ -337,6 +341,17 @@
       "jj": true
     },
     {
+      "script": "delivery-rank.sh",
+      "go_version_file": "packages/daemon/go.mod",
+      "apt": ["tmux"],
+      "bun": false,
+      "omp": false,
+      "evidence_variable": "DELIVERY_RANK_EVIDENCE_DIR",
+      "timeout_minutes": 30,
+      "why_hosted": "Runs with CI's loopback pgvector service and a local nats-server. It fetches main for the base in a shallow checkout and builds both releases locally. No agents or deployed services.",
+      "jj": true
+    },
+    {
       "script": "stage1-skeleton.sh",
       "go_version_file": "packages/daemon/go.mod",
       "apt": ["tmux"],
@@ -399,9 +414,10 @@
       "omp": false,
       "evidence_variable": "SHARED_CLONE_EVIDENCE_DIR",
       "timeout_minutes": 75,
-      "why_hosted": "Run it from a checkout on an amd64 Linux host with docker, go, kubectl, curl, jq, zstd and a tar that supports --zstd, all on a GitHub-hosted ubuntu-24.04 runner, as bash scripts/e2e/shared-clone-kind.sh; it installs kind v0.33.0 by sha256, makes its own kind cluster with gVisor on the node image and busybox .github/ci-images.yaml copies by digest, which a GKE Autopilot cluster cannot (autogke-disallow-privilege refuses its privileged node container), and runs the worker image ghcr.io/cybermonklabs/legion-worker publishes for the checkout's own commit (sha-<12 hex of HEAD>), which needs no secret. It is dispatch_only: worker-image.yaml publishes that image for a pull request's head, and `gh workflow run e2e.yaml --ref <branch> -f script=shared-clone-kind` checks that head out, where a label run checks out the merge commit, for which no image is built, and the nightly main's head, whose image release.yaml builds only for a push whose paths call it, so the nightly cannot rely on the tag existing yet",
+      "why_hosted": "Run it from a checkout on an amd64 Linux host with docker, go, kubectl, curl, jq, zstd and a tar that supports --zstd, all on a GitHub-hosted ubuntu-24.04 runner, as bash scripts/e2e/shared-clone-kind.sh; it installs kind v0.33.0 by sha256, makes its own kind cluster with gVisor on the node image and busybox .github/ci-images.yaml copies by digest, which a GKE Autopilot cluster cannot (autogke-disallow-privilege refuses its privileged node container), and runs the worker image ghcr.io/cybermonklabs/legion-worker publishes for the checkout's own commit (sha-<12 hex of HEAD>), which needs no secret. It is dispatch_only: e2e.yaml's head-worker-image job waits on a worker-image.yaml run dispatched on the branch at its head (dispatching one when none is queued, running or succeeded), which publishes that image for the branch's head, and `gh workflow run e2e.yaml --ref <branch> -f script=shared-clone-kind` checks that head out, where a label run checks out the merge commit, for which no image is built, and the nightly main's head, whose image release.yaml builds only for a push whose paths call it, so the nightly cannot rely on the tag existing yet",
       "jj": false,
-      "dispatch_only": true
+      "dispatch_only": true,
+      "head_worker_image": true
     },
     {
       "script": "cache-remake-kind.sh",
@@ -411,9 +427,10 @@
       "omp": false,
       "evidence_variable": "CACHE_REMAKE_EVIDENCE_DIR",
       "timeout_minutes": 120,
-      "why_hosted": "Run it from an amd64 Linux checkout with docker, go, git, kubectl, curl, jq, zstd and tar with --zstd, all on a GitHub-hosted ubuntu-24.04 runner. As shared-clone-kind.sh does, it installs pinned kind and runs Agent Sandbox and gVisor. It runs two arms in turn, each on its own kind cluster. Both use the checkout head's worker image. The base driver restores the Sandbox runtime from the merge base that GitHub's anonymous compare gives. It needs no secret and is dispatch_only because the worker image is published for the branch's head, not the label run's merge commit.",
+      "why_hosted": "Run it from an amd64 Linux checkout with docker, go, git, kubectl, curl, jq, zstd and tar with --zstd, all on a GitHub-hosted ubuntu-24.04 runner. As shared-clone-kind.sh does, it installs pinned kind and runs Agent Sandbox and gVisor. It runs two arms in turn, each on its own kind cluster. Both use the checkout head's worker image. The base driver restores the Sandbox runtime from the merge base that GitHub's anonymous compare gives. It needs no secret and is dispatch_only because the worker image is built for the branch's head, by a worker-image.yaml run dispatched on the branch at that head, which e2e.yaml's head-worker-image job waits on, dispatching one when none is queued, running or succeeded, not for the label run's merge commit.",
       "jj": false,
-      "dispatch_only": true
+      "dispatch_only": true,
+      "head_worker_image": true
     },
     {
       "script": "issue-pod-start-kind.sh",
@@ -423,9 +440,10 @@
       "omp": false,
       "evidence_variable": "ISSUE_POD_START_EVIDENCE_DIR",
       "timeout_minutes": 120,
-      "why_hosted": "Run it from a checkout on an amd64 Linux host with docker, go, git, kubectl, curl, jq, zstd and a tar that supports --zstd, all on a GitHub-hosted ubuntu-24.04 runner, as bash scripts/e2e/issue-pod-start-kind.sh; as shared-clone-kind.sh does, it installs kind v0.33.0 by sha256 and makes its kind clusters with gVisor on the node image and busybox .github/ci-images.yaml copies by digest, which a GKE Autopilot cluster cannot. It runs two arms in turn on the one runner, each a cluster of its own starting two issue pods of rust-lang/crates.io-index: the base, its merge base with main, which it reads from GitHub's anonymous compare answer, and the head, each on the worker image ghcr.io/cybermonklabs/legion-worker publishes for that commit (sha-<12 hex>), which needs no secret; the volumes go to /mnt/legion-e2e, the runner's disk with room for them. It is dispatch_only, as shared-clone-kind.sh is: worker-image.yaml publishes the head's image for a pull request's head, and `gh workflow run e2e.yaml --ref <branch> -f script=issue-pod-start-kind` checks that head out, where a label run checks out the merge commit, for which no image is built, and the nightly main's head, whose image release.yaml builds only for a push whose paths call it",
+      "why_hosted": "Run it from a checkout on an amd64 Linux host with docker, go, git, kubectl, curl, jq, zstd and a tar that supports --zstd, all on a GitHub-hosted ubuntu-24.04 runner, as bash scripts/e2e/issue-pod-start-kind.sh; as shared-clone-kind.sh does, it installs kind v0.33.0 by sha256 and makes its kind clusters with gVisor on the node image and busybox .github/ci-images.yaml copies by digest, which a GKE Autopilot cluster cannot. It runs two arms in turn on the one runner, each a cluster of its own starting two issue pods of rust-lang/crates.io-index: the base, its merge base with main, which it reads from GitHub's anonymous compare answer, and the head, each on the worker image ghcr.io/cybermonklabs/legion-worker publishes for that commit (sha-<12 hex>), which needs no secret; the volumes go to /mnt/legion-e2e, the runner's disk with room for them. It is dispatch_only, as shared-clone-kind.sh is: e2e.yaml's head-worker-image job waits on a worker-image.yaml run dispatched on the branch at its head (dispatching one when none is queued, running or succeeded), which publishes the head's image, and `gh workflow run e2e.yaml --ref <branch> -f script=issue-pod-start-kind` checks that head out, where a label run checks out the merge commit, for which no image is built, and the nightly main's head, whose image release.yaml builds only for a push whose paths call it",
       "jj": false,
-      "dispatch_only": true
+      "dispatch_only": true,
+      "head_worker_image": true
     },
     {
       "script": "issue-pod-start-small-kind.sh",
@@ -435,9 +453,10 @@
       "omp": false,
       "evidence_variable": "ISSUE_POD_START_SMALL_EVIDENCE_DIR",
       "timeout_minutes": 120,
-      "why_hosted": "issue-pod-start-kind.sh --small: the same two arms, base and head, on the same runner and with the same tools, starting two issue pods of tmux/tmux in each, so a GitHub-hosted ubuntu-24.04 runner runs it as it runs that script, as bash scripts/e2e/issue-pod-start-small-kind.sh. It is dispatch_only for that script's reason: `gh workflow run e2e.yaml --ref <branch> -f script=issue-pod-start-small-kind` checks out the branch's head, for which worker-image.yaml publishes the head's image",
+      "why_hosted": "issue-pod-start-kind.sh --small: the same two arms, base and head, on the same runner and with the same tools, starting two issue pods of tmux/tmux in each, so a GitHub-hosted ubuntu-24.04 runner runs it as it runs that script, as bash scripts/e2e/issue-pod-start-small-kind.sh. It is dispatch_only for that script's reason: `gh workflow run e2e.yaml --ref <branch> -f script=issue-pod-start-small-kind` checks out the branch's head, for which e2e.yaml's head-worker-image job first waits on a worker-image.yaml run dispatched on the branch at that head (dispatching one when none is queued, running or succeeded), which publishes the head's image",
       "jj": false,
-      "dispatch_only": true
+      "dispatch_only": true,
+      "head_worker_image": true
     }
   ],
   "elsewhere": [
@@ -458,8 +477,16 @@
       "needs": "a devbox, from the operator's own session, or a Legion issue pod: tmux, docker (or, with none, legion-testpg, psql and go run's nats-server), Claude Code on PATH (or, with none, npm and the /opt/legion/claude-code pin it installs), Oh My Pi on a model route (LEGION_E2E_MODEL_ROUTE, with a gateway or a key file; in a pod key-file, the gateway's key file and LEGION_E2E_MODEL_BASE_URL the in-cluster model gateway), agent-secrets, and the smoke repository, written as the proof human: the operator's own session's gh, or, in a Legion issue pod, LEGION_E2E_PROOF_HUMAN_SECRET, a broker proxy profile of the proof human's App that the driver's gh alone runs through; with LEGION_E2E_REVIEW_APP_KEY_COMMAND the roles take the key route, two Apps, and without it, as in a pod, the proxy route, both roles the implement App through the secrets broker's airlock proxy (GITHUB_WRITE and GITHUB_READ narrowed to the smoke repository); in a Legion role's process the run first drops the role's own session store, agent directory, App tokens, Envoy and Dispatch from its environment"
     },
     {
+      "script": "claude-bridge-stop.sh",
+      "needs": "a Linux host with go, bun and bunx, the local Git object store with the commit named by --base, writable TMPDIR, and a real model key file (CLAUDE_BRIDGE_STOP_MODEL_KEY_FILE, default /var/run/model-gateway-key/key); optionally ANTHROPIC_BASE_URL for a model gateway. It runs the worker image's pinned Claude Code, two builds of the bridge and no database"
+    },
+    {
       "script": "clean-session-stop-tmux.sh",
       "needs": "a Legion pod: tmux, its own model route for both harnesses (LEGION_E2E_MODEL_BASE_URL, LEGION_E2E_MODEL_KEY_FILE, LEGION_E2E_MODEL_ID and LEGION_E2E_CLAUDE_MODEL), the worker image's Oh My Pi and Claude Code pin, and a loopback PostgreSQL (CLEAN_SESSION_STOP_PG_DSN); it starts its own NATS, listener and legion daemon"
+    },
+    {
+      "script": "codegraph-text.sh",
+      "needs": "a Legion issue pod or a host laid out as the worker image is: the pinned Oh My Pi (LEGION_OMP_PATH), bun with this repository's node_modules, the image's CodeGraph CLI at /opt/codegraph/bin/codegraph, git, and a loopback port for its model stand-in; with --tree it takes an installed @bopstack/pi-codegraph directory, and with --installed the worker image's own installed plugin tree under /opt/omp-plugins and its deployed legion profile under /home/legion/.omp/profiles/legion, which no GitHub-hosted runner carries"
     },
     {
       "script": "controller-sweep-kind.sh",
@@ -483,7 +510,7 @@
     },
     {
       "script": "dispatch-live-stop.sh",
-      "needs": "a full checkout containing the production dashboard commit (LIVE_STOP_OLD_WEB_COMMIT) and pull request base, a loopback PostgreSQL with pgvector (LEGION_TEST_PG_DSN), the pinned Oh My Pi and a Chromium Playwright can drive. It installs a pinned released pi-envoy for the older-client proof and needs no provider key"
+      "needs": "a full checkout containing the production dashboard commit (LIVE_STOP_OLD_WEB_COMMIT) and comparison bases, a loopback PostgreSQL with pgvector (LEGION_TEST_PG_DSN), the pinned Oh My Pi and Chromium. Default checks use a local stand-in model. Explicit claude-* checks also require the pinned real Claude Code through bunx, a real model gateway and mounted key file, and private tmux 3.5a for interactive cases. Compatibility checks require pre-change commit 5b588242a2ecb93bbdec78643e035dfe5dfa0dc0. The launcher selects the newest stable remote claude-envoy-vX.Y.Z tag during setup and uses its published sjawhar-claude-envoy-X.Y.Z.tgz package without an install or rebuild. It records the tag, source commit, download URL and archive SHA-256, and requires the package manifest name and version to match. The tmux proof runs three positive note cases and three separate note-only mutation controls, with five-minute delivery captures."
     },
     {
       "script": "dispatch-session-settings.sh",
@@ -528,6 +555,10 @@
     {
       "script": "repository-cache-burst-probe.sh",
       "needs": "the worker image and the Job repository-cache-burst-job.sh creates: it is that measurement's probe, not a proof of its own, and the harness writes it and the double's sources into the Job's command because a Job holds no checkout to read them from; it runs the image's own cache and provision against that double in three containers of one pod and judges nothing a runner could give it, bar its self-test, which runs on any Linux host with bash 4 or later, GNU coreutils, jq and awk"
+    },
+    {
+      "script": "role-holders-real-sessions.sh",
+      "needs": "a host with the memory for 59 Oh My Pi processes at once (mode \"\" starts that many real panes): the pinned Oh My Pi every pane runs (LEGION_OMP_PATH, an absolute executable), a loopback PostgreSQL with pgvector whose role creates Dispatch's database (LEGION_TEST_PG_DSN), go, git, jj, awk, tar, python3 and bun with this repository's node_modules; it installs the nats-server it needs with go install and builds Dispatch itself, and each pane's model is an HTTP stand-in of the driver's own, so it needs no model route, no tmux and no container"
     },
     {
       "script": "multi-repo-acceptance.sh",

@@ -155,14 +155,45 @@ export function routeUrl(pattern: string, params: object, query?: object): strin
   return query === undefined ? path : pathWithQuery(path, query);
 }
 
-/** `owner/name` as the two path parameters every route that addresses a repository names it in,
- *  read by the server's own rule (`parseGitHubRepository`): each half as the server stores it, in
- *  lower case and the name with one trailing `.git` trimmed. Anything the server would refuse
- *  throws, since it would build a URL addressing another repository or none. */
+const NOT_OWNER_REPO = "repository must be formatted as owner/repo";
+
+/** A stored name as the `{repo}` path parameter that addresses it. A route reads its
+ *  `{owner}/{repo}` through `refs.ParseGitHubRepo`, which trims one trailing `.git`, so a stored
+ *  name that itself ends in `.git` (`x.git`, which a typed `x.git.git` is stored as) takes one
+ *  more `.git` in the path, for that trim to take away. */
+function repoPathName(name: string): string {
+  return name.endsWith(".git") ? `${name}.git` : name;
+}
+
+/** `owner/name` as a person typed it, as the two path parameters every route that addresses a
+ *  repository names it in. The value is read by the server's own rule (`parseGitHubRepository`)
+ *  into the form the server stores, in lower case and with one trailing `.git` trimmed, and the
+ *  name goes into the path as `repoPathName` puts it, so the route's own read of the path gives
+ *  back that stored form. Anything the server would refuse throws, since it would build a URL
+ *  addressing another repository or none. */
 export function repoParams(repo: string): { owner: string; repo: string } {
   const repository = parseGitHubRepository(repo);
   if (repository === undefined) {
-    throw new Error("repository must be formatted as owner/repo");
+    throw new Error(NOT_OWNER_REPO);
   }
-  return { owner: repository.owner, repo: repository.name };
+  return { owner: repository.owner, repo: repoPathName(repository.name) };
+}
+
+/** A repository's stored name, as the two path parameters that address it. It takes the server's
+ *  stored form (`owner/name` as the server answers a source's `repo`): the name as it is, with no
+ *  `.git` trimmed first, since `owner/x.git` is a stored name of its own, goes into the path as
+ *  `repoPathName` puts it. A value in any other form throws: one whose path the rule, read as the
+ *  route reads it (`refs.ParseGitHubRepo`), does not give back as that same owner and name. */
+export function storedRepoParams(repo: string): { owner: string; repo: string } {
+  const slash = repo.indexOf("/");
+  if (slash !== -1) {
+    const owner = repo.slice(0, slash);
+    const name = repo.slice(slash + 1);
+    const params = { owner, repo: repoPathName(name) };
+    const read = parseGitHubRepository(`${params.owner}/${params.repo}`);
+    if (read !== undefined && read.owner === owner && read.name === name) {
+      return params;
+    }
+  }
+  throw new Error(NOT_OWNER_REPO);
 }

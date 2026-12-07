@@ -45,9 +45,10 @@ func webFixturePath(t *testing.T) string {
 	)
 }
 
-// webSnippetSentinels are the private-use characters ts_headline writes around what a search
-// matched, which api/search.go hands to DisplaySnippetJSON (markStart, markEnd there). A case
-// whose markdown holds them gains a snippet tree with the highlight mark over those runs.
+// webSnippetSentinels are U+E000 and U+E001, the first sentinel pair ts_headline writes around
+// what a search matched (searchSentinelLateralSQL in internal/dispatch/api/search.go), which the
+// search hands to DisplaySnippetJSON where the hit's text holds neither. A case whose markdown
+// holds them gains a snippet tree with the highlight mark over those runs.
 const (
 	webSnippetStart = "\uE000"
 	webSnippetStop  = "\uE001"
@@ -343,7 +344,7 @@ func webDisplayJSON(t *testing.T, markdown string, mode DisplayMode) json.RawMes
 func webSnippetJSON(t *testing.T, markdown string, mode DisplayMode) json.RawMessage {
 	t.Helper()
 	source := strings.NewReplacer(webSnippetStart, "", webSnippetStop, "").Replace(markdown)
-	snippet := SearchSnippet(markdown, source, webSnippetStart, webSnippetStop)
+	snippet := SearchSnippet(markdown, source, webSnippetStart, webSnippetStop, mode)
 	tree := DisplaySnippetJSON(snippet, webSnippetStart, webSnippetStop, mode)
 	if tree == nil {
 		t.Fatalf("the snippet of %q read into no tree", markdown)

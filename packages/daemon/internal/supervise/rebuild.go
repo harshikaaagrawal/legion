@@ -48,14 +48,48 @@ func (m *Machine) refused() error {
 // decision goes on over memory as it stands, and the first decision after the window makes the
 // write (repair). Every claim write asks it first: the writes through writeClaim, revive's
 // admission and ReleaseNames' release.
+//
+// The window holds back no claim write of a decision a person or the controller asked an end in
+// (asksAnEnd). It is the decision, not the end's own write: withheld answers by the event the
+// decision runs (Machine.Deciding), and handle sets that before the repair at the decision's
+// head, so the repair of an earlier owed write passes the window too. That repair writes what
+// memory already holds, which the window's end would write anyway, so such a decision makes at
+// most one write more than the request's own.
+//
+// The pacing is there so that a claim whose every write the store refuses tries one write in each
+// probe interval and starts no process. A request of a person's or the controller's makes one
+// write and one read of the row, and comes no faster than its asker. Holding one back costs what
+// the window was never for: the asker is answered that the claim's writes wait, the end is owed
+// in memory alone, and a daemon that stops inside the window loses it, leaving the row the claim
+// as it was — the session still listed in Dispatch, with no process behind it (the `stale` run of
+// scripts/e2e/role-holders-real-sessions.sh). A refusal the decision has already met still stands
+// above this: it is read first, so an asked end whose own write the store has just refused is not
+// sent twice in one decision.
 func (m *Machine) withheld() error {
 	if err := m.refused(); err != nil {
 		return err
 	}
-	if _, waits := m.writesWait(); waits {
+	if _, waits := m.writesWait(); waits && !asksAnEnd(m.Deciding()) {
 		return errWritesWait
 	}
 	return nil
+}
+
+// asksAnEnd is whether ev is an end a person or the controller asked of the claim: a stop or a
+// suspension their route originated (RequestStop.Asked, RequestSuspend.Asked), or the operator's
+// close, which only the operator's close route sends and so carries no flag. Every other event
+// is the daemon's own or the agent's, whatever source it names, and is paced by the window as
+// every decision of the daemon's own is.
+func asksAnEnd(ev Event) bool {
+	switch r := ev.(type) {
+	case RequestStop:
+		return r.Asked
+	case RequestSuspend:
+		return r.Asked
+	case RequestOperatorClose:
+		return true
+	}
+	return false
 }
 
 // writeClaim is write for a claim write (SortClaimWriteFailure names the seven): a write withheld
@@ -223,9 +257,10 @@ func (m *Machine) rereadWait() error {
 // outcome of another generation or of another delivery than the rebuilt claim's pending one is
 // stale, and one of that delivery at its generation is taken.
 //
-// The start parked at the issue pod's gate, the refresh credit and the wake wait the daemon was
-// told of stay in their fields: unlock gives them back against the claim the decision leaves, as it
-// does at the end of every decision (endPodPark, endRefreshLane, tellWakeQueue).
+// The start parked at the issue pod's gate, the refresh credit, the wake wait the daemon was told
+// of and the record of a logged join stay in their fields: unlock gives them back against the claim
+// the decision leaves, as it does at the end of every decision (endPodPark, endRefreshLane,
+// endLoggedWake, tellWakeQueue).
 func (m *Machine) giveBackHeld() {
 	m.disarmAll()
 	m.wake, m.relaunch = nil, nil
@@ -264,8 +299,8 @@ func (m *Machine) giveBackHeld() {
 //   - sentThrough: the stream's registration sequence goes on rising in this daemon's run.
 //   - answer, steppedAt, openCalls: what this daemon observed of the agent; the stall backstop's
 //     fence reads steppedAt.
-//   - podPark, refreshCredit, queueTold: kept to the end of the decision, and settled there by
-//     unlock against the rebuilt claim (giveBackHeld).
+//   - podPark, refreshCredit, queueTold, parkedWake: kept to the end of the decision, and settled
+//     there by unlock against the rebuilt claim (giveBackHeld, endLoggedWake).
 //   - askDelivered: a publish of an update round's ask that happened and whose mark the store
 //     refused (PublishUpdateAsk), which the row read again does not hold.
 //

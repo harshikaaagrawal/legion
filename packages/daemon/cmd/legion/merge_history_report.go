@@ -94,7 +94,7 @@ func runMergeHistoryReport(ctx context.Context, configPath, project string, repo
 			return fail("config", err)
 		}
 	}
-	cfg, err := config.LoadForValidation(configPath, nil)
+	cfg, err := config.LoadForLookup(configPath, nil)
 	if err != nil {
 		return fail("config", err)
 	}
@@ -132,7 +132,7 @@ func runMergeHistoryReport(ctx context.Context, configPath, project string, repo
 	if !candidates.read {
 		return 0
 	}
-	read, err := readMergeCandidates(ctx, configPath, report.Project, repos, st.Pool(), rows, candidates)
+	read, err := readMergeCandidates(ctx, cfg, report.Project, repos, st.Pool(), rows, candidates)
 	if err != nil {
 		printRefusal(stderr, name, err)
 		read.Unknown = true
@@ -157,7 +157,7 @@ func runMergeHistoryReport(ctx context.Context, configPath, project string, repo
 // judgment, which ends the run with its lines UNKNOWN rather than a guess. It writes nothing to the
 // database: the reads take the database's one merge read slot, the judge reads in a read-only
 // transaction, and none applies a fact.
-func readMergeCandidates(ctx context.Context, configPath, project string, repos []string, pool *store.Pool, rows []record.MergeHistoryRow, flags mergeCandidateFlags) (mergeCandidateReport, error) {
+func readMergeCandidates(ctx context.Context, cfg config.Config, project string, repos []string, pool *store.Pool, rows []record.MergeHistoryRow, flags mergeCandidateFlags) (mergeCandidateReport, error) {
 	report := mergeCandidateReport{}
 	for _, row := range rows {
 		if row.Class != record.MergeHistoryAnswered {
@@ -165,9 +165,13 @@ func readMergeCandidates(ctx context.Context, configPath, project string, repos 
 				Evidence: row.Evidence})
 		}
 	}
-	cfg, err := config.Load(configPath, nil)
-	if err != nil {
-		return report, err
+	apps := cfg.GitHubApps
+	if apps.Implement.AppID != "" {
+		var err error
+		apps, err = config.ResolveGitHubApps(apps)
+		if err != nil {
+			return report, err
+		}
 	}
 	if cfg.DispatchURL == "" || cfg.DispatchTokenFile == "" {
 		return report, errors.New("--read-candidates reads Dispatch with dispatch_url and dispatch_token_file, and the file names neither or not both")
@@ -186,7 +190,7 @@ func readMergeCandidates(ctx context.Context, configPath, project string, repos 
 	}
 	read := daemon.CensusRead{
 		Dispatch:  dispatch.New(cfg.DispatchURL, dispatch.BearerTransport(token, nil)),
-		Tokens:    appauth.New(cfg.GitHubApps, appauth.Options{BaseURL: flags.githubAPI}),
+		Tokens:    appauth.New(apps, appauth.Options{BaseURL: flags.githubAPI}),
 		GitHubAPI: flags.githubAPI,
 		Pool:      pool,
 		Engine:    workflow.New(daemon.ProjectRecords(project), workflow.Config{Project: project, RepositoryRenames: cfg.RepositoryRenames}, nil),

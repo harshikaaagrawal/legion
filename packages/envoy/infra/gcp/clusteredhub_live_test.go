@@ -309,6 +309,7 @@ func stringList(t *testing.T, v any) []string {
 // that includes it, clusters and runs JetStream within the store size; the budget; and the client
 // Service, on the nats port alone. No nats-box Deployment and no test Pod.
 func TestClusteredNatsHubChart(t *testing.T) {
+	t.Parallel()
 	r := renderClusteredHub(t)
 	s := r.settings
 	t.Logf("chart archive %s sha256 %s", r.archive, clusteredHubChartSHA256)
@@ -607,6 +608,7 @@ func autobindReuseOff(path string) error {
 // setting it cannot read. The absent row fails when a missing file is an error, as it was before;
 // the 1 and unreadable rows fail when the check accepts whatever it reads.
 func TestTheReservationsCheckReadsAMissingAutobindSettingAsZero(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	setting := func(name, value string) string {
 		path := filepath.Join(dir, name)
@@ -651,6 +653,7 @@ func reservePort(t *testing.T) int {
 // when the reservation leaves IPV6_V6ONLY on, the server rows when it drops SO_REUSEADDR or
 // listens, and the dial too when it listens.
 func TestReservedPortTakesAServerAndNoOtherBind(t *testing.T) {
+	t.Parallel()
 	port := reservePorts(t, 1)[0]
 	for _, other := range []struct {
 		name   string
@@ -660,10 +663,7 @@ func TestReservedPortTakesAServerAndNoOtherBind(t *testing.T) {
 		{"127.0.0.1", syscall.AF_INET, &syscall.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}},
 		{"::", syscall.AF_INET6, &syscall.SockaddrInet6{Port: port}},
 	} {
-		fd, err := syscall.Socket(other.family, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
-		require.NoError(t, err)
-		err = syscall.Bind(fd, other.addr)
-		_ = syscall.Close(fd)
+		err := bindWithoutReuse(t, other.family, other.addr)
 		require.ErrorIs(t, err, syscall.EADDRINUSE, "a bind of %s:%d without SO_REUSEADDR beside the reservation", other.name, port)
 	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -678,6 +678,20 @@ func TestReservedPortTakesAServerAndNoOtherBind(t *testing.T) {
 		require.NoError(t, listener.Close())
 	}
 	t.Logf("reserved port %d: binds without SO_REUSEADDR refused on 127.0.0.1 and ::, a dial refused, and a Go listener bound it twice", port)
+}
+
+// bindWithoutReuse attempts a plain bind without letting a concurrent fork inherit the socket.
+func bindWithoutReuse(t *testing.T, family int, addr syscall.Sockaddr) error {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(family, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	require.NoError(t, err)
+	defer syscall.Close(fd)
+	return syscall.Bind(fd, addr)
 }
 
 // reservePortsOn returns n TCP ports the kernel chose on host, an IPv4 address, each reserved as
@@ -709,6 +723,7 @@ func reservePortsOn(t *testing.T, host string, n int) []int {
 // server's exit. The every-address row fails when the reservation is on another address, the
 // server rows when it drops SO_REUSEADDR or listens, and the dial too when it listens.
 func TestAPortReservedOnAnAddressTakesItsServerAndNoOtherBind(t *testing.T) {
+	t.Parallel()
 	host := testport.LoopbackIP().String()
 	port := reservePortsOn(t, host, 1)[0]
 	at := func(ip net.IP) *syscall.SockaddrInet4 {
@@ -723,10 +738,7 @@ func TestAPortReservedOnAnAddressTakesItsServerAndNoOtherBind(t *testing.T) {
 		{host, at(net.ParseIP(host))},
 		{"0.0.0.0", at(net.IPv4zero)},
 	} {
-		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
-		require.NoError(t, err)
-		err = syscall.Bind(fd, other.addr)
-		_ = syscall.Close(fd)
+		err := bindWithoutReuse(t, syscall.AF_INET, other.addr)
 		require.ErrorIs(t, err, syscall.EADDRINUSE, "a bind of %s:%d without SO_REUSEADDR beside the reservation", other.name, port)
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(port))
@@ -786,7 +798,10 @@ func (s *hubServer) monitorJSON(path string, into any) error {
 	return getJSON("http://"+net.JoinHostPort(s.host, strconv.Itoa(s.monitor))+path, into)
 }
 
-var monitorClient = &http.Client{Timeout: 2 * time.Second}
+var monitorClient = &http.Client{
+	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	Timeout:   2 * time.Second,
+}
 
 func getJSON(url string, into any) error {
 	resp, err := monitorClient.Get(url)
@@ -1093,6 +1108,7 @@ func awaitLastSeqs(t *testing.T, ports []int, stream string, want int, value flo
 // no reconnect, while a session-user change is refused by every server's reload and takes effect
 // only on a restart, which is why the hub rolls its pods for one.
 func TestClusteredNatsHubCluster(t *testing.T) {
+	t.Parallel()
 	r := renderClusteredHub(t)
 	bin := t.TempDir()
 	tools := installTools(t, bin,

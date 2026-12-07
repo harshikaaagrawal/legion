@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sjawhar/envoy/internal/cipher/helper"
 )
@@ -250,11 +249,13 @@ func TestASignInIsPassedOverOnlyWhenItsEnrollmentIsNotLive(t *testing.T) {
 	}
 }
 
-// TestRenewReportsASignInThisMachineCannotRenewAndActsAsNoOtherSession: `renew`'s contract is to
-// report the enrollment the broker no longer holds (exit 76), so its chain never passes over the
-// sign-in: beside a live helper session it renews the sign-in's own enrollment, is refused for
-// good, and registers nothing.
-func TestRenewReportsASignInThisMachineCannotRenewAndActsAsNoOtherSession(t *testing.T) {
+func plainRenewSignInRefusal(person string) string {
+	return "agent-secrets renew: this is " + person + "'s sign-in. Their own agent-secrets commands keep it renewed by starting agent-secrets renew --sign-in. agent-secrets renew is for agent boxes and pods.\n"
+}
+
+// TestRenewRefusesAnEndedSignInAndActsAsNoOtherSession checks that plain renew refuses an ended
+// sign-in locally, without passing it over for a live helper session or contacting the broker.
+func TestRenewRefusesAnEndedSignInAndActsAsNoOtherSession(t *testing.T) {
 	t.Parallel()
 	binary := chainBinary(t)
 	r, broker := signInRig(t, binary)
@@ -262,22 +263,14 @@ func TestRenewReportsASignInThisMachineCannotRenewAndActsAsNoOtherSession(t *tes
 	r.withMetadata()
 	r.env["AGENT_SECRETS_HELPER_SOCK"] = liveHelperSession(t)
 
-	cmd := r.command("renew")
-	var out, errOut strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	c := startCall(t, r.command("renew"))
+	want := plainRenewSignInRefusal("ada@example.com")
+	if code, stderr := c.end(t), c.stderr.String(); code != 1 || stderr != want {
+		t.Fatalf("renew: exit %d, stderr %q; want exit 1 and %q", code, stderr, want)
 	}
-	stop := time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() })
-	defer stop.Stop()
-	_ = cmd.Wait()
-	code, stderr := cmd.ProcessState.ExitCode(), errOut.String()
-	if code != exitRenewRefused || !strings.Contains(stderr, "enrollment signin-enrollment permanently refused") {
-		t.Fatalf("renew: exit %d, stdout %q, stderr %q; want exit %d and the sign-in's enrollment refused for good", code, out.String(), stderr, exitRenewRefused)
-	}
-	assertPassedOver(t, stderr, "")
-	if broker.enrolled() != 0 || len(broker.exchanged()) != 0 || broker.selfReadCount() != 0 {
-		t.Fatalf("renew made %d enrollments, %d exchanges and %d enrollment reads; it renews the sign-in's own and nothing else", broker.enrolled(), len(broker.exchanged()), broker.selfReadCount())
+	if calls := broker.callCount(); calls != 0 {
+		t.Fatalf("renew made %d broker calls, including %d enrollments, %d exchanges and %d self reads; want none",
+			calls, broker.enrolled(), len(broker.exchanged()), broker.selfReadCount())
 	}
 }
 

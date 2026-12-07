@@ -1,0 +1,24 @@
+{
+	"Dir": "/work/fix/ignored",
+	"ImportPath": "example.com/fix/ignored",
+	"Name": "ignored",
+	"Root": "/work/fix",
+	"Module": {
+		"Path": "example.com/fix",
+		"Main": true,
+		"Dir": "/work/fix",
+		"GoMod": "/work/fix/go.mod",
+		"GoVersion": "1.27.3"
+	},
+	"Match": [
+		"./ignored/..."
+	],
+	"Stale": true,
+	"StaleReason": "build ID mismatch",
+	"GoFiles": [
+		"shared.go"
+	],
+	"IgnoredGoFiles": [
+		"part_windows.go"
+	]
+}

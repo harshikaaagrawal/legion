@@ -26,7 +26,8 @@ import (
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
 
-// The statements below are main's, frozen as literals with their expiry tests,
+// The statements below are main's (mainProxyGrantsOfEnrollmentQuery with the code's tie-break
+// added to its order by), frozen as literals with their expiry tests,
 // grantAndEnrollmentLive("g", "e"), credentialColumns and holdsForItsSession written out, so a
 // later edit of a helper cannot move the oracle.
 

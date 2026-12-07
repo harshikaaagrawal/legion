@@ -80,7 +80,6 @@ func ReleaseFile(workDir string) string {
 // when the instance is created, so a process that takes the work over receives exactly
 // what the process that started it was given.
 type Params struct {
-	// SideEffectFile is the file the activity appends its line to.
 	SideEffectFile string `json:"sideEffectFile"`
 	// ReleaseFile is the file whose appearance ends the activity's block.
 	ReleaseFile string `json:"releaseFile"`

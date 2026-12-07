@@ -1,0 +1,71 @@
+[
+  {
+    "schema": "job",
+    "conclusions": [
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required"
+    ]
+  },
+  {
+    "schema": "check-run",
+    "conclusions": [
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required"
+    ]
+  },
+  {
+    "schema": "check-suite",
+    "conclusions": [
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required",
+      "startup_failure",
+      "stale",
+      null
+    ]
+  },
+  {
+    "schema": "simple-check-suite",
+    "conclusions": [
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required",
+      "stale",
+      "startup_failure"
+    ]
+  },
+  {
+    "schema": "check-run-with-simple-check-suite",
+    "conclusions": [
+      "waiting",
+      "pending",
+      "startup_failure",
+      "stale",
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required"
+    ]
+  }
+]

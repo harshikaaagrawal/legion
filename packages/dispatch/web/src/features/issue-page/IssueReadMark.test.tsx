@@ -145,7 +145,7 @@ test("the end on screen writes nothing until the outline holds its reads, and th
       expect(page.client.getQueryData<UserState>(["user-state"])?.["CORE-1"]?.last_read_seq).toBe(1)
     );
     await waitFor(() => expect(getIssueEvents).toHaveBeenCalledTimes(1));
-    expect(listComments).toHaveBeenCalledWith("CORE-1");
+    expect(listComments.mock.calls[0]?.[0]).toBe("CORE-1");
     jest.useFakeTimers();
     try {
       // The end on screen for two seconds while the comments read is out.

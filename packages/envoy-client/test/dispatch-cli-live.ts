@@ -8,9 +8,9 @@ import { type DispatchStack, useDispatchStackDirectory } from "./dispatch-stack"
 // Dispatch server of this checkout, and the writes over the server's own routes that make what a
 // row writes about. The files are design-gate-advice.live.test.ts and
 // moved-approval-advice.live.test.ts, on a document write's advice, comment-mention.live.test.ts,
-// on a comment's --mention, and result-role.live.test.ts, on the role a recorded result stores;
-// each keeps the constants, the writes and the sentences that are its own, and reads the harness
-// they share from here.
+// on a comment's --mention, result-role.live.test.ts, on the role a recorded result stores, and
+// typed-block-insert.live.test.ts, on where a document insert lands; each keeps the constants, the
+// writes and the sentences that are its own, and reads the harness they share from here.
 
 const { PATH: SHELL_PATH, DISPATCH_CLI_ENTRY } = process.env;
 
@@ -106,6 +106,11 @@ export interface DispatchCliLive {
    * called it: every row that calls it is about the line a write that went through printed.
    */
   docEdit(issue: string, artifact: string, sentence: string): Promise<string>;
+  /**
+   * A document edit of `ops`, run through the real CLI entry as `docEdit` is, and the output it
+   * printed. A refusal, or anything on standard error, fails the row that called it.
+   */
+  docEditOps(issue: string, artifact: string, ops: readonly unknown[]): Promise<string>;
   /**
    * A read of one of the issue's documents, run through the real CLI entry as `docEdit` is, and
    * the summary it printed: the document's `Approval:` line among it. A refusal, or anything on
@@ -222,13 +227,11 @@ export function dispatchCliLive(options: DispatchCliLiveOptions): DispatchCliLiv
     return stdout.trimEnd();
   }
 
+  const docEditOps = (issue: string, artifact: string, ops: readonly unknown[]): Promise<string> =>
+    cli("doc-edit", issue, ["--artifact", artifact, "--ops-json", JSON.stringify(ops)]);
+
   const docEdit = (issue: string, artifact: string, sentence: string): Promise<string> =>
-    cli("doc-edit", issue, [
-      "--artifact",
-      artifact,
-      "--ops-json",
-      JSON.stringify([{ op: "insert", markdown: sentence, after: "end" }]),
-    ]);
+    docEditOps(issue, artifact, [{ op: "insert", markdown: sentence, after: "end" }]);
 
   const read = (issue: string, artifact: string): Promise<string> =>
     cli("read", issue, ["--artifact", artifact]);
@@ -244,5 +247,5 @@ export function dispatchCliLive(options: DispatchCliLiveOptions): DispatchCliLiv
     });
   };
 
-  return { asPerson, asMachine, createIssue, upload, docEdit, read, runAs, holdRoles };
+  return { asPerson, asMachine, createIssue, upload, docEdit, docEditOps, read, runAs, holdRoles };
 }

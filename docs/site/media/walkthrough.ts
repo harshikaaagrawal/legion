@@ -60,7 +60,6 @@ function run(command: string, args: readonly string[]): string {
   return result.stdout.toString();
 }
 
-/** A media file's duration in seconds, as ffprobe reads its container. */
 function duration(file: string): number {
   return Number(
     run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])
@@ -104,8 +103,6 @@ function writeRecording(frames: readonly ScreencastFrame[], from: number, to: nu
   const list = ["ffconcat version 1.0"];
   let last = "";
   for (const [index, frame] of frames.entries()) {
-    // A frame drawn before the recording starts is shown from its start; one drawn over in the
-    // same millisecond, or before the start, is never shown.
     const start = Math.max(frame.at, from);
     const end = Math.min(frames[index + 1]?.at ?? to, to);
     if (end <= start) continue;
@@ -125,7 +122,6 @@ function writeRecording(frames: readonly ScreencastFrame[], from: number, to: nu
   rmSync(dir, { recursive: true });
 }
 
-/** Records one browser section: the ready page, then its action, as one clip. */
 async function recordBrowserSection<Seeded>(
   browser: Browser,
   harness: Harness,
@@ -182,8 +178,6 @@ async function recordBrowserSection<Seeded>(
   }
 }
 
-/** Renders a `.cast` into a frame-sized clip: agg draws the GIF, ffmpeg letterboxes it. agg holds
- *  no final frame (`--last-frame-duration 0`) and keeps the recording's own pace. */
 function renderCast(cast: string, gif: string, out: string, window?: readonly [number, number]) {
   // biome-ignore format: a command's flags read as flag-value pairs
   run("agg", [
@@ -205,7 +199,6 @@ interface Caption {
   readonly text: string;
 }
 
-/** Captions for one narration line: one per sentence, timed by its share of the letters. */
 function captionsFor(text: string, start: number, length: number): Caption[] {
   const sentences = text.match(/[^.!?]+[.!?]*(\s+|$)/g)?.map((part) => part.trim()) ?? [text];
   const letters = sentences.reduce((sum, sentence) => sum + sentence.length, 0);
@@ -237,7 +230,6 @@ const file = positionals[0].endsWith(".ts")
   ? resolve(positionals[0])
   : join(WALKTHROUGHS, `${positionals[0]}.ts`);
 const name = basename(file, ".ts");
-// The walkthrough is named on the command line, so it is imported by the path given.
 const walkthrough = (await import(file)).default as Walkthrough<unknown>;
 const sections = walkthrough.sections;
 const ids = sections.map((section) => section.id);
@@ -253,7 +245,6 @@ const clipPath = (id: string) => join(work, `${id}.mp4`);
 const isCast = (section: BrowserSection<unknown> | CastSection): section is CastSection =>
   "cast" in section;
 
-// 1. Record. The browser sections run in order against one seeded harness.
 const browserSections = sections.filter(
   (section): section is BrowserSection<unknown> => !isCast(section)
 );
@@ -280,10 +271,6 @@ if (browserSections.length > 0) {
   });
 }
 
-// 2. Encode each section's recording as its clip and measure it. A recording runs from the lead-in
-//    to the end of the action, by the wall clock, so a cue's moment in the clip is its moment in
-//    the action plus the lead-in. The report sets the action's wall clock beside the recording's
-//    length and the frames the browser drew, the capture rate's record.
 interface Clip {
   readonly seconds: number;
   readonly note: string;
@@ -381,7 +368,6 @@ for (const [index, line] of lines.entries()) {
   }
   voiced.push({ file: speech, seconds: duration(speech) });
 }
-/** The indexes in `lines` of one section's lines, in the order the walkthrough lists them. */
 const linesOf = (section: number) =>
   lines.flatMap((line, index) => (line.section === section ? [index] : []));
 const refusals: string[] = [];
@@ -422,8 +408,6 @@ if (refusals.length > 0) {
   );
 }
 
-// 4. Lay each section's lines on a silent track the clip's length, at their moments and
-//    loudness-normalised; then concatenate the sections and write the captions.
 const sectionFiles: string[] = [];
 const captions = ["WEBVTT", ""];
 let offset = 0;

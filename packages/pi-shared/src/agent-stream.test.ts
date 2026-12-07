@@ -55,28 +55,43 @@ function assistant(timestamp: number, content: unknown[]) {
 
 describe("AgentStreamPublisher", () => {
   test("a streamed assistant reply is one message the viewer can key by id", () => {
-    const { advance, published, publisher } = harness();
+    const startAt = 1_000;
+    const interval = AGENT_STREAM_LIMITS.snapshotIntervalMs;
+    const { advance, published, publisher } = harness(startAt);
     publisher.noteViewer();
     publisher.record(SUBJECT, assistant(50, []), true);
-    advance(AGENT_STREAM_LIMITS.snapshotIntervalMs);
+    advance(1);
+    publisher.record(SUBJECT, assistant(50, [{ text: "H", type: "text" }]), true);
+    advance(interval - 1);
     publisher.record(SUBJECT, assistant(50, [{ text: "Hel", type: "text" }]), true);
-    advance(AGENT_STREAM_LIMITS.snapshotIntervalMs);
+    advance(interval);
     publisher.record(SUBJECT, assistant(50, [{ text: "Hello", type: "text" }]), false);
 
     const ids = new Set(
       published.map((frame) => (frame.kind === "message" ? frame.message.id : "tool"))
     );
     expect(ids.size).toBe(1);
+    expect(published.map((frame) => (frame.kind === "message" ? frame.message.at : null))).toEqual([
+      50, 50, 50,
+    ]);
+    expect(published.map((frame) => (frame.kind === "message" ? frame.publishedAt : null))).toEqual(
+      [startAt, startAt + interval, startAt + 2 * interval]
+    );
     expect(published.map((frame) => frame.seq)).toEqual([
       SEQ_START + 1,
-      SEQ_START + 2,
       SEQ_START + 3,
+      SEQ_START + 4,
     ]);
     const last = published.at(-1);
     expect(last?.kind === "message" && last.message.streaming).toBe(false);
     expect(last?.kind === "message" && last.message.parts).toEqual([
       { text: "Hello", type: "text" },
     ]);
+
+    advance(interval);
+    const [replayed] = publisher.replay("s1").frames;
+    expect(replayed).toMatchObject({ kind: "message", message: { at: 50 }, seq: last?.seq });
+    expect(replayed).not.toHaveProperty("publishedAt");
   });
 
   // The Agents page's guard on what a streamed row may say of a person's message reads this one
@@ -196,6 +211,7 @@ describe("AgentStreamPublisher", () => {
       toolCallId: "call-1",
       toolName: "bash",
     });
+    expect(result?.kind === "tool-result" && result.publishedAt).toBe(1_000);
   });
 
   test("a huge tool output is cut to the cap before it leaves the session", () => {

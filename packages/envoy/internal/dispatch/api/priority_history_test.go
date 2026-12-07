@@ -1,5 +1,5 @@
 // priority_history_test.go drives GET /api/v1/priorities/{id}/history (priorities.go) against
-// the database store/storetest's Open clones from this package's migrated template, through the
+// the database store/storetest's Open clones from the server's migrated template, through the
 // server the neighbouring tests drive (newTestServer, dispatchRequest), whose clock's moment the
 // test holds and moves (clocktest.WithNow), so the moment each act carries is known.
 //

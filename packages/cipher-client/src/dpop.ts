@@ -47,7 +47,10 @@ export const CONNECTION_PROOF_TARGET = "nats:connect";
 export interface ProofRequest {
   /** The HTTP method, uppercased into the `htm` claim. */
   readonly method: string;
-  /** The request's URL. Its query and fragment are dropped: `htu` is the target URI alone. */
+  /**
+   * The request's URL. Its user info, query and fragment are dropped: `htu` is the target URI
+   * alone.
+   */
   readonly url: string;
   /**
    * The access token this request presents under the DPoP scheme, which the proof names as `ath`,
@@ -84,9 +87,15 @@ export interface DpopKey {
   connectionProof(request: ConnectionProofRequest): string;
 }
 
-/** The `htu` claim for `url`: the target URI with no query and no fragment. */
+/**
+ * The `htu` claim for `url`: the target URI with no query and no fragment (RFC 9449 Section 4.2),
+ * and no user info, which an http(s) target URI never carries (RFC 9110 Section 4.2.4), so a
+ * password in the URL never goes out in a proof.
+ */
 function targetUri(url: string): string {
   const parsed = new URL(url);
+  parsed.username = "";
+  parsed.password = "";
   parsed.search = "";
   parsed.hash = "";
   return parsed.toString();

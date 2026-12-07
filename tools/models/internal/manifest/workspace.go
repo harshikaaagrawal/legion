@@ -373,6 +373,27 @@ func (w *GoWorkspace) Resolve(name string) (string, error) {
 	return filepath.Rel(w.root, resolved)
 }
 
+// ModulePins lists each workspace module's go.mod and go.sum, including
+// absent pins and the targets of linked pins. Resolve records the links
+// themselves in Inputs.
+func (w *GoWorkspace) ModulePins() ([]string, error) {
+	pins := make([]string, 0, 2*len(w.Directories))
+	for _, dir := range w.Directories {
+		for _, name := range [...]string{"go.mod", "go.sum"} {
+			pin := filepath.Join(dir, name)
+			read, err := w.Resolve(pin)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+			pins = append(pins, pin)
+			if err == nil && read != pin {
+				pins = append(pins, read)
+			}
+		}
+	}
+	return pins, nil
+}
+
 // workspace walks the closure of modules at root. For a tree, original is the
 // checkout it was copied from and reached the directories the walk reached
 // there, whose copies the tree holds as the copy plan made them.

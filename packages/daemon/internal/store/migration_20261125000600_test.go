@@ -21,8 +21,9 @@ const failedLooksRelease = "the release that backs a production check off a chec
 // header (migrations.WayBack), takes `wakeAt` off every queued check_wake row, which this release
 // writes and the release before refuses (DisallowUnknownFields), and leaves every other key and
 // every other kind's row as it stands; it drops the column and deletes the migration's version
-// row, so the roll-forward's Migrate applies the file again and adds the column again at 0. The
-// negative control is the store before the migration, whose table holds no such column.
+// row, so the roll-forward applies the file again and adds the column again at 0. The test
+// stops at this migration, because it exercises the prior release's upsert against this
+// release's schema, not against a later primary key. The store before it has no such column.
 func TestTheFailedLooksComeAtZeroAndTheirWayBackLetsThemComeAgain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -56,9 +57,7 @@ func TestTheFailedLooksComeAtZeroAndTheirWayBackLetsThemComeAgain(t *testing.T) 
 		t.Fatalf("the column before the migration = %v, want none", got)
 	}
 
-	if _, err := store.Migrate(ctx); err != nil {
-		t.Fatalf("migrate through the failed looks: %v", err)
-	}
+	migrateThrough(t, store, failedLooksVersion)
 	const counted = `select row(issue, looks, failed_looks)::text from production_checks order by issue`
 	if got, want := rowsAsText(t, store, counted), []string{"(LEGION-208,2,0)"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the checks after the migration (issue, looks, failed_looks) = %v, want %v: the check it found at 0", got, want)
@@ -98,9 +97,7 @@ func TestTheFailedLooksComeAtZeroAndTheirWayBackLetsThemComeAgain(t *testing.T) 
 		t.Fatalf("the queued rows after the way back = %q, want %q: wakeAt off each check_wake row, every other key and row kept", got, want)
 	}
 	upsert("LEGION-209", 2)
-	if _, err := store.Migrate(ctx); err != nil {
-		t.Fatalf("roll forward after the way back: %v", err)
-	}
+	migrateThrough(t, store, failedLooksVersion)
 	if got, want := rowsAsText(t, store, counted), []string{"(LEGION-208,3,0)", "(LEGION-209,2,0)"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the checks after the roll-forward = %v, want %v: the column again, at 0 on every check", got, want)
 	}

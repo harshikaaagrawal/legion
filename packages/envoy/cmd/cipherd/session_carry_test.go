@@ -387,6 +387,7 @@ func TestAPairedAccountsPodEnrolsUnderItsPairsNameAndReadsItsGrant(t *testing.T)
 		if holder, _ := sessionHolder(t, m.rig.db, pairedSession); holder != oldPrincipal {
 			t.Fatalf("after the refusal the name %s is held by %q, want the old account %q still", pairedSession, holder, oldPrincipal)
 		}
+		awaitLogCaughtUp(t, m.broker)
 		if takes := recordsWith(m.broker.Log(), enrollmentTookName, nil); len(takes) != 0 {
 			t.Fatalf("the broker logged %v, want no take: its refusal took nothing", takes)
 		}

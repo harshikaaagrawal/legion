@@ -403,7 +403,11 @@ func refusedByRecord[T any](owner *Client, denied func(sentAt time.Time) error, 
 			return got.value, got.err
 		case <-signal:
 			signal = owner.refusalSignal()
-			if denial := denied(sentAt); denial != nil {
+			denial := denied(sentAt)
+			if read := owner.signalledRecordRead; read != nil {
+				read(denial)
+			}
+			if denial != nil {
 				if release != nil {
 					go func() {
 						if got := <-answered; got.err == nil {

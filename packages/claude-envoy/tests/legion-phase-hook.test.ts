@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, jest, test } from "bun:test"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -757,6 +757,85 @@ test("a turn that ended on an API error carries no continuation, and is woken on
       lastMessage: "I pushed the branch.",
     })
   } finally {
+    await close()
+  }
+})
+
+test("a stop that ends a worker's turn reports its activity and arms the reminder at its pace, as StopFailure does", async () => {
+  const daemon = Promise.withResolvers<Response>()
+  const reportStarted = Promise.withResolvers<void>()
+  const { endpoint, reports, asked, inbox, close } = await harness({
+    claim: implementer,
+    activity: () => {
+      reportStarted.resolve()
+      return daemon.promise
+    },
+  })
+  try {
+    await endpoint.handle({ event: "UserPromptSubmit", prompt: "Implement LEGION-208." })
+    jest.useFakeTimers()
+    const stoppedAt = Date.now()
+    expect(endpoint.bridgeStopSettled("stopped")).toBeUndefined()
+    await reportStarted.promise
+    const wake = Date.parse(reports[0]?.activity.phase.nextReminderAt ?? "")
+    const pace = Number(QUICK_LIMITS["LEGION_STALL_REMINDER_MS"])
+    expect(wake).toBe(stoppedAt + pace)
+    jest.advanceTimersByTime(pace)
+    jest.useRealTimers()
+    await waitFor(async () => inbox.length === 1, "the usual reminder while activity is unanswered")
+    expect(inbox).toEqual([REMINDER])
+    expect(asked).toHaveLength(1)
+  } finally {
+    jest.useRealTimers()
+    daemon.resolve(new Response(null, { status: 204 }))
+    await close()
+  }
+})
+
+test("a stop that ends a worker's turn gives no Stop continuation", async () => {
+  const { endpoint, record, asked, inbox, close } = await harness({
+    claim: implementer,
+    record: recorded("active", 0),
+  })
+  try {
+    await endpoint.handle({ event: "UserPromptSubmit", prompt: "Implement LEGION-208." })
+    jest.useFakeTimers()
+    expect(endpoint.bridgeStopSettled("stopped")).toBeUndefined()
+    await Promise.resolve()
+    expect(asked).toEqual([])
+    expect(inbox).toEqual([])
+    expect(await record()).toMatchObject({ count: 0 })
+    jest.advanceTimersByTime(Number(QUICK_LIMITS["LEGION_STALL_REMINDER_MS"]))
+    jest.useRealTimers()
+    await waitFor(async () => inbox.length === 1, "the timer's own delivery")
+    expect(inbox).toEqual([REMINDER])
+  } finally {
+    jest.useRealTimers()
+    await close()
+  }
+})
+
+test("a stop answered nothing to stop, or one that did not take, changes nothing in the reminder", async () => {
+  const { endpoint, record, reports, asked, inbox, close } = await harness({ claim: implementer })
+  try {
+    await endpoint.handle({ event: "UserPromptSubmit", prompt: "Implement LEGION-208." })
+    const before = await record()
+    jest.useFakeTimers()
+    endpoint.bridgeStopSettled("nothing")
+    endpoint.bridgeStopSettled("not_taken")
+    jest.advanceTimersByTime(3 * Number(QUICK_LIMITS["LEGION_STALL_REMINDER_MS"]))
+    await Promise.resolve()
+    expect(await record()).toEqual(before)
+    expect(reports).toEqual([])
+    expect(asked).toEqual([])
+    expect(inbox).toEqual([])
+    jest.useRealTimers()
+    expect(await endpoint.handle({ event: "Stop", lastAssistantMessage: "Pushed." })).toEqual({
+      decision: "block",
+      reason: REMINDER,
+    })
+  } finally {
+    jest.useRealTimers()
     await close()
   }
 })

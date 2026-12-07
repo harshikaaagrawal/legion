@@ -14,6 +14,7 @@ import (
 // script is where a reader sees it, so that is where this test reads it. Its lines are counted,
 // so an empty script fails here rather than passing every absence.
 func TestClusteredNatsHubAdvertiserScriptHoldsNoDeadHealthGate(t *testing.T) {
+	t.Parallel()
 	template := deploymentPodTemplate(t, runClusteredHub(t, clusteredArgs()), clusteredTailnetName)
 	command := podContainer(t, template, "advertiser")["command"].([]any)
 	require.Len(t, command, 3, "the advertiser runs /bin/sh -c with one script")

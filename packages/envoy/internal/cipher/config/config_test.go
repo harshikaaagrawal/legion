@@ -458,29 +458,137 @@ func TestLoadRefusesALeaseAnOutageCanRunOut(t *testing.T) {
 	}
 }
 
-// TestLoadReadsTheLeaseTestSeconds pins BROKER_LEASE_TEST_SECONDS: unset it is 0, and
-// BROKER_LEASE_SECONDS holds; a whole number of seconds from 1 to 3600 is read, a lease the floor
-// refuses as BROKER_LEASE_SECONDS at the same sweep among them; anything else refuses the start
-// naming the variable.
-func TestLoadReadsTheLeaseTestSeconds(t *testing.T) {
-	if cfg, err := Load(env(validEnv())); err != nil || cfg.LeaseTestSeconds != 0 || cfg.LeaseSeconds != 900 {
-		t.Fatalf("Load with BROKER_LEASE_TEST_SECONDS unset = (test %d, lease %d, %v), want 0 and the default 900", cfg.LeaseTestSeconds, cfg.LeaseSeconds, err)
+// TestLoadReadsTheTestSecond pins BROKER_TEST_SECOND and the removal of BROKER_LEASE_TEST_SECONDS:
+// unset, TestSecond is 0, TimeUnit() is 1s, and production's lease floor holds (30/1 refused naming
+// 91 s); set in [1ms, 1s] outside a cluster, TestSecond and TimeUnit() hold the parsed duration,
+// 30/1 is accepted, and 3/1 is refused naming BROKER_LEASE_SECONDS and BROKER_SWEEP_SECONDS;
+// out-of-range, invalid or whitespace-only values are refused naming BROKER_TEST_SECOND and the
+// range; in a cluster (KUBERNETES_SERVICE_HOST set), both test and default (1s) values are refused
+// naming both variables; and the removed BROKER_LEASE_TEST_SECONDS is refused.
+func TestLoadReadsTheTestSecond(t *testing.T) {
+	if cfg, err := Load(env(validEnv())); err != nil || cfg.TestSecond != 0 || cfg.TimeUnit() != time.Second || cfg.LeaseSeconds != 900 {
+		t.Fatalf("Load with BROKER_TEST_SECOND unset = (TestSecond %v, TimeUnit %v, LeaseSeconds %d, %v), want 0, 1s, 900, nil",
+			cfg.TestSecond, cfg.TimeUnit(), cfg.LeaseSeconds, err)
 	}
+
 	e := validEnv()
 	e["BROKER_LEASE_SECONDS"], e["BROKER_SWEEP_SECONDS"] = "30", "1"
-	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_LEASE_SECONDS (30) is too short") {
-		t.Fatalf("Load(BROKER_LEASE_SECONDS=30, BROKER_SWEEP_SECONDS=1) = %v, want the floor's refusal", err)
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_LEASE_SECONDS (30) is too short") || !strings.Contains(err.Error(), "91 s") {
+		t.Fatalf("Load(BROKER_LEASE_SECONDS=30, BROKER_SWEEP_SECONDS=1) = %v, want production floor refusal naming 91 s", err)
 	}
+
 	e = validEnv()
-	e["BROKER_LEASE_TEST_SECONDS"], e["BROKER_SWEEP_SECONDS"] = "30", "1"
-	if cfg, err := Load(env(e)); err != nil || cfg.LeaseTestSeconds != 30 || cfg.LeaseSeconds != 900 {
-		t.Fatalf("Load(BROKER_LEASE_TEST_SECONDS=30, BROKER_SWEEP_SECONDS=1) = (test %d, lease %d, %v), want 30 read beside the default lease", cfg.LeaseTestSeconds, cfg.LeaseSeconds, err)
+	e["BROKER_TEST_SECOND"] = "50ms"
+	e["BROKER_LEASE_SECONDS"], e["BROKER_SWEEP_SECONDS"] = "30", "1"
+	if cfg, err := Load(env(e)); err != nil || cfg.TestSecond != 50*time.Millisecond || cfg.TimeUnit() != 50*time.Millisecond || cfg.LeaseSeconds != 30 || cfg.SweepSeconds != 1 {
+		t.Fatalf("Load(BROKER_TEST_SECOND=50ms, 30/1) = (TestSecond %v, TimeUnit %v, lease %d, sweep %d, %v), want 50ms, 50ms, 30, 1, nil",
+			cfg.TestSecond, cfg.TimeUnit(), cfg.LeaseSeconds, cfg.SweepSeconds, err)
 	}
-	for _, bad := range []string{"0", "3601", "thirty", "-1", "2.5"} {
+
+	e = validEnv()
+	e["BROKER_TEST_SECOND"] = "50ms"
+	e["BROKER_LEASE_SECONDS"], e["BROKER_SWEEP_SECONDS"] = "3", "1"
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_LEASE_SECONDS") || !strings.Contains(err.Error(), "BROKER_SWEEP_SECONDS") {
+		t.Fatalf("Load(BROKER_TEST_SECOND=50ms, 3/1) = %v, want refusal naming BROKER_LEASE_SECONDS and BROKER_SWEEP_SECONDS", err)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"1ms", time.Millisecond},
+		{"50ms", 50 * time.Millisecond},
+		{"1s", time.Second},
+		{" 50ms ", 50 * time.Millisecond},
+	} {
 		e := validEnv()
-		e["BROKER_LEASE_TEST_SECONDS"] = bad
-		if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_LEASE_TEST_SECONDS") {
-			t.Errorf("BROKER_LEASE_TEST_SECONDS = %q: err = %v, want a refusal naming the variable", bad, err)
+		e["BROKER_TEST_SECOND"] = tc.raw
+		cfg, err := Load(env(e))
+		if err != nil || cfg.TestSecond != tc.want || cfg.TimeUnit() != tc.want {
+			t.Errorf("BROKER_TEST_SECOND=%q: got (TestSecond %v, TimeUnit %v, %v), want (%v, %v, nil)",
+				tc.raw, cfg.TestSecond, cfg.TimeUnit(), err, tc.want, tc.want)
+		}
+	}
+
+	for _, bad := range []string{" ", "\t", "0s", "999us", "1001ms", "2s", "-50ms", "fifty"} {
+		e := validEnv()
+		e["BROKER_TEST_SECOND"] = bad
+		if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_TEST_SECOND") || !strings.Contains(err.Error(), "1ms") || !strings.Contains(err.Error(), "1s") {
+			t.Errorf("BROKER_TEST_SECOND=%q: err = %v, want refusal naming BROKER_TEST_SECOND, 1ms and 1s", bad, err)
+		}
+	}
+
+	for _, val := range []string{"50ms", "1s"} {
+		e := validEnv()
+		e["KUBERNETES_SERVICE_HOST"] = "34.118.224.1"
+		e["BROKER_TEST_SECOND"] = val
+		if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_TEST_SECOND") || !strings.Contains(err.Error(), "KUBERNETES_SERVICE_HOST") {
+			t.Errorf("BROKER_TEST_SECOND=%q in cluster: err = %v, want refusal naming BROKER_TEST_SECOND and KUBERNETES_SERVICE_HOST", val, err)
+		}
+	}
+
+	e = validEnv()
+	e["BROKER_LEASE_TEST_SECONDS"] = "30"
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_LEASE_TEST_SECONDS") || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "BROKER_TEST_SECOND") {
+		t.Fatalf("Load(BROKER_LEASE_TEST_SECONDS=30) = %v, want removed refusal naming BROKER_LEASE_TEST_SECONDS and BROKER_TEST_SECOND", err)
+	}
+}
+
+// TestLoadReadsTheProjectAccessTestFailureTTL pins BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL: unset,
+// it is 0; set in [1ms, 2s] beside BROKER_PROJECT_ACCESS_URL outside a cluster, it holds the parsed
+// duration; without BROKER_PROJECT_ACCESS_URL it is refused naming both; out-of-range, invalid or
+// whitespace-only values are refused naming it and the range; and in a cluster both test and
+// default (2s) values are refused naming both variables.
+func TestLoadReadsTheProjectAccessTestFailureTTL(t *testing.T) {
+	withProjectAccess := func() map[string]string {
+		e := validEnv()
+		e["BROKER_PROJECT_ACCESS_URL"] = "http://127.0.0.1:18084"
+		e["BROKER_PROJECT_ACCESS_TOKEN_FILE"] = "/run/stack/token"
+		return e
+	}
+
+	if cfg, err := Load(env(validEnv())); err != nil || cfg.ProjectAccessTestFailureTTL != 0 {
+		t.Fatalf("Load with BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL unset = (%v, %v), want 0, nil", cfg.ProjectAccessTestFailureTTL, err)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"1ms", time.Millisecond},
+		{"50ms", 50 * time.Millisecond},
+		{"2s", 2 * time.Second},
+		{" 50ms ", 50 * time.Millisecond},
+	} {
+		e := withProjectAccess()
+		e["BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL"] = tc.raw
+		cfg, err := Load(env(e))
+		if err != nil || cfg.ProjectAccessTestFailureTTL != tc.want {
+			t.Errorf("BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL=%q: got (%v, %v), want (%v, nil)",
+				tc.raw, cfg.ProjectAccessTestFailureTTL, err, tc.want)
+		}
+	}
+
+	for _, bad := range []string{" ", "\t", "0s", "999us", "2001ms", "3s", "-50ms", "fifty"} {
+		e := withProjectAccess()
+		e["BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL"] = bad
+		if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL") || !strings.Contains(err.Error(), "1ms") || !strings.Contains(err.Error(), "2s") {
+			t.Errorf("BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL=%q: err = %v, want refusal naming BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL, 1ms and 2s", bad, err)
+		}
+	}
+
+	e := validEnv()
+	e["BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL"] = "50ms"
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL") || !strings.Contains(err.Error(), "BROKER_PROJECT_ACCESS_URL") {
+		t.Fatalf("Load(BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL=50ms without URL) = %v, want refusal naming both variables", err)
+	}
+
+	for _, val := range []string{"50ms", "2s"} {
+		e := withProjectAccess()
+		e["KUBERNETES_SERVICE_HOST"] = "34.118.224.1"
+		e["BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL"] = val
+		if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL") || !strings.Contains(err.Error(), "KUBERNETES_SERVICE_HOST") {
+			t.Errorf("BROKER_PROJECT_ACCESS_TEST_FAILURE_TTL=%q in cluster: err = %v, want refusal naming both variables", val, err)
 		}
 	}
 }

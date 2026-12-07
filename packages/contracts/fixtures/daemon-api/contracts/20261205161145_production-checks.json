@@ -1,0 +1,65 @@
+{
+  "answers": [
+    {
+      "answer": "issue-record",
+      "addKeyPaths": [
+        "closeWait.productionChecks",
+        "closeWait.productionChecks.*",
+        "closeWait.productionChecks.*.generation",
+        "closeWait.productionChecks.*.merge",
+        "closeWait.productionChecks.*.nextLookAt",
+        "closeWait.productionChecks.*.openedAt",
+        "closeWait.productionChecks.*.outcome",
+        "closeWait.productionChecks.*.since",
+        "closeWait.productionChecks.*.state",
+        "productionChecks",
+        "productionChecks.*",
+        "productionChecks.*.last",
+        "productionChecks.*.lastWake",
+        "productionChecks.*.lastWake.at",
+        "productionChecks.*.lastWake.detail",
+        "productionChecks.*.lastWake.kind",
+        "productionChecks.*.lookOpen",
+        "productionChecks.*.looks",
+        "productionChecks.*.mergeCommit",
+        "productionChecks.*.nextWakeAt",
+        "productionChecks.*.openedAt",
+        "productionChecks.*.pullRequest",
+        "productionChecks.*.repo",
+        "productionChecks.*.role"
+      ]
+    },
+    {
+      "answer": "state",
+      "addKeyPaths": [
+        "issues.*.closeWait.productionChecks",
+        "issues.*.closeWait.productionChecks.*",
+        "issues.*.closeWait.productionChecks.*.generation",
+        "issues.*.closeWait.productionChecks.*.merge",
+        "issues.*.closeWait.productionChecks.*.nextLookAt",
+        "issues.*.closeWait.productionChecks.*.openedAt",
+        "issues.*.closeWait.productionChecks.*.outcome",
+        "issues.*.closeWait.productionChecks.*.since",
+        "issues.*.closeWait.productionChecks.*.state",
+        "issues.*.productionChecks",
+        "issues.*.productionChecks.*",
+        "issues.*.productionChecks.*.last",
+        "issues.*.productionChecks.*.lastWake",
+        "issues.*.productionChecks.*.lastWake.at",
+        "issues.*.productionChecks.*.lastWake.detail",
+        "issues.*.productionChecks.*.lastWake.kind",
+        "issues.*.productionChecks.*.lookOpen",
+        "issues.*.productionChecks.*.looks",
+        "issues.*.productionChecks.*.mergeCommit",
+        "issues.*.productionChecks.*.nextWakeAt",
+        "issues.*.productionChecks.*.openedAt",
+        "issues.*.productionChecks.*.pullRequest",
+        "issues.*.productionChecks.*.repo",
+        "issues.*.productionChecks.*.role"
+      ]
+    }
+  ],
+  "routes": [],
+  "answerRows": [],
+  "enumeratedRows": []
+}

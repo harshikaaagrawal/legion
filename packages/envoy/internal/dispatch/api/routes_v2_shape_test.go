@@ -641,12 +641,13 @@ func TestTheV2TableKeepsTheOneShape(t *testing.T) {
 	})
 }
 
-// v1ActionWordPaths are the rows of /api/v1 whose path holds an action word, each of which the
-// route map renames, and the ones merges of main added after it:
-// POST /api/v1/credential-requests/{id}/dismiss, whose /api/v2 route is the state write
+// v1ActionWordPaths are the rows of /api/v1 whose path holds an action word.
+// POST /api/v1/credential-requests/{id}/dismiss answers under /api/v2 as the state write
 // PUT /api/v2/credential-requests/{id}/state with {"state": "dismissed"}, and the two history
-// reads GET /api/v1/comments/{id}/history and GET /api/v1/messages/{id}/history, whose /api/v2
-// routes are GET /api/v2/comments/{id}/corrections and GET /api/v2/messages/{id}/corrections.
+// reads GET /api/v1/comments/{id}/history and GET /api/v1/messages/{id}/history as
+// GET /api/v2/comments/{id}/corrections and GET /api/v2/messages/{id}/corrections.
+// POST /api/v1/issues/{key}/nodes/{id}/settle, which settles a proposed node, is a row of /api/v1
+// alone.
 var v1ActionWordPaths = []string{
 	"DELETE /api/v1/me/asks/{id}/snooze",
 	"GET /api/v1/comments/{id}/history",
@@ -673,6 +674,7 @@ var v1ActionWordPaths = []string{
 	"POST /api/v1/credential-requests/{id}/approve",
 	"POST /api/v1/credential-requests/{id}/deny",
 	"POST /api/v1/credential-requests/{id}/dismiss",
+	"POST /api/v1/issues/{key}/nodes/{id}/settle",
 	"POST /api/v1/machine-logins/{id}/revoke",
 	"POST /api/v1/me/inbox/dismiss",
 	"POST /api/v1/me/inbox/read",
@@ -690,12 +692,13 @@ var v1ActionWordPaths = []string{
 
 // TestTheShapeRulesRefuseTheV1Rows is this file's /api/v1 half: three rules of R1, run on each v1
 // row read as a /api/v2 row at its path under /api/v2 with the columns of R1 its path and shape
-// decide (a v1 row declares none), refuse the action-word paths the route map lists, every list
-// that answers a bare array at a path the map keeps, and the 15 slug addresses. The action-word
-// rule reads the path alone. The envelope rule reads a GET answering a list at a kept path as a
-// collection. The one-address rule reads a path naming {slug} as an item of the noun before its
-// last wildcard, keyed by that wildcard, or as a collection of its last noun, in the /api/v2 table
-// with that row beside it.
+// decide (a v1 row declares none), refuse the action-word paths v1ActionWordPaths lists, every
+// list that answers a bare array at a path the map keeps, and the 16 slug addresses, among them
+// POST /api/v1/issues/{key}/artifacts/{slug}/premortem-convert. The
+// action-word rule reads the path alone. The envelope rule reads a GET answering a list at a kept
+// path as a collection. The one-address rule reads a path naming {slug} as an item of the noun
+// before its last wildcard, keyed by that wildcard, or as a collection of its last noun, in the
+// /api/v2 table with that row beside it.
 func TestTheShapeRulesRefuseTheV1Rows(t *testing.T) {
 	t.Parallel()
 	rules := map[string]shapeRule{}
@@ -749,13 +752,13 @@ func TestTheShapeRulesRefuseTheV1Rows(t *testing.T) {
 	t.Logf("a bare array at a path the map keeps, %d:\n%s", len(bare), strings.Join(bare, "\n"))
 	t.Logf("a lookup by a slug, %d:\n%s", len(slugs), strings.Join(slugs, "\n"))
 	if !slices.Equal(actions, v1ActionWordPaths) {
-		t.Errorf("the action-word rule refuses %v, want the paths the route map renames %v", actions, v1ActionWordPaths)
+		t.Errorf("the action-word rule refuses %v, want the paths v1ActionWordPaths lists %v", actions, v1ActionWordPaths)
 	}
 	if !slices.Equal(bare, lists) || len(bare) < 20 || !slices.Contains(bare, "GET /api/v1/issues") {
 		t.Errorf("the envelope rule refuses %d of the %d bare arrays at kept paths (%v), want every one, at least 20 with GET /api/v1/issues",
 			len(bare), len(lists), bare)
 	}
-	if !slices.Equal(slugs, slugAddresses) || len(slugs) != 15 {
-		t.Errorf("the one-address rule refuses %d of the %d slug addresses (%v), want every one of 15", len(slugs), len(slugAddresses), slugs)
+	if !slices.Equal(slugs, slugAddresses) || len(slugs) != 16 {
+		t.Errorf("the one-address rule refuses %d of the %d slug addresses (%v), want every one of 16", len(slugs), len(slugAddresses), slugs)
 	}
 }

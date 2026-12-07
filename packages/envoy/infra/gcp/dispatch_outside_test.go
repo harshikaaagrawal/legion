@@ -57,6 +57,7 @@ func requireRightAfter(t *testing.T, m *pulumitest.Mocks, after, name string) {
 // and the front door's pods, the front door's serve configuration and the registration set are
 // the defaults' own, since what serves the second origin is the deployment's and not built here.
 func TestDispatchPodWithOutsideSignInRendersBothSettings(t *testing.T) {
+	t.Parallel()
 	m, err := runDispatch(t, dispatchOutsideArgs(), true)
 	require.NoError(t, err)
 
@@ -75,6 +76,7 @@ func TestDispatchPodWithOutsideSignInRendersBothSettings(t *testing.T) {
 // anyone from outside, a tailnet Dispatch with no browser sign-in included. The origin is the one
 // the consumer gave, its port kept and a trailing slash trimmed, as Dispatch trims one.
 func TestDispatchOutsideInputsEachRenderTheirOwnSetting(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name                 string
 		args                 func() *gcp.DispatchArgs
@@ -119,6 +121,7 @@ func TestDispatchOutsideInputsEachRenderTheirOwnSetting(t *testing.T) {
 // and a name on the front door's own tailnet other than the front door's. The refusals are in
 // TestDispatchRefusesOutsideInputsItCannotServe.
 func TestDispatchOutsideOriginTakesEveryPlainHost(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{
 		"https://a.example.com",
 		"https://1outside.example.com",
@@ -140,6 +143,7 @@ func TestDispatchOutsideOriginTakesEveryPlainHost(t *testing.T) {
 // Without browser sign-in no Google client lists the second origin's callback, so the component
 // takes a host Google would refuse there, an IP address or a single label, as weborigin.Parse does.
 func TestDispatchOutsideOriginTakesAnyHostWithoutBrowserSignIn(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{"https://10.0.0.1", "https://dispatch", "https://dispatch-outside.example"} {
 		t.Run(origin, func(t *testing.T) {
 			args := dispatchTailnetWithoutSignInArgs()
@@ -154,6 +158,7 @@ func TestDispatchOutsideOriginTakesAnyHostWithoutBrowserSignIn(t *testing.T) {
 // setting, as the goldens of a deployment with sign-in on show for that mode
 // (TestDispatchPodWithoutOutsideInputsIsUnchanged).
 func TestDispatchOutsideSettingsAbsentInEveryModeWhenUnset(t *testing.T) {
+	t.Parallel()
 	for name, args := range map[string]func() *gcp.DispatchArgs{
 		"tailnet without sign-in": dispatchTailnetWithoutSignInArgs,
 		"sandbox":                 dispatchSandboxArgs,
@@ -182,6 +187,7 @@ func dispatchArgsWith(set func(*gcp.DispatchArgs)) func() *gcp.DispatchArgs {
 // table is held to the goldens on disk, so a pod golden added later without its fixture here
 // fails rather than escaping the check.
 func TestDispatchPodWithoutOutsideInputsIsUnchanged(t *testing.T) {
+	t.Parallel()
 	// Every committed golden of the app's pod rendered with the outside inputs unset, with the
 	// fixture it was committed for.
 	goldens := []struct {
@@ -224,6 +230,7 @@ func TestDispatchPodWithoutOutsideInputsIsUnchanged(t *testing.T) {
 // (TestDispatchRefusesAnNKeySeedInAPlainInput), and clusterOnly refuses both as it refuses every
 // input that configures Dispatch (TestDispatchClusterOnlyRefusesEveryDispatchInput).
 func TestDispatchRefusesOutsideInputsItCannotServe(t *testing.T) {
+	t.Parallel()
 	// weborigin.Parse's own test holds its whole table; the rows here that expect notOrigin hold
 	// that the component asks it and prefixes its refusal with the input's name.
 	const notOrigin = "outsideOrigin: must be an absolute http or https URL with no path, user, query or fragment, as an origin is (not echoed)"
@@ -327,6 +334,7 @@ func TestDispatchRefusesOutsideInputsItCannotServe(t *testing.T) {
 // own Construct, in a preview: outsideOrigin as a plain string and signInOutside as a plain
 // boolean, decoded and rendered as the direct path renders them.
 func TestConstructRendersTheOutsideInputsInAPreview(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["outsideOrigin"] = property.New(dispatchOutsideOrigin)
 	inputs["signInOutside"] = property.New(true)

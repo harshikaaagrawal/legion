@@ -186,7 +186,15 @@ func skipUnreadableSettlement(logger *slog.Logger, room string, err error) bool 
 // reconciles the ask blocks (planRepairs), writes the repairs into the room and stores what it
 // wrote (commitRepairs), and commits, with the document's version when the document reads
 // differently from the latest one (commitVersion).
+//
+// A settlement is made for no run of the command bar (store.WithRun): it saves what the room's
+// writers left in it, whoever they were, so it carries no run even when a request's context starts
+// it - an issue's close settles its documents first on the closer's (api's
+// settleIssueBeforeClose) - and none of its writes appends a changed_by_run tuple, as the room
+// timer's settlement on a background context appends none: its write phase's batch is built for
+// that context (store.NewWriteBatch), which carries no run.
 func (s *Service) settleRoomWithin(parent context.Context, room string, generation uint64, mayLoad bool) settleOutcome {
+	parent = store.WithRun(parent, "")
 	settle := &settlement{service: s, room: room, generation: generation}
 	// stoppedShort is the outcome of a settlement that stopped short with err having written
 	// nothing into the room: a retry, unless parent has ended, the document has been removed or
@@ -469,7 +477,7 @@ func (st *settlement) endOnRefusedUpdate() settleOutcome {
 // first read to its commit, so no append of the room is refused between the two reads. A refusal
 // the worker made before the settlement took the lock is the one the first read can miss: the
 // worker takes the mark after its refused transaction has released the lock. But it takes the
-// mark before it drops the update from the room's queue (StoreUpdateContext, finishUpdateClass).
+// mark before it drops the update from the room's queue (StoreUpdateStored, finishUpdateClass).
 // So when the settlement stores the room's updates, either that update is still queued, and the
 // gate refuses the settlement's own write (the first order), or it has gone, and its mark was
 // taken before, which the second read finds. A refusal of the room's parked bytes can take the

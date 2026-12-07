@@ -68,7 +68,7 @@ func statusHarnessOver(t *testing.T, over func(*statusRecorder) dispatch.Client,
 	for _, change := range configure {
 		change(&opts)
 	}
-	h.handler = NewServer("127.0.0.1", 8437, opts).Handler
+	h.serveWith(opts)
 	root := statusRoot
 	h.recordIssue(record.Issue{Key: statusRoot, Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Tree: statusRoot,
 		Project: testDispatchProject, Title: statusRoot, Phase: phase.Implementing, Generation: 1, Status: "in_progress", DispatchStatus: "in_progress",

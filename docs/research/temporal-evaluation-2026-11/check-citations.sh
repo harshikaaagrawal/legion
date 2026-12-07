@@ -229,8 +229,6 @@ readonly web_timeout=20
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 readonly script_dir
-# This script and the directory's README: the two prose homes of the coverage table,
-# which the self-test reads the table against.
 script_path="$script_dir/${BASH_SOURCE[0]##*/}"
 readonly script_path
 readonly coverage_readme="$script_dir/README.md"
@@ -244,8 +242,6 @@ die() {
 
 [[ -f "$repo_root/$repo_marker" ]] ||
 	die "$repo_root holds no $repo_marker, so it is not the Legion repository's root; run this script from its place in the repository"
-
-# --- the shapes a citation can take -------------------------------------------------
 
 # The backticks below are the markdown code spans a citation is written in, not command
 # substitution.
@@ -284,13 +280,9 @@ readonly experiment_max
 ((experiment_max > 0)) ||
 	die "no experiment transcript experiment-N-*.txt stands beside this script in $script_dir, so no experiment and no figure of one can be resolved"
 
-# --- counting -----------------------------------------------------------------------
-
 count_resolved=0
 count_unreachable=0
 count_failed=0
-# The document whose citations are being resolved, printed in every line below.
-# resolve_document sets it.
 document_label=''
 
 reset_counts() {
@@ -325,8 +317,6 @@ without_trailing_punctuation() {
 	done
 	printf '%s\n' "$text"
 }
-
-# --- resolving one citation of each kind --------------------------------------------
 
 # A Go declaration of NAME in FILE: a function, a method, a type, a var, a const, a
 # member of a grouped var, const or type, a struct field, or a method in an interface.
@@ -415,7 +405,6 @@ resolve_literal() {
 	fi
 }
 
-# The migration that creates TABLE, printed empty when none does.
 creating_migration() {
 	local table=$1
 	grep -lEi "^[[:space:]]*create table[[:space:]]+(if not exists[[:space:]]+)?${table}[[:space:]]*\(" \
@@ -435,7 +424,6 @@ resolve_table() {
 resolve_column() {
 	local text=$1 column=$2 table=$3 migration
 
-	# Added to the table later.
 	migration=$(grep -lEi "^[[:space:]]*alter table[[:space:]]+${table}[[:space:]]+add column[[:space:]]+${column}([[:space:]]|$)" \
 		-- "$repo_root/$migrations_dir"/*.up.sql 2>/dev/null | head -n 1 || true)
 	if [[ -n "$migration" ]]; then
@@ -443,7 +431,6 @@ resolve_column() {
 		return
 	fi
 
-	# Declared in the table's own create table.
 	migration=$(creating_migration "$table")
 	if [[ -z "$migration" ]]; then
 		report failed column "$text" "no migration under $migrations_dir creates $table"
@@ -528,8 +515,6 @@ readonly experiments_named_awk='
 	}
 '
 
-# Every experiment the document names, one number per line, each named once, whether
-# it was named on its own or in a plural naming several.
 experiment_mentions() {
 	awk "$experiments_named_awk"'
 	{
@@ -541,12 +526,6 @@ experiment_mentions() {
 	' <<<"$1"
 }
 
-# Prints one record per number a scope of the document attributes to an experiment:
-#
-#   <the experiment numbers of the scope, comma separated>\t<the number>\t<the scope>
-#
-# The scoping rule is the one the Figure paragraph at the head of this script states.
-# The same number attributed to the same experiments twice is one record.
 # shellcheck disable=SC2016  # the backticks below are markdown, not substitution
 experiment_figures() {
 	awk "$experiments_named_awk"'
@@ -651,7 +630,6 @@ resolve_experiment_figure() {
 	local numbers=$1 figure=$2 scope=$3 text detail digit transcript escaped pattern
 	local -a recorded=() searched=()
 	text="the figure $figure of experiment ${numbers//,/ or }"
-	# The figure as a number of its own: neither a digit nor a decimal point touches it.
 	escaped=${figure//./\\.}
 	pattern='(^|[^0-9.])'"$escaped"'([^0-9.]|$)'
 	for digit in ${numbers//,/ }; do
@@ -722,8 +700,6 @@ resolve_web() {
 	fi
 }
 
-# --- resolving a whole document -----------------------------------------------------
-
 # Prints one line per citation of the document given as the second argument, each line
 # naming the document by the label given as the first, and adds what it finds to the
 # three counts, which the caller resets. The same citation written twice is one
@@ -755,9 +731,6 @@ resolve_document() {
 		resolve_code "$match" "$path" "$ident"
 	done
 
-	# The same citation the other way round: the identifier first, its path in
-	# parentheses after it. It is read by the same resolver, so it prints the same
-	# lines and is refused for the same reasons.
 	mapfile -t matches < <(grep -oE "$code_reversed_pattern" <<<"$document" | sort -u)
 	for match in "${matches[@]}"; do
 		ident=${match#\`}
@@ -824,8 +797,6 @@ summary() {
 		"$count_resolved" "$count_unreachable" "$count_failed"
 }
 
-# --- what this gate does not read ---------------------------------------------------
-
 # The gate's own account of its gaps, held here once and printed by --coverage. The
 # header of this script and the directory's README state these lines in the same words,
 # and the self-test fails naming any line either prose home has dropped, so an account
@@ -834,8 +805,6 @@ summary() {
 # Each entry is the canonical phrase both prose homes must hold, a tab, and the line
 # --coverage prints, which holds that phrase.
 
-# The citation kinds no rule of this gate reads at all, read out of the patterns
-# resolve_document greps for above.
 readonly -a coverage_kinds=(
 	$'a dotted identifier with no path beside it\tA dotted identifier with no path beside it, in either order, is read by no rule here, because the documents write Temporal\'s `workflow.Sleep` and their own file names in the same shape and nothing in such a span says whether a file was meant.'
 	$'a span mixing a code citation with another kind\tA span mixing a code citation with another kind is read only in the part that matches.'
@@ -846,10 +815,6 @@ readonly -a coverage_kinds=(
 	$'a figure in a table cell\tA scope never crosses a table cell, so a figure in a table cell is not attributed to the experiment the neighbouring cell names.'
 )
 
-# Every exclusion that keeps a numeric token of a scope naming an experiment from being
-# read as a figure, walked branch by branch out of the two functions that hold them:
-# the address branch, the code-span branch with the token after it and the date branch
-# of sanitize, and the own-number branch and the length branch of figures.
 readonly -a coverage_figures=(
 	$'the experiment numbers of the scope itself\tThe experiment numbers of the scope itself are no figures of it, the 19 and the 20 of experiments 19 and 20 among them.'
 	$'a numeric token inside a code span\tA numeric token inside a code span is no figure.'
@@ -860,7 +825,6 @@ readonly -a coverage_figures=(
 	$'every numeric token after an unterminated code span\tEvery numeric token after an unterminated code span is no figure, because a backtick with no closing backtick after it blanks the rest of that line.'
 )
 
-# The coverage table, one line per thing this gate does not read.
 coverage_report() {
 	local entry
 	printf 'coverage: what this gate does not read. Its header and the directory'"'"'s README state these lines in the same words, and --self-test refuses a run where either has dropped one.\n'
@@ -883,13 +847,10 @@ header_prose() {
 		"$script_path"
 }
 
-# The directory's README the same way.
 readme_prose() {
 	awk '{ gsub(/[ \t]+/, " "); printf "%s ", tolower($0) }' "$coverage_readme"
 }
 
-# Every line the coverage table prints standing in both prose homes. Prints to standard
-# error the phrase of each line that does not, and where it is missing.
 coverage_stated_in_prose() {
 	local printed header readme entry phrase line missing=0
 	if [[ ! -f "$coverage_readme" ]]; then
@@ -931,9 +892,6 @@ coverage_stated_in_prose() {
 	((missing == 0))
 }
 
-# --- the negative control -----------------------------------------------------------
-
-# Every refusal this script claims, one citation each. None of these may resolve.
 broken_fixture() {
 	cat <<'EOF'
 A file that does not hold the identifier it is cited with:
@@ -965,7 +923,6 @@ EOF
 
 readonly broken_fixture_citations=14
 
-# Citations of this repository that resolve today, in each form the grammar allows.
 well_formed_fixture() {
 	cat <<'EOF'
 Code: (`packages/daemon/internal/record/store.go`, `record.Postgres.Enqueue`).
@@ -1063,9 +1020,6 @@ readonly -a web_transport_cases=(
 	$'18\tunreachable'
 )
 
-# Drives web_transport_verdict over that table, printing the verdict and the message of
-# each exit. Prints to standard error every exit that earned the wrong verdict and
-# every message that does not name the exit curl ended on.
 web_transport_verdicts_hold() {
 	local entry status want got verdict message wrong=0
 	for entry in "${web_transport_cases[@]}"; do
@@ -1177,8 +1131,6 @@ self_test() {
 	printf 'self-test: every broken citation these fixtures hold was refused and every well-formed one resolved, and every curl exit of the transport table earned its verdict, the host no name server resolves alone being a refusal, which is what the fixtures prove and no more; --coverage lists the citation kinds and the figures no rule here reads at all\n'
 	return 0
 }
-
-# --- the live documents -------------------------------------------------------------
 
 # Reads both documents before resolving either, so a document Dispatch will not read is
 # refused on its own rather than after a screenful of another document's citations.

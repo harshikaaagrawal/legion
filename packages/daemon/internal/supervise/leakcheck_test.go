@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/sjawhar/legion/daemon/internal/runtime"
 	"github.com/sjawhar/legion/daemon/internal/runtime/fake"
@@ -124,6 +125,9 @@ func TestALaunchTheLeakCheckRefusedCarriesItsCause(t *testing.T) {
 		h.wantState(StateFailed)
 		before := len(launchingWrites(h))
 
+		// The workflow's retry (RequestRetry) leaves the hour of the claim's failed launches
+		// (Claim.LaunchFailureTimes), which the refused tries filled, so it comes after that hour.
+		h.advance(time.Hour)
 		h.rt.ScriptSpawn(fake.SpawnResult{Err: errBoom})
 		h.must(RequestRetry{Claim: h.token})
 

@@ -1206,9 +1206,10 @@ const (
 // with no election held, drew no answer within its 5 s. A start that ended its wait on the new
 // leader's name lost its first publish too, while that leader had not yet applied its first entry
 // as leader (leaderNotServing). Its lines, the reconciliation's and those of its waits, go to
-// logger.
+// logger. The start's hang guard is startHangGuard unless ctx carries another, the client's own
+// (WithStartHangGuard, Client.ensureStream, withStartGuard).
 func ensureStreamWithConfig(ctx context.Context, logger *slog.Logger, js nats.JetStreamContext, cfg *nats.StreamConfig, defaultsAnUnsetCap bool, at streamEnsure) ([]string, error) {
-	ctx, cancel := hangGuard(ctx, startHangGuard)
+	ctx, cancel := hangGuard(ctx, startGuardOf(ctx))
 	defer cancel()
 	ctx = withReadLimit(ctx)
 	read, create := Stream+" STREAM.INFO", Stream+" STREAM.CREATE"
@@ -1322,6 +1323,25 @@ func ensureStreamWithConfig(ctx context.Context, logger *slog.Logger, js nats.Je
 		}
 	}
 	return update.sent.Subjects, nil
+}
+
+// startGuardKey is the context key of the start's hang guard a client's ensure of the stream arms
+// (withStartGuard).
+type startGuardKey struct{}
+
+// withStartGuard is ctx carrying guard as the start's hang guard ensureStreamWithConfig arms: the
+// client's own (WithStartHangGuard, Client.ensureStream), carried as its clock is (withWaitClock).
+func withStartGuard(ctx context.Context, guard time.Duration) context.Context {
+	return context.WithValue(ctx, startGuardKey{}, guard)
+}
+
+// startGuardOf is the start's hang guard ctx carries (withStartGuard), or startHangGuard when it
+// carries none or one of zero or less.
+func startGuardOf(ctx context.Context) time.Duration {
+	if guard, ok := ctx.Value(startGuardKey{}).(time.Duration); ok && guard > 0 {
+		return guard
+	}
+	return startHangGuard
 }
 
 // newerBuild reports whether info's stream carries the settings of a newer build, one that stamped
@@ -1477,10 +1497,11 @@ type streamUpdate struct {
 //     that does not is sent it again, for as long as ctx lasts, so an update the server dropped
 //     cannot fail the step at the caller's JetStream wait. Each send waits that MaxWait, a hang
 //     guard of one send, and the step ends on a server that never answers only when ctx does,
-//     which every caller bounds: a start's or a keeper pass's hang guard (startHangGuard), the
-//     session reaper's RequestTimeout. An update sent again while the one before it is still
-//     proposed is checked against that proposal (streamAssignmentOrInflight, v2.15.1), so a raise
-//     sent again stacks on the raise in flight rather than choosing another peer set;
+//     which every caller bounds: a start's or a keeper pass's hang guard (startHangGuard, unless
+//     WithStartHangGuard or withKeeperStepGuard set another), the session reaper's RequestTimeout.
+//     An update sent again while the one before it is still proposed is checked against that
+//     proposal (streamAssignmentOrInflight, v2.15.1), so a raise sent again stacks on the raise in
+//     flight rather than choosing another peer set;
 //   - a refusal of the update's subjects as overlapping an existing stream (overlapRefused), which
 //     every nats-server before v2.12.5 can give the later of two updates of one stream: the server
 //     reads the stream's assignment, releases its lock to check the new configuration, and then

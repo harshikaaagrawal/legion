@@ -1,0 +1,16 @@
+secretsprovider: awskms://alias/pulumi-secrets?region=us-east-1&awssdk=v2&profile=personal
+encryptedkey: AQICAHiEoHE1F53CTgw6HHRl74I+wPar+SGlbLwy4ZyoSuqlUAHtO1QQUBt0/vnuJ3h7YSidAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMU45PBcAV4DTsB5fDAgEQgDv31NQZnnAi30Q3mzzotpsuudwq738p76d7CKLWfKD2RyYhQwog8uxXOf/aIpQBgb2hLJm2B7A0kWXWKg==
+config:
+  legion-ci-cache:unpublished:
+    awsAccount:
+      secure: v1:2ZV16nMw9gerytKk:vIXUzMtMdmAJ/hEjF1mJ6cS9Dcb23swdAyoMEg==
+    checkRoleGoogleSubject:
+      secure: v1:/dvC0o2SDQfVi2Zq:p+JUcyjRseIiPPfoKDVP4BHFDmzlofaxGoXolqe0VEr4wC4cow==
+    bucket:
+      secure: v1:AiG/qlZXwNvUTOCd:/1jZ6eXBK6DNoVePAPRoH09oWlUgW1NdcPuLZj3Mx9zO63iwh2QAUOT37YLwNQ==
+    writerRole:
+      secure: v1:Jx/ceTFE3TBWT/2t:dFKCaBYRmcYhh1G66Gp8pVh11Po/ueycr7yizG4sCWCkN7lO4aY=
+    readerRole:
+      secure: v1:Q9ACjKwMPEY2jR9B:tpK1KJzSRmAmQBirDNPnTG/bcr19j1HqQKwHPfoPc0yWjQKWXos=
+    checkRole:
+      secure: v1:S8vV/pLr5HNZ2HXW:+3be9gl1eNuY5mS6ytfOM938MVkVHlr7HWjsSJzFMPmSQERASQ==

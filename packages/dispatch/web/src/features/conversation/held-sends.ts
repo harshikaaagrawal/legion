@@ -852,8 +852,9 @@ export class HeldSends {
     return held !== undefined && this.#writes.stop(held.id);
   }
 
-  /** Drops the refused send under `mutationKey`, its draft and refusal with it, and says whether
-   *  there was one. */
+  /** Drops the refused or still waiting send under `mutationKey`, its draft and refusal with it,
+   *  and says whether there was one. A send discarded before its first attempt never goes out, so
+   *  its press gives no mark: the store ends its run as the send ends (`endNamedWrite`). */
   discard(mutationKey: MutationKey): boolean {
     const held = this.get(mutationKey);
     return held !== undefined && this.#writes.discard(held.id);

@@ -13,7 +13,6 @@ import (
 	"github.com/cybermonklabs/legion/docs/research/temporal-evaluation-2026-11/prototype/internal/harness"
 )
 
-// The experiment's timings.
 const (
 	// Hold bounds the deliver step's wait for its release, so no run of this
 	// experiment can hang a process.
@@ -29,11 +28,6 @@ const (
 	shutdownTimeout = 5 * time.Second
 )
 
-// Run is experiment 9: a run recorded before the workflow's code changed, and a
-// process running the changed code let loose on it. It measures what DBOS does --
-// refuse, re-run, skip, or keep the two apart behind a version gate -- reading
-// DBOS's own tables at every stage, and then shows the supported way to make the
-// same change.
 func Run(ctx context.Context, cfg harness.Config) error {
 	if err := harness.RequirePostgresDSN(cfg); err != nil {
 		return err
@@ -82,7 +76,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("code-after-the-change", strings.Join([]string{StepPlan, StepReview, StepImplement, StepDeliver}, ", "))
 	harness.Fact("the-change", "one new step, "+StepReview+", inserted in the middle")
 
-	// 1. Record a run under the old code, and leave it unfinished.
 	child, err := startWorker(ctx, "oldcode", worker, cfg, schema, recorded, workDir)
 	if err != nil {
 		return err
@@ -116,12 +109,10 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	}
 	harness.Fact("sql-stranded-run", stranded)
 	harness.Fact("sql-stranded-run-steps", dbosx.StepNames(strandedSteps))
-	// Every run from here on finishes its last step at once.
 	if err := dbosx.Touch(release); err != nil {
 		return err
 	}
 
-	// 2. A process running the changed code, under the same executor id.
 	changed, err := dbosx.Open(ctx, dbosx.Options{
 		DSN: cfg.PostgresDSN, Schema: schema, AppName: AppName,
 		AppVersion: ChangedVersion, ExecutorID: ExecutorID, SkipMigrations: true,
@@ -164,7 +155,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("why-not-recovered-here",
 		"the executor id matched; only the version differed, and experiment 7 shows the same executor id with a matching version does recover")
 
-	// 3. The operator's obvious move: resume it.
 	if _, err := dbos.ResumeWorkflow[string](observer, recorded); err != nil {
 		return fmt.Errorf("resume %s: %w", recorded, err)
 	}
@@ -190,7 +180,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	harness.Fact("what-happens-to-a-pending-workflow-whose-code-moved-on",
 		"it sits: resume puts it back on the internal queue under its recorded version, and a process on another version never dequeues it, so it waits for a process on its own version or for an operator to restamp it")
 
-	// 4. Restamping it onto the running version, keeping the recorded prefix.
 	_, rewindWhileLive := dbos.RewindWorkflow[string](changed, recorded,
 		dbos.WithRewindStartStep(2), dbos.WithRewindApplicationVersion(ChangedVersion))
 	harness.Fact("rewind-refused-while-not-terminal", errText(rewindWhileLive))
@@ -318,7 +307,6 @@ func Run(ctx context.Context, cfg harness.Config) error {
 	return nil
 }
 
-// tookReview reports whether a run really ran the inserted step.
 func tookReview(steps []dbosx.Step) bool {
 	for _, step := range steps {
 		if step.Name == StepReview {
@@ -328,7 +316,6 @@ func tookReview(steps []dbosx.Step) bool {
 	return false
 }
 
-// listedError is the error DBOS recorded for a workflow, as the SDK hands it back.
 func listedError(ctx dbos.Context, workflowID string) string {
 	list, err := dbos.ListWorkflows(ctx, dbos.WithFilterWorkflowIDs(workflowID))
 	if err != nil {

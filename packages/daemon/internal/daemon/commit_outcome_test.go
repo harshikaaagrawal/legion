@@ -132,6 +132,7 @@ func newReconcileRig(t *testing.T) *reconcileRig {
 	putOutboxIssue(t, direct, record.NewStore(), record.Issue{Key: listedRoot, Tree: listedRoot, Project: "CAPTURE", Title: listedRoot,
 		Phase: phase.Admitted, Generation: 1, Status: "todo", Rank: "A", HandedOver: true, Repo: "acme/widgets", DefaultBranch: "main",
 		GitHubRepo: "acme/widgets", LastDispatchSeq: 1})
+	seedFixtureRank(t, direct, "CAPTURE", nil, []string{listedRoot}, []string{listedRoot})
 	return &reconcileRig{direct: direct, fault: fault, logged: logged, w: w, listing: listing}
 }
 
@@ -389,6 +390,8 @@ func TestAHeldReleaseWhoseCommitOutcomeIsUnknownReleasesOnceTheStoreAnswers(t *t
 	if !admission.Held() {
 		t.Fatal("Held() = false after the reconcile read a record behind Dispatch, want it held")
 	}
+	// Keep the release itself responsible for the grant, even while its commit reply is lost.
+	seedFixtureRank(t, direct, "CAPTURE", nil, []string{"LEGION-HELD", "LEGION-NEXT"}, []string{"LEGION-HELD", "LEGION-NEXT"})
 
 	// The id the hold-release poll gives this reading (pollHoldReleaseWith), so each retry below
 	// is the poll's own retry of the same reading.

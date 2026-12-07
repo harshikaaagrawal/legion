@@ -178,8 +178,8 @@ type waitAnswer struct {
 }
 
 // answerWait records that the act a (waitAnswer) answered root's wait now, which puts the root in
-// the waiting line (record.Waiting) — within its priority, among the issues whose work came back,
-// oldest first — and names the act in the task its architect resumes with (resumeTask). The
+// the waiting line (record.Waiting) — within its band of Dispatch's delivery rank, among the
+// issues whose work came back, oldest first — and names the act in the resume task (resumeTask). The
 // document the act was of is recorded beside the detail (record.Awaiting.AnsweredDocument, nil for
 // an act of none), so the resume names that document and asks whether that review is still the
 // person's word (SupersedingApproval) of the gate of its step and of a number, and not of the step

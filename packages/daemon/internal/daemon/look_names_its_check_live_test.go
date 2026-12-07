@@ -62,13 +62,23 @@ func TestLookNamesItsCheckLive(t *testing.T) {
 	l.walkSteps([]string{"implementer", "tester"})
 	tester := l.worker(claim.RoleTester)
 	opened, lookID := l.lookOpens(tester)
+	l.check("state-lists-the-open-check", func() {
+		got := state()
+		if len(got.ProductionChecks) != 1 || !got.ProductionChecks[0].OpenedAt.Equal(opened) || !got.ProductionChecks[0].LookOpen {
+			t.Fatalf("legion state --json productionChecks = %+v, want the open look of the check opened at %s", got.ProductionChecks, opened)
+		}
+		l.note("legion state --json lists the open production check at %s", opened.Format(time.RFC3339Nano))
+	})
 	l.check("control-client-look-unnamed", func() {
-		outcome := l.client(root, tester, "handoff_complete", map[string]any{"summary": "looked", "verdict": "pass"}, nil)
+		// Without check_opened_at the plugin prepares the tester's phase completion.
+		report := l.report(tester)
+		report["commit"] = stepRecordsHead
+		outcome := l.client(root, tester, "handoff_complete", map[string]any{"summary": "looked", "verdict": "pass"}, report)
 		if err := refused(outcome, http.StatusConflict, "CHECK_LOOK_NOT_SERVED"); err != nil {
 			t.Fatal(err)
 		}
 		got := state()
-		if got.Phase != phase.Done || got.Check == nil || got.Check.Looks != 1 || !got.Check.LookOpen || !got.Check.OpenedAt.Equal(opened) {
+		if got.Phase != phase.Verifying || got.Check == nil || got.Check.Looks != 1 || !got.Check.LookOpen || !got.Check.OpenedAt.Equal(opened) {
 			t.Fatalf("after unnamed report: phase %s, check %+v; want the named issue's first look still open", got.Phase, got.Check)
 		}
 		l.note("unnamed report: %s; legion state --json: look 1 still open at %s", outcome, got.Check.OpenedAt.Format(time.RFC3339Nano))
@@ -81,7 +91,7 @@ func TestLookNamesItsCheckLive(t *testing.T) {
 			t.Fatalf("named look's report: %v", err)
 		}
 		got := state()
-		if got.Phase != phase.Done || got.Check == nil || got.Check.Looks != 1 || got.Check.LookOpen || !got.Check.OpenedAt.Equal(opened) || !got.Check.NextWakeAt.Equal(wake) {
+		if got.Phase != phase.Verifying || got.Check == nil || got.Check.Looks != 1 || got.Check.LookOpen || !got.Check.OpenedAt.Equal(opened) || !got.Check.NextWakeAt.Equal(wake) {
 			t.Fatalf("after named report: phase %s, check %+v; want look 1 retired on its open check with next wake %s", got.Phase, got.Check, wake)
 		}
 		l.note("named report: %s; legion state --json: check open, lookOpen false, nextWakeAt %s", outcome, got.Check.NextWakeAt.Format(time.RFC3339Nano))

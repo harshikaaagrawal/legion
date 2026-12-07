@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+  A Dispatch boot whose last migration was a concurrent index build could leave the migration key
+  held after it had finished migrating, until Postgres had ended that build's connection. The boot
+  freed the key by closing the connection, which Postgres acts on only once the connection's server
+  process has exited, so a second boot that started then waited a pause for the key, and a boot
+  with more migrations after a build could wait on its own key and log that another runner held
+  it. A boot that applies a concurrent index build now frees the migration key before its next
+  migration and before it returns. Where it cannot free the key, its error now says so.
+time: 2026-11-29T02:55:03Z
+custom:
+    Issue: INFRA-6349

@@ -3,18 +3,23 @@
  * the draft stores keep the reader's typing for (`DRAFT_FIELDS` in `trees.ts`: `MentionComposer`,
  * the ask card's answer field and `AskReplyComposer`), and every item that changes where its
  * draft lives or ends its mount. `trees.ts` reads the address props, the conditionals, the keys,
- * the routes and the early returns from each mount up to `app.tsx`'s routes, or, for an ask's
- * field, up to its card or the box the Inbox reading pane draws its exchange in, walking up from
- * each mount and each place above one once (`walk.ts`); `forms.ts` reads the forms out of the
- * same walks, where the layout draws a field otherwise;
+ * the routes and the early returns from each mount up to the routes that `app.tsx` draws from
+ * `ROUTES` (`route-data.ts`), or, for an ask's field, up to its card or the box the Inbox reading
+ * pane draws its exchange in, walking up from each mount and each place above one once
+ * (`walk.ts`); `forms.ts` reads the forms out of the same walks, where the layout draws a field
+ * otherwise;
  * `lifetime.ts` adds one lifetime per mount, the tree ended and drawn again by a reload.
  * `composer-census.test.ts` holds every item to an entry of a draft matrix file's coverage list
  * (`coverage.ts`).
  *
- * The census fails closed: what it meets and cannot read, a field drawn in no component it reads
- * or a component element between a mount and the routes whose drawing it cannot follow, is
- * listed as unread (`Census.unread`), and the test fails on each, since a mount or an item may be
- * behind it.
+ * The census fails closed: what it meets and cannot read is listed as unread (`Census.unread`),
+ * and the test fails on each, since a mount or an item may be behind it. That is a field drawn in
+ * no component it reads, a component element between a mount and the routes whose drawing it
+ * cannot follow, a component above a mount that no element draws and that is no page of
+ * `ROUTES`, an entry of `ROUTES` whose component it cannot find, and an `app.tsx` with no
+ * `<Route>` in a map over `ROUTES` that it can read. The one exception is a component that
+ * `UNFOLLOWED_DRAWINGS` (`trees.ts`) names with where it is drawn and why the census cannot
+ * follow that drawing yet: a climb stops there, and an entry no climb stops at is unread itself.
  *
  * Each item is named by a key that no line number enters: the component whose code holds it,
  * the place it is about (a mount, by its host and the element it is, at the mount itself and in a

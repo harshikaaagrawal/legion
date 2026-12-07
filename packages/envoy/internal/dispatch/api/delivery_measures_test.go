@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sjawhar/envoy/internal/dispatch/delivery"
+	"github.com/sjawhar/envoy/internal/dispatch/delivery/deliverytest"
 	"github.com/sjawhar/envoy/internal/dispatch/delivery/measures"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
@@ -75,8 +76,10 @@ type measuresFixture struct {
 const measuresFixtureWindow = "from=2026-08-30T00:00:00Z&to=2026-09-27T20:00:00Z"
 
 // seedMeasuresFixture writes the fixture's settings, issues, pull requests, runs and jobs through
-// the same store calls intake and reconcile use, so Dispatch derives each PR's deploy from the
-// stored rows (containment.go FirstShippingApply) as it does in production.
+// the same store calls intake and reconcile use, and then each production apply's deploy and each
+// pull request's attribution to the first deploy created after its merge, which is the deploy that
+// holds it on the fixture's linear history (deliverytest.ShipAsALinearHistory), so Dispatch reads
+// each PR's deploy from the stored rows as it does in production.
 func seedMeasuresFixture(t *testing.T, database *store.Store) measuresFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -165,6 +168,7 @@ func seedMeasuresFixture(t *testing.T, database *store.Store) measuresFixture {
 			t.Fatalf("seed jobs of run %d: %v", run.RunID, err)
 		}
 	}
+	deliverytest.ShipAsALinearHistory(t, pool)
 	return fixture
 }
 
@@ -296,8 +300,10 @@ func TestGetDeliveryTimelineCarriesTheMeasuresOfItsWindow(t *testing.T) {
 // back. The expected numbers are the stored path's: the prototype's own computeDora over the PRs
 // with each deploy derived by the prototype's own containment from the fixture's runs
 // (`bun /tmp/plan567s23/dump-dora-stored.ts` from the prototype's web/), which is what Dispatch
-// derives from the stored rows; measures_test.go's TestComputeOnStoredContainment holds the same
-// set.
+// derives from the stored rows, but for the three lead times to production: acme/widgets#101,
+// merged at 12:00 on 2026-09-05, before the repository's first deploy (run 501's, at 13:00), is
+// shipped by that deploy and counts no lead time, so each of the three is over the other eleven
+// deployed PRs. measures_test.go's TestComputeOnStoredContainment holds the same set.
 func TestGetDeliveryMeasuresComputesTheFixture(t *testing.T) {
 	t.Parallel()
 	handler, database := newTestHandlerWithStore(t)
@@ -310,9 +316,9 @@ func TestGetDeliveryMeasuresComputesTheFixture(t *testing.T) {
 	}
 	assertMeasuresFloat(t, "deploy_frequency.per_day", result.DeployFrequency.PerDay, 0.17341040462427745)
 	assertMeasuresFloat(t, "deploy_frequency.with_prs_per_day", result.DeployFrequency.WithPRsPerDay, 0.17341040462427745)
-	assertMeasuresSpread(t, "merge_to_production", result.LeadTime.MergeToProduction, 510, 2736, 3840)
-	assertMeasuresSpread(t, "first_commit_to_production", result.LeadTime.FirstCommitToProduction, 1380, 2988, 4380)
-	assertMeasuresSpread(t, "opened_to_production", result.LeadTime.OpenedToProduction, 1260, 2874, 4320)
+	assertMeasuresSpread(t, "merge_to_production", result.LeadTime.MergeToProduction, 960, 2760, 3840)
+	assertMeasuresSpread(t, "first_commit_to_production", result.LeadTime.FirstCommitToProduction, 1440, 3000, 4380)
+	assertMeasuresSpread(t, "opened_to_production", result.LeadTime.OpenedToProduction, 1380, 2880, 4320)
 	assertMeasuresSpread(t, "opened_to_merge", result.LeadTime.OpenedToMerge, 330, 462, 1080)
 	assertMeasuresFloat(t, "rework_share", result.ReworkShare, 4.0/14)
 	if s := result.DeployRunSuccess; s.Concluded != 7 || s.ReachedProduction != 5 || s.Cancelled != 1 || s.Rate == nil {

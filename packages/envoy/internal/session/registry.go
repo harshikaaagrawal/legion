@@ -245,6 +245,16 @@ func (e SessionEntry) HostOrMachine() string {
 
 type SessionRegistryOption func(*sessionRegistryOpts)
 
+// sessionBucketRequestWait is the wait every JetStream request the session registry makes gets
+// unless a test sets another (WithSessionRequestWait), which no deployment does: the open, writes,
+// reads (Refresh, RefreshFromLeader), bucket age updates and the cache watcher all go through that
+// handle, while callers' own contexts bound them besides (bus.BoundedOn). The one exception is the
+// delete-marker read of a key a read found missing (bus.KeyValue.GetLatest, through readLatest): it
+// waits the request wait of the bus client that owns the handle's connection
+// (bus.WithRequestWait), or bus.RequestTimeout where none does, so a test whose rows reach it
+// gives that client the same wait.
+const sessionBucketRequestWait = 10 * time.Second
+
 type sessionRegistryOpts struct {
 	replicas          int
 	ttl               time.Duration
@@ -252,8 +262,11 @@ type sessionRegistryOpts struct {
 	liveWindow        time.Duration
 	goneHorizon       time.Duration
 	lastSeenRetention time.Duration
-	log               *slog.Logger
-	now               func() time.Time
+	// requestWait is the JetStream MaxWait OpenSessionRegistry gives its handle,
+	// sessionBucketRequestWait unless a test sets it (WithSessionRequestWait).
+	requestWait time.Duration
+	log         *slog.Logger
+	now         func() time.Time
 }
 
 func WithSessionReplicas(n int) SessionRegistryOption {
@@ -315,6 +328,22 @@ func WithSessionLogger(log *slog.Logger) SessionRegistryOption {
 // it past a session's TTL without waiting it out.
 func WithSessionClock(now func() time.Time) SessionRegistryOption {
 	return func(o *sessionRegistryOpts) { o.now = now }
+}
+
+// WithSessionRequestWait sets the JetStream MaxWait OpenSessionRegistry gives its handle, which
+// bounds every bucket open, read, write, age update and cache watch the registry makes on it,
+// sessionBucketRequestWait (10 s) unless a test sets it, except the delete-marker read of
+// GetLatest on a key that is missing, which waits the owning bus client's request wait
+// (bus.WithRequestWait) and bus.RequestTimeout where none owns the connection: a test whose rows
+// need each call answered sets the time left to its shared give-up here and on that client, so a
+// call the server answers late is not ended at 10 s. A d of zero or less keeps
+// sessionBucketRequestWait. No deployment sets it.
+func WithSessionRequestWait(d time.Duration) SessionRegistryOption {
+	return func(o *sessionRegistryOpts) {
+		if d > 0 {
+			o.requestWait = d
+		}
+	}
 }
 
 // cachedSession is a SessionEntry plus its local expiry deadline. JetStream
@@ -518,11 +547,11 @@ func (r *SessionRegistry) unlockAndNotify() {
 // OpenSessionRegistry opens the session bucket on conn, creating or raising it to the registry's
 // copies (bus.EnsureKeyValue) for as long as ctx lasts, and starts its cache.
 func OpenSessionRegistry(ctx context.Context, conn *nats.Conn, options ...SessionRegistryOption) (*SessionRegistry, error) {
-	opts := sessionRegistryOpts{replicas: 1, ttl: BucketMaxAge, liveWindow: LiveWindow, goneHorizon: GoneHorizon, lastSeenRetention: LastSeenMemory, now: time.Now}
+	opts := sessionRegistryOpts{replicas: 1, ttl: BucketMaxAge, liveWindow: LiveWindow, goneHorizon: GoneHorizon, lastSeenRetention: LastSeenMemory, requestWait: sessionBucketRequestWait, now: time.Now}
 	for _, o := range options {
 		o(&opts)
 	}
-	js, err := conn.JetStream(nats.MaxWait(10 * time.Second))
+	js, err := conn.JetStream(nats.MaxWait(opts.requestWait))
 	if err != nil {
 		return nil, err
 	}
@@ -1402,8 +1431,9 @@ func (r *SessionRegistry) Lookup(sessionID string) (SessionEntry, State) {
 // (bus.ErrRefused), `ses:bad` among them, which is outside nats.go's key alphabet and which an
 // earlier build or a direct bucket write could leave as a role holder. Any other error is a read
 // that did not answer, ctx's end among them: nats.go's KV read takes no context and waits out
-// the JetStream MaxWait (10 s), so Refresh stops waiting when ctx ends, or when the read's
-// connection is lost (bus.BoundedOn), and lets that read finish on its own.
+// the JetStream MaxWait (sessionBucketRequestWait, 10 s, unless a test sets another with
+// WithSessionRequestWait), so Refresh stops waiting when ctx ends, or when the read's connection
+// is lost (bus.BoundedOn), and lets that read finish on its own.
 //
 // A direct get of a clustered bucket is answered by any copy near enough to current, so this
 // read can report a record the bucket holds as missing while the copy answering catches up. A

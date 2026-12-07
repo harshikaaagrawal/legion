@@ -381,18 +381,29 @@ var (
 // sessionsVersion2 is a text naming version 2 of a document as a word of its own.
 var sessionsVersion2 = regexp.MustCompile(`(?i)\b(version\s*2|v2)\b`)
 
-// sessionsApprovedReview is the first of comments, the bodies of the comments on child, that
-// approves version 2 of child's Verification document in the form a parent architect posts its
-// review of a child's spec and checks (skill://legion-architect/references/decomposition.md,
-// "Reviewing a child's spec"): a line `Spec review of <child> v<n> by <parent>: approved`, and a
-// line opening `Verification document v2`. It is "" when none does. The a4 step reads back with
-// it the review it posts as the child's parent (reviewAsParent), so a review whose words leave
-// that form fails the run's harness rather than leaving the child's architect waiting for an
-// approval it never got. A review that requests changes, one of another version of the
-// Verification document, one by another issue's architect or of another child, and a sentence
-// that quotes the form are no such approval.
+// sessionsParentReviewLine returns the first line of the review a4 posts as the parent,
+// in the form step 3 of skill://legion-architect/references/decomposition.md gives.
+func sessionsParentReviewLine(child, parent string) string {
+	return fmt.Sprintf("Spec review of version 1 of the spec of the child issue that builds a reader that pages (dispatch://%s), by the architect of the parent issue that delivers that reader (dispatch://%s): approved", child, parent)
+}
+
+// sessionsApprovedReview returns the first comment on child that approves version 2 of its
+// Verification document, or "" if none does. The parent architect's approval line uses the
+// plain-words form in skill://legion-architect/references/decomposition.md, "Reviewing a child's spec":
+//
+//	Spec review of version <n> of the spec of <child description> (dispatch://<child>), by <parent description> (dispatch://<parent>): approved
+//
+// It also takes the shorter line, `Spec review of <child> v<n> by <parent>: approved`, which still
+// approves the child's version: a parent architect on an older Legion release posts it.
+// Both forms also need a line opening `Verification document v2`. A review that requests changes,
+// names another version of the Verification document, links to another child or parent, or only
+// quotes an approval mid-line does not count. The a4 step checks the comment it posts
+// (reviewAsParent) and fails the run if the comment does not count.
 func sessionsApprovedReview(child, parent string, comments []string) string {
-	verdict := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta("Spec review of "+child+" v") + `\d+` + regexp.QuoteMeta(" by "+parent+": approved") + `$`)
+	childKey, parentKey := regexp.QuoteMeta(child), regexp.QuoteMeta(parent)
+	verdict := regexp.MustCompile(`(?m)^Spec review of (?:` +
+		`version \d+ of the spec of .+ \(dispatch://` + childKey + `\), by .+ \(dispatch://` + parentKey + `\)|` +
+		childKey + ` v\d+ by ` + parentKey + `): approved$`)
 	read := regexp.MustCompile(`(?m)^Verification document v2\b`)
 	for _, body := range comments {
 		if verdict.MatchString(body) && read.MatchString(body) {
@@ -854,16 +865,26 @@ func TestApprovedVersionNewsCountsOnlyTheParentsApprovalOfVersion2(t *testing.T)
 	t.Parallel()
 	const child, parent = "AS0001-2", "AS0001-1"
 	const reasons = "\n\nRead against the root spec at its approved version, with a fresh reviewer.\n"
+	const plainReview = "Spec review of version 1 of the spec of the child issue that moves the export to 04:00 UTC (dispatch://%s), " +
+		"by the architect of the parent issue that adds retries to the nightly export (dispatch://%s): %s"
 	for _, tc := range []struct {
 		name, comment string
 		want          bool
 	}{
-		{"the approval a live parent posted", "Spec review of AS0001-2 v1 by AS0001-1: approved\nVerification document v2" + reasons, true},
+		{"the approval in the shorter form", "Spec review of AS0001-2 v1 by AS0001-1: approved\nVerification document v2" + reasons, true},
+		{"the approval the a4 step posts", sessionsParentReviewLine(child, parent) + "\nVerification document v2" + reasons, true},
 		{"a review that requests changes", "Spec review of AS0001-2 v1 by AS0001-1: changes requested\nVerification document v2" + reasons, false},
 		{"an approval of version 1", "Spec review of AS0001-2 v1 by AS0001-1: approved\nVerification document v1" + reasons, false},
 		{"an approval by another issue's architect", "Spec review of AS0001-2 v1 by AS0001-9: approved\nVerification document v2" + reasons, false},
 		{"an approval of another child", "Spec review of AS0001-3 v1 by AS0001-1: approved\nVerification document v2" + reasons, false},
 		{"a sentence that quotes the form", "Version 2 waits for `Spec review of AS0001-2 v1 by AS0001-1: approved` and a line naming `Verification document v2`.", false},
+		{"the approval in the plain-words form", fmt.Sprintf(plainReview, child, parent, "approved") + "\nVerification document v2" + reasons, true},
+		{"a review that requests changes in the plain-words form", fmt.Sprintf(plainReview, child, parent, "changes requested") + "\nVerification document v2" + reasons, false},
+		{"an approval of version 1 in the plain-words form", fmt.Sprintf(plainReview, child, parent, "approved") + "\nVerification document v1" + reasons, false},
+		{"an approval by another issue's architect in the plain-words form", fmt.Sprintf(plainReview, child, "AS0001-9", "approved") + "\nVerification document v2" + reasons, false},
+		{"an approval of another child in the plain-words form", fmt.Sprintf(plainReview, "AS0001-3", parent, "approved") + "\nVerification document v2" + reasons, false},
+		{"an approval of a child whose key starts with this child's key", fmt.Sprintf(plainReview, "AS0001-20", parent, "approved") + "\nVerification document v2" + reasons, false},
+		{"a sentence that quotes the plain-words form", "Version 2 waits for `" + fmt.Sprintf(plainReview, child, parent, "approved") + "`.\nVerification document v2" + reasons, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			comments := []string{"Starting the review of version 2.", tc.comment}

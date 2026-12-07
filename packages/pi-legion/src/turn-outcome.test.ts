@@ -364,7 +364,7 @@ test("a run stopped before appending a message posts its own outcome", async () 
 });
 
 // A job's result starts a run after the end the host published while it waited on that job, and
-// the host drops its saved end when the run starts (`agent-session.ts:6808-6811`). The cost cap can
+// the host drops its saved end when the run starts (`agent-session.ts:6992-6998`). The cost cap can
 // stop that run before its model call: its end carries the last
 // message of the end before it, and it is still the run's own end, not a republication.
 test("a run a job's result starts that appends no reply posts its own outcome", async () => {

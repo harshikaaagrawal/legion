@@ -24,6 +24,7 @@ import { useSyncExternalStore } from "react";
 
 import { applyDelta, applyRevs } from "../features/delivery/lib/applyDelta";
 import type { DeliveryFreshness } from "../features/delivery/lib/freshness";
+import type { SocketRoundTrip } from "../lib/timing-contract";
 import { runningBuild } from "./build";
 import { ApiError } from "./client";
 import { requireBuildReload } from "./event-compatibility";
@@ -148,6 +149,45 @@ export interface EventsHandlers {
   onEvent(id: string, event: unknown): void;
 }
 
+interface MeasuredSocketRoundTrip extends SocketRoundTrip {
+  record(roundTripMs: number | undefined): void;
+  end(): void;
+}
+
+function createSocketRoundTrip(): MeasuredSocketRoundTrip {
+  let latest: number | undefined;
+  let ended = false;
+  const waiting = new Set<(roundTripMs: number | undefined) => void>();
+  const finish = (roundTripMs: number | undefined) => {
+    for (const done of waiting) {
+      waiting.delete(done);
+      done(roundTripMs);
+    }
+  };
+  return {
+    latest: () => latest,
+    waitForFirst(done: (roundTripMs: number | undefined) => void) {
+      if (ended || latest !== undefined) {
+        done(ended ? undefined : latest);
+        return () => {};
+      }
+      waiting.add(done);
+      return () => {
+        waiting.delete(done);
+      };
+    },
+    record(roundTripMs: number | undefined) {
+      if (ended || roundTripMs === undefined) return;
+      latest = roundTripMs;
+      finish(roundTripMs);
+    },
+    end() {
+      ended = true;
+      finish(undefined);
+    },
+  };
+}
+
 /** An agent live view's side of its subscription. */
 export interface AgentHandlers {
   onResponder(data: AgentStreamResponder): void;
@@ -155,7 +195,7 @@ export interface AgentHandlers {
    *  (`LiveAgentFrame`), so the handler checks it before it renders it. */
   onReplay(data: unknown): void;
   /** One frame the session published, unread by Dispatch as a replay is. */
-  onFrame(data: unknown): void;
+  onFrame(data: unknown, receivedAt: number, roundTrip: SocketRoundTrip): void;
   /** An error frame for this subscription. Terminal: the page drops the subscription and never
    *  sends it again. */
   onUnavailable(code: string, message: string): void;
@@ -263,6 +303,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
   const subs = new Map<string, Subscription>();
   const byHash = new Map<string, DeliverySubscription>();
   const listeners = new Set<(state: LiveSocketState) => void>();
+  let roundTrip: MeasuredSocketRoundTrip | undefined;
   let current: LiveSocketState = {
     state: "closed",
     since: null,
@@ -393,7 +434,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
     }
   };
 
-  const onAgent = (frame: LiveAgentFrame) => {
+  const onAgent = (frame: LiveAgentFrame, receivedAt: number, roundTrip: SocketRoundTrip) => {
     const sub = held(frame.sub, "agent");
     if (sub === undefined) return;
     switch (frame.event) {
@@ -402,7 +443,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
       case "replay":
         return sub.handlers.onReplay(frame.data);
       case "frame":
-        return sub.handlers.onFrame(frame.data);
+        return sub.handlers.onFrame(frame.data, receivedAt, roundTrip);
       default:
         console.error("live socket: an agent frame of an unknown event", frame satisfies never);
     }
@@ -495,7 +536,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
     retryLater();
   };
 
-  const receive = (data: unknown) => {
+  const receive = (data: unknown, receivedAt: number, roundTrip: MeasuredSocketRoundTrip) => {
     lastFrameAt = Date.now();
     let parsed: unknown;
     try {
@@ -516,6 +557,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
     if (frame.type !== "error" || frame.code !== "INVALID_FRAME") attempt = 0;
     switch (frame.type) {
       case "heartbeat":
+        roundTrip.record(frame.round_trip_ms);
         return;
       case "snapshot":
         return onSnapshot(frame);
@@ -537,7 +579,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
       case "event":
         return held(frame.sub, "events")?.handlers.onEvent(frame.id, frame.event);
       case "agent":
-        return onAgent(frame);
+        return onAgent(frame, receivedAt, roundTrip);
       case "ended":
         return onEnded(frame);
       case "error":
@@ -574,6 +616,8 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
     const detached = socket;
     socket = null;
     isOpen = false;
+    roundTrip?.end();
+    roundTrip = undefined;
     // A lost socket holds no started feed: the next socket's open handler tells its listeners and
     // `reachable` before it sends the feed again, and `eventsUp` reads the feed down until Dispatch
     // starts it there.
@@ -624,6 +668,9 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
   const open = () => {
     cancelReconnect = undefined;
     const next = new WebSocket(liveSocketUrl());
+    roundTrip?.end();
+    const measured = createSocketRoundTrip();
+    roundTrip = measured;
     socket = next;
     isOpen = false;
     // A handshake that never ends is as silent as an open socket that carries nothing.
@@ -645,7 +692,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
       for (const sub of subs.values()) sendSubscribe(sub);
     });
     next.addEventListener("message", (event) => {
-      if (socket === next) receive(event.data);
+      if (socket === next) receive(event.data, event.timeStamp, measured);
     });
     // WebKit can report a failed opening handshake only as an error, with no close event. Treat it
     // as the same dropped connection the close path handles, so the first page load retries rather

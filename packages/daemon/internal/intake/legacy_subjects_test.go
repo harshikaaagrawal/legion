@@ -33,11 +33,11 @@ func projectFormIssueCreatedEnvelope(t *testing.T) []byte {
 // form does, and only the old form is reported as such (decodedMessage.LegacyName).
 func TestAnIssueEventDecodesToOneFactInEitherFormOfItsName(t *testing.T) {
 	t.Parallel()
-	old, err := decodeMessage("notifications.dispatch.issue.CAPTURE-4.issue.created", "CAPTURE", capturedRepositories, capturedIssueCreatedEnvelope(t))
+	old, err := decodeMessage("notifications.dispatch.issue.CAPTURE-4.issue.created", "CAPTURE", capturedRepositories, capturedIssueCreatedEnvelope(t), nil)
 	if err != nil {
 		t.Fatalf("decode the old form: %v", err)
 	}
-	current, err := decodeMessage("notifications.dispatch.issue.CAPTURE.CAPTURE-4.issue.created", "CAPTURE", capturedRepositories, projectFormIssueCreatedEnvelope(t))
+	current, err := decodeMessage("notifications.dispatch.issue.CAPTURE.CAPTURE-4.issue.created", "CAPTURE", capturedRepositories, projectFormIssueCreatedEnvelope(t), nil)
 	if err != nil {
 		t.Fatalf("decode the new form: %v, want the fact the old form decodes to", err)
 	}
@@ -60,7 +60,7 @@ func TestAnotherProjectsIssueEventIsNoFactInEitherForm(t *testing.T) {
 		"notifications.dispatch.issue.CAPTURE-4.issue.created":         true,
 		"notifications.dispatch.issue.CAPTURE.CAPTURE-4.issue.created": false,
 	} {
-		decoded, err := decodeMessage(subject, "LEGION", capturedRepositories, capturedIssueCreatedEnvelope(t))
+		decoded, err := decodeMessage(subject, "LEGION", capturedRepositories, capturedIssueCreatedEnvelope(t), nil)
 		if err != nil || decoded.Fact != nil || decoded.LegacyName != legacy {
 			t.Errorf("decode %s for LEGION = %#v legacy %v, %v; want no fact, legacy %v, no error", subject, decoded.Fact, decoded.LegacyName, err, legacy)
 		}
@@ -80,7 +80,7 @@ func TestAnIssueNameInNeitherFormIsPoison(t *testing.T) {
 		"notifications.dispatch.issue.CAPTURE.CAPTURE.CAPTURE-4.issue.created",
 		"notifications.dispatch.issue.",
 	} {
-		decoded, err := decodeMessage(subject, "CAPTURE", capturedRepositories, capturedIssueCreatedEnvelope(t))
+		decoded, err := decodeMessage(subject, "CAPTURE", capturedRepositories, capturedIssueCreatedEnvelope(t), nil)
 		if !errors.Is(err, errIssueNameInNeitherForm) {
 			t.Errorf("decode %s = %#v, %v; want poison naming a name in neither form", subject, decoded.Fact, err)
 		}
@@ -95,7 +95,7 @@ func TestAnIssueNameInNeitherFormIsPoison(t *testing.T) {
 // and the running count of such names, one given-up record holds it, and it is terminated. It
 // leaves the stream as a give-up does, never acknowledged in silence.
 //
-// Negative control, run when this was written: make decodeDispatchFact answer a name in neither
+// Negative control, run when this was written: make decodeMessage answer a name in neither
 // form with no fact and no error, as the merge base did for a key it could not read; the wait for
 // the ERROR line times out, the name acknowledged with nothing logged.
 func TestTheDispatchDurableReadsBothFormsAndRefusesANameInNeither(t *testing.T) {

@@ -152,8 +152,8 @@ type Config struct {
 	// GitHub's merge state (askMergeState, by mergeStateOwed), to read it for the pull
 	// request's head: a fact that leaves a review round waiting on GitHub's answer, which is what
 	// moves an approved issue on to its task's next step; a technical review recorded on a
-	// confirmed conflicting head; or a head move of an issue still in the workflow. The daemon
-	// answers it
+	// confirmed conflicting head; a CI settlement of the head that settlementRedecidesConflict owes
+	// a read for; or a head move of an issue still in the workflow. The daemon answers it
 	// with a ladder of reads (workflowRuntime.queueMergeState); nil asks for none, which is the
 	// API-only daemon and a test that drives the reads itself.
 	ReadMergeState func(issue string)
@@ -411,6 +411,8 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, fact intake.Fact) (intake
 		return e.mergeQueueReadDone(ctx, tx, fact)
 	case intake.CloseChecksRead:
 		return e.closeChecksRead(ctx, tx, fact)
+	case intake.MergeSnapshotRead:
+		return e.mergeSnapshotRead(ctx, tx, fact)
 	case intake.DispatchResultChanged:
 		return e.resultChanged(ctx, tx, fact)
 	case intake.ConflictConfirmDone:
@@ -677,6 +679,17 @@ func (e *Engine) dispatchIssue(ctx context.Context, tx pgx.Tx, fact intake.Dispa
 // of the architect's retry_or_escalate with retry. Nothing else moves: no new generation, no
 // reset of the rounds, no new pod, and no change of place in the admission line.
 //
+// The todo is a person's re-admission of the root all the same, a retry of its own however often
+// the root was held and moved back to todo in its generation: every start of the root it produces
+// names it, by the todo's sequence in the root's Dispatch event log (withReadmission,
+// record.Readmission), so each claim those starts reach starts the hour of its failed launches over
+// once for it and launches without waiting that hour out. That is each
+// start this writes, and each start it leaves to a later fact, whose wait keeps the re-admission:
+// the return out of awaiting_children of a root whose open children hold the retried phase
+// (record.ChildrenWait.Readmission), a step that waits for its agent (record.WaitedStart), and the
+// first step of a stopped task left waiting at no act, which admission or a need's completion
+// starts (waitAtNoAct, startReady).
+//
 // The observation is taken into the value the retry writes (observedIssue), so the one row this
 // transaction writes for the issue carries both: the recorded status kept, which stops
 // admission — running after this handler — at its sequence fence so it never writes
@@ -723,6 +736,7 @@ func (e *Engine) dispatchIssue(ctx context.Context, tx pgx.Tx, fact intake.Dispa
 // The status queued for the tasks retried is that of the phase the root then stands in: the one the
 // retry answers where it retried one task, and the record's (phaseNow) where it retried several.
 func (e *Engine) releaseHeldRoot(ctx context.Context, tx pgx.Tx, issue record.Issue, fact intake.DispatchIssue) error {
+	ctx = withReadmission(ctx, record.Readmission{Issue: issue.Key, Seq: fact.Seq})
 	released, err := e.observedIssue(ctx, tx, issue, fact)
 	if err != nil {
 		return err
@@ -1048,7 +1062,7 @@ func (e *Engine) recordChild(ctx context.Context, tx pgx.Tx, root record.Issue, 
 	if resolution.Refusal != "" {
 		return e.refuseChild(ctx, tx, root, fact.Key, fact.Parent, fact.ResolvedRepo, resolution)
 	}
-	if err := e.enterChild(ctx, tx, root, fact, root.TreeRun(), resolution); err != nil {
+	if err := e.enterChild(ctx, tx, root, fact, root.TreeRun(), false, resolution); err != nil {
 		return err
 	}
 	e.HearRepository(ctx, resolution.GitHubRepo)
@@ -1138,7 +1152,14 @@ func (e *Engine) ReenterChild(ctx context.Context, tx pgx.Tx, child record.Issue
 	if err := e.ClearGeneration(ctx, tx, child, e.now()); err != nil {
 		return err
 	}
-	if err := e.enterChild(ctx, tx, *root, fact, next, recordedResolution(child)); err != nil {
+	// The new run is the child's re-admission where a person or the controller moved it back to
+	// todo, or admission promotes a child such a move stranded: its first phase's starts name it, so
+	// each claim of the child starts the hour of its failed launches over once
+	// (record.Issue.Readmitted). An architect's rerun_child is no such
+	// move (intake.DispatchIssue.Requester): the count resets for a retry by a person or the
+	// controller alone, as the architect's retry of a held phase resets nothing.
+	readmitted := fact.Requester != claim.RoleArchitect
+	if err := e.enterChild(ctx, tx, *root, fact, next, readmitted, recordedResolution(child)); err != nil {
 		return err
 	}
 	return e.notice(ctx, tx, child.Key, ChildReenteredNotice(child.Key, root.Key))
@@ -1148,7 +1169,10 @@ func (e *Engine) ReenterChild(ctx context.Context, tx pgx.Tx, child record.Issue
 // repository at names, at its default branch and with GitHub's spelling of it. A re-entered child
 // keeps the repository it was first recorded with, but not the mark of a run it had before
 // (record.Issue.TakenBack): the run this opens is a new one, which has stood in no phase yet, and
-// a blocker it now waits on holds it like any other child's.
+// a blocker it now waits on holds it like any other child's. readmitted says the run is a person's
+// re-admission of the child (ReenterChild), which the record keeps as the generation it opened and
+// the sequence of fact, the move (record.Issue.ReadmittedGeneration, ReadmittedSeq); a child
+// entered for the first time or adopted is none.
 //
 // It is the one door every child enters its tree through — the architect's release_children, a
 // person's move of a child to todo, and a rerun or reopen through ReenterChild — and it starts
@@ -1170,11 +1194,14 @@ func (e *Engine) ReenterChild(ctx context.Context, tx pgx.Tx, child record.Issue
 // recordChild's, which draws that child's issue-unit experiments in this same transaction once
 // this has recorded it.
 func (e *Engine) enterChild(ctx context.Context, tx pgx.Tx, root record.Issue, fact intake.DispatchIssue, generation uint64,
-	at Resolution) error {
+	readmitted bool, at Resolution) error {
 	parentKey := fact.Parent
 	child := record.Issue{Key: fact.Key, Tree: root.Tree, Project: root.Project, Title: fact.Title, Parent: &parentKey, Phase: phase.Admitted,
 		Generation: generation, Status: fact.Status, Rank: fact.Rank, Priority: fact.Priority, Resolved: fact.Resolved, HandedOver: fact.HandedOver, LastDispatchSeq: fact.Seq, DispatchStatus: fact.Status,
 		Repo: at.Repo, DefaultBranch: at.DefaultBranch, GitHubRepo: at.GitHubRepo}
+	if readmitted {
+		child.ReadmittedGeneration, child.ReadmittedSeq = generation, fact.Seq
+	}
 	if err := e.WriteIssue(ctx, tx, child); err != nil {
 		return err
 	}
@@ -1676,7 +1703,7 @@ func (e *Engine) claimFailed(ctx context.Context, tx pgx.Tx, fact intake.ClaimFa
 	// the failure holds the phase and is told; its stale look ends at the look's own bound
 	// (check_look), which endLookPending keeps for the run.
 	if !record.RunsAgain(*issue) {
-		check, err := e.store.ProductionCheck(ctx, tx, issue.Key)
+		check, err := e.checkNamedOrNewest(ctx, tx, issue.Key, fact.OpenedAt)
 		if err != nil {
 			return intake.Result{}, err
 		}
@@ -2924,7 +2951,7 @@ func (e *Engine) retryPhase(ctx context.Context, tx pgx.Tx, s TaskScope, reason 
 			return "", err
 		}
 		return phase.AwaitingChildren, e.awaitChildren(ctx, tx, s, childrenHold{Start: from,
-			Task: task(issue, at, record.PhaseRow{}, pr, reason), Cause: reason, Open: open})
+			Task: task(issue, at, record.PhaseRow{}, pr, reason), Cause: reason, Open: open, Readmission: readmissionIn(ctx, issue.Key)})
 	}
 	if _, err := e.putScope(ctx, tx, &s); err != nil {
 		return "", err

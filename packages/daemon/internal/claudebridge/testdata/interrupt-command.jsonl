@@ -1,0 +1,6 @@
+{"type":"command_lifecycle","command_uuid":"c8f0dd18-3465-4e34-aa6e-ee4f06130bff","state":"started"}
+{"type":"control_response","response":{"subtype":"success","request_id":"int-1","response":{"still_queued":[]}}}
+{"type":"system","subtype":"init","model":"claude-haiku-4-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Compaction canceled."}]}}
+{"type":"result","subtype":"success","is_error":false,"stop_reason":null,"terminal_reason":null,"num_turns":0}
+{"type":"command_lifecycle","command_uuid":"c8f0dd18-3465-4e34-aa6e-ee4f06130bff","state":"cancelled"}

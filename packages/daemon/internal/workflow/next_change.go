@@ -75,14 +75,8 @@ func (e *Engine) StartNextChange(ctx context.Context, tx pgx.Tx, issue record.Is
 	}
 	now := e.now()
 	next := issue.Generation + 1
-	check, err := e.store.ProductionCheck(ctx, tx, issue.Key)
-	if err != nil {
+	if err := e.closeOpenChecksBefore(ctx, tx, issue.Key, next, ""); err != nil {
 		return err
-	}
-	if check != nil && check.Open() {
-		if err := e.markCheckClosed(ctx, tx, check, record.CheckNotRun, ""); err != nil {
-			return err
-		}
 	}
 	ids := make([]int64, 0, len(reasons))
 	for _, reason := range reasons {

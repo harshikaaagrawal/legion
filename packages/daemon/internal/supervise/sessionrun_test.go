@@ -228,10 +228,13 @@ func TestAControllerSessionIsReplacedAfterTwoLaunchesEndBeforeAFinishedTurn(t *t
 		}
 
 		// The launch budget runs out, the claim fails, and the keeper's retry (RequestRetry, made
-		// on the keeper's waits) resumes the same fresh session.
+		// on the keeper's waits) resumes the same fresh session. The keeper's retry leaves the hour
+		// of the controller's failed launches (Claim.LaunchFailureTimes), which the deaths filled,
+		// so it comes after that hour.
 		for h.state() != StateFailed {
 			h.dies()
 		}
+		h.advance(time.Hour)
 		resumes, spawns = h.startsSoFar()
 		h.must(RequestRetry{Claim: h.token})
 		h.wantResumedSince(resumes, spawns, replacingSession)
@@ -267,10 +270,12 @@ func TestAControllerSessionIsReplacedAfterTwoLaunchesEndBeforeAFinishedTurn(t *t
 			t.Errorf("the Error line names oldSession %q (present %t), want it empty: %q replaced none", got, ok, session)
 		}
 
-		// The launch budget runs out, the claim fails, and the keeper's retry resumes the same session.
+		// The launch budget runs out, the claim fails, and the keeper's retry, after the hour of the
+		// failed launches it leaves, resumes the same session.
 		for h.state() != StateFailed {
 			h.dies()
 		}
+		h.advance(time.Hour)
 		resumes, spawns = h.startsSoFar()
 		h.must(RequestRetry{Claim: h.token})
 		h.wantResumedSince(resumes, spawns, session)

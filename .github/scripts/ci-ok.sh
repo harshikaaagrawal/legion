@@ -34,7 +34,7 @@
 # print the sentence each of them always prints, naming the result — now `cancelled` — and no
 # shutdown: `changes`, which selects the jobs from this head's diff; a job ALWAYS_RUN names,
 # which runs on every change; a job `changes` did not select, which must succeed or be skipped;
-# and a job in none of ci-ok's three classes, which it does not know what selects. The verdict
+# and a job in none of ci-ok's four classes, which it does not know what selects. The verdict
 # does not move — a selected job that did not succeed fails ci-ok whichever of the two it is —
 # so the pull request still goes red, and what changes is who it sends the author to. A failure
 # runner-shutdown.sh cannot read that way, a read GitHub refused among them, stays a failure.
@@ -62,8 +62,13 @@
 #                      'true' (ci-ok.jq). ci-ok-classes.sh reads it off ci.yaml's jobs.
 #   PULL_REQUEST_ONLY  a JSON array of the SELECTED_BY jobs whose `if:` also admits only
 #                      pull_request: one is selected only when EVENT is pull_request too.
-#                      ci-ok-classes.sh reads it off ci.yaml's jobs. (A job an event must hold back
-#                      otherwise needs no list: `changes` sets its output false there, as it does
+#                      ci-ok-classes.sh reads it off ci.yaml's jobs.
+#   MERGE_GROUP_ONLY   a JSON array of the SELECTED_BY jobs whose `if:` also admits only
+#                      merge_group: one is selected only when EVENT is merge_group too.
+#                      ci-ok-classes.sh reads it off ci.yaml's jobs. No pull request runs such a
+#                      job, so none holds it back, and its skip there gets no not-run line.
+#                      (A job an event must hold back in any other way needs no list: `changes`
+#                      sets its output false there, as it does
 #                      for the slow suites on a pull request without the job's own
 #                      lane:<output> label, whose skip this verdict accepts and whose line
 #                      says the pull request held it back. It also sets dispatch-browser-pr's
@@ -74,7 +79,7 @@
 #                      each runs on every change, so ci-ok passes only when it succeeded, and a
 #                      skip, a cancellation or an absence fails. ci-ok-classes.sh reads it off
 #                      ci.yaml's jobs too, and check-ci-filters.sh holds every job of that file but
-#                      those CI_OK_EXEMPT names to exactly one of the three classes.
+#                      those CI_OK_EXEMPT names to exactly one of the four classes.
 #   GH_TOKEN           the job's github.token, with `checks: write` (or `checks: read`): a job
 #                      that ends `failure` is asked about on the commit's check runs, where the
 #                      runner's shutdown annotation tells a platform kill from a fault of the
@@ -105,8 +110,8 @@
 # so ci-ok-report.sh's merge-group calls, inside other jobs, never write one.
 #
 # Run from anywhere:
-#   NEEDS=... EVENT=... SELECTED_BY=... PULL_REQUEST_ONLY=... ALWAYS_RUN=... GH_TOKEN=... \
-#     HEAD_SHA=... .github/scripts/ci-ok.sh
+#   NEEDS=... EVENT=... SELECTED_BY=... PULL_REQUEST_ONLY=... MERGE_GROUP_ONLY=... ALWAYS_RUN=... \
+#     GH_TOKEN=... HEAD_SHA=... .github/scripts/ci-ok.sh
 # ci.yaml's ci-ok job runs it over every job's result, and ci-ok-report.sh over the results it
 # reads for the failing ci-ok it posts at once on a decided merge-group run; its tests are in
 # ci-ok.test.sh, which ci.yaml's test job runs.
@@ -116,7 +121,7 @@ shopt -s inherit_errexit
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=.github/scripts/runner-shutdown.sh
 source "$script_dir/runner-shutdown.sh"
-for input in NEEDS EVENT SELECTED_BY PULL_REQUEST_ONLY ALWAYS_RUN GH_TOKEN HEAD_SHA \
+for input in NEEDS EVENT SELECTED_BY PULL_REQUEST_ONLY MERGE_GROUP_ONLY ALWAYS_RUN GH_TOKEN HEAD_SHA \
   GITHUB_REPOSITORY GITHUB_RUN_ID; do
   if [ -z "${!input:-}" ]; then
     echo "::error::ci-ok.sh needs $input in its environment"
@@ -131,11 +136,13 @@ if ! jq -e 'type == "object" and all(.[]; type == "string")' <<<"$SELECTED_BY" >
   echo "::error::SELECTED_BY is not a JSON object of job to output name: $SELECTED_BY"
   exit 1
 fi
-if ! jq -e --argjson map "$SELECTED_BY" 'type == "array" and all(.[]; type == "string" and (. as $job | $map | has($job)))' \
-  <<<"$PULL_REQUEST_ONLY" >/dev/null 2>&1; then
-  echo "::error::PULL_REQUEST_ONLY is not a JSON array of jobs SELECTED_BY names: $PULL_REQUEST_ONLY"
-  exit 1
-fi
+for list in PULL_REQUEST_ONLY MERGE_GROUP_ONLY; do
+  if ! jq -e --argjson map "$SELECTED_BY" 'type == "array" and all(.[]; type == "string" and (. as $job | $map | has($job)))' \
+    <<<"${!list}" >/dev/null 2>&1; then
+    echo "::error::$list is not a JSON array of jobs SELECTED_BY names: ${!list}"
+    exit 1
+  fi
+done
 if ! jq -e 'type == "array" and all(.[]; type == "string") and any(. == "changes")' \
   <<<"$ALWAYS_RUN" >/dev/null 2>&1; then
   echo "::error::ALWAYS_RUN is not a JSON array of job names naming changes, whose outputs every other job is judged by: $ALWAYS_RUN"
@@ -165,7 +172,7 @@ fi
 read -r -d '' program <<'JQ' || true
 include "ci-ok";
 (.changes.outputs // {}) as $out
-| def selection($job): selection($job; $map; $out; $pr; $event);
+| def selection($job): selection($job; $map; $out; $pr; $mg; $event);
   def killed($job): $shutdown | any(. == $job);
   def result($job; $result):
     if $result == "failure" and killed($job) then "cancelled" else $result end;
@@ -207,7 +214,7 @@ include "ci-ok";
           ["error", "\($job) ended \($result); a job changes did not select must succeed or be skipped"]
         else empty end
     else
-      ["info", "\($job): \($result) (in none of ci-ok's three classes)"],
+      ["info", "\($job): \($result) (in none of ci-ok's four classes)"],
       ["error", "\($job) ended \($result), and ci-ok does not know what selects it; gate its if: on exactly one output of changes, leave every output of changes out of its if: when it runs on every change, or name it in CI_OK_EXEMPT when it is outside ci-ok's accounting"]
     end;
   . as $needs
@@ -217,7 +224,7 @@ include "ci-ok";
 | @tsv
 JQ
 rows=$(jq -L "$script_dir" -r --arg event "$EVENT" --argjson map "$SELECTED_BY" --argjson pr "$PULL_REQUEST_ONLY" \
-  --argjson always "$ALWAYS_RUN" --argjson shutdown "$shutdown" "$program" <<<"$NEEDS")
+  --argjson mg "$MERGE_GROUP_ONLY" --argjson always "$ALWAYS_RUN" --argjson shutdown "$shutdown" "$program" <<<"$NEEDS")
 
 errors=()
 passed=()

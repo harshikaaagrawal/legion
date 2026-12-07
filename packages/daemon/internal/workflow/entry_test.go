@@ -239,7 +239,7 @@ func TestThePromotionsStartRaisesTheEntryAndWritesItsTask(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleImplementer, false)
+		_, err = engine.StartPromotedWorker(ctx, tx, s, claim.RoleImplementer, false, nil)
 		return err
 	})
 

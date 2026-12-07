@@ -1,0 +1,13 @@
+kind: Added
+body: |-
+  `pmdoc` counts the work its parse, render and update do where Go's coverage counters cannot see
+  it, and four functions read the process totals: `ParseWork` (the bytes the inline raw HTML walks
+  read while they look for a closer), `RenderWork` (the bytes the rendered text's forward scans for
+  a closing bracket or angle bracket read), `UpdateWork` (the items in the fragment that a write
+  reaches) and `ScanWork` (the bytes read when scanning for a tab, reading a tilde delimiter
+  run, or searching for an HTML comment opener or closer in `withoutHTMLComments` and
+  `htmlCommentEnd`). The tests read these totals alongside coverage counts. A quadratic
+  regression inside a standard-library search fails a test by its count, not its time.
+time: 2026-11-28T16:22:30Z
+custom:
+    Issue: pmdoc-work-counters

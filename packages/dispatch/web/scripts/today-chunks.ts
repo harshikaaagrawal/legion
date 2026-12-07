@@ -1,7 +1,7 @@
 /**
  * c-chunk of dispatch://INFRA-5702 (R14 and R22, amending dispatch://INFRA-3946 R12): which
  * chunks today's pages fetch, which chunks Dashboard fetches, and which of the new page's modules
- * each holds. It also says which chunks hold ECharts.
+ * each holds. It also says which chunks hold ECharts, and which chunk holds each route's page.
  *
  * `bun web/scripts/today-chunks.ts <outDir>` reads a build made with `--manifest`, its `<outDir>`
  * read as Vite reads `--outDir`: a relative path is below `web/`, Vite's root. It reads
@@ -12,8 +12,8 @@
  * tree-shaken away is left out). It finds the chunks by the manifest's `src` keys and
  * `isEntry`/`isDynamicEntry`, never by a hashed file name.
  *
- * It prints two sets, each chunk with its size in bytes, and the ECharts chunks of rule (4) in the
- * same form:
+ * It prints two sets, each chunk with its size in bytes, the ECharts chunks of rule (4) in the
+ * same form, and a line for each route of rule (5):
  *
  * (1) Today's pages: every chunk the entry chunk reaches through its static and its dynamic
  *     imports, transitively, following no import into the new page's chunk (`IssueOutlinePage`)
@@ -41,16 +41,29 @@
  *     one chunk holds ECharts, since the Delivery page draws its timeline with it, so a build in
  *     which none does means the rule read nothing. This rule holds in every run.
  *
+ * (5) Every route of `ROUTES` (`web/src/route-data.ts`) loads as its entry says, judged from the
+ *     HTML entry chunk (`index.html`'s), the one the first load runs: an entry chunk the build
+ *     emits for a module the app loads later, such as the RUM SDK's (`vite.config.ts`), is no part
+ *     of the first load. A `lazy` route's `src/<module>` is in the source map of a chunk that the
+ *     HTML entry chunk reaches only through a dynamic import, and in no chunk it imports
+ *     statically, transitively, itself included (the first load does not download its page), and
+ *     an `eager` route's `src/<module>` is no dynamic entry and is in the source map of a chunk the
+ *     HTML entry chunk imports statically, transitively, itself included (its page is there at the
+ *     first load). It prints one line for each route, with the chunk that holds its page, and a
+ *     run that reads no route, or a manifest with no HTML entry chunk, breaks. This rule holds in
+ *     every run.
+ *
  * `bun web/scripts/today-chunks.ts --modules <outDir>` (c-today-files of dispatch://INFRA-5704)
  * prints the same sets, and under each chunk every module its source map lists, by its path below
  * the repository's root where it is under that root, as `git diff --numstat` names a file. A run
  * with no option prints the sets alone.
  *
- * It exits 1 naming the module and the chunk where a rule breaks, and for rule (4) the chunk and
- * its bytes.
+ * It exits 1 naming the module and the chunk where a rule breaks, for rule (4) the chunk and its
+ * bytes, and for rule (5) the route.
  */
 import { readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { ROUTES, type RouteEntry } from "../src/route-data";
 
 /** Vite's root, which a relative `--outDir` is below. */
 const WEB_DIR = resolve(import.meta.dir, "..");
@@ -93,6 +106,10 @@ const ECHARTS_DIRS: readonly string[] = ["/node_modules/echarts/", "/node_module
 /** Rule (4): the most raw bytes the ECharts chunks hold together. */
 const ECHARTS_MAX_BYTES = 600_000;
 
+/** Rule (5): `web/src/` below the repository's root, as `repoPath` prints a source, since a
+ *  route's `module` is a path below `web/src/`. */
+const ROUTE_MODULE_DIR = "packages/dispatch/web/src/";
+
 /** The option, before the out dir, that prints under each chunk every module its map lists. */
 const MODULES_OPTION = "--modules";
 
@@ -103,7 +120,7 @@ const LISTS_MODULES = import.meta.main && process.argv[2] === MODULES_OPTION;
 const REPO_DIR = resolve(WEB_DIR, "..", "..", "..");
 
 /** The fields of a manifest chunk this script reads. */
-interface ManifestChunk {
+export interface ManifestChunk {
   file: string;
   src: string | null;
   isEntry: boolean;
@@ -192,7 +209,7 @@ function mapSources(outDir: string, file: string): string[] {
 }
 
 /** The key of the dynamic entry whose `src` is `src`, or null where the build has none. */
-function dynamicEntryKey(manifest: Map<string, ManifestChunk>, src: string): string | null {
+function dynamicEntryKey(manifest: ReadonlyMap<string, ManifestChunk>, src: string): string | null {
   for (const [key, entry] of manifest) {
     if (entry.src === src && entry.isDynamicEntry) return key;
   }
@@ -206,7 +223,7 @@ function allImports(entry: ManifestChunk): string[] {
 
 /** `roots` and every chunk they reach through `follow`, never entering a key of `stopAt`. */
 function closure(
-  manifest: Map<string, ManifestChunk>,
+  manifest: ReadonlyMap<string, ManifestChunk>,
   roots: string[],
   follow: (entry: ManifestChunk) => string[],
   stopAt: ReadonlySet<string>
@@ -270,6 +287,92 @@ function printSet(title: string, chunks: Chunk[]): void {
       for (const module of chunk.modules) console.log(`  ${" ".repeat(width)}    ${module}`);
     }
   }
+}
+
+/**
+ * Rule (5): whether each route of `routes` loads as its entry says in `manifest`, the parsed
+ * manifest, where `modulesOf(key)` gives each module that the source map of the chunk at `key`, a
+ * key of `manifest`, lists, by its path below the repository's root where it is under that root,
+ * as `readChunk` lists a chunk's `modules`. It judges from the HTML entry chunk, whose `src` is an
+ * `.html` page, the one the first load runs: another entry chunk, which the build emits for a
+ * module the app loads later, is no part of the first load. A `lazy` route's module is in the
+ * modules of a chunk that the HTML entry chunk reaches only through a dynamic import, and of no
+ * chunk of its static closure, itself included, so the first load does not download its page; an
+ * `eager` route's `src/<module>` is no dynamic entry, and its module is in the modules of a chunk
+ * of the static closure of the HTML entry chunk, itself included. It gives a line for each route
+ * that loads so, with the file of the chunk that holds its page, and a break naming each route
+ * that does not. A list of no route breaks, and so does a manifest with no HTML entry chunk: the
+ * rule then reads nothing.
+ */
+export function routeChunkRule(
+  manifest: ReadonlyMap<string, ManifestChunk>,
+  routes: readonly RouteEntry[],
+  modulesOf: (key: string) => readonly string[]
+): { breaks: string[]; lines: string[] } {
+  const breaks: string[] = [];
+  const lines: string[] = [];
+  if (routes.length === 0) {
+    breaks.push("rule (5): the route list holds no route, so the rule reads nothing");
+  }
+
+  // Each module of the chunks the HTML entry chunk reaches through its static and dynamic
+  // imports, and each module of those it imports statically, never following a dynamic import,
+  // with the file of the first chunk, in its closure's order, whose modules hold it. The static
+  // closure is part of the whole one, so each chunk's modules are read once.
+  const entries = [...manifest]
+    .filter(([, entry]) => entry.isEntry && entry.src?.endsWith(".html") === true)
+    .map(([key]) => key);
+  if (entries.length === 0) {
+    breaks.push("rule (5): the manifest names no HTML entry chunk, so the rule reads no route");
+  }
+  const staticKeys = new Set(closure(manifest, entries, (entry) => entry.imports, new Set()));
+  const reachedFiles = new Map<string, string>();
+  const staticFiles = new Map<string, string>();
+  for (const key of closure(manifest, entries, allImports, new Set())) {
+    // closure refuses a key the manifest does not hold, so each key it gives has an entry.
+    const { file } = manifest.get(key) as ManifestChunk;
+    const isStatic = staticKeys.has(key);
+    for (const path of modulesOf(key)) {
+      if (!reachedFiles.has(path)) reachedFiles.set(path, file);
+      if (isStatic && !staticFiles.has(path)) staticFiles.set(path, file);
+    }
+  }
+
+  for (const { id, load, module } of routes) {
+    const broke = breaks.length;
+    const src = `src/${module}`;
+    const modulePath = `${ROUTE_MODULE_DIR}${module}`;
+    const staticFile = staticFiles.get(modulePath);
+    let file: string | undefined;
+    if (load === "lazy") {
+      file = reachedFiles.get(modulePath);
+      if (staticFile !== undefined) {
+        breaks.push(
+          `rule (5): route ${id} is lazy, but ${src} is in ${staticFile}, which the HTML entry chunk imports statically, so the first load downloads its page`
+        );
+      } else if (file === undefined) {
+        breaks.push(
+          `rule (5): route ${id} is lazy, but ${src} is in the source map of no chunk the HTML entry chunk reaches`
+        );
+      }
+    } else {
+      if (dynamicEntryKey(manifest, src) !== null) {
+        breaks.push(
+          `rule (5): route ${id} is eager, but ${src} is a dynamic entry of the manifest, so its page is a chunk of its own`
+        );
+      }
+      file = staticFile;
+      if (file === undefined) {
+        breaks.push(
+          `rule (5): route ${id} is eager, but ${src} is in the source map of no chunk the HTML entry chunk imports statically, itself included`
+        );
+      }
+    }
+    if (file !== undefined && breaks.length === broke) {
+      lines.push(`rule (5): route ${id} ${load} ${src} in ${file}`);
+    }
+  }
+  return { breaks, lines };
 }
 
 function main(outDir: string): number {
@@ -392,6 +495,12 @@ function main(outDir: string): number {
         .join("; ")}`
     );
   }
+
+  // Rule (5): every route of ROUTES loads as its entry says. Each chunk the rule reads is one
+  // rule (4) has read already, so its modules come from that read.
+  const routeRule = routeChunkRule(manifest, ROUTES, (key) => chunkOf(key).modules);
+  for (const line of routeRule.lines) console.log(line);
+  breaks.push(...routeRule.breaks);
 
   for (const line of breaks) console.error(`today-chunks: ${line}`);
   return breaks.length === 0 ? 0 : 1;

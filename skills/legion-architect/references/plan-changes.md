@@ -14,10 +14,13 @@ Your role prompt says what `stop_task` does, what holds a stopped task and what 
 - A later version that changes only the text or the `size` of a running task is taken, and the task goes on at its step.
   Any other change of a running task needs `stop_task` first.
 
+- When a later version adds a task or changes a task's text, follow the line on naming the guides the task's change matches in `skill://legion-architect/references/plan.md#the-task-block`.
+
 ## A decision for an agent
 
 Your role prompt holds the rules for a decision for an agent: where the decision goes, when you also send it by message, which block holds the text of the task `default`, and when a comment and a message take the place of the text.
-Follow them there. This reference does not repeat them.
+Follow them there.
+This reference does not repeat them.
 
 ## The notices
 

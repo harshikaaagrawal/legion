@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sjawhar/envoy/internal/dispatch/asof"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/testwait"
 )
@@ -209,13 +210,15 @@ const keywordVersionsQuery = `
 	  left join issues ei on ei.key = e.issue_key
 	  left join artifacts ea on ea.id = e.artifact_id`
 
-// verify reads the relation at each kept time through store.TextVersionsAt, once the fill has
-// reached the last of them, and holds each item that existed then to it (keywordHistory.check).
-// At the last kept time each item's version is also its last row.
+// verify reads the relation at each kept time through store.TextVersionsAt once the fill has
+// stored a reach at or past the last of them (fillTextVersionsPast), so each TextVersionsAt
+// answers from the stored reach and never computes the reach again. It holds each item that
+// existed then to the relation at that time (keywordHistory.check). At the last kept time each
+// item's version is also its last row.
 func (h *keywordHistory) verify() {
 	h.t.Helper()
 	ctx := h.t.Context()
-	keywordAwaitReach(h.t, h.database, h.kept[len(h.kept)-1].at)
+	fillTextVersionsPast(h.t, h.database, asof.CutAt(h.kept[len(h.kept)-1].at))
 	h.versions = make([]map[keywordItem][]keywordVersion, len(h.kept))
 	for index, kept := range h.kept {
 		relation, err := h.database.TextVersionsAt(ctx, kept.at)
@@ -455,20 +458,6 @@ func (h *keywordHistory) requireVersion(step string, key keywordItem, want func(
 	if len(got) != 1 || !want(got[0]) {
 		h.t.Errorf("after %s: %s %s's versions are %+v, want one %s", step, key.kind, key.id, got, wanted)
 	}
-}
-
-// keywordAwaitReach waits for the keyword table's reach to come to at, the latest time the test
-// reads the relation at. Its one bound is the test binary's deadline (testwait.Until),
-// whose failure prints the reach last read.
-func keywordAwaitReach(t *testing.T, database *store.Store, at time.Time) {
-	t.Helper()
-	testwait.Until(t, "the keyword table's reach to come to the last kept time, "+at.Format(time.RFC3339Nano)+" (the reach last read)", func() (string, bool) {
-		reach, reached, err := database.TextVersionsReach(t.Context())
-		if err != nil {
-			t.Fatalf("read the keyword table's reach: %v", err)
-		}
-		return fmt.Sprintf("%s (reached %v)", reach.Format(time.RFC3339Nano), reached), reached && !reach.Before(at.Truncate(time.Microsecond))
-	})
 }
 
 // keywordSameBody is whether v's body is text: the same words for a body read from a comment's

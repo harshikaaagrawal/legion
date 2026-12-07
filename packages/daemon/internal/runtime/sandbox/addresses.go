@@ -529,9 +529,10 @@ type driftedFacet struct {
 //
 // The exchange identity's kind is decided here, for role: it breaks
 // (runtime.DriftExchangeIdentity) only where a launch of role into the pod is refused until a
-// round replaces it — the deployment sets dispatch_token_broker, names no
-// dispatch_token_transition_file, and the pod carries no identity the exchange trades for role
-// (awaitsPodRound over tradesIn, the condition dispatchCredential refuses on) — since a round
+// round replaces it — the pod carries no identity the exchange trades for role, and the
+// deployment sets dispatch_token_broker and names no dispatch_token_transition_file, or the daemon
+// holds no Envoy bearer (awaitsPodRound over tradesIn, the condition dispatchCredential and
+// listenerCredential refuse on) — since a round
 // that kept such a pod would leave a claim that waits on it, where it is the issue's only claim,
 // with no way to run again (runtime.ErrAwaitingPodRound). A launch of a role the pod lacks is
 // refused before that condition is read (relaunch's lacksRole), and its wait is the pod's roles

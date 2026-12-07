@@ -5,6 +5,7 @@ Description: declare gnulib's openat2 with tar 1.35's 3-argument _GL_FUNCDECL_SY
  has no openat2 wrapper, so Ubuntu's build on glibc 2.43 never compiles it, and its tar
  calls glibc's openat2, which fails where the call answers ENOSYS. This build compiles
  gnulib's openat2, with its ENOSYS fallback, so it needs the declaration.
+Origin: vendor, https://github.com/cybermonklabs/legion/blob/main/packages/daemon/docker/tar/patches/0001-openat2-declaration.patch
 Bug-Ubuntu: https://bugs.launchpad.net/ubuntu/+source/tar/+bug/2166326/comments/5
 ---
 --- a/gnu/fcntl.in.h

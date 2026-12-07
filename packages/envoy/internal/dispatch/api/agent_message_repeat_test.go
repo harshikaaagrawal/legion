@@ -170,9 +170,10 @@ func TestAgentConversationExposesSendCorrelationOnlyToItsAuthorBeforePostReturns
 	// from the canonical login so the reads have to compare identities rather than raw IDs.
 	var id string
 	if err := database.Pool.QueryRow(context.Background(), `
-		update messages set author = jsonb_set(author, '{id}', '"Alice"')
-		where target = 'session:s1' and send_request_key = 'press-1'
-		returning id::text
+		update messages m set author = jsonb_set(m.author, '{id}', '"Alice"')
+		from message_send_request_keys k
+		where k.message_id = m.id and m.target = 'session:s1' and k.send_request_key = 'press-1'
+		returning m.id::text
 	`).Scan(&id); err != nil {
 		t.Fatalf("restated the committed send's author: %v", err)
 	}

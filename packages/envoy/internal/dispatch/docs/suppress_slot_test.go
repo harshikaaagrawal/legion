@@ -52,7 +52,7 @@ func TestEachUpdateTakesItsOwnWritersSuppressionSlot(t *testing.T) {
 				writer(service, slots[index])
 			}
 			for _, update := range test.handed {
-				if !service.consumeSuppressedPersistence("room", update) {
+				if taken, _ := service.consumeSuppressedPersistence("room", update); !taken {
 					t.Fatalf("%q went by as no writer's: it did not take its own writer's slot", update)
 				}
 			}
@@ -81,7 +81,7 @@ func TestARepairsUpdateWaitsForItsOwnWriterBehindAnotherWritersSlot(t *testing.T
 	if !testwait.Receive(t, "the repair's update to take its slot once its writer finished it", consumed) {
 		t.Fatal("the repair's update went by as no writer's: it did not take its own writer's slot")
 	}
-	if !service.consumeSuppressedPersistence("room", published) {
+	if taken, _ := service.consumeSuppressedPersistence("room", published); !taken {
 		t.Fatal("the published write's update went by as no writer's")
 	}
 	requireSlotsQueued(t, service, "room", 0)
@@ -110,7 +110,7 @@ func TestABrowsersUpdateWaitsOnTheFirstSlotAndTakesNone(t *testing.T) {
 	}
 	requireSlotsQueued(t, service, "room", 2)
 	for _, update := range [][]byte{firstUpdate, secondUpdate} {
-		if !service.consumeSuppressedPersistence("room", update) {
+		if taken, _ := service.consumeSuppressedPersistence("room", update); !taken {
 			t.Fatalf("%q went by as no writer's", update)
 		}
 	}
@@ -121,12 +121,15 @@ func TestABrowsersUpdateWaitsOnTheFirstSlotAndTakesNone(t *testing.T) {
 // returns once that call is parked on a slot's ready channel - a goroutine in
 // consumeSuppressedPersistence whose state is [chan receive] - failing the test if the call returns
 // first. Counting any goroutine in the function would count a call on its way to returning. The
-// call's answer arrives on the channel returned.
+// call's answer of whether the update took a slot (taken) arrives on the channel returned.
 func startParkedConsume(t *testing.T, service *Service, update []byte, what string) <-chan bool {
 	t.Helper()
 	parked := goroutinesIn("consumeSuppressedPersistence", "[chan receive]")
 	consumed := make(chan bool, 1)
-	go func() { consumed <- service.consumeSuppressedPersistence("room", update) }()
+	go func() {
+		taken, _ := service.consumeSuppressedPersistence("room", update)
+		consumed <- taken
+	}()
 	waitFor(t, 10*time.Second, what+" to park on a slot in the room's persistence", func() bool {
 		select {
 		case taken := <-consumed:

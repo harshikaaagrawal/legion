@@ -275,7 +275,7 @@ func (r *Reconciler) readRunsOf(ctx context.Context, c *counts, project, owner, 
 	if err == nil || errors.Is(err, errRunsEnded) || errors.Is(err, errRunsCapped) {
 		return at, where, ended
 	}
-	if limit := stopAt(err, githubapp.AppScope); limit != nil {
+	if limit := r.stopAt(err, githubapp.AppScope); limit != nil {
 		return limit, listing, true
 	}
 	if r.cutShort(ctx, c) {
@@ -387,7 +387,7 @@ func (r *Reconciler) readRun(ctx context.Context, c *counts, project string, key
 	c.runCalls++
 	read, err := r.CIResults.Read(ctx, project, key)
 	if err != nil {
-		if at := stopAt(err, githubapp.AppScope); at != nil {
+		if at := r.stopAt(err, githubapp.AppScope); at != nil {
 			return false, at, run, true
 		}
 		if r.cutShort(ctx, c) {

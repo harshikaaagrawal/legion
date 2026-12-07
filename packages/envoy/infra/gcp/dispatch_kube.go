@@ -801,8 +801,8 @@ func newDispatchKubernetes(ctx *pulumi.Context, comp *Dispatch, name string, arg
 	// door's tailscale container drains the Tailscale Service and logs its node out instead
 	// (tailnetPreStop).
 	appPreStop := sleepPreStop(s.preStopSeconds)
-	// The app's container alone carries the broker relay and the GitHub App: the listener and the
-	// front door take neither.
+	// The app's container alone carries the broker relay, the GitHub App and the merge-group
+	// cancel's App: the listener and the front door take none of them.
 	appEnv := corev1.EnvVarArray{
 		valueEnv("HOME", "/home/envoy"), secretEnv("DATABASE_URL", dispatchSecretName, "DATABASE_URL"), secretEnv("DISPATCH_AGENT_TOKEN", dispatchSecretName, "DISPATCH_AGENT_TOKEN"), secretEnv("DISPATCH_SIGNING_KEY", dispatchSecretName, "DISPATCH_SIGNING_KEY"),
 	}
@@ -949,6 +949,15 @@ func newDispatchKubernetes(ctx *pulumi.Context, comp *Dispatch, name string, arg
 		if s.verdictAppID != "" {
 			appEnv = append(appEnv, valueEnv("DISPATCH_VERDICT_APP_ID", s.verdictAppID))
 		}
+	}
+	if cancel := s.mergeGroupCancel; cancel.appClientID != "" {
+		if len(cancel.workflows) > 0 {
+			appEnv = append(appEnv, valueEnv("DISPATCH_MERGE_GROUP_CANCELS", strings.Join(cancel.workflows, ",")))
+		}
+		// The cancel App's key is one key of another Kubernetes Secret this component never
+		// creates, so the Deployment does not wait on it either.
+		appEnv = append(appEnv, valueEnv("DISPATCH_CANCEL_APP_CLIENT_ID", cancel.appClientID), valueEnv("DISPATCH_CANCEL_APP_ID", cancel.appID),
+			secretEnv("DISPATCH_CANCEL_APP_PEM_B64", cancel.keySecretName, cancel.keySecretKey))
 	}
 	if s.azure.embedder {
 		// Meaning search embeds on Azure AI Foundry. The endpoint, and the deployment when given,

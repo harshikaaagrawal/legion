@@ -39,6 +39,9 @@ export const AGENT_STREAM_REPLAY_TIMEOUT_MS = 2_000;
 /** How long Dispatch waits for a stop answer. */
 export const AGENT_STREAM_INTERRUPT_ANSWER_MS = 5_000;
 
+/** How long Dispatch collects late stop answers after the answer deadline. */
+export const AGENT_STREAM_INTERRUPT_LATE_ANSWER_MS = 60_000;
+
 /**
  * Caps for the live stream and its stop protocol. NATS refuses a payload over 1 MiB, and
  * a tool that reads a large file would otherwise re-send it on every snapshot.
@@ -203,6 +206,8 @@ export type AgentStreamTurnFrame = {
  * 1,000 frames a millisecond and the clock does not run back across a relaunch. Frames for one
  * message arrive in any order the host's concurrent handlers produce them, so a viewer applies a
  * frame only when its `seq` beats the one it already holds for that id.
+ * Output frames can also carry epoch milliseconds for live timing: the session's `publishedAt`
+ * and Dispatch's `relayedAt`. Neither changes the message's own `at` or how frames are applied.
  */
 export type AgentStreamFrame =
   | {
@@ -210,12 +215,16 @@ export type AgentStreamFrame =
       readonly kind: "message";
       readonly seq: number;
       readonly message: AgentStreamMessage;
+      readonly publishedAt?: number;
+      readonly relayedAt?: number;
     }
   | {
       readonly v: typeof AGENT_STREAM_PROTOCOL;
       readonly kind: "tool-result";
       readonly seq: number;
       readonly result: AgentStreamToolResult;
+      readonly publishedAt?: number;
+      readonly relayedAt?: number;
     }
   | AgentStreamTurnFrame
   | AgentStreamSettings

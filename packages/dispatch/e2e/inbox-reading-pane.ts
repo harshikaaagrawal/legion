@@ -324,7 +324,7 @@ const OPEN_ANSWERED = "open-talk-answered";
 const ANSWERED_OPTIONS = ["The host", "The guest"] as const;
 
 /** A decision block as this file's documents write one, with the blank line after it. */
-function decisionBlock(id: string, question: string, options: readonly string[]): string[] {
+export function decisionBlock(id: string, question: string, options: readonly string[]): string[] {
   return [
     `:::ask{#${id} urgency="med" multiple="false" state="open"}`,
     question,

@@ -17,7 +17,6 @@ const pollInterval = 100 * time.Millisecond
 // second process needs to join the same workflow state, in the same schema, as the
 // driver that started it.
 type WorkerConfig struct {
-	// Mode names the experiment whose workflow this process hosts.
 	Mode string
 	// DSN is the PostgreSQL the library keeps its state in, and Schema is the schema
 	// of this run inside the evaluation database.
@@ -62,7 +61,6 @@ func AppendLine(path, line string) error {
 	return f.Close()
 }
 
-// ReadLines is every line of a file, and no lines at all when the file does not exist.
 func ReadLines(path string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -78,8 +76,6 @@ func ReadLines(path string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// WaitForLines blocks until a file holds at least want lines, and returns the lines it
-// holds. It fails when timeout passes first, naming how many lines it did see.
 func WaitForLines(ctx context.Context, path string, want int, timeout time.Duration) ([]string, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -111,7 +107,6 @@ func Touch(path string) error {
 	return f.Close()
 }
 
-// Exists reports whether a path is there.
 func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -149,7 +144,6 @@ func RemoveAll(paths ...string) error {
 	return nil
 }
 
-// Sleep waits for d and reports whether the context ended first.
 func Sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():

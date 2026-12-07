@@ -1,0 +1,16 @@
+packages/envoy/cmd/spec-check	Other repositories check their specs through the published composite action.
+packages/envoy/cmd/architecture-check	Other repositories check their architecture notes through the published composite action.
+packages/envoy/internal/runnerlog	The spec and architecture checks share its output for the composite actions.
+packages/envoy/internal/weborigin	Dispatch and Cipher use the same web-origin rules.
+packages/envoy/internal/clock	Dispatch, Cipher, the listener and the bus read the time through it, and `dispatch-lib` names its note `clock`, so every module may import it.
+packages/envoy/internal/principal	Dispatch shares the principal type with the other Envoy services.
+packages/envoy/internal/pglisten	Dispatch and Cipher both listen for Postgres notifications through it.
+packages/envoy/internal/routing	The listener owns topic routing, which Dispatch also uses.
+packages/envoy/internal/cistore	The listener stores CI observations and publishes settlements; Dispatch reads them, with the deploys module claiming `reader.go` and the checks module claiming `verify_watch.go` and `marks.go` with their test files.
+packages/envoy/internal/envconf	The listener uses it to read environment settings.
+packages/envoy/internal/roles	The listener uses the role names and rules to route messages.
+packages/envoy/internal/legionagents	The listener uses the shared Legion agent vocabulary.
+packages/envoy/internal/explaintest	The Envoy packages share this test support.
+packages/envoy/internal/pgmigrate	Dispatch and Cipher share the Postgres migration runner and its packages.
+packages/envoy/internal/contracts	The Go package of the `contracts` note: the listener, the bus, Cipher and Dispatch import it, and the daemon reads its rules through `steprecord` and `subjectforms`; the Going module claims one file of it, the generated tool catalogue `dispatch_tools_generated.go`.
+packages/envoy/subjectforms	The daemon uses this facade for `internal/contracts`; no Dispatch package imports it.

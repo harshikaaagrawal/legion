@@ -231,11 +231,19 @@ func (r sharedRun) remove() {
 // local path runs no check: the hook clears it first (Guard.StaysLocal); an in-process Guard.Push
 // still runs the check.
 //
+// Where the role is told the pair its pod's install built (BytecodeCheckerVar), the check found
+// must hold that pair too, built from the program the manifest digest just held
+// (readHeldBytecode), or the answer is the setup failure whyOtherCheck. The pair's bytes, as that
+// one read took them, go into the private copy beside the four files, so the check loads its code
+// from them and compiles no source, and a pair another role of the pod wrote or changed after the
+// read is never the one that runs.
+//
 // With no digest told there is nothing to hold the check to, and the write runs the check where
 // Resolve found it, as it did before the deployment's setting existed: a tmux pane's check in its
 // operator's own home, or a pod of a deployment that names none.
 func (g *Guard) sharedCheck(what string) (sharedRun, error) {
-	checker := value(g.base(), CheckerVar)
+	base := g.base()
+	checker := value(base, CheckerVar)
 	check, err := g.Resolve()
 	if err != nil {
 		if NoneNamed(err) && checker == "" {
@@ -254,6 +262,14 @@ func (g *Guard) sharedCheck(what string) (sharedRun, error) {
 	case !strings.EqualFold(held.digest, checker):
 		return sharedRun{}, &SetupFailure{What: what, Why: whyOtherCheck,
 			Err: fmt.Errorf("%s=%s, and the check at %s has the manifest digest %s", CheckerVar, checker, shownText(check), held.digest)}
+	}
+	if bytecode := value(base, BytecodeCheckerVar); bytecode != "" {
+		pair, err := readHeldBytecode(held.dir, bytecode, held.files[checkProgram])
+		if err != nil {
+			return sharedRun{}, &SetupFailure{What: what, Why: whyOtherCheck,
+				Err: fmt.Errorf("%s=%s, and the bytecode pair of the check at %s could not be verified: %w", BytecodeCheckerVar, shownText(bytecode), shownText(check), err)}
+		}
+		held.bytecode = pair
 	}
 	dir, err := held.privateCopy(g.privateBase, g.privateFallback)
 	if err != nil {
@@ -309,10 +325,11 @@ func copyBase(base, fallback string) (string, error) {
 }
 
 // privateCopy writes the four files h holds into a new directory under copyBase's answer of base
-// and fallback, and answers that directory. The directory is made 0700 (os.MkdirTemp), and each
-// file is created anew (programfile.Write): the launcher, which the guard runs, 0500, and the
-// three it only reads 0400. A failure removes what it made as sharedRun.remove removes the copy,
-// following no link and waiting on no fifo (rolefile.RemoveTree).
+// and fallback, and answers that directory, with the bytecode pair h holds, where it holds one,
+// under the copy's own bytecodeDir. The directory is made 0700 (os.MkdirTemp), and so is the
+// bytecodeDir, and each file is created anew (programfile.Write): the launcher, which the guard
+// runs, 0500, and every other file, which it only reads, 0400. A failure removes what it made as
+// sharedRun.remove removes the copy, following no link and waiting on no fifo (rolefile.RemoveTree).
 func (h heldCheck) privateCopy(base, fallback string) (string, error) {
 	under, err := copyBase(base, fallback)
 	if err != nil {
@@ -322,17 +339,41 @@ func (h heldCheck) privateCopy(base, fallback string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The guard runs this copy's launcher, so programfile.Write writes each file, of mode exactly.
+	// os.O_EXCL and syscall.O_NOFOLLOW: nothing already at the path, a link included, is opened or
+	// written through.
+	write := func(rel string, mode os.FileMode, body []byte) error {
+		if err := programfile.Write(filepath.Join(dir, rel), os.O_EXCL|syscall.O_NOFOLLOW, mode, bytes.NewReader(body)); err != nil {
+			_ = rolefile.RemoveTree(dir)
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		return nil
+	}
 	for _, name := range ManifestFiles {
 		mode := os.FileMode(0o400)
 		if name == checkName {
 			mode = 0o500
 		}
-		// The guard runs this copy's launcher, so programfile.Write writes each file, of mode
-		// exactly. os.O_EXCL and syscall.O_NOFOLLOW: nothing already at the path, a link included,
-		// is opened or written through.
-		if err := programfile.Write(filepath.Join(dir, name), os.O_EXCL|syscall.O_NOFOLLOW, mode, bytes.NewReader(h.files[name])); err != nil {
+		if err := write(name, mode, h.files[name]); err != nil {
+			return "", err
+		}
+	}
+	if h.bytecode != nil {
+		// The pair the guard read beside the four files, where the check's launcher finds it beside
+		// the module (bytecodeDir), each file read-only: the check loads its code from these bytes
+		// and compiles nothing, and writes nothing under the copy.
+		if err := os.Mkdir(filepath.Join(dir, bytecodeDir), 0o700); err != nil {
 			_ = rolefile.RemoveTree(dir)
-			return "", fmt.Errorf("%s: %w", name, err)
+			return "", err
+		}
+		pycName, sumsName := bytecodeNames(h.bytecode.cacheTag)
+		for _, file := range []struct {
+			name string
+			body []byte
+		}{{pycName, h.bytecode.pyc}, {sumsName, h.bytecode.sums}} {
+			if err := write(bytecodeDir+"/"+file.name, 0o400, file.body); err != nil {
+				return "", err
+			}
 		}
 	}
 	return dir, nil

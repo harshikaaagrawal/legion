@@ -29,6 +29,18 @@ name: CI job text-checks
 # docs/, a skill under skills/, the committed extract beside the code it pins - and Go's test
 # cache keys on neither, so a cached pass would say nothing about the text as it now stands.
 #
+# The six go test calls run through .github/scripts/harness-pool.sh: each of their steps queues
+# its call and returns, the calls run beside each other, no more at once than the runner has
+# cores, and the step "Wait for the script harnesses and judge them" before the uploads and the
+# ci-ok report is their verdict, with each call's log, exit status and wall and CPU seconds in its
+# log and the job summary (.github/ci-notes/ci.md#the-harness-pool; this job's steps,
+# .github/ci-notes/ci-job-text-checks.md#which-steps-run-in-the-pool-and-which-stay-plain-steps).
+# The calls are independent: each compiles its own test binary and reads its own files, and none
+# writes what another reads. The step that points origin/main at the commit this run's tree lands
+# onto stays a plain step, after the other five calls are queued and before the tools module's tests
+# are: TestRegistryMoves reads that ref, and the step's fetch is the job's one fetch with a depth,
+# so no other fetch writes the checkout's shallow file beside it.
+#
 # The job restores no Actions cache. Each Go cache family
 # .github/ci-notes/ci.md#the-router-every-check-a-pull-request-or-the-merge-queue-runs lists is
 # filled for another job's builds, and this job builds
@@ -102,40 +114,20 @@ jobs:
           cache: false
       - name: Install gotestsum
         uses: ./.github/actions/install-gotestsum
+      # Each `harness-pool.sh start` step below queues its go test and returns: the call runs in
+      # the step's own directory and environment, beside the others, and "Wait for the script
+      # harnesses and judge them" is their verdict and prints each one's log. A call is queued as
+      # soon as what it needs has run: the tools module's tests after the jj install and the
+      # origin/main step, the other five after the Go and gotestsum installs.
       - name: Check the text packages/envoy pins
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-envoy.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
+        run: ../../.github/scripts/harness-pool.sh start text-envoy gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-envoy.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
         working-directory: packages/envoy
       - name: Check the text packages/envoy/infra pins
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-infra.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
+        run: ../../../.github/scripts/harness-pool.sh start text-infra gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-infra.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
         working-directory: packages/envoy/infra
       - name: Check the text packages/daemon pins
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-daemon.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
+        run: ../../.github/scripts/harness-pool.sh start text-daemon gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/text-daemon.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./internal/textcheck/
         working-directory: packages/daemon
-      # The tools module's unit tests (tools/, the quality report's command and its packages, and
-      # legion-carry's under tools/moves): its own workspace, tools/go.work, so it runs from inside
-      # that directory. Its tests that need a real linter skip here, since no step sets
-      # QUALITY_REQUIRE_TOOLS; the report's own run in the lint job reads the real tools on every
-      # pull request. legion-carry's adapter and carry tests run jj checkouts, and on GitHub Actions
-      # fail rather than skip without jj (`tools/moves/internal/testrepo/testrepo.go#RequireJJ`), so
-      # jj is installed first. tools/moves/registry's TestRegistryMoves holds the head to each move
-      # map it adds over origin/main and fails when it cannot read origin/main or the merge base;
-      # the checkout is one commit deep and holds no origin/main, so the step before the tests
-      # points origin/main at the commit this run's tree lands onto. The base script fetches
-      # the first parent on a pull request, the merge base with main on a merge group and on a
-      # branch dispatch, and migration-base on a main dispatch. --require-ancestor also
-      # connects a shallow HEAD to the pinned migration-base.
-      # On a manual main run the registry test checks each changed registry commit against its
-      # own first parent, so an unrelated later commit does not become part of a move.
-      - uses: ./.github/actions/install-jj
-      - name: Point origin/main at the commit this run's tree lands onto
-        env:
-          MIGRATION_BASE: ${{ inputs.migration-base }}
-        run: |
-          base=$(.github/scripts/edited-migrations-base.sh --require-ancestor)
-          git update-ref refs/remotes/origin/main "$base"
-      - name: Test the tools module
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/tools.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./...
-        working-directory: tools
       # The tests of the API's static source checks read the module's source and
       # open no database, so they run here rather than in the job that carries Postgres for that
       # package. They sit in the package they guard, beside its Postgres-backed tests, so this
@@ -151,7 +143,7 @@ jobs:
       # The package's other tests skip without DISPATCH_TEST_DATABASE_URL, and -run keeps this
       # step from even building their fixtures' work.
       - name: Test the Dispatch API's source guards (no database)
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/dispatch-api-source-guards.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestCopyLockComesBeforeEveryPendingRowAndEvent|TestCopyLockOrderGuardFollowsTheLockTakers|TestEveryKeyedWriteCommitsInsideATransactionTheMarkHooks|TestEveryReviewReadOrdersByReviewOrder|TestEveryRouteThatTakesABodyRefusesADecisionBlock|TestEveryRouteThatWritesADocumentChecksItsWriter|TestNoForUpdateOnOwnerTables|TestNoServerPackageImportsTheFixtureWriters|TestNoV2HandlerReadsTheRawQuery|TestOneExpressionDecidesWhoWaitsInOneSpelling|TestOnlyQueueReviewWritesReviews|TestOnlyTheBrokerInsertsEvents|TestOnlyTheFormGateOpensOrAnswersAPersonsApproval|TestOnlyTheIssuePatchWritesTheRoute|TestOnlyTheJudgedWritersWriteAnIssuesStatusLabelsOrParent|TestTheDecisionBlockGuardSeesWhatItGuards|TestTheGuardReadsABodyStringOffARequestType|TestTheJudgedWriterGuardSeesAPlantedWriter|TestTheKeyedWriteGuardSeesWhatItGuards|TestTheReviewOrderGuardReadsBothOrders|TestTheReviewWriterPatternsReadEveryNameOfTheTable|TestTheReviewWriterScanFindsAnIdentifierNamingTheTable|TestTheRouteWriterGuardSeesAPlantedWriter|TestTheSpecWriterExemptionsStillHold|TestTheSpecWriterGuardSeesAPlantedWriter)$' ./internal/dispatch/api
+        run: ../../.github/scripts/harness-pool.sh start dispatch-api-source-guards gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/dispatch-api-source-guards.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestCopyLockComesBeforeEveryPendingRowAndEvent|TestCopyLockOrderGuardFollowsTheLockTakers|TestEveryKeyedWriteCommitsInsideATransactionTheMarkHooks|TestEveryReviewReadOrdersByReviewOrder|TestEveryRouteThatTakesABodyRefusesADecisionBlock|TestEveryRouteThatWritesADocumentChecksItsWriter|TestNoForUpdateOnOwnerTables|TestNoServerPackageImportsTheFixtureWriters|TestNoV2HandlerReadsTheRawQuery|TestOneExpressionDecidesWhoWaitsInOneSpelling|TestOnlyQueueReviewWritesReviews|TestOnlyTheBrokerInsertsEvents|TestOnlyTheFormGateOpensOrAnswersAPersonsApproval|TestOnlyTheIssuePatchWritesTheRoute|TestOnlyTheJudgedWritersWriteAnIssuesStatusLabelsOrParent|TestTheDecisionBlockGuardSeesWhatItGuards|TestTheGuardReadsABodyStringOffARequestType|TestTheJudgedWriterGuardSeesAPlantedWriter|TestTheKeyedWriteGuardSeesWhatItGuards|TestTheReviewOrderGuardReadsBothOrders|TestTheReviewWriterPatternsReadEveryNameOfTheTable|TestTheReviewWriterScanFindsAnIdentifierNamingTheTable|TestTheRouteWriterGuardSeesAPlantedWriter|TestTheSpecWriterExemptionsStillHold|TestTheSpecWriterGuardSeesAPlantedWriter)$' ./internal/dispatch/api
         working-directory: packages/envoy
       # The two pure pins of packages/daemon's supervise table: they hold the table to the
       # package's own source — a row or a named ignore for every event in every state, and one
@@ -164,14 +156,81 @@ jobs:
       # texts, so a pin added or renamed reaches both or fails the ci-filters job naming this
       # step. The file's three other tests drive a machine and stay in that plain step.
       - name: Test the supervise table's two pure pins (no database)
-        run: gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/supervise-table.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestNoTwoEventTypesShareAKind|TestTheTableHasARowOrANamedIgnoreForEveryEventInEveryState)$' ./internal/supervise/
+        run: ../../.github/scripts/harness-pool.sh start supervise-table gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/supervise-table.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 -run '^(TestNoTwoEventTypesShareAKind|TestTheTableHasARowOrANamedIgnoreForEveryEventInEveryState)$' ./internal/supervise/
         working-directory: packages/daemon
+      # The tools module's unit tests (tools/, the quality report's command and its packages, and
+      # legion-carry's under tools/moves): its own workspace, tools/go.work, so it runs from inside
+      # that directory. Its tests that need a real linter skip here, since no step sets
+      # QUALITY_REQUIRE_TOOLS; the report's own run in the lint job reads the real tools on every
+      # pull request. legion-carry's adapter and carry tests run jj checkouts, and on GitHub Actions
+      # fail rather than skip without jj (`tools/moves/internal/testrepo/testrepo.go#RequireJJ`), so
+      # jj is installed first. The checkout is one commit deep and holds no origin/main, so the
+      # step before the tests points origin/main at the commit this run's tree lands onto.
+      # The base script fetches
+      # the first parent on a pull request, the merge base with main on a merge group and on a
+      # branch dispatch, and migration-base on a main dispatch. --require-ancestor also
+      # connects a shallow HEAD to the pinned migration-base.
+      # On a manual main run the registry test checks each changed registry commit against its
+      # own first parent, so an unrelated later commit does not become part of a move.
+      # Both are plain steps, and the tests are queued after them: a pooled call takes the PATH the
+      # steps before its own left, jj's among it, and TestRegistryMoves finds origin/main written.
+      # The origin/main step's fetch, the job's one fetch with a depth, runs beside no other fetch.
+      - uses: ./.github/actions/install-jj
+      - name: Point origin/main at the commit this run's tree lands onto
+        env:
+          MIGRATION_BASE: ${{ inputs.migration-base }}
+        run: |
+          base=$(.github/scripts/edited-migrations-base.sh --require-ancestor)
+          git update-ref refs/remotes/origin/main "$base"
+      - name: Test the tools module
+        run: ../.github/scripts/harness-pool.sh start tools gotestsum --jsonfile "$RUNNER_TEMP/go-test-events/tools.jsonl" --format standard-quiet --raw-command -- go test -json -count=1 ./...
+        working-directory: tools
 
-      # Keep each Go run's test2json events, including on failure.
+      # The verdict on the go test calls the steps above queued: it waits for the last of them,
+      # prints each one's log in a group of its own with its wall and CPU seconds, and fails naming
+      # each call that failed (.github/scripts/harness-pool.sh). A job that passed every step to
+      # here queued all six, so a wait that finds none fails it; one that failed before its pooled
+      # steps has nothing to judge, and --allow-none keeps that from adding a second error to the
+      # first. `!cancelled()` rather than `always()`: the runner signals a running step on a cancel
+      # only when its condition no longer holds, and the wait answers that signal by naming each
+      # call still running with its log so far; `exec`, so the signal reaches the wait itself.
+      - id: harness-wait
+        name: Wait for the script harnesses and judge them
+        if: ${{ !cancelled() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          args=()
+          if [[ $JOB_STATUS != success ]]; then args+=(--allow-none); fi
+          exec .github/scripts/harness-pool.sh wait "${args[@]}"
+      # A job cancelled, or past its timeout, before the step above began: name each call it
+      # queued as it is, with its log so far, rather than lose them with the job.
+      - name: Name the script harnesses a cancelled job left
+        if: cancelled() && steps.harness-wait.outcome == 'skipped'
+        run: .github/scripts/harness-pool.sh wait --allow-none --now
+
+      # Keep each Go run's test2json events, including on failure. After the wait: each pooled
+      # call writes its events file as it runs, and the file is whole only once the call has ended.
       # why: docs/testing/which-tests-a-ci-job-ran.md#which-tests-a-ci-job-ran
       - name: Upload the go test events
         if: always()
         uses: ./.github/actions/go-test-events-upload
+        with:
+          check-run-id: ${{ job.check_run_id }}
+
+      # When each pooled call wrote each line of its log: the pool stamps every line of every
+      # call's log with the time it was written, and this keeps that record for 90 days, the
+      # repository's default (.github/actions/harness-times-upload, docs/testing.md). GitHub stamps
+      # a job's log by the line and the wait above prints each call's log at the end, so the job's
+      # own log says only when the wait printed it. `always()`, so a cancelled or timed-out job
+      # keeps what was stamped before it ended. `continue-on-error`, since nothing the pool records
+      # may change what a test run decides: a failed upload is a red mark on this step alone, the
+      # job and its ci-ok report keep the calls' verdict, and the reader reports the lost record as
+      # UNKNOWN.
+      - name: Upload the harness case times
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/harness-times-upload
         with:
           check-run-id: ${{ job.check_run_id }}
 

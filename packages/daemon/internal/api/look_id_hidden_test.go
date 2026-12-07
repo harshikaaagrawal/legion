@@ -62,7 +62,7 @@ func (p projectedLookState) State(ctx context.Context, tx pgx.Tx) (State, []supe
 	if err != nil {
 		return State{}, nil, err
 	}
-	check, err := p.records.ProductionCheck(ctx, tx, hiddenCheckChild)
+	check, err := p.records.NewestProductionCheck(ctx, tx, hiddenCheckChild)
 	if err != nil {
 		return State{}, nil, err
 	}

@@ -233,6 +233,7 @@ func everyHeldReasonAnswered(declared map[string]record.HeldReason) error {
 // reader and the same check as the package itself, and each must fail naming the word. A reader
 // of the spelling passes the first two over, and reads the third as the word above it.
 func TestTheMeasureAnswersEveryHeldReason(t *testing.T) {
+	t.Parallel()
 	if err := everyHeldReasonAnswered(declaredHeldReasons(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +260,7 @@ func TestTheMeasureAnswersEveryHeldReason(t *testing.T) {
 // reader covering every word walks (record.HeldReasons), so a word added to the vocabulary and
 // left out of it would be a word such a reader never sees.
 func TestTheHeldReasonListIsWhatTheSourceDeclares(t *testing.T) {
+	t.Parallel()
 	declared := declaredHeldReasons(t)
 	listed := make(map[record.HeldReason]struct{}, len(record.HeldReasons))
 	for _, word := range record.HeldReasons {

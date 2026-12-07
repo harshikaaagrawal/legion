@@ -183,8 +183,8 @@ func (b *ghBudget) read() (ghBudgetState, bool, error) {
 	} else if err != nil {
 		return ghBudgetState{}, false, errGhBudgetState
 	}
-	file, ok := ghOpenPrivate(b.dir, name, b.uid)
-	if !ok {
+	file, _, err := ghOpenPrivate(b.dir, name, b.uid)
+	if err != nil {
 		return ghBudgetState{}, false, errGhBudgetState
 	}
 	defer file.Close()
@@ -220,13 +220,12 @@ func (b *ghBudget) store(state ghBudgetState) error {
 		if !ok || session == b.session || !sessionIDRule.MatchString(session) {
 			continue
 		}
-		file, ok := ghOpenPrivate(b.dir, entry.Name(), b.uid)
-		if !ok {
+		file, info, err := ghOpenPrivate(b.dir, entry.Name(), b.uid)
+		if err != nil {
 			continue
 		}
-		info, err := file.Stat()
 		file.Close()
-		if err == nil && !info.ModTime().After(oldest) {
+		if !info.ModTime().After(oldest) {
 			if err := os.Remove(filepath.Join(b.dir, entry.Name())); err != nil && !os.IsNotExist(err) {
 				return errGhBudgetState
 			}

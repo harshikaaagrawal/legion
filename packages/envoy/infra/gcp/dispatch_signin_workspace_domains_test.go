@@ -32,6 +32,7 @@ func withWorkspaceDomains(base func() *gcp.DispatchArgs, domains ...string) func
 // as its A-labels, since Dispatch takes both. That an unset list renders nothing in any mode is
 // TestDispatchPodWithoutOutsideInputsIsUnchanged's: every committed pod golden is unchanged.
 func TestDispatchSignInWorkspaceDomainsRenderWithSignIn(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name, after, value string
 		args               func() *gcp.DispatchArgs
@@ -65,6 +66,7 @@ func TestDispatchSignInWorkspaceDomainsRenderWithSignIn(t *testing.T) {
 // Dispatch (TestDispatchClusterOnlyRefusesEveryDispatchInput), and a seed in an entry is refused
 // with every other plain input's (TestDispatchRefusesAnNKeySeedInAPlainInput).
 func TestDispatchRefusesASignInWorkspaceDomainsItCannotServe(t *testing.T) {
+	t.Parallel()
 	const (
 		needsSignIn = "signInWorkspaceDomains needs browser sign-in: it names the other domains of the Google Workspace that signInDomain names, " +
 			"which Dispatch reads only with Google sign-in; set the sign-in inputs, or unset signInWorkspaceDomains " +
@@ -127,6 +129,7 @@ func TestDispatchRefusesASignInWorkspaceDomainsItCannotServe(t *testing.T) {
 // plugin's own Construct, in a preview: a plain list of strings, decoded and rendered as the
 // direct path renders it.
 func TestConstructRendersSignInWorkspaceDomainsInAPreview(t *testing.T) {
+	t.Parallel()
 	inputs := dispatchConstructBaseInputs()
 	inputs["signInWorkspaceDomains"] = property.New(property.NewArray([]property.Value{property.New("example.net"), property.New("example.org")}))
 	m, _, err := constructDispatch(t, inputs, true)

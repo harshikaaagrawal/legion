@@ -29,6 +29,7 @@ import (
 // What the pass must leave: the root at admitted, with no wait recorded, its status untouched,
 // no slot, and its place in the line.
 func TestAReadmittedRootWithAHandBackNeitherWaitsOnAPersonNorLeavesTheWorkflow(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 1)
 	const root, running = "LEGION-100", "LEGION-RUN"

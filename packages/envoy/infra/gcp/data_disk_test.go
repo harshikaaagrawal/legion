@@ -186,6 +186,7 @@ func diskStubs(t *testing.T, path string, edits map[string]string) map[string]st
 // still holds its files' blocks, which mkfs.ext4's discard would destroy, and a damaged superblock
 // alone e2fsck repairs from a backup.
 func TestTheDataDiskIsFormattedOnlyWhenItReadsAsZerosToItsEnd(t *testing.T) {
+	t.Parallel()
 	entry := bootcmdEntry(t, "blkid -p ")
 	calls := func(disk string, steps ...string) []string {
 		size := "8388608"
@@ -276,6 +277,7 @@ func TestTheDataDiskIsFormattedOnlyWhenItReadsAsZerosToItsEnd(t *testing.T) {
 // A disk the entry refuses is not written, so every later boot, as the group recreates the VM on
 // the same disk, finds it as the first did and refuses it again: no boot formats it.
 func TestARefusedDataDiskIsNeverFormattedOnALaterBoot(t *testing.T) {
+	t.Parallel()
 	entry := bootcmdEntry(t, "blkid -p ")
 	disk := zeroedFirstMiB(t)
 	before, err := os.ReadFile(disk)

@@ -176,6 +176,7 @@ export function PaneFrame({
       <section
         aria-label="Question body"
         className={`min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 ${focusVisibleRing}`}
+        data-inbox-pane-scroller=""
         data-testid="inbox-pane-scroller"
         ref={scroller}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: A region is not interactive, and this one is deliberately in the tab order: it is the column's one focus stop, and the keyboard reaches the document through it.

@@ -1,0 +1,9 @@
+kind: Changed
+body: |-
+  The reviewer's contract census rule takes a third rollout: a package API whose every caller is in
+  the same Go module or the same web bundle changes in the same pull request as each of its
+  callers, with no shim kept, since no program already deployed reads that API. Warn-first and an
+  immediate refusal that names the vulnerability it closes stay the rollouts of every other change.
+time: 2026-12-06T18:18:35Z
+custom:
+  Issue: INFRA-7750

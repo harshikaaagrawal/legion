@@ -38,6 +38,7 @@ import (
 // reached, and that cell fails naming temporarily_unavailable; expect the restricted member's
 // machine to be refused with no check, and that cell fails naming the mint.
 func TestK3TradesByDispatchState(t *testing.T) {
+	t.Parallel()
 	const full, outside = "ada@example.com", "erin@other.example"
 	admits := func(t *testing.T) projectaccess.Access {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

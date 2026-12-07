@@ -420,6 +420,46 @@ test("pending picture: follows a peer's split and edit and draws in a saved vers
   });
 });
 
+// SLOW(>=2s): two browsers hold one upload; the peer reads it live and in a saved version, then stored.
+test("pending picture: each reader sees the words Uploading shot.png… in the editor and a saved version", async ({
+  page,
+  browser,
+}) => {
+  const words = `${pendingName}…`;
+  // Found by its mark rather than by its name, so that the name is read below, not assumed.
+  const mark = "[data-dispatch-pending-picture]";
+  const readsWords = async (picture: Locator) => {
+    await expect(picture).toHaveText(words, { useInnerText: true });
+    await expect(picture).toHaveAccessibleName(pendingName);
+  };
+  const { document, uploads } = await openPendingSpec(page);
+  await withPeer(browser, async (peer) => {
+    const live = documentEditor(peer).locator(mark);
+    const past = peer.getByTestId("version-view").locator(mark);
+    await openSpec(peer, document.owner.issue, "catXhat");
+    await pastePending(page);
+    await readsWords(documentEditor(page).locator(mark));
+    await expect.poll(uploads.posts).toBe(1);
+    await expect(live).toBeVisible(withinFive);
+    await readsWords(live);
+    await savedPending(page, document);
+    const numbered = await latestVersion(document.id);
+    await pickVersion(peer, numbered);
+    await readsWords(past);
+    await openSpec(peer, document.owner.issue, "catXha");
+    // The words are in the current editor until the release, so their absence below can fail.
+    await readsWords(live);
+
+    uploads.release(1);
+    const pic = await uploaded(page, document, shot);
+    // expectPixels finds the stored picture in the peer's editor, where the absence is read.
+    await expectPixels(peer, document, shot, pic.slug, 1);
+    await expect(documentEditor(peer)).not.toContainText("Uploading", { useInnerText: true });
+    await pickVersion(peer, numbered);
+    await readsWords(past);
+  });
+});
+
 // SLOW(>=2s): save two pending states and the removal in between before releasing the retry.
 test("pending picture: a 413 removes it and Retry puts it back at the same place", async ({
   page,

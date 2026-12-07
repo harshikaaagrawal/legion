@@ -138,7 +138,7 @@ func (r *seedRun) writeIssues(ctx context.Context) error {
 				repo = &r.plan.projects[issue.Project].OwnRepo
 			}
 			var closedAt any
-			if issue.Status == "done" {
+			if issue.closed() {
 				closedAt = issue.CreatedAt.Add(seedSpan / 10)
 			}
 			rows = append(rows, []any{

@@ -34,20 +34,16 @@
 // (shownText): as it was written, where that is printable text of at most 200 bytes.
 //
 // The rule pass of a push scans each record as it arrives (pass), and a refusal shows at most
-// maxLinesShown lines, counting the rest (shownReport). A commit of at most one parent is read
-// from its blobs, one changed file at a time (Guard.fileLines), so the pass holds the record in
-// hand, the detector's cost of scanning it, one commit's author, committer and message, and of one
-// file the commit's file whole, the set of its distinct lines and one line of the file it is
-// compared with, at most blobBound bytes of file: a text file above that refuses the push. Whether
-// a file with a zero byte is binary, git's own diff decides (Guard.binaries). A merge is read from
-// its combined diff as git writes it
-// (Guard.addedLines), one line held whole, a few times over (the reader's buffer, the record's
-// text, the detector's lower-cased copy), however long it is: a line is neither split, since a
-// match could cross the split and pass unread, nor refused for its length, which would refuse
-// pushes the rules pass. A push of a 73 MB line took 416 MiB; a hook the kernel stops for its
-// memory refuses the push. What grows with the push is the list of its commits, about one line of
-// a commit's id each, and with one commit the entries of its files with a zero byte git is still
-// to be asked about, never their blobs.
+// maxLinesShown lines, counting the rest (shownReport). A commit is read from its blobs, one
+// changed file at a time, a commit of at most one parent against its parent (Guard.fileLines) and
+// a merge against each of its parents (Guard.mergeLines), so the pass holds the record in hand,
+// the detector's cost of scanning it, one commit's author, committer and message, and of one file
+// the commit's file whole, the set of its distinct lines and one line of a file it is compared
+// with, held whole however long, at most blobBound bytes of file: a text file above that refuses
+// the push. Whether a file with a zero byte is binary, git's own diff decides (Guard.binaries).
+// What grows with the push is the list of its commits, about one line of a commit's id each, with
+// one commit the entries of its files with a zero byte git is still to be asked about, never their
+// blobs, and with one merge the paths its diff against its first parent lists.
 //
 // The guard sets neither PUBLIC_LEAK_CHECK_REPO_NAMES nor PUBLIC_LEAK_CHECK_INTERNAL for the
 // shared check. That is a decision of this issue's approved spec, not an omission: with those two

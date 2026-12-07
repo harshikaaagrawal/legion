@@ -8,7 +8,12 @@ export interface Entry {
   readonly customType?: string;
   readonly model?: string;
   readonly role?: string;
-  readonly data?: { readonly message_id?: string };
+  readonly data?: {
+    readonly message_id?: string;
+    readonly turnId?: string;
+    readonly messageIds?: readonly string[];
+    readonly at?: number;
+  };
   readonly content?: unknown;
   readonly message?: {
     readonly role?: string;

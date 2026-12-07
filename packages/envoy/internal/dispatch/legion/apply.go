@@ -36,24 +36,27 @@ import (
 // at most once a minute, so an old daemon that still publishes adds no read the project does not
 // owe. The message does not wait for it, never holds it, and is acknowledged unapplied at once;
 // the read rule starts the project's whole reads ReadRetryAfter apart. At most one such call waits
-// per project (calling), until it has run, so the messages of such a store that the runner judges
-// meanwhile join it and queue none: a read the daemon never answers lasts RequestTimeout, which is
-// ReadRetryAfter, so each call queued behind it would find the read due again and make one more,
-// back to back on the project's runner.
+// per project (waitingCounts.calling), until it has run, so the messages of such a store that the
+// runner judges meanwhile join it and queue none: a read the daemon never answers lasts
+// RequestTimeout, which is ReadRetryAfter, so each call queued behind it would find the read due
+// again and make one more, back to back on the project's runner. callRead marks the call in the
+// counts of the subscription it reads (Intake.waiting), and the call takes its mark out of those
+// counts as it ends, so the marks of a later subscription are left as they are.
 func (in *Intake) callRead(project string, current cursor) {
-	if !current.readFor("", in.now(), 0, false, nil).read {
+	if !current.readFor("", in.clock.Now(), 0, false, nil).read {
 		return
 	}
 	in.mu.Lock()
-	if in.calling[project] {
+	calling := in.waiting.calling
+	if calling[project] {
 		in.mu.Unlock()
 		return
 	}
-	in.calling[project] = true
+	calling[project] = true
 	in.mu.Unlock()
 	called := func() {
 		in.mu.Lock()
-		delete(in.calling, project)
+		delete(calling, project)
 		in.mu.Unlock()
 	}
 	if !in.durable.Queue(project, func(ctx context.Context) {
@@ -61,6 +64,10 @@ func (in *Intake) callRead(project string, current cursor) {
 		in.startingPoint(ctx, project, false)
 	}) {
 		called()
+		return
+	}
+	if in.callQueued != nil {
+		in.callQueued(project)
 	}
 }
 
@@ -217,7 +224,7 @@ func refusedForGood(err error) *pgconn.PgError {
 // (applyBatch), or the pool (readRefused). The caller sets the message's answer from it afterwards
 // (messageAttempt.answered).
 func (in *Intake) answerRead(ctx context.Context, db Execer, attempt *messageAttempt, current cursor, reason string) (readAnswer, error) {
-	answer := current.readFor(reason, in.now(), attempt.seq, attempt.readMade, nil)
+	answer := current.readFor(reason, in.clock.Now(), attempt.seq, attempt.readMade, nil)
 	if answer.read {
 		if reason == ReadReasonStore {
 			answer.store = attempt.message.StateID

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,20 +63,43 @@ func TestDerivedReadsIncludeReplacementAndWorkspaceInputs(t *testing.T) {
 	test := f.addGo(f.model, "replay")
 	test["module"] = "products/app"
 	test["package"] = "checks"
+	f.write("go.work", "go 1.23\n\nuse (\n\t./products/app\n\t./products/other\n)\n")
 	f.write("products/app/go.mod", "module example.com/app\ngo 1.23\nreplace example.com/lib => ../lib\n")
+	f.write("products/app/go.sum", "")
 	f.write("products/app/checks/check_test.go", "package checks\n")
 	f.write("products/lib/go.mod", "module example.com/lib\ngo 1.23\n")
 	f.write("products/lib/lib.go", "package lib\n")
+	f.write("products/lib/go.sum", "")
+	f.write("products/other/go.mod", "module example.com/other\ngo 1.23\n")
+	f.write("products/other/go.sum", "")
+	f.write("products/other/README.md", "")
+	f.write("products/other/other.go", "package other\n")
 	f.save()
 	got, err := DerivedReads(t.Context(), f.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"go.work", "go.work.sum", "products/lib/**"} {
-		if !strings.Contains("\n"+got, "\n"+path+"\n") {
+	globs := strings.Split(got, "\n")
+	for _, path := range []string{
+		"go.work", "go.work.sum", "products/app/go.mod", "products/app/go.sum",
+		"products/other/go.mod", "products/other/go.sum",
+		"products/lib/go.mod", "products/lib/go.sum", "products/app/checks/**",
+	} {
+		if !slices.Contains(globs, path) {
 			t.Errorf("missing %s in:\n%s", path, got)
 		}
 	}
+	t.Run("uncompiled workspace sources are not reads", func(t *testing.T) {
+		for _, path := range []string{
+			"**", "products/**",
+			"products/other", "products/other/**", "products/other/other.go", "products/other/README.md",
+			"products/lib", "products/lib/**", "products/lib/lib.go",
+		} {
+			if slices.Contains(globs, path) {
+				t.Errorf("uncompiled workspace source %s is a read:\n%s", path, got)
+			}
+		}
+	})
 }
 
 func TestDerivedReadsIncludeReplacementSymlinkChain(t *testing.T) {
@@ -96,9 +120,15 @@ func TestDerivedReadsIncludeReplacementSymlinkChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"products/choice", "products/linkedlib", "products/lib/**"} {
-		if !strings.Contains("\n"+got, "\n"+path+"\n") {
+	globs := strings.Split(got, "\n")
+	for _, path := range []string{"products/choice", "products/linkedlib", "products/lib/go.mod", "products/lib/go.sum"} {
+		if !slices.Contains(globs, path) {
 			t.Errorf("replacement path %s missing from read inputs:\n%s", path, got)
+		}
+	}
+	for _, path := range []string{"products/lib", "products/lib/**"} {
+		if slices.Contains(globs, path) {
+			t.Errorf("whole module %s is a read:\n%s", path, got)
 		}
 	}
 }

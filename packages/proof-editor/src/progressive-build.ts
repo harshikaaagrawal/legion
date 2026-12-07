@@ -52,10 +52,17 @@
  * `isChangeOrigin` exactly as `_forceRerender`'s own transaction does, so every plugin that
  * tells a remote change from a reader's - the block-id stamp (`./editor/schema/block-ids.ts`)
  * and the ask content rule (`./ask-content.ts`) - reads the build as what it is, none of it is
- * undoable, and none of it is written back to the Yjs document. A change another person makes
- * while the batches run is applied to the editor in the task it arrives in, for the block it
- * touched, with the reader's cursor kept, so their next keystroke neither writes over it nor
- * writes at a stale index.
+ * undoable, and none of it is written back to the Yjs document. Each batch also carries
+ * `DOCUMENT_LOAD_META`, as the transaction of `setMarkdown` and `setDocumentJSON` (`./lib.ts`)
+ * does, because the build is a load of the document and not an edit of it: neither
+ * prosemirror-tables' `fixTables` (`./table-editing.ts`) nor `./table-repair.ts` repairs a table
+ * it brings. So a table with a header row alone keeps its empty body row, as every other reader
+ * reads it, or no body row where the room holds none, the shape `relaxTableContentCheck` admits,
+ * and the binding, which writes any difference between the editor and the fragment at its first
+ * transaction after it adopts, finds no repair to write. A change another person makes while the
+ * batches run is applied to the editor in the task it arrives in, for the block it touched, with
+ * the reader's cursor kept, so their next keystroke neither writes over it nor writes at a stale
+ * index.
  */
 import type { Fragment, Node as ProseMirrorNode, Schema } from "@milkdown/kit/prose/model";
 import { TextSelection, type Transaction } from "@milkdown/kit/prose/state";
@@ -64,6 +71,7 @@ import { initProseMirrorDoc, updateYFragment, ySyncPluginKey } from "y-prosemirr
 import type * as Y from "yjs";
 
 import { BLOCK_ID_ATTR } from "./editor/schema/block-ids";
+import { DOCUMENT_LOAD_META } from "./table-editing";
 
 /** What `ySyncPlugin` adopts, and what `initProseMirrorDoc` answers: each Yjs type of the
  *  document against the ProseMirror node, or run of nodes, built from it. y-prosemirror names
@@ -429,6 +437,8 @@ export async function buildTheDocumentInBatches({
    *  created, and every batch after it is appended at the end. */
   const place = (content: Fragment, first: boolean): void => {
     change((tr) => {
+      // A batch is a load, not an edit, so it repairs no table (./table-editing.ts).
+      tr.setMeta(DOCUMENT_LOAD_META, true);
       if (first) {
         tr.replaceWith(0, tr.doc.content.size, content);
       } else {

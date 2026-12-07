@@ -2,26 +2,32 @@
 # packages/envoy/scripts/excerpt-writes.sh
 #
 # Measures what a document version writes to refs under two builds of Dispatch on one seeded
-# database, the write measurement of dispatch://INFRA-7790: the base commit's server first, then
-# the head commit's, which migrates the database at its boot. On each server it creates, through
-# POST /api/v1/issues/SEED1-1/artifacts as a person, a document of a heading, one paragraph that
-# cites nothing and 50 paragraphs that each cite one other issue of the seed as dispatch://<key>,
-# then writes two versions of it the same way: version 2 edits only the paragraph that cites
-# nothing, so it changes no excerpt, and version 3 edits only the text of the first paragraph that
-# cites an issue, so it changes that one mention's excerpt. For each of the two it reads the
-# document's mention rows of refs the version wrote (each row whose xmin moved) and how far
-# n_tup_upd, n_tup_hot_upd and n_dead_tup of refs moved (pg_stat_user_tables). After each server
-# it runs TestExcerptStatementPlans (internal/dispatch/refs) from the head commit's tree on the same
-# database, which prints the plan of each excerpt statement the change alters: the before side
-# after the base server, since the database is still at the base schema, and the after side after
-# the head server.
+# database: the base commit's server first, then the head commit's, which migrates the database at
+# its boot. On each server it creates, through POST /api/v1/issues/SEED1-1/artifacts as a person, a
+# document of a heading, one paragraph that cites nothing and 50 paragraphs that each cite one other
+# issue of the seed as dispatch://<key>, then writes two versions of it the same way: version 2
+# edits only the paragraph that cites nothing, so it changes no excerpt, and version 3 edits only
+# the text of the first paragraph that cites an issue, so it changes that one mention's excerpt.
+# For each of the two it reads the document's mention rows of refs the version wrote (each row
+# whose xmin moved) and how far n_tup_upd, n_tup_hot_upd and n_dead_tup of refs moved
+# (pg_stat_user_tables). Once the base server has stopped it runs TestExcerptStatementPlans
+# (internal/dispatch/refs) from the head commit's tree on the same database, which, while the
+# database is still at the base schema, prints the before side: the plans of main's
+# MarkStaleExcerpts and of main's StoredExcerpts of the most cited issue. On the head server, once
+# its two versions are measured, it settles some of the seed's documents and writes a day of
+# versions to them through the same API (below). Once that server has stopped it runs
+# `analyze refs, artifact_versions`, and then the test again, which prints the after side: the
+# plans of MarkStaleExcerpts' list of the documents its walk owes, of its mark of one document and
+# of this build's StoredExcerpts of the most cited issue, and, run once, the plan of main's
+# MarkStaleExcerpts as the previous build runs it on that schema at a rollback.
 #
 #   scripts/excerpt-writes.sh --base <commit> --head <commit> [--scale <f>] [--large]
 #
 # Both commits are commits of the clone it runs in. --scale (default 1) is the seed's
 # (cmd/dispatch-seed): at 1 the seed takes about an hour and twenty minutes and leaves about 14 GB.
 # --large measures a version too large to cut its excerpts in its request in place of the
-# document above, and runs no test ("The large mode" below).
+# document above, and writes no day of versions and runs no `analyze` and no test ("The large
+# mode" below).
 #
 # It is what a Job in the cluster's builds namespace runs, from packages/envoy of a clone, on the
 # worker image, which carries Go, the PostgreSQL 18 server with pgvector and legion-testpg. Never
@@ -60,11 +66,12 @@
 # port on 127.0.0.1 the kernel chose and held until the server serves on it
 # (scripts/e2e/lib/held-port.py), read back from its port file (read_port_file,
 # scripts/e2e/lib/port-file.sh). Before it measures, the script waits for the server's /healthz,
-# then, for the head server, for its log to carry the line its first marking of stale excerpts
-# writes (`dispatch: marked stale reference excerpts owed` or `dispatch: checked stale reference
-# excerpts`, naming batches and longest_batch), which it prints, and then until the counters of
-# refs hold still. Each server is stopped with SIGTERM and waited for once its measurement is done,
-# before the test runs on the database it leaves.
+# then, for the head server outside --large, for its log to carry the line its first marking
+# of stale excerpts writes (`dispatch: marked stale reference excerpts owed` or `dispatch: checked
+# stale reference excerpts`, naming batches and longest_batch), which it prints, and then until the
+# counters of refs hold still. Each server is stopped with SIGTERM and waited for once its
+# measurement is done, the head's after the day of versions, before the test runs on the database
+# it leaves.
 #
 # The counters hold still when n_tup_upd, n_tup_hot_upd and n_dead_tup of refs, each read in a
 # psql session of its own every 5 s (a session reads the statistics once and keeps that snapshot),
@@ -91,31 +98,65 @@
 #   side  commit  UTC time  version  rows written  n_tup_upd  n_tup_hot_upd  n_dead_tup
 #
 # the rows written being the document's mention rows whose xmin changed and the last three the
-# deltas of refs' counters across the write. Each side's version 2 and version 3 are the lines the
-# pull request's table holds.
+# deltas of refs' counters across the write.
 #
-# The large mode (--large) measures what dispatch://INFRA-7808 changes: a version of more than the
-# 2,000 blocks a write indexes in its own request (docs' deferBlockIndexBlocks), written through
-# the same upload route (docs.WriteDocumentText), which leaves its blocks to the block-index
-# reconciliation and cuts no excerpt in the request. On each server the document, named
+# The day of versions runs on the head server once its two versions are measured, so that the after
+# side's plans, main's MarkStaleExcerpts at a rollback above all, read the mention rows a day of
+# this build's versions leaves stamped below their document's latest version. Its documents are
+# the artifacts of kind doc, in id order, that belong to an open issue, hold at least one artifact
+# mention row of refs and fewer than 1,900 blocks (document_blocks), so each version cuts its
+# excerpts in its own request and none takes the large-version path, hold no decision block and no
+# anchored ask or comment, and are not the script's own two documents: the first
+# EXCERPT_WRITES_DAY_VERSIONS of them (default 19000: production's artifact_versions take about
+# 19,000 inserts a day), the most documents a day of that many versions can leave stamped below
+# their latest version. It runs in two phases through the same API as the same person, each writing
+# one version to each document in turn, one round over the list at a time, so no document is written
+# by two requests at once, and 8 requests at once within a round, for the Job's 8 CPUs. First it
+# settles each document: a seeded document has no live document state, so its text route answers no
+# token, and its first rendered version gives its blocks new ids and so rewrites each of its mention
+# rows, which no version of a production document does. The settling version is the document's
+# latest stored markdown (artifact_versions) with a last paragraph that cites nothing appended,
+# uploaded under its name with no precondition; a document whose settling version fails is left out
+# of the day. Then it writes the day: EXCERPT_WRITES_DAY_VERSIONS versions to the documents it
+# settled, starting again at the first only where they are fewer than the setting. Each is the
+# document's markdown as GET /api/v1/issues/<key>/artifacts/<slug>/text answers it, with a numbered
+# last paragraph that cites nothing appended, so it changes no excerpt, sent under the document's
+# name with the token that read answered as its precondition. A version is written when the answer
+# is 2xx and names a version number. A request that fails (a non-2xx answer, a missing token or
+# number, or a curl failure) is recorded with its HTTP code, the code its answer names and the head
+# of its answer, and the phase goes on to the next document. Each phase prints its versions written,
+# its failures, the distinct documents it wrote, its seconds of wall time and its versions a second,
+# and, where a request failed, the count of failures by code and the first five. The run fails where
+# no document settled, or where more of the day's requests failed than one hundredth of the setting;
+# the day then waits for refs' counters to hold still. Once the head server has stopped,
+# `analyze refs, artifact_versions` gives the after side's plans the statistics production's
+# autovacuum keeps.
+#
+# The large mode (--large) measures a version of more than the 2,000 blocks a write indexes in its
+# own request (docs' deferBlockIndexBlocks), written through the same upload route
+# (docs.WriteDocumentText), which leaves its blocks to the block-index reconciliation and cuts no
+# excerpt in the request. It waits for no marking line: once each server's boot has settled, it
+# prints the first marking line the server logged by then, if any, since the seed of a build that
+# has reference_excerpt_freshness records the freshness of every document it writes, and a marking
+# that finds no document logs no line. On each server the document, named
 # excerpt-writes-large-<side>.md, is the one above followed by a list of 2,000 items, 2,053 blocks
 # (a list is one block and each item's paragraph another), and versions 2 and 3 edit what they
-# edit above. For each of the two the script fails unless the server's log carries the line of
-# that write naming the document and the version (`... it holds more blocks than a write indexes
-# in its own request" ... artifact=<id> version=<n> blocks=<b>`), which it prints. Before each
-# write, where server_processes has excerpts_owed_by_document, it fails if a server process whose
-# heartbeat is within 15 s (processes.LiveWindow) registers other than true: the head would then
-# also set every mention row null, as a roll beside the base does. After each write, and after the
-# create, it waits, at most EXCERPT_WRITES_DRAIN_BOUND seconds and printing what is still owed
-# once a minute, until the drains have recorded the version: document_block_versions holds the
-# document at that version with no store mark (store_owed_at null), no mention row of the document
-# holds a null excerpt_version, no refs_forms_owed row names it, and, where the table exists, no
+# edit above. Once the create answers, the script prints the create's line of the kind below where
+# the log holds one, and waits for its drains. Before each of versions 2 and 3, where
+# server_processes has excerpts_owed_by_document, it fails if a server process whose heartbeat is
+# within 15 s (processes.LiveWindow) registers other than true: the head would then also set every
+# mention row null, as a roll beside the base does. Once the version's write answers, it fails
+# unless the server's log carries the line of that write naming the document and the version
+# (`... it holds more blocks than a write indexes in its own request" ... artifact=<id>
+# version=<n> blocks=<b>`), which it prints, and waits for its drains. Each wait for the drains
+# lasts at most EXCERPT_WRITES_DRAIN_BOUND seconds, printing what is still owed once a minute,
+# until the drains have recorded the version: document_block_versions holds the document at that
+# version with no store mark (store_owed_at null), no mention row of the document holds a null
+# excerpt_version, no refs_forms_owed row names it, and, where the table exists, no
 # reference_excerpt_owed row of it is above its freshness (reference_excerpt_freshness, missing
 # read as 0); then it waits for the counters to hold still, so each reading spans the write and its
-# drains. Its lines name the side base-large and head-large. It waits for no marking line, and
-# prints the first one each server logged by the end of its boot, if any: the seed of a build that
-# has reference_excerpt_freshness records the freshness of every document it writes, and a marking
-# that finds no document logs no line. It runs no TestExcerptStatementPlans.
+# drains. Its lines name the side base-large and head-large. It writes no day of versions, and runs
+# no `analyze` and no TestExcerptStatementPlans.
 #
 # Every step prints what it does as an `excerpt-writes:` line. At the end the script prints the
 # result table again, under a line naming its columns, and exits 0 only when every step ran. A
@@ -163,6 +204,12 @@ for tool in go git tar curl jq psql createdb pg_isready python3 legion-testpg co
   command -v "$tool" >/dev/null || { printf 'excerpt-writes: %s is required\n' "$tool" >&2; exit 1; }
 done
 
+# The day of versions waits for its requests one at a time with wait -n -p, which bash has from 5.1.
+if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1))); then
+  printf 'excerpt-writes: bash 5.1 or later is required, not %s\n' "$BASH_VERSION" >&2
+  exit 1
+fi
+
 scratch="${EXCERPT_WRITES_SCRATCH:-/scratch}"
 shared_buffers="${EXCERPT_WRITES_SHARED_BUFFERS:-4GB}"
 maintenance_work_mem="${EXCERPT_WRITES_MAINTENANCE_WORK_MEM:-1GB}"
@@ -172,7 +219,12 @@ settle_bound="${EXCERPT_WRITES_SETTLE_BOUND:-3600}"
 start_bound="${EXCERPT_WRITES_START_BOUND:-1800}"
 mark_bound="${EXCERPT_WRITES_MARK_BOUND:-3600}"
 drain_bound="${EXCERPT_WRITES_DRAIN_BOUND:-1800}"
+day_versions="${EXCERPT_WRITES_DAY_VERSIONS:-19000}"
+[[ "$day_versions" =~ ^[1-9][0-9]*$ ]] ||
+  { printf 'excerpt-writes: EXCERPT_WRITES_DAY_VERSIONS is %s, not a whole number above 0\n' "$day_versions" >&2; exit 1; }
 readonly poll_seconds=5 stop_bound=300
+# The day of versions runs this many requests at once: the Job requests 8 CPU.
+readonly day_jobs=8
 readonly server='postgres://legion_test@127.0.0.1:5433'
 readonly database=excerpt_writes
 readonly database_url="$server/$database?sslmode=disable"
@@ -452,13 +504,21 @@ stop_server() {
   printf 'excerpt-writes: the %s server stopped, exit status %s\n' "$server_side" "$server_status"
 }
 
+# upload_code sends the upload body in payload to key's artifacts as the person, writes the answer
+# to answer, and prints the HTTP code, 000 where curl failed.
+upload_code() {
+  local key=$1 payload=$2 answer=$3 code
+  code="$(curl -sS -o "$answer" -w '%{http_code}' --max-time 600 -X POST \
+    -H "X-Dispatch-User: $person" -H 'Content-Type: application/json' \
+    --data-binary "@$payload" "$url/api/v1/issues/$key/artifacts")" || code=000
+  printf '%s' "$code"
+}
+
 # post_document sends one upload's JSON body to the issue's artifacts as the person, writes the
 # answer to a file and fails unless it is 2xx.
 post_document() {
   local payload=$1 answer=$2 code
-  code="$(curl -sS -o "$answer" -w '%{http_code}' --max-time 600 -X POST \
-    -H "X-Dispatch-User: $person" -H 'Content-Type: application/json' \
-    --data-binary "@$payload" "$url/api/v1/issues/$issue/artifacts")" || code=000
+  code="$(upload_code "$issue" "$payload" "$answer")"
   [[ "$code" == 2?? ]] || fail "POST /api/v1/issues/$issue/artifacts answered $code: $(cat "$answer" 2>/dev/null)"
 }
 
@@ -707,6 +767,244 @@ measure() {
   write_version 3 "$commit" "$dir"
 }
 
+# answer_head prints the first 300 bytes of a file, tabs and line ends as spaces, so a failure's
+# record stays one line, and nothing where the file is missing.
+answer_head() {
+  head -c 300 "$1" 2>/dev/null | tr '\t\r\n' '   ' || true
+}
+
+# The day of versions' state: the documents its running phase writes (day_list), each its id, issue
+# key, slug and name, tab-separated, the name JSON-encoded so that no character of it can break the
+# split; the directory of its files; the requests running, each pid's version number; the place in
+# day_list of each version's document; the number of the last version started; and the running
+# phase's places written to, versions written, failures, count of failures by HTTP code and the
+# code the answer named, and file of failures.
+day_list=()
+day_dir="$scratch/day-of-versions"
+declare -A day_running=()
+day_document_of=()
+day_sequence=0
+phase_written_to=()
+phase_written=0
+phase_failures=0
+declare -A phase_failure_codes=()
+phase_failures_file=''
+
+# day_failed records the failure of the version whose files start with base: its HTTP code, the
+# code its answer names (.code, `-` where it names none), and the document, what failed and the
+# head of its answer, or of the step's own error output where curl answered no code (000).
+day_failed() {
+  local base=$1 where=$2 what=$3 code=$4 answer=$5 named
+  named="$(jq -r '.code | strings' "$answer" 2>/dev/null)" || named=''
+  [[ "$code" != 000 ]] || answer="$base.err"
+  printf 'failed\t%s\t%s\t%s: %s: %s\n' "$code" "${named:--}" "$where" "$what" "$(answer_head "$answer")" >"$base.result"
+}
+
+# day_post sends the upload body in <base>.json to the issue key's artifacts as the person, and
+# leaves one line in <base>.result: `written` and the document where the answer is 2xx and names a
+# version number, or `failed` and what failed (day_failed).
+day_post() {
+  local base=$1 where=$2 key=$3 code number
+  code="$(upload_code "$key" "$base.json" "$base.answer" 2>"$base.err")"
+  if [[ "$code" != 2?? ]]; then
+    day_failed "$base" "$where" "POST /api/v1/issues/$key/artifacts failed" "$code" "$base.answer"
+    return 0
+  fi
+  number="$(jq -r '.version.number // empty' "$base.answer" 2>/dev/null)" || number=''
+  if ! [[ "$number" =~ ^[0-9]+$ ]]; then
+    day_failed "$base" "$where" "POST /api/v1/issues/$key/artifacts answered no version number" "$code" "$base.answer"
+    return 0
+  fi
+  printf 'written\t%s\n' "$where" >"$base.result"
+}
+
+# day_settle writes version sequence, the settling version of the document its second argument, an
+# entry of day_list, names, as the person. A seeded document has no live document state, so its
+# text route answers no token, and its first rendered version gives its blocks new ids and so
+# rewrites each of its mention rows once, which no version of a production document does; this
+# version takes that rewrite, so that the day's versions write what a production document's
+# versions write. It is the document's latest stored markdown (artifact_versions) with a last
+# paragraph that cites nothing appended, since an upload of the same text changes nothing and takes
+# another path, sent under the document's name with no precondition. It leaves its line in
+# <sequence>.result under day_dir (day_post, day_failed), and runs in the background, so it fails
+# nothing itself.
+day_settle() {
+  local sequence=$1 base="$day_dir/$1" id key slug name where
+  IFS=$'\t' read -r id key slug name <<<"$2"
+  where="$key/$slug"
+  if ! sql "select to_json(markdown)::text from artifact_versions where artifact_id = '$id'
+    order by number desc limit 1" >"$base.markdown" 2>"$base.err"; then
+    day_failed "$base" "$where" "the read of its latest stored markdown failed" - "$base.err"
+    return 0
+  fi
+  if ! jq -n --argjson name "$name" --slurpfile markdown "$base.markdown" \
+    --arg paragraph $'\n\nA paragraph that cites nothing, written to settle the document before the day of versions.\n' \
+    'if ($markdown[0] | type) == "string" then {name: $name, content: ($markdown[0] + $paragraph)}
+     else error("its latest stored version holds no markdown") end' >"$base.json" 2>"$base.err"; then
+    day_failed "$base" "$where" "jq made no version of its latest stored markdown" - "$base.err"
+    return 0
+  fi
+  day_post "$base" "$where" "$key"
+}
+
+# day_version writes version sequence of the day to the document its second argument, an entry of
+# day_list, names, as the person: it reads the document's markdown and token, appends a numbered
+# last paragraph that cites nothing, so the version changes no excerpt, and sends it under the
+# document's name with that token as its precondition, as write_version does. It leaves its line in
+# <sequence>.result under day_dir (day_post, day_failed), and runs in the background, so it fails
+# nothing itself.
+day_version() {
+  local sequence=$1 base="$day_dir/$1" key slug name where code paragraph
+  IFS=$'\t' read -r _ key slug name <<<"$2"
+  where="$key/$slug"
+  code="$(curl -sS -o "$base.text" -w '%{http_code}' --max-time 60 -H "X-Dispatch-User: $person" \
+    "$url/api/v1/issues/$key/artifacts/$slug/text" 2>"$base.err")" || code=000
+  if [[ "$code" != 2?? ]]; then
+    day_failed "$base" "$where" "GET /api/v1/issues/$key/artifacts/$slug/text failed" "$code" "$base.text"
+    return 0
+  fi
+  if ! jq -e '(.token | type) == "string" and (.token | length) > 0 and (.markdown | type) == "string"' \
+    "$base.text" >/dev/null 2>&1; then
+    day_failed "$base" "$where" "GET /api/v1/issues/$key/artifacts/$slug/text answered no token" "$code" "$base.text"
+    return 0
+  fi
+  printf -v paragraph '\n\nA paragraph that cites nothing, written by the day of versions as its version %d.\n' "$sequence"
+  if ! jq --argjson name "$name" --arg paragraph "$paragraph" \
+    '{name: $name, content: (.markdown + $paragraph), precondition: {document: .token}}' \
+    "$base.text" >"$base.json" 2>"$base.err"; then
+    day_failed "$base" "$where" "jq made no version of the text's answer" - "$base.err"
+    return 0
+  fi
+  day_post "$base" "$where" "$key"
+}
+
+# day_harvest waits for one of the running requests to end and counts what it left: a version
+# written, and its document's place in day_list, or a failure, counted by its HTTP code and the
+# code its answer named and appended to phase_failures_file. A written version's files go; a
+# failure's stay for its reader.
+day_harvest() {
+  local finished='' sequence place outcome='' code='' named='' detail='' key
+  wait -n -p finished "${!day_running[@]}" || true
+  [[ -n "$finished" && -n "${day_running[$finished]:-}" ]] ||
+    fail "the day of versions waited for its running requests and none of them ended"
+  sequence=${day_running[$finished]}
+  unset "day_running[$finished]"
+  place=${day_document_of[sequence]}
+  if [[ -f "$day_dir/$sequence.result" ]]; then
+    IFS=$'\t' read -r outcome code named detail <"$day_dir/$sequence.result" || true
+  fi
+  if [[ "$outcome" == written ]]; then
+    phase_written=$((phase_written + 1))
+    phase_written_to[place]=1
+    rm -f "$day_dir/$sequence".{markdown,text,json,answer,err,result}
+    return 0
+  fi
+  if [[ "$outcome" != failed ]]; then
+    code='-' named='-' detail='its request left no result'
+  fi
+  key="HTTP $code, code $named"
+  phase_failures=$((phase_failures + 1))
+  phase_failure_codes["$key"]=$((${phase_failure_codes["$key"]:-0} + 1))
+  printf 'version %s, %s: %s\n' "$sequence" "$key" "$detail" >>"$phase_failures_file"
+}
+
+# day_phase runs one phase of the day of versions, named what, its failures listed in
+# day_dir/failures-<id>: worker (day_settle or day_version) writes one version to each document of
+# day_list in turn, day_jobs at once, one round over the list at a time, until versions are
+# written, or after one round where rounds is once, or once more than allowed requests have failed.
+# It prints the phase's line and, where a request failed, the count of failures by HTTP code and
+# the code the answer named and the first five failures, and fails the run where more than allowed
+# requests failed.
+day_phase() {
+  local id=$1 what=$2 worker=$3 versions=$4 rounds=$5 allowed=$6 count=${#day_list[@]}
+  local index started elapsed rate key
+  ((count > 0)) || fail "the $what has no document to write"
+  phase_written_to=()
+  phase_written=0
+  phase_failures=0
+  phase_failure_codes=()
+  phase_failures_file="$day_dir/failures-$id"
+  : >"$phase_failures_file"
+  step "$what: write $versions versions to $count documents through the $server_side server's API as $person, $day_jobs requests at once"
+  started=$SECONDS
+  while ((phase_written < versions && phase_failures <= allowed)); do
+    for ((index = 0; index < count; index++)); do
+      # A request starts only while a slot is free and the versions written and running fall short
+      # of versions, so the phase writes no more versions than it is set to.
+      while ((${#day_running[@]} >= day_jobs || (${#day_running[@]} > 0 && phase_written + ${#day_running[@]} >= versions))); do
+        day_harvest
+      done
+      ((phase_written < versions && phase_failures <= allowed)) || break
+      day_sequence=$((day_sequence + 1))
+      day_document_of[day_sequence]=$index
+      "$worker" "$day_sequence" "${day_list[index]}" &
+      day_running[$!]=$day_sequence
+    done
+    # A round ends once its last request has, so no request of the next round writes a document a
+    # request of this one still writes.
+    while ((${#day_running[@]} > 0)); do
+      day_harvest
+    done
+    [[ "$rounds" != once ]] || break
+  done
+  elapsed=$((SECONDS - started))
+  # Hundredths of a version a second, over at least one second so the rate divides by no zero.
+  rate=$((phase_written * 100 / (elapsed > 0 ? elapsed : 1)))
+  printf 'excerpt-writes: the %s wrote %s versions with %s failures to %s distinct documents in %s s of wall time, %d.%02d versions a second\n' \
+    "$what" "$phase_written" "$phase_failures" "${#phase_written_to[@]}" "$elapsed" "$((rate / 100))" "$((rate % 100))"
+  if ((phase_failures > 0)); then
+    printf 'excerpt-writes: the failures of the %s by HTTP code and the code the answer named:\n' "$what"
+    for key in "${!phase_failure_codes[@]}"; do
+      printf 'excerpt-writes:   %s: %s\n' "$key" "${phase_failure_codes[$key]}"
+    done | LC_ALL=C sort
+    printf 'excerpt-writes: the first five failures of the %s:\n' "$what"
+    head -n 5 "$phase_failures_file"
+  fi
+  ((phase_failures <= allowed)) ||
+    fail "the $what failed $phase_failures requests, more than the $allowed it allows; $phase_failures_file holds every failure"
+}
+
+# day_of_versions settles the day's documents and then writes the day of versions to those it
+# settled, through the running server's API (the header says which documents and why), and waits
+# for refs' counters to hold still.
+day_of_versions() {
+  local documents settled=() index
+  mkdir -p "$day_dir"
+  step "day of versions: read the documents it writes"
+  # The first day_versions documents in id order of those a version of this step can write in its
+  # own request, each holding a mention row of refs, which the day is about. A project document has
+  # no issue to upload to, and a closed issue refuses an upload (409 ISSUE_CLOSED). The settling
+  # upload removes an open decision block of the document, which is refused (400 INVALID_ASK_BLOCK),
+  # and gives a seeded document's blocks new ids, so an ask or a comment anchored in one names a
+  # block that is no longer found (404 NOT_FOUND). Each version this step writes adds one paragraph,
+  # one block, so fewer than 1,900 blocks keeps every version of a document well under the 2,000
+  # above which a write leaves its blocks and excerpts to the reconciliation.
+  documents="$(sql "select a.id::text || E'\t' || a.issue_key || E'\t' || a.slug || E'\t' || to_json(a.name)::text
+    from artifacts a
+    where a.kind = 'doc' and a.issue_key is not null
+      and exists (select 1 from issues i where i.key = a.issue_key and i.closed_at is null)
+      and a.name not in ('excerpt-writes-base.md', 'excerpt-writes-head.md')
+      and exists (select 1 from refs r where r.from_kind = 'artifact' and r.from_id = a.id::text)
+      and (select count(*) from document_blocks b where b.artifact_id = a.id) < 1900
+      and not exists (select 1 from asks k where k.block_artifact_id = a.id)
+      and not exists (select 1 from asks k where k.anchor->>'artifact_id' = a.id::text)
+      and not exists (select 1 from comments c where c.anchor->>'artifact_id' = a.id::text)
+    order by a.id limit $day_versions")"
+  [[ -n "$documents" ]] || fail "no document passes the day of versions' selection"
+  mapfile -t day_list <<<"$documents"
+  # A document whose settling version fails is left out of the day rather than failing the run,
+  # which has spent the seed's hour by now: every one of them may fail, and the run fails only where
+  # none settled.
+  day_phase settle "settling of the day's documents" day_settle "${#day_list[@]}" once "${#day_list[@]}"
+  for ((index = 0; index < ${#day_list[@]}; index++)); do
+    [[ -z "${phase_written_to[index]:-}" ]] || settled+=("${day_list[index]}")
+  done
+  ((${#settled[@]} > 0)) || fail "the settling of the day's documents settled none of them"
+  day_list=("${settled[@]}")
+  day_phase day "day of versions" day_version "$day_versions" until_written "$((day_versions / 100))"
+  settle "after the day of versions on the $server_side server"
+}
+
 # plans runs TestExcerptStatementPlans from the head tree on the database, its output to a file
 # and to the log, and fails unless it passed and printed a row of the side the schema holds.
 plans() {
@@ -759,11 +1057,21 @@ if ((large)); then
   report_marking
 fi
 measure head "$head_sha"
+if ((large)); then
+  printf 'excerpt-writes: --large writes no day of versions: it runs no TestExcerptStatementPlans, whose after side the day is for\n'
+else
+  day_of_versions
+fi
 step "stop the head server"
 stop_server
 if ((large)); then
-  printf 'excerpt-writes: --large runs no TestExcerptStatementPlans\n'
+  printf 'excerpt-writes: --large runs no analyze and no TestExcerptStatementPlans\n'
 else
+  step "analyze refs and artifact_versions"
+  # Production's autovacuum keeps the planner's statistics of refs and artifact_versions, which the
+  # day of versions moved; the Job turns autovacuum off only so that the counters of the earlier
+  # measurement stay exact, so the after side's plans are read under statistics taken here.
+  sql 'analyze refs, artifact_versions'
   plans after
 fi
 

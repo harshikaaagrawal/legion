@@ -46,8 +46,6 @@ func CountRows(ctx context.Context, db *sql.DB, table, where string, args ...any
 	return n, nil
 }
 
-// RowCounts is one line naming how many rows of each table match the same condition:
-// what one workflow instance occupies in the library's own tables.
 func RowCounts(ctx context.Context, db *sql.DB, tables []string, where string, args ...any) (string, error) {
 	parts := make([]string, 0, len(tables))
 	for _, table := range tables {
@@ -60,9 +58,6 @@ func RowCounts(ctx context.Context, db *sql.DB, tables []string, where string, a
 	return strings.Join(parts, " "), nil
 }
 
-// SumRowBytes is how many bytes of PostgreSQL row the matching rows occupy across the
-// given tables. It is what one open wait costs in storage, measured rather than
-// estimated.
 func SumRowBytes(ctx context.Context, db *sql.DB, tables []string, where string, args ...any) (int64, error) {
 	var total int64
 	for _, table := range tables {
@@ -98,13 +93,11 @@ type Backends struct {
 // is something other than a poll that happened to be sampled mid-flight.
 const LongTransaction = 2 * time.Second
 
-// String is the one-line form a fact prints.
 func (b Backends) String() string {
 	return fmt.Sprintf("total=%d active=%d idle=%d idle-in-transaction=%d idle-in-transaction-for-longer-than-%s=%d",
 		b.Total, b.Active, b.Idle, b.IdleInTransaction, LongTransaction, b.IdleInTransactionLonger)
 }
 
-// ReadBackends counts the connections to the evaluation database by state.
 func ReadBackends(ctx context.Context, db *sql.DB) (Backends, error) {
 	rows, err := db.QueryContext(ctx, `SELECT COALESCE(state, 'unknown'), count(*),
 		count(*) FILTER (WHERE now() - state_change > $1::interval)

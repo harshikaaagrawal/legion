@@ -454,6 +454,45 @@ type Queryer interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// AdmissionBlock is the newest admission block of a configured project, or nil if it has none.
+type AdmissionBlock struct {
+	Project    string     `json:"project"`
+	Admission  *Admission `json:"admission"`
+	ObservedAt *time.Time `json:"observed_at"`
+}
+
+// ListAdmissionBlocks reads the same projects as ListSettings and only their admission rows.
+func ListAdmissionBlocks(ctx context.Context, db Queryer) ([]AdmissionBlock, error) {
+	rows, err := db.Query(ctx, `
+		select s.project, c.value, c.observed_at
+		from legion_settings s
+		left join legion_current c on c.project = s.project
+			and c.issue_key = $1 and c.field = $2 and c.value <> 'null'::jsonb
+		order by s.project
+	`, AdmissionKey, FieldAdmission)
+	if err != nil {
+		return nil, fmt.Errorf("read Legion admission blocks: %w", err)
+	}
+	defer rows.Close()
+	projects := []AdmissionBlock{}
+	for rows.Next() {
+		var project AdmissionBlock
+		var value []byte
+		var observedAt *time.Time
+		if err := rows.Scan(&project.Project, &value, &observedAt); err != nil {
+			return nil, fmt.Errorf("scan a Legion admission block: %w", err)
+		}
+		if project.Admission = AdmissionOf(value); project.Admission != nil {
+			project.ObservedAt = observedAt
+		}
+		projects = append(projects, project)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read Legion admission blocks: %w", err)
+	}
+	return projects, nil
+}
+
 // Current is what project's legion_current holds as of the newest good read and every batch of
 // state events applied after it. A caller that reads it beside another of the intake's tables
 // does so in one repeatable-read transaction (Queryer), which is what makes one answer one

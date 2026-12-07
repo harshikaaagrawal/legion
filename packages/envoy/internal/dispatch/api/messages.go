@@ -182,8 +182,22 @@ func (s *server) sendAgentMessage(w http.ResponseWriter, r *http.Request, actor 
 		s.writeHandlerError(w, r, err)
 		return
 	}
+	noteAgentSend(r.Context(), &message)
 	accesslog.NoteDirectMessage(r.Context(), message.ID, messageInput.liveView)
 	WriteJSON(w, http.StatusCreated, newShapedMessage(message, wantsDisplayTrees(r)))
+}
+
+// noteAgentSend uses the attempts already in the response, in attempt order. A failed,
+// pending or duplicate delivery supplies no envelope for joining the listener's request log.
+func noteAgentSend(ctx context.Context, message *model.Message) {
+	if len(message.Deliveries) != 0 {
+		attempt := &message.Deliveries[0]
+		if attempt.Attempt == 1 && model.DeliveryTaken(attempt.State) && attempt.EnvelopeID != nil {
+			accesslog.NoteDirectSend(ctx, message.ID, *attempt.EnvelopeID)
+			return
+		}
+	}
+	accesslog.NoteDirectSend(ctx, message.ID, "")
 }
 
 // messageRecovery is the recovery point a keyed message write commits with its message
@@ -234,6 +248,9 @@ func (s *server) replayAgentMessage(w http.ResponseWriter, r *http.Request, poin
 		s.writeHandlerError(w, r, err)
 		return
 	}
+	// The response still carries the original IDs.
+	// Replay does not call noteAgentSend, so this request line has no timing message_id.
+	// NoteDirectMessage still records the separate dispatch_message_id for source attribution.
 	accesslog.NoteDirectMessage(r.Context(), message.ID, point.LiveView && hasLiveViewMessageSource(r))
 	WriteJSON(w, http.StatusCreated, newShapedMessage(message, wantsDisplayTrees(r)))
 }
@@ -405,7 +422,8 @@ func planMessageNode(
 	default:
 		parties = graphstore.ThreadParties(author, target)
 	}
-	return graphstore.PlanUncaused([]graphstore.Node{graphstore.MessageNode(id, project, parties, author, at)}, nil), nil
+	// The message is the node this write makes (graphstore.Created).
+	return graphstore.PlanUncaused([]graphstore.Node{graphstore.Created(graphstore.MessageNode(id, project, parties, author, at))}, nil), nil
 }
 
 // createStoredMessage writes one message in a single transaction, with it the keyed request's
@@ -550,12 +568,12 @@ func (s *server) createStoredMessage(
 	if err != nil {
 		return model.Message{}, nil, err
 	}
-	// The parent's lock, the index its blocks owe, the message's node, the insert, the recovery
-	// point, this message's own index, the event, its stamp, what the node write stated and a
-	// targeted message's first delivery attempt go in one batch (store.WriteBatch): the message is
-	// known before the insert runs, and the stamp and the node's cause name the event's id as the
-	// id sequence left it. The insert stores the words of the block the reply quotes from the
-	// block it carries (replyQuote).
+	// The parent's lock, the index its blocks owe, the message's node, the insert, a direct Send's
+	// request key, the recovery point, this message's own index, the event, its stamp, what the
+	// node write stated and a targeted message's first delivery attempt go in one batch
+	// (store.WriteBatch): the message is known before the insert runs, and the stamp and the
+	// node's cause name the event's id as the id sequence left it. The insert stores the words of
+	// the block the reply quotes from the block it carries (replyQuote).
 	quote, occurrence := replyQuote(message.ReplyBlock)
 	var event model.Event
 	if err := store.RunWrite(ctx, tx, func(b *store.WriteBatch) error {
@@ -565,9 +583,16 @@ func (s *server) createStoredMessage(
 		}
 		graphstore.QueueNodes(b, messageNode)
 		b.Queue("", `
-			insert into messages (id, issue_key, author, body, target, in_reply_to, replies_to_block, replies_to_quote, replies_to_occurrence, created_at, send_request_key)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		`, messageID, issueKey, author, input.Body, input.Target, input.InReplyTo, message.RepliesToBlock, quote, occurrence, createdAt, input.sendRequestKey)
+			insert into messages (id, issue_key, author, body, target, in_reply_to, replies_to_block, replies_to_quote, replies_to_occurrence, created_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		`, messageID, issueKey, author, input.Body, input.Target, input.InReplyTo, message.RepliesToBlock, quote, occurrence, createdAt)
+		// A direct Send's request key commits with its message (message_send_request_keys), so
+		// the author's read finds the key as soon as it finds the message.
+		if input.sendRequestKey != nil {
+			b.Queue("", `
+				insert into message_send_request_keys (message_id, send_request_key) values ($1, $2)
+			`, messageID, *input.sendRequestKey)
+		}
 		// The recovery point right after its message and before the event append: a repeat that
 		// took the key over meanwhile refuses it, and this transaction rolls back.
 		if err := queueRequestKeyRecovery(ctx, b, messageRecovery{
@@ -1207,11 +1232,11 @@ const agentConversationRootsCTE = `
 		-- names (message_deliveries_session). An OR spanning messages and message_deliveries can
 		-- use neither index, and Postgres reads every root there is.
 		candidates as (
-			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by, m.send_request_key
+			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by
 			from messages m
 			where m.in_reply_to is null and m.target = 'session:' || $3::text
 			union
-			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by, m.send_request_key
+			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by
 			from messages m
 			join message_deliveries d on d.message_id = m.id
 			where m.in_reply_to is null and d.session_id = $3::text
@@ -1233,7 +1258,7 @@ const agentConversationRootsCTE = `
 		roots as (
 			select c.id::text as id, c.issue_key, c.author, c.body, c.target,
 			       c.in_reply_to::text as in_reply_to, c.broadcast_id, c.created_at, c.replies_to_block,
-			       c.edited_at, c.deleted_at, c.deleted_by, c.send_request_key,
+			       c.edited_at, c.deleted_at, c.deleted_by,
 			       greatest(c.created_at, activity.latest) as moved,
 			       unread.root_id is not null as unread
 			from candidates c
@@ -1277,7 +1302,8 @@ func (s *server) listAgentMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 // readAgentConversations reads roots and their unread verdicts in query order, then hydrates and
-// shapes their threads in one batch for both route versions.
+// shapes their threads in one batch for both route versions, with the request key of each message
+// of who's own (sendRequestKeys).
 func (s *server) readAgentConversations(ctx context.Context, who model.Actor, query string, args []any, trees bool) ([]agentConversationRead, error) {
 	rows, err := s.deps.Store.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -1303,22 +1329,61 @@ func (s *server) readAgentConversations(ctx context.Context, who model.Actor, qu
 	if err != nil {
 		return nil, err
 	}
+	var owned []string
+	for _, root := range roots {
+		if ownsSendRequestKey(who, root.Author) {
+			owned = append(owned, root.ID)
+		}
+		for _, reply := range replies[root.ID] {
+			if ownsSendRequestKey(who, reply.Author) {
+				owned = append(owned, reply.ID)
+			}
+		}
+	}
+	keys, err := s.sendRequestKeys(ctx, owned)
+	if err != nil {
+		return nil, err
+	}
 	reader := s.readDisplayTrees(ctx, trees)
 	result := make([]agentConversationRead, len(roots))
 	for index, root := range roots {
 		row := &result[index]
 		row.Unread = unread[index]
 		root.Deliveries = deliveries[root.ID]
-		row.Message.shapeFor(root, who, reader)
+		row.Message.shapeFor(root, keys[root.ID], who, reader)
 		chain := replies[root.ID]
 		// The agent conversation routes answer [] even when there are no replies.
 		row.Replies = make([]agentConversationMessage, len(chain))
 		for i, reply := range chain {
-			row.Replies[i].shapeFor(reply, who, reader)
+			row.Replies[i].shapeFor(reply, keys[reply.ID], who, reader)
 		}
 	}
 	reader.resolve()
 	return result, nil
+}
+
+// sendRequestKeys is the request key of each message of ids that has one, by the message's id
+// (message_send_request_keys). It sends no query for no id.
+func (s *server) sendRequestKeys(ctx context.Context, ids []string) (map[string]*string, error) {
+	keys := map[string]*string{}
+	if len(ids) == 0 {
+		return keys, nil
+	}
+	rows, err := s.deps.Store.Pool.Query(ctx, `
+		select message_id::text, send_request_key from message_send_request_keys where message_id = any($1::uuid[])
+	`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		keys[id] = &key
+	}
+	return keys, rows.Err()
 }
 
 // ownsSendRequestKey allows only a person acting as themselves to use their own correlation.
@@ -1326,11 +1391,12 @@ func ownsSendRequestKey(who, author model.Actor) bool {
 	return who.Kind == "user" && who.Act == nil && who.SameAs(author)
 }
 
-// Only the author's browser reads the correlation. It never reaches events or delivery.
-func (result *agentConversationMessage) shapeFor(message model.Message, who model.Actor, reader *displayTreeReader) {
+// Only the author's browser reads the correlation, sendRequestKey, the request key of the Send
+// that stored message, nil where it has none. It never reaches events or delivery.
+func (result *agentConversationMessage) shapeFor(message model.Message, sendRequestKey *string, who model.Actor, reader *displayTreeReader) {
 	result.shapedMessage.Message = message
-	if message.SendRequestKey != nil && ownsSendRequestKey(who, message.Author) {
-		result.SendRequestKey = message.SendRequestKey
+	if sendRequestKey != nil && ownsSendRequestKey(who, message.Author) {
+		result.SendRequestKey = sendRequestKey
 	}
 	result.shapedMessage.shape(reader)
 }
@@ -1370,7 +1436,7 @@ func insertedMessage(id string, issueKey *string, author []byte, input createMes
 }
 
 // messageColumns is the messages select list scanMessage reads, in scan order.
-const messageColumns = `id::text, issue_key, author, body, target, in_reply_to::text, broadcast_id::text, created_at, replies_to_block, edited_at, deleted_at, deleted_by, send_request_key`
+const messageColumns = `id::text, issue_key, author, body, target, in_reply_to::text, broadcast_id::text, created_at, replies_to_block, edited_at, deleted_at, deleted_by`
 
 // scanMessage decodes one messageColumns row; extra receives any columns selected after them.
 func scanMessage(row pgx.Row, extra ...any) (model.Message, error) {
@@ -1379,7 +1445,7 @@ func scanMessage(row pgx.Row, extra ...any) (model.Message, error) {
 	var deletedAt *time.Time
 	dest := append([]any{
 		&message.ID, &message.IssueKey, &author, &message.Body, &message.Target, &message.InReplyTo, &message.BroadcastID, &message.CreatedAt, &message.RepliesToBlock,
-		&message.EditedAt, &deletedAt, &deletedBy, &message.SendRequestKey,
+		&message.EditedAt, &deletedAt, &deletedBy,
 	}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return model.Message{}, err
@@ -1409,10 +1475,10 @@ func (s *server) loadMessageReplyChains(ctx context.Context, q queryer, seedIDs 
 	}
 	rows, err := q.Query(ctx, `
 		with recursive replies as (
-			select id, issue_key, author, body, target, in_reply_to, broadcast_id, created_at, replies_to_block, edited_at, deleted_at, deleted_by, send_request_key, in_reply_to as seed_id
+			select id, issue_key, author, body, target, in_reply_to, broadcast_id, created_at, replies_to_block, edited_at, deleted_at, deleted_by, in_reply_to as seed_id
 			from messages where in_reply_to = any($1::uuid[])
 			union all
-			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by, m.send_request_key, r.seed_id
+			select m.id, m.issue_key, m.author, m.body, m.target, m.in_reply_to, m.broadcast_id, m.created_at, m.replies_to_block, m.edited_at, m.deleted_at, m.deleted_by, r.seed_id
 			from messages m join replies r on m.in_reply_to = r.id
 		)
 		select `+messageColumns+`, seed_id::text

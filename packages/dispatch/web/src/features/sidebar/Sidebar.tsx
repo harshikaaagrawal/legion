@@ -10,6 +10,7 @@ import {
   userAgentStateQuery,
 } from "../../api/queries";
 import type { AuthenticatedUser } from "../../api/types";
+import { AGENT_WORKSPACE_PATH } from "../../app-route-paths";
 import { ChevronIcon } from "../../components/DisclosureToggle";
 import { PinButton } from "../../components/PinButton";
 import {
@@ -30,12 +31,11 @@ import { useLiveViews } from "../agent-view/live-views";
 import { useAgentPinWrite, usePinnedAgents } from "../agents/pins";
 import { totalUnreadReplies, unreadRepliesLabel } from "../agents/unread";
 import { InboxCountBadge } from "../inbox/InboxCountBadge";
-import { useInboxCount } from "../inbox/useInboxCount";
+import { useDrawnInboxCount } from "../inbox/useInboxCount";
 import { useIssuePageChoice } from "../issue-page/choice";
 import { PRIORITIES_PATH } from "../priorities/priority-routes";
 import { AgentName, useAgentText } from "../refs/AgentName";
 import {
-  AGENT_WORKSPACE_PATH,
   buildIssuePath,
   buildProjectPath,
   parseIssuePath,
@@ -161,6 +161,26 @@ function RailRow({
   );
 }
 
+/** The rail's Inbox link, with one number on it composed in one place (`useInboxCount.ts`): the
+ *  work waiting on the reader plus the threads they have not read, which the Inbox lists beside
+ *  those asks. It reads the number itself, so a fetch of it draws the link again and not the
+ *  rail. */
+function RailInboxLink({ onNavigate }: { onNavigate: (() => void) | undefined }): ReactNode {
+  const { count, pending } = useDrawnInboxCount();
+  return (
+    <Link
+      className={`mt-1 flex flex-1 items-baseline gap-2 rounded px-2 py-1.5 text-sm font-medium ${railSecondaryText} ${railHoverBg} ${railHoverText}`}
+      data-inbox-count-pending={pending || undefined}
+      onClick={onNavigate}
+      to="/"
+    >
+      <span>Inbox</span>
+      {/* No number while a read the count adds up has not answered (`useInboxCount`). */}
+      <InboxCountBadge count={count ?? 0} />
+    </Link>
+  );
+}
+
 /**
  * The navigation, in the sidebar or the phone's drawer. Its groups, top to bottom, each a section
  * of its own: the hide control; Inbox (the Inbox link with its count, then Peek, on one line);
@@ -200,10 +220,6 @@ export function Sidebar({
     prioritySummary === undefined || (prioritySummary.empty ?? "") !== ""
       ? undefined
       : prioritySummary.work_under_no_priority.count + prioritySummary.priority_work_parked.count;
-  // One number on Inbox, composed in one place (`useInboxCount.ts`): the work waiting on
-  // the reader plus the threads they have not read, which the Inbox lists beside those asks now.
-  // None until every read it adds up has answered, so the link is drawn without it meanwhile.
-  const inboxCount = useInboxCount();
   const agentState = useQuery(userAgentStateQuery()).data;
   const unreadReplies = totalUnreadReplies(agentState);
   const pinnedAgents = usePinnedAgents();
@@ -240,7 +256,12 @@ export function Sidebar({
     return (
       <>
         {hideControl}
-        <p className={`mt-8 text-sm ${railMutedText}`}>Loading navigation…</p>
+        {/* Marked as the Inbox link is while its number is still to come: the rail draws that
+            link, and the number in it, only once these reads have answered, so until then the
+            number is not on the page, whichever of them is still out. */}
+        <p className={`mt-8 text-sm ${railMutedText}`} data-inbox-count-pending="">
+          Loading navigation…
+        </p>
       </>
     );
   }
@@ -258,15 +279,7 @@ export function Sidebar({
       {hideControl}
       <nav aria-label="Navigation" className="mt-8 space-y-5">
         <section className="flex items-center gap-1">
-          <Link
-            className={`mt-1 flex flex-1 items-baseline gap-2 rounded px-2 py-1.5 text-sm font-medium ${railSecondaryText} ${railHoverBg} ${railHoverText}`}
-            onClick={onNavigate}
-            to="/"
-          >
-            <span>Inbox</span>
-            {/* No number while a read the count adds up has not answered (`useInboxCount`). */}
-            <InboxCountBadge count={inboxCount ?? 0} />
-          </Link>
+          <RailInboxLink onNavigate={onNavigate} />
           {/* The Inbox page is the Inbox already, so there is nothing to peek at from it. */}
           {onOpenInboxDrawer === undefined || routeIsInbox(location.pathname) ? null : (
             <button

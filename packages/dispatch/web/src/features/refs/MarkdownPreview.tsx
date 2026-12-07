@@ -1,18 +1,14 @@
 import type { DispatchReadingSurface } from "@legion/contracts";
-import type { ProseMirrorNode } from "@legion/proof-editor/display";
 import { type ReactNode, useCallback, useRef } from "react";
 
 import type { DisplayTree } from "../../api/types";
 import { markdownClassName } from "./markdown-engine";
+import { paintInlineMarkdown } from "./paint-inline-markdown";
 import { usePlainHeadline } from "./plain-text";
 import { RecordIssue } from "./role-holders";
 import { SEARCH_HIGHLIGHT_SELECTOR, SearchHighlightClassName } from "./search-highlight";
 import type { TextSource } from "./text-references";
-import {
-  type DecorateMarkdown,
-  type PaintMarkdown,
-  useRenderedMarkdown,
-} from "./useRenderedMarkdown";
+import { type DecorateMarkdown, useRenderedMarkdown } from "./useRenderedMarkdown";
 import { useTextReferences } from "./useTextReferences";
 
 /** How many rendered lines a preview shows before the browser cuts it. Tailwind's `line-clamp-N`
@@ -23,85 +19,6 @@ const CLAMP_CLASS: Record<1 | 2 | 3, string> = {
   1: "line-clamp-1",
   2: "line-clamp-2",
   3: "line-clamp-3",
-};
-
-/** A textblock's words where it holds nothing but text with no marks on it, which is what a
- *  preview can put in as plain words rather than as serialized inline content; `undefined` for
- *  one holding a mark, a hard break, a reference or a picture, which the serializer must write
- *  itself. */
-function unmarkedText(node: ProseMirrorNode): string | undefined {
-  let text = "";
-  for (let child = 0; child < node.content.childCount; child += 1) {
-    const inline = node.content.child(child);
-    if (!inline.isText || inline.marks.length > 0) {
-      return undefined;
-    }
-    text += inline.text ?? "";
-  }
-  return text;
-}
-
-/**
- * Every textblock's inline content, marks intact, on one line: a heading's words, then the
- * paragraph's bold and code and links, then each list item, space-separated. (Not
- * `MarkdownBody`'s inline flattening, whose later blocks are plain text: a preview whose first
- * block is a heading would lose the formatting of everything after it.) A code block's text goes
- * inside a `<code>`, so it reads as code and `linkifyDispatchRefs` leaves it alone. A search
- * mark stays where the server put it, inside a link's words as anywhere else: a link whose words
- * `RefLink` draws keeps the server's marks on them, and a title it draws in their place is marked
- * whole (`collectReferenceAnchors` reads the marks off the link before it clears it).
- *
- * Blocks holding nothing but unmarked words go in as one text node, however many they are: a
- * preview is one run of text, and a body of thousands of plain blocks - the 8,000 items of a
- * list - would otherwise put 16,000 nodes into the page for the three lines a reader sees, which
- * is ~2 s of WebKit's thread to style and lay out (sjawhar/legion#2519). What the preview reads
- * is the same either way, character for character.
- */
-const paintOneLine: PaintMarkdown = (element, parsed, serializer) => {
-  element.replaceChildren();
-  let first = true;
-  /** The plain words waiting to go in, so a run of them lands as one node. */
-  let plain = "";
-  const putThePlainWordsIn = (): void => {
-    if (plain !== "") {
-      element.appendChild(document.createTextNode(plain));
-      plain = "";
-    }
-  };
-  parsed.descendants((node) => {
-    if (!node.isTextblock) {
-      return true;
-    }
-    if (node.content.size === 0) {
-      return false;
-    }
-    if (!first) {
-      plain += " ";
-    }
-    first = false;
-    const isCode = node.type.spec.code === true;
-    const words = isCode ? undefined : unmarkedText(node);
-    if (words !== undefined) {
-      plain += words;
-      return false;
-    }
-    putThePlainWordsIn();
-    const content = serializer.serializeFragment(node.content);
-    if (isCode) {
-      const code = document.createElement("code");
-      code.appendChild(content);
-      element.appendChild(code);
-    } else {
-      element.appendChild(content);
-    }
-    return false;
-  });
-  putThePlainWordsIn();
-  // A hard break inside a paragraph would start a second visual line inside a one-line
-  // preview; the preview is one run of text, so it reads as a space.
-  for (const br of element.querySelectorAll("br")) {
-    br.replaceWith(document.createTextNode(" "));
-  }
 };
 
 /**
@@ -206,7 +123,7 @@ export function MarkdownPreview({
     root,
     markdown,
     tree,
-    paintOneLine,
+    paintInlineMarkdown,
     {
       pictures: "inline",
       decorate,

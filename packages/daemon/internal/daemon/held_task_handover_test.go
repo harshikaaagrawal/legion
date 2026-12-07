@@ -315,8 +315,9 @@ func newHeldTaskRig(t *testing.T, options ...heldTaskOption) *heldTaskRig {
 	trees := outboxTreeStore(t, pool, heldTaskRoot)
 	sup, _ := newOutboxSupervisor(t, "legion", t.TempDir())
 	sup.deps.Store = keptClaimStore{Store: trees}
-	sup.deps.RootHears = (&workflowRuntime{pool: pool, records: records}).rootHears
-	sup.deps.RootTask = (&workflowRuntime{pool: pool, records: records}).rootTask
+	answers := &workflowRuntime{pool: pool, records: records, engine: engine}
+	sup.deps.RootHears = answers.rootHears
+	sup.deps.RootTask = answers.rootTask
 	conn := fake.NewConn()
 	token := mustClaimToken(t, heldTaskRoot, claim.RoleArchitect)
 	sup.deps.Conns.(*fake.Conns).Register(token, conn)
@@ -507,12 +508,10 @@ func (r *heldTaskRig) handOver() {
 		r.t.Fatalf("record the hand-over of %s: %v", heldTaskChild, err)
 	}
 	seq := r.child.LastDispatchSeq + 1
-	if _, err := intake.ApplyFact(r.ctx, r.pool, "dispatch", fmt.Sprintf("hand-over:%s:%d", heldTaskChild, seq),
+	applyFact(r.t, r.pool, "dispatch", fmt.Sprintf("hand-over:%s:%d", heldTaskChild, seq),
 		intake.DispatchIssue{Key: heldTaskChild, ResolvedRepo: "acme/widgets", Seq: seq, Type: "issue.updated",
 			Status: "todo", Title: r.child.Title, Parent: heldTaskRoot, Rank: r.child.Rank, HandedOver: true},
-		r.engine, r.admission); err != nil {
-		r.t.Fatalf("apply the hand-over of %s: %v", heldTaskChild, err)
-	}
+		r.engine, r.admission)
 	carried := readIssue(r.t, r.pool, heldTaskChild)
 	if carried == nil || carried.Tree != heldTaskChild {
 		r.t.Fatalf("the handed-over child = %+v, want a tree of its own", carried)

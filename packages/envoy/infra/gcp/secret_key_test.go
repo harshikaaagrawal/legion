@@ -16,6 +16,7 @@ import (
 // begins with "..", and the rolled pods could not start on such a key. Control: "route", ".route"
 // and a key of 253 characters resolve; one of 254 is refused.
 func TestClusteredNatsHubRouteSecretKeyIsASecretsKey(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		key string
 		ok  bool

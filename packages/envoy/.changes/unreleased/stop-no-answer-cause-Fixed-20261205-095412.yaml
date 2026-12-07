@@ -1,0 +1,5 @@
+kind: Fixed
+body: Stop refusals with AGENT_NO_ANSWER say whether no session listened, the answer timed out, or the answer could not be read. Their status and error text do not change. The route's published refusal shape declares the cause field.
+time: 2026-12-05T09:54:12Z
+custom:
+    Issue: stop-no-answer-cause

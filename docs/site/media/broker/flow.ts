@@ -18,7 +18,6 @@ export interface RigState {
   dispatchUrl: string;
 }
 
-/** What `rig.sh -- <command>` hands its command: BROKER_RIG_AGENT_EXEC and BROKER_RIG_DISPATCH_URL. */
 export function rigState(): RigState {
   const value = (name: string): string => {
     const found = process.env[name];
@@ -48,7 +47,6 @@ export const printed = {
 /** Where the operator types the machine login's code. */
 export const machineLoginPath = "/credentials/machine";
 
-/** The Dispatch controls and results the flow passes through, in its order. */
 export const dispatch = {
   machineLoginHeading: (page: Page): Locator =>
     page.getByRole("heading", { name: "Enter machine login code" }),
@@ -69,7 +67,6 @@ export const dispatch = {
 
 /** The broker's approval page (`<broker>/approve/<record>`) and what it shows. */
 export const broker = {
-  /** The header line naming who is signed in to the broker. */
   signedIn: (page: Page): Locator =>
     page.getByRole("banner").getByText(`Signed in as ${operator}.`),
   requestReason: (page: Page): Locator => page.getByText(reason),

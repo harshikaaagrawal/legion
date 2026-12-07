@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 
 import { renderWithQueries } from "../../__tests__/query-provider";
 import { BLOCK_ID_ATTRIBUTE } from "../doc/block-id";
+import { drawnSources } from "./drawn-sources";
 import { MarkdownBody } from "./MarkdownBody";
 import { warmMarkdownRenderer } from "./markdown-engine";
 
@@ -12,6 +13,7 @@ beforeAll(async () => {
 });
 
 function canonical(node: Node): string {
+  node = drawnSources.get(node) ?? node;
   if (node.nodeType === Node.TEXT_NODE) return JSON.stringify(node.nodeValue);
   if (!(node instanceof Element)) return "";
   // Plain Markdown gets generated block IDs. Element Timing is instrumentation, not authored DOM.
@@ -33,12 +35,18 @@ function snapshot(root: Element): string {
 
 function elementsBySignature(body: Element): Map<string, Set<Element>> {
   const groups = new Map<string, Set<Element>>();
-  for (const element of body.querySelectorAll("*")) {
-    const key = `${element.parentElement?.tagName}|${element.tagName}|${element.textContent}`;
+  function visit(node: Node, parent: string, inheritedLanguage: string): void {
+    // Compare authored DOM, not worker-dependent clones or generated token spans.
+    const element = drawnSources.get(node) ?? node;
+    if (!(element instanceof Element)) return;
+    const language = element.getAttribute("data-language") ?? inheritedLanguage;
+    const key = `${parent}|${element.tagName}|${language}|${element.textContent}`;
     const copies = groups.get(key);
     if (copies === undefined) groups.set(key, new Set([element]));
     else copies.add(element);
+    for (const child of element.children) visit(child, element.tagName, language);
   }
+  for (const child of body.children) visit(child, body.tagName, "");
   return groups;
 }
 

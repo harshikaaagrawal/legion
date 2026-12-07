@@ -16,8 +16,30 @@ import * as Y from "yjs";
 function runSharedUndo(state: EditorState, action: "undo" | "redo"): boolean {
   const manager: Y.UndoManager | undefined = yUndoPluginKey.getState(state)?.undoManager;
   const stack = action === "undo" ? manager?.undoStack : manager?.redoStack;
-  if (!stack?.length) return false;
-  (action === "undo" ? undo : redo)(state);
+  if (!manager || !stack?.length) return false;
+  if (action === "redo") {
+    redo(state);
+    return true;
+  }
+  // y-prosemirror puts the caret where a step saved it before its edit, read from
+  // `beforeTransactionSelection`, which its `stack-item-popped` listener sets. Yjs emits that
+  // event only after the undo has redrawn the editor, which then keeps the caret from before the
+  // undo: on another item, or another offset, once the undo removes the item that held it. So set
+  // it as the undo's observers start, from the step Yjs applied: it skips a step a peer's edits
+  // left with nothing to undo. Not a node selection: it can name a node a peer has deleted, which
+  // the restore then fails to select, so the undo keeps the caret it maps. A redo step saves no
+  // caret from before its edit, so a redo keeps the caret it maps too.
+  const binding = ySyncPluginKey.getState(state)?.binding;
+  const handOver = (transaction: Y.Transaction) => {
+    const saved = transaction.origin === manager ? manager.currStackItem?.meta.get(binding) : null;
+    if (saved?.type === "text" || saved?.type === "all") binding.beforeTransactionSelection = saved;
+  };
+  manager.doc.on("beforeObserverCalls", handOver);
+  try {
+    undo(state);
+  } finally {
+    manager.doc.off("beforeObserverCalls", handOver);
+  }
   return true;
 }
 

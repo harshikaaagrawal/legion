@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  Claude Code and Codex live output frames include their publication time so the Dispatch browser can measure the display delay.
+  Replay does not make a new publication time.
+  Both hosts report the frame's Envoy store time and their receipt-to-accept duration to Dispatch.
+time: 2026-12-03T06:14:42Z
+custom:
+  Issue: dispatch-rum

@@ -5,7 +5,7 @@ name: CI results
 # Dispatch reads the run and the attempt's artifact with its own GitHub App and writes each result
 # itself. A check names its job in its test part, and Dispatch takes a result of a check only from
 # the report of that job, so each job here reports the checks that name it. go-checks runs the Go
-# tests those checks name.
+# tests those checks name, and formal-models the properties of the models they name.
 #
 # This file is a reusable workflow, and main's copy of it is the one Dispatch takes a run of: it
 # records a push run only where the run's referenced workflows name this file at refs/heads/main,
@@ -18,16 +18,18 @@ name: CI results
 #
 # The depth of a run is `inputs.depth || 'deep'`: a call that passes no depth, as the push's caller
 # does, runs at the input's default, ci, and a scheduled run has no inputs, so it runs at deep. The
-# schedule runs once a day on main's newest commit, at the depth deep, where go-checks does not
-# run: go-checks runs at the depth ci alone, so no job of this file runs at the depth deep. The
-# schedule is for the checks of model properties. The file has no concurrency group: a called
-# run runs under its caller's, and a scheduled run's results are those of its commit, which no
-# other run gives, so no run cancels it.
+# schedule runs once a day on main's newest commit, at the depth deep: go-checks runs at the depth
+# ci alone, and formal-models, the checks of model properties, at both depths, so the schedule runs
+# formal-models at deep. The one step of the file that saves a cache is formal-models'
+# corpus-save, which saves the fuzz corpus of the models at the depth deep alone. The file has no
+# concurrency group: a called run runs under its caller's, and a scheduled run's results are those
+# of its commit, which no other run gives, so no run cancels it.
 #
 # No job of this file or of its caller holds a private input: no stored secret, no ID token and no
 # join of the tailnet. Rule 27 of .github/scripts/check-ci-filters.sh holds this file and its
 # caller to that and to the rest, letter by letter: their triggers, the call, the order and the
-# `if:` of each reporting step, the artifact's name, path and retention, and the go test lines.
+# `if:` of each reporting step, the artifact's name, path and retention, the runner of each job, the
+# one cache save, and the lines that run the checks.
 # why: .github/ci-notes/ci.md#why-the-ci-results-workflows-are-a-pair-and-why-their-jobs-hold-no-private-input
 on:
   workflow_call:
@@ -87,7 +89,7 @@ jobs:
           token: ''
           cache: false
       # go-envoy-test, the envoy module's test binaries, which ci-caches.yaml fills on main. Restore
-      # only: no step of this file saves a cache (rule 27 (c)).
+      # only: rule 27 (c) admits no save in this file but formal-models' fuzz corpus.
       # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -152,3 +154,171 @@ jobs:
           name: spec-report--go-checks--${{ github.run_attempt }}
           path: ${{ runner.temp }}/spec-report/report.jsonl
           retention-days: 7
+
+  # The checks whose test is a property of a model (runner models), run with the models command
+  # (tools/models/cmd/models) at the run's depth: ci on a push and deep on the schedule, so this
+  # job runs at both depths. The job has no name: its check run is named by its id,
+  # `ci-results / formal-models` on a push run and `formal-models` on a scheduled run, and Dispatch
+  # reads that name as the job of each result it writes, from the report of artifact
+  # spec-report--formal-models--${{ github.run_attempt }}. It runs on ubuntu-24.04-arm: the runner
+  # ci-caches.yaml fills the elan home for, and the runner ci.yaml's formal-models job
+  # (ci-job-formal-models.yaml) runs the same checks on, where each model's limit was measured.
+  formal-models:
+    runs-on: ubuntu-24.04-arm
+    # Twice the time the job took, rounded up to the next 10 minutes (at most 360, GitHub's cap):
+    # deep 70, from probe run 47549771866 (32 min 21 s), and ci 10, from probe run
+    # 47549729959 (4 min 5 s), each a run of this file's own copy on a branch with the
+    # 15 checks of fixture and airlock. Measure a depth again when the manifest's models or their
+    # bounds at that depth change, or when a run takes more than half of its timeout, which the
+    # last line of the run's step summary shows.
+    timeout-minutes: ${{ (inputs.depth || 'deep') == 'deep' && 70 || 10 }}
+    permissions:
+      contents: read
+    env:
+      JOB_TIMEOUT_MINUTES: ${{ (inputs.depth || 'deep') == 'deep' && 70 || 10 }}
+      MODELS_DEPTH: ${{ inputs.depth || 'deep' }}
+    steps:
+      # The start of the job, which step tests reads to name the job's time in the summary.
+      - name: Note when the job started
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Go the envoy module names, which builds spec-check; tools/go.mod, the models command's
+      # module, names the same Go.
+      - id: setup-go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: packages/envoy/go.mod
+          go-download-base-url: https://go.dev/dl
+          token: ''
+          cache: false
+      # go-envoy-test, the envoy module's test binaries, which ci-caches.yaml fills on main. Restore
+      # only: rule 27 (c) admits no save in this file but formal-models' fuzz corpus.
+      # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-envoy-test-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}
+          restore-keys: ${{ format('go-envoy-test-{0}-{1}-', runner.os, runner.arch) }}
+      # The program checks that name this job, as one JSON array, and the model of each, the first
+      # word of its selector (`<model id> <property>`), one per line. With a model, it builds the
+      # models command and asks `models select` for the legs of those models at the run's depth,
+      # and gives as outputs whether a leg needs Lean, Java or a fuzz corpus. It stands here, before
+      # the steps that install those tools, since rule 27 (j) puts no step between checks, tests and
+      # upload. A leg that needs Postgres or Bun is refused, naming its model: this job holds no
+      # Postgres service, and setup-bun saves Bun to the Actions cache on main, while rule 27 (c)
+      # admits one save in this file, the fuzz corpus. A check that names this job with a runner
+      # other than models is refused too, naming its id and its runner: the job runs only checks
+      # whose runner is models, and such a check gives it no model to run, while `models run` with
+      # no model refuses to run.
+      - id: select
+        run: |
+          go run ./packages/envoy/cmd/spec-check checks --dir .dispatch/spec --job formal-models > "$RUNNER_TEMP/checks.json"
+          jq -r 'map(select(.runner == "models") | .selector | split(" ")[0]) | unique | .[]' "$RUNNER_TEMP/checks.json" > "$RUNNER_TEMP/models.txt"
+          mapfile -t models < "$RUNNER_TEMP/models.txt"
+          legs='[]'
+          if [ "${#models[@]}" != 0 ]; then
+            go -C tools build -o "$RUNNER_TEMP/models" ./models/cmd/models
+            args=()
+            for model in "${models[@]}"; do args+=("--model=$model"); done
+            legs=$("$RUNNER_TEMP/models" select --depth "$MODELS_DEPTH" "${args[@]}")
+          fi
+          printf '%s\n' "$legs"
+          for tool in lean java fuzz; do
+            printf '%s=%s\n' "$tool" "$(jq --arg tool "$tool" 'any(.[]; .[$tool])' <<< "$legs")" >> "$GITHUB_OUTPUT"
+          done
+          refused=$({
+            jq -r '.[] | select(.runner != "models") | "::error::check \(.id) names job formal-models with runner \(.runner), and job formal-models of ci-results.yaml runs only checks whose runner is models: the check names no model for it to run"' "$RUNNER_TEMP/checks.json"
+            jq -r '[.[] | select(.postgres or .bun) | "::error::model \(.model) needs \([if .postgres then "Postgres" else empty end, if .bun then "Bun" else empty end] | join(" and ")), which job formal-models of ci-results.yaml does not install: \([if .postgres then "the job holds no Postgres service" else empty end, if .bun then "setup-bun saves Bun to the Actions cache on main, while rule 27 (c) of check-ci-filters.sh admits one save in that file, the fuzz corpus" else empty end] | join("; "))"] | unique | .[]' <<< "$legs"
+          })
+          if [ -n "$refused" ]; then
+            printf '%s\n' "$refused"
+            exit 1
+          fi
+      # why: .github/ci-notes/ci-caches.md#the-elan-home
+      # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
+      - id: elan-cache
+        if: steps.select.outputs.lean == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # All Lean legs use the airlock's toolchain today. If a model needs another toolchain,
+        # add its key here, in ci-job-formal-models.yaml's elan-cache step and in ci-caches.yaml's
+        # elan job.
+        with:
+          path: ${{ runner.temp }}/elan
+          key: elan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/envoy/internal/cipher/proxyrules/lean/lean-toolchain') }}
+      - if: steps.select.outputs.lean == 'true'
+        uses: ./.github/actions/install-elan
+      # The Go fuzz cache, where a model's fuzz run keeps its corpus. At both depths and whether or
+      # not a model fuzzes, so step corpus-save has a path at the depth deep: actions/cache/save at
+      # its pin only warns for a path that does not exist.
+      - id: fuzz-cache
+        run: printf 'path=%s/fuzz\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      # The fuzz corpus of the newest run that saved one on this OS and architecture, at both
+      # depths, for a run one of whose models fuzzes. The key holds the run and its attempt, which
+      # no entry holds yet, so the restore reads the newest entry of the prefix, and its log names
+      # that entry's key and size.
+      # why: .github/ci-notes/ci.md#a-cache-restore-comes-before-every-step-that-can-write-a-path-it-names
+      - id: fuzz-restore
+        if: steps.select.outputs.fuzz == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.fuzz-cache.outputs.path }}
+          key: models-fuzz-corpus-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-fuzz-corpus-${{ runner.os }}-${{ runner.arch }}-
+      # The number of program checks that name this job, which step select listed. With none, every
+      # later step but corpus-save is skipped: no model runs and no artifact.
+      - id: checks
+        run: |
+          count=$(jq length "$RUNNER_TEMP/checks.json")
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = 0 ]; then
+            echo "0 checks of .dispatch/spec at $(git rev-parse HEAD) name job formal-models"
+          fi
+      # The models the checks name, run with --enforce-limit at the run's depth: the command writes
+      # one go test -json event stream to the report, a package models:<id> per model and a test per
+      # property, and its Markdown summary, which names each failed model, property, planted fault
+      # and witness, to the step summary. `--` ends its flags, so a model id a spec file names is
+      # never read as one; the line is one of rule 27 (j)'s list. A failed property fails the step,
+      # so the job and the run fail. The last line of the summary names the job's time so far, its
+      # timeout and the depth.
+      - id: tests
+        if: ${{ steps.checks.outputs.count != '0' }}
+        env:
+          MODELS_TOOLS_DIR: ${{ runner.temp }}/model-tools
+          MODELS_JAVA: ${{ steps.select.outputs.java == 'true' && '1' || '0' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/spec-report"
+          mapfile -t models < "$RUNNER_TEMP/models.txt"
+          status=0
+          "$RUNNER_TEMP/models" run --depth "$MODELS_DEPTH" --enforce-limit --report "$RUNNER_TEMP/spec-report/report.jsonl" --summary "$GITHUB_STEP_SUMMARY" -- "${models[@]}" || status=$?
+          elapsed=$(($(date +%s) - JOB_STARTED))
+          printf 'formal-models ran %d min %d s of its %s-minute timeout at the depth %s.\n' "$((elapsed / 60))" "$((elapsed % 60))" "$JOB_TIMEOUT_MINUTES" "$MODELS_DEPTH" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      # The report, the one file report.jsonl of artifact
+      # spec-report--formal-models--${{ github.run_attempt }}. GitHub lists a run's artifacts for
+      # the run, not for an attempt, so the attempt number keeps a rerun that uploads nothing from
+      # leaving an earlier attempt's report to be read for it. Dispatch reads the attempt's
+      # artifact by that name when the run completes, and its reconcile pass reads a run the event
+      # missed within the 7 days the artifact is kept. It also runs after a failed tests step: a
+      # failed property is a result to give.
+      - id: upload
+        if: ${{ always() && steps.checks.outcome == 'success' && steps.checks.outputs.count != '0' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: spec-report--formal-models--${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spec-report/report.jsonl
+          retention-days: 7
+      # The fuzz corpus, saved at the depth deep alone, the schedule's, which runs main's commit; a
+      # branch's deep call saves to that branch's cache scope, which a run of main does not read.
+      # The key is written out rather than read from the restore's output, since rule 27 (c) reads
+      # its text. Nothing prunes older entries: GitHub evicts an entry no run has read for 7 days,
+      # and a restore reads only the newest entry of the prefix.
+      - id: corpus-save
+        if: ${{ !cancelled() && (inputs.depth || 'deep') == 'deep' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.fuzz-cache.outputs.path }}
+          key: models-fuzz-corpus-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}

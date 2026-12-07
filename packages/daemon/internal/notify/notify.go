@@ -197,6 +197,20 @@ func New(baseURL, token string) *HTTPPublisher {
 	return &HTTPPublisher{baseURL: strings.TrimRight(baseURL, "/"), token: token, client: &http.Client{Timeout: requestTimeout}}
 }
 
+// NewWithTransport creates a publisher for one Envoy listener whose every request goes through
+// transport, which presents the daemon's credential: its own broker token, `Authorization: DPoP`
+// beside a proof of the request's URL (cipherclient.NewTokenTransport), where the daemon holds no
+// Envoy bearer (config.Config.ListenerPresentsBrokerToken). The publisher sets no Authorization of
+// its own. It follows no redirect: a 3xx is the listener's answer, read as every other answer that
+// is not the route's is, so the token and a proof of it are sent to the listener's URL and to no
+// URL a redirect names.
+func NewWithTransport(baseURL string, transport http.RoundTripper) *HTTPPublisher {
+	return &HTTPPublisher{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{
+		Timeout: requestTimeout, Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
 // Publish posts the listener envelope that preserves the outbox row's idempotent delivery key.
 //
 // It sends keep: false, so the listener keeps nothing for a role no live session holds, and its
@@ -472,13 +486,13 @@ func (p *HTTPPublisher) ReadSessionRegistration(ctx context.Context, session str
 // decode, a 404 naming no holder under any reason but unclaimed, its own 500
 // (listenerwire.FaultStatus, a claim record it cannot decode on this route), and any status but
 // 200, 404 and an outage — is a *RoleLookupRefused, a fault an operator fixes. A listener it
-// cannot reach, an answer whose body could not be read to its end (unreadAnswer), and every
-// listener outage status (listenerwire.Outage, which says where each comes from) are plain errors
-// the caller waits on and asks again about; the wait is bounded by the caller's own. The
-// listener answers from a direct get of its role-claim bucket, which a lagging copy of the bucket
-// can answer for the milliseconds after a claim write: the race any read of the bucket has, and a
-// forget made on such an answer is no worse than one made a moment earlier (review round 16 of
-// #4220, #64).
+// cannot reach and an answer whose body could not be read to its end (unreadAnswer) are plain
+// errors, and every listener outage status (listenerwire.Outage, which says where each comes
+// from) is a *RoleLookupOutage, which carries the status: asking again can clear each of them, and
+// a caller that waits on one bounds the wait itself. The listener answers from a direct get of
+// its role-claim bucket, which a lagging copy of the bucket can answer for the milliseconds after
+// a claim write: the race any read of the bucket has, and a forget made on such an answer is no
+// worse than one made a moment earlier.
 func (p *HTTPPublisher) RoleHolder(ctx context.Context, role string) (holder, state string, err error) {
 	target := fmt.Sprintf("%s/v1/roles/%s", p.baseURL, url.PathEscape(role))
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -525,7 +539,7 @@ func (p *HTTPPublisher) RoleHolder(ctx context.Context, role string) (holder, st
 		return "", "", refused(fmt.Sprintf("the listener's 404 names no holder and gives reason %q, not %q: %s", refusal.Reason, roleholder.Unclaimed, excerpt(body, cut)))
 	}
 	if listenerwire.Outage(response.StatusCode) {
-		return "", "", fmt.Errorf("look up the holder of role %s: listener returned %s: %s", role, response.Status, excerpt(body, cut))
+		return "", "", fmt.Errorf("look up the holder of role %s: %w", role, &RoleLookupOutage{Status: response.StatusCode, Answer: response.Status + ": " + excerpt(body, cut)})
 	}
 	return "", "", refused(fmt.Sprintf("listener returned %s: %s", response.Status, excerpt(body, cut)))
 }
@@ -545,6 +559,18 @@ type RoleLookupRefused struct {
 func (e *RoleLookupRefused) Error() string {
 	return fmt.Sprintf("the Envoy listener refuses the role lookup (status %d): %s", e.Status, e.Reason)
 }
+
+// RoleLookupOutage is a role lookup the listener, or a server in front of it, answered with an
+// outage status (listenerwire.Outage, which says where each comes from), which asking again a
+// little later can clear (RoleHolder). Status is the answer's HTTP status, so a caller that waits
+// out only some of those statuses can tell which one it got, and Answer is the answer's status
+// line and an excerpt of its body, which the error names.
+type RoleLookupOutage struct {
+	Status int
+	Answer string
+}
+
+func (e *RoleLookupOutage) Error() string { return "listener returned " + e.Answer }
 
 // excerpt is body as an error names it, where cut says whether its read was cut
 // (redact.ReadBounded): trimmed, and no longer than refusalBodyLimit. The body is the listener's,

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { namesMissing } from "@legion/test-fixtures/names-whole";
 import { z } from "zod";
+import document from "../schemas/dispatch-openapi.json";
 import {
   ISSUE_LABEL_MAX,
   ISSUE_TITLE_MAX,
@@ -26,11 +27,15 @@ import {
   ISSUE_STATUS_OPTIONS,
   ISSUE_STATUSES,
   ISSUE_UPDATE_PATCH_FIELDS,
+  NODE_VISIBILITIES,
+  POINTER_ACTIONS,
+  POINTER_KINDS,
   PROJECT_KEY_RULE,
   pathKeepsBytesOf,
   SEARCH_QUERY_MAX,
   uploadExtensionOf,
   uploadTypeFrom,
+  WRITABLE_NODE_STATES,
 } from "./dispatch-tools";
 import { type SchemaApi, type SchemaNode, zodSchemaApi } from "./tool-schema";
 
@@ -181,6 +186,17 @@ const validCalls = {
   dispatch_steps: { issue: "DSP-1" },
   dispatch_plans: { project: "INFRA" },
   dispatch_inbox: {},
+  dispatch_lens: specFor("dispatch_lens").example,
+  dispatch_finding: specFor("dispatch_finding").example,
+  dispatch_risk: specFor("dispatch_risk").example,
+  dispatch_constraint: specFor("dispatch_constraint").example,
+  dispatch_constraints: { issue: "DSP-1" },
+  dispatch_pointer: specFor("dispatch_pointer").example,
+  dispatch_lenses: { on: "dispatch://DSP-1/spec" },
+  dispatch_state: specFor("dispatch_state").example,
+  dispatch_settle: specFor("dispatch_settle").example,
+  dispatch_proposed: { issue: "DSP-1" },
+  dispatch_premortem_convert: specFor("dispatch_premortem_convert").example,
 } as const;
 
 function schemaFor(name: keyof typeof validCalls) {
@@ -309,6 +325,17 @@ describe("dispatchToolSpecs", () => {
       "dispatch_steps",
       "dispatch_plans",
       "dispatch_inbox",
+      "dispatch_lens",
+      "dispatch_finding",
+      "dispatch_risk",
+      "dispatch_constraint",
+      "dispatch_constraints",
+      "dispatch_pointer",
+      "dispatch_lenses",
+      "dispatch_state",
+      "dispatch_settle",
+      "dispatch_proposed",
+      "dispatch_premortem_convert",
     ]);
 
     for (const [name, args] of Object.entries(validCalls) as Array<
@@ -655,6 +682,39 @@ describe("dispatchToolSpecs", () => {
     expect(refusal(partial)).toEqual([
       "recording a result needs role, commit. Pass retract with the id of a result recorded before, and reason with why that result is wrong, to retract it.",
     ]);
+  });
+
+  // A retarget names the far end the pointer moves from, and no other action names one; the
+  // refusal is the one rule, whichever half of it the call broke, and it names both halves.
+  test("dispatch_pointer takes from with a retarget alone, and refuses a call that breaks either half", () => {
+    const schema = schemaFor("dispatch_pointer");
+    const retarget: Record<string, unknown> = validCalls.dispatch_pointer;
+    const { from: _from, ...withoutFrom } = retarget;
+    const refusal = (args: Record<string, unknown>) =>
+      schema.safeParse(args).error?.issues.map((issue) => issue.message);
+
+    expect(schema.safeParse(retarget).success).toBe(true);
+    expect(schema.safeParse({ ...withoutFrom, action: "append" }).success).toBe(true);
+    const rules = refusal(withoutFrom) ?? [];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]).toMatch(/\bfrom\b/);
+    expect(rules[0]).toMatch(/\bretarget\b/);
+    expect(refusal({ ...retarget, action: "append" })).toEqual(rules);
+    expect(refusal({ ...retarget, action: "retract" })).toEqual(rules);
+  });
+
+  // Each list is typed from the generated contract, so a value the server does not take fails
+  // the type check; this holds the other half, that no list leaves out a value the server's
+  // document takes.
+  test("the reasoning tools' lists hold every value the server's document takes", () => {
+    const schemas = document.components.schemas;
+    const sorted = (values: readonly string[]) => [...values].sort();
+    expect(sorted(NODE_VISIBILITIES)).toEqual(sorted(schemas.GraphNode.properties.visibility.enum));
+    expect(sorted(POINTER_KINDS)).toEqual(sorted(schemas.PointerInput.properties.kind.enum));
+    expect(sorted(POINTER_ACTIONS)).toEqual(sorted(schemas.PointerInput.properties.action.enum));
+    expect(sorted(WRITABLE_NODE_STATES)).toEqual(
+      sorted(schemas.NodeStateInput.properties.state.enum)
+    );
   });
 
   test("dispatch_result with project is a CI job's result of a check of the spec files, and takes check, verdict, commit and observed alone", () => {

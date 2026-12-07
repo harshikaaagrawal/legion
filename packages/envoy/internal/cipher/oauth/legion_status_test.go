@@ -6,12 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sjawhar/envoy/internal/cipher/exchange"
 	"github.com/sjawhar/envoy/internal/cipher/identity/github"
 	"github.com/sjawhar/envoy/internal/cipher/identity/google"
 	"github.com/sjawhar/envoy/internal/cipher/identity/kubernetes"
@@ -52,11 +55,13 @@ const (
 // to one kind of token alone. An account entry mints it when the entry names a project and fixes
 // the session legion-daemon:<that project>, as a Legion daemon's entry does. Dispatch lets a token
 // that holds the scope write a Legion issue's status, so no other token may hold it. Each row
-// below is one other entry or trade. Some carry a daemon's session name, and some fix a daemon's
-// name for another project or for no project. Each of them mints a token that holds no scope. The
-// read entry's token holds read alone, and so does the daemon's own token when its trade asks for
-// read: a token narrowed to reading writes nothing. A request that names legion-status in its
-// scope parameter is refused invalid_scope, and the broker mints nothing for it.
+// below is one other entry or trade. Some fix a daemon's name for another project or for no
+// project, or under an entry that is not an account's. Each of them mints a token that holds no
+// scope. The read entry's token holds read alone, and so does the daemon's own token when its
+// trade asks for read: a token narrowed to reading writes nothing. A request that names
+// legion-status in its scope parameter is refused invalid_scope, and the broker mints nothing for
+// it. A caller that names a daemon's session for itself, which only a daemon's own entry fixes
+// (exchange.DaemonNamed), is refused, and the broker mints nothing for it either.
 //
 // The broker's answer about each token then reaches a verifier built with the options Dispatch
 // gives it (cmd/dispatch, brokerTokenVerifier), through a stub of the broker's introspection
@@ -65,6 +70,7 @@ const (
 // reads that answer as Verify does, without the proof check. The Caller it answers has
 // LegionStatus set for the daemon's token alone.
 func TestTheBrokerGivesLegionStatusToTheDaemonAlone(t *testing.T) {
+	t.Parallel()
 	legion := func(claims map[string]any) {
 		claims["workflow_ref"] = repository + "/" + legionWorkflow + "@" + ref
 		claims["job_workflow_ref"] = claims["workflow_ref"]
@@ -120,12 +126,6 @@ func TestTheBrokerGivesLegionStatusToTheDaemonAlone(t *testing.T) {
 				return f.exchanged(t, exchangeForm(f.podTokenOf(t, account, "pod-uid-plain"), oauthwire.SubjectTokenTypeKubernetes, "implementer-g1"), key)
 			},
 			caller: ciphertoken.Caller{Session: "implementer-g1", Person: person, Projects: []string{project}, ProjectScope: ciphertoken.ProjectScopeNamed}},
-		{name: "an account of OTHERP fixing no session, whose request names legion-daemon:OTHERP",
-			trade: func(t *testing.T, key *ecdsa.PrivateKey) string {
-				f.registers(t, otherProjectAccount, "pod-uid-otherp", "legion-daemon:OTHERP")
-				return f.exchanged(t, exchangeForm(f.podTokenOf(t, otherProjectAccount, "pod-uid-otherp"), oauthwire.SubjectTokenTypeKubernetes, "legion-daemon:OTHERP"), key)
-			},
-			caller: ciphertoken.Caller{Session: "legion-daemon:OTHERP", Person: person, Projects: []string{"OTHERP"}, ProjectScope: ciphertoken.ProjectScopeNamed}},
 		{name: "an account of P2 fixing legion-daemon:P3",
 			trade: func(t *testing.T, key *ecdsa.PrivateKey) string {
 				return f.exchanged(t, exchangeForm(f.podTokenOf(t, crossProjectAccount, "pod-uid-cross"), oauthwire.SubjectTokenTypeKubernetes, ""), key)
@@ -151,19 +151,6 @@ func TestTheBrokerGivesLegionStatusToTheDaemonAlone(t *testing.T) {
 				return f.exchanged(t, exchangeForm(f.machineToken(t, vmMachine, machineAudience, true), oauthwire.SubjectTokenTypeGoogle, ""), key)
 			},
 			caller: ciphertoken.Caller{Session: "legion-daemon:VM", Person: person, Projects: []string{"VM"}, ProjectScope: ciphertoken.ProjectScopeNamed}},
-		{name: "a machine login's trade, naming legion-daemon:DEV",
-			trade: func(t *testing.T, key *ecdsa.PrivateKey) string {
-				return f.exchanged(t, exchangeForm(f.devBoxToken(t, key, person), oauthwire.SubjectTokenTypeAccessToken, "legion-daemon:DEV"), key)
-			},
-			caller: ciphertoken.Caller{Session: "legion-daemon:DEV", Person: person, ProjectScope: ciphertoken.ProjectScopePerson}},
-		{name: "a person's sign-in trade, naming legion-daemon:BOX",
-			trade: func(t *testing.T, key *ecdsa.PrivateKey) string {
-				return f.exchanged(t, signInForm(
-					f.personToken(t, person, deviceAudience, true, signInDomain),
-					f.machineToken(t, signInMachine, machineAudience, true),
-					"legion-daemon:BOX"), key)
-			},
-			caller: ciphertoken.Caller{Session: "legion-daemon:BOX", Person: person, ProjectScope: ciphertoken.ProjectScopePerson}},
 		{name: "the read entry",
 			trade: func(t *testing.T, key *ecdsa.PrivateKey) string {
 				return f.exchanged(t, f.readPodForm(t), key)
@@ -198,6 +185,38 @@ func TestTheBrokerGivesLegionStatusToTheDaemonAlone(t *testing.T) {
 		}
 		if after := f.count(t, "oauth_access_tokens"); after != before {
 			t.Fatalf("access tokens after the refused exchange = %d, want the %d there were", after, before)
+		}
+	})
+
+	t.Run("a caller that names a Legion daemon's session for itself", func(t *testing.T) {
+		if _, err := f.provider.RegisterPodSession(context.Background(), registrar, otherProjectAccount, "pod-uid-otherp", "legion-daemon:OTHERP", "", 0); !errors.Is(err, exchange.ErrSessionInvalid) {
+			t.Errorf("the registration of %s's pod for legion-daemon:OTHERP = %v, want exchange.ErrSessionInvalid", otherProjectAccount, err)
+		}
+		// Each trade's subject is minted first: a machine login's subject is itself an access token
+		// (devBoxToken), which the count below must not take for one the refused trades minted.
+		podKey, devKey, boxKey := newKey(t), newKey(t), newKey(t)
+		trades := []struct {
+			name string
+			form url.Values
+			key  *ecdsa.PrivateKey
+		}{
+			{"a pod of an account of OTHERP fixing no session, naming legion-daemon:OTHERP",
+				exchangeForm(f.podTokenOf(t, otherProjectAccount, "pod-uid-otherp"), oauthwire.SubjectTokenTypeKubernetes, "legion-daemon:OTHERP"), podKey},
+			{"a machine login's trade, naming legion-daemon:DEV",
+				exchangeForm(f.devBoxToken(t, devKey, person), oauthwire.SubjectTokenTypeAccessToken, "legion-daemon:DEV"), devKey},
+			{"a person's sign-in trade, naming legion-daemon:BOX",
+				signInForm(f.personToken(t, person, deviceAudience, true, signInDomain), f.machineToken(t, signInMachine, machineAudience, true), "legion-daemon:BOX"), boxKey},
+		}
+		before := f.count(t, "oauth_access_tokens")
+		for _, c := range trades {
+			status, body := f.exchange(t, c.form, c.key)
+			description, _ := body["error_description"].(string)
+			if status != http.StatusBadRequest || body["error"] != "invalid_request" || !strings.Contains(description, exchange.DaemonSessionRule) || body["access_token"] != nil {
+				t.Errorf("%s = %d %v, want 400 invalid_request saying %q and no access token", c.name, status, body, exchange.DaemonSessionRule)
+			}
+		}
+		if after := f.count(t, "oauth_access_tokens"); after != before {
+			t.Fatalf("access tokens after the refused exchanges = %d, want the %d there were", after, before)
 		}
 	})
 }

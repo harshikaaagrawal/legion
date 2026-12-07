@@ -136,7 +136,7 @@ func TestListRunsNarrowsContainmentToOneBranch(t *testing.T) {
 		branch string
 		want   []int64
 	}{{"main", []int64{970}}, {"", []int64{970, 971, 972}}} {
-		runs, err := listRuns(ctx, pool, "acme/widgets", DeliveryRunKindDeploy, c.branch, since, nil)
+		runs, err := listRuns(ctx, pool, "acme/widgets", DeliveryRunKindDeploy, c.branch, since)
 		if err != nil {
 			t.Fatalf("listRuns(%q): %v", c.branch, err)
 		}

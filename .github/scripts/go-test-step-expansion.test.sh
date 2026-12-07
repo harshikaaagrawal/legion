@@ -102,6 +102,13 @@ check "the optional minutes and the quoted name are dropped" \
   "$(is "$(command_of "$pool start --minutes 15 'plain tests' go test ./pkg")" "go test ./pkg")"
 check "a queued non-go command is left for the caller to refuse" \
   "$(is "$(command_of "$pool start check printf ok")" "printf ok")"
+line="$pool start --minutes 15 supervise-table $gotestsum_quiet go test -json -count=1 -run '^(TestOne|TestTwo)\$' ./pkg"
+check "the text after a --minutes bound and gotestsum keeps the quoting of -run" \
+  "$(is "$(text_of "$line")" "go test -count=1 -run '^(TestOne|TestTwo)\$' ./pkg")"
+check "the pool's path from the repository root is the pool too" \
+  "$(is "$(command_of ".github/scripts/harness-pool.sh start tools $gotestsum_quiet go test -json ./...")" "go test ./...")"
+check "a wait, which queues no command, is left for the caller, which passes over it" \
+  "$(is "$(command_of '.github/scripts/harness-pool.sh wait --allow-none')" ".github/scripts/harness-pool.sh wait --allow-none")"
 
 echo "case: a pooled step yields its go tests and passes over the wait"
 found=$(py 'pool, gotestsum = sys.argv[1:]
@@ -289,6 +296,33 @@ for step in steps:
         print(refusal)' "$1"; }
 refusals=$(reader_refusals "$repo")
 check "every go test step is read${refusals:+; refused: $refusals}" "$(is "$refusals" "")"
+
+echo "case: the formal-models step lists the Go commands selected by the manifest"
+model_runs=$(py '
+for step in ex.steps_of(ex.documents()):
+    if step.key == (ex.MODELS_WORKFLOW, ex.MODELS_STEP):
+        for test in ex.commands_of(step):
+            print(step.row, step.workdir, *test.packages, test.run)')
+check "the fixture leg reads the fixture replay" \
+  "$(contains "$model_runs" '^fixture packages/envoy \./modelreplay/fixturelock \^TestTheLockAgreesWithTheFixtureModel\$$')"
+check "the airlock leg reads all three comparisons" \
+  "$(contains "$model_runs" '^airlock packages/envoy \./internal/cipher/proxyrules \^(FuzzAirlock|TestModelAgreesOnHostShapes|TestTheModelRefusesAHostlessEntry)\$$')"
+model_refusals=$(py '
+found = ex.documents()
+steps = found[ex.MODELS_WORKFLOW]["jobs"]["formal-models-legs"]["steps"]
+step = next(s for s in steps if s.get("name") == ex.MODELS_STEP)
+script = step["run"]
+for name, arg in (("leg", " ${MODEL_LEG:+--leg \"$MODEL_LEG\"}"), ("limit", " --enforce-limit")):
+    step["run"] = script.replace(arg, "", 1)
+    try:
+        ex.steps_of(found)
+    except ex.Refused as refusal:
+        print(f"{name}: {refusal}")')
+check "the model command without the optional --leg expansion is refused" \
+  "$(contains "$model_refusals" '^leg: .*expected the command to run the selected model with optional --leg and required --enforce-limit$')"
+check "the model command without --enforce-limit is refused" \
+  "$(contains "$model_refusals" '^limit: .*expected the command to run the selected model with optional --leg and required --enforce-limit$')"
+
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/.github/workflows" "$fixture/packages/envoy/scripts"

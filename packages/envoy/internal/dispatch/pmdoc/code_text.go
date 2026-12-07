@@ -17,11 +17,21 @@ import (
 // nothing past the fence's indentation (fenceEndsEmptyAttr), which is no line of the code, and
 // drops one line either way: a quote takes that line in place of the code's last.
 func fencedCodeText(code *ast.FencedCodeBlock, source []byte) []*Node {
-	value := strings.TrimSuffix(segmentsText(code.Lines(), source), "\n")
+	return fencedCodeTextPieces(code, source, nil)
+}
+
+// fencedCodeTextPieces is fencedCodeText, and where pieces is not nil, it sets *pieces to the
+// pieces of that text it copies from source (sourcePiece), reusing its array: its lines' pieces
+// (segmentsTextPieces), cut to its text, which is the first part of theirs.
+func fencedCodeTextPieces(code *ast.FencedCodeBlock, source []byte, pieces *[]sourcePiece) []*Node {
+	value := strings.TrimSuffix(segmentsTextPieces(code.Lines(), source, pieces), "\n")
 	_, closed := code.Attribute(fenceClosedAttr)
 	_, endsEmpty := code.Attribute(fenceEndsEmptyAttr)
 	if endsEmpty || !closed && blankTaker(code, source) != nil {
 		value = strings.TrimSuffix(value, "\n")
+	}
+	if pieces != nil {
+		*pieces = piecesWithin(*pieces, 0, len(value))
 	}
 	if value == "" {
 		return nil
@@ -121,7 +131,14 @@ func enclosingFlow(node ast.Node) ast.Node {
 // keeps (codeColumns), so two trailing lines of four columns read `code\n`, and so does a document
 // ending `    code\n    \n    ` with no line feed after its last line.
 func codeBlockText(lines *gmtext.Segments, source []byte) []*Node {
-	value := segmentsText(lines, source)
+	return codeBlockTextPieces(lines, source, nil)
+}
+
+// codeBlockTextPieces is codeBlockText, and where pieces is not nil, it sets *pieces to the pieces
+// of that text it copies from source (sourcePiece), reusing its array: its lines' pieces
+// (segmentsTextPieces), cut to its text, which is the first part of theirs.
+func codeBlockTextPieces(lines *gmtext.Segments, source []byte, pieces *[]sourcePiece) []*Node {
+	value := segmentsTextPieces(lines, source, pieces)
 	if lines.Len() > 0 {
 		last := lines.At(lines.Len() - 1)
 		if last.ForceNewline || (last.Stop > last.Start && source[last.Stop-1] == '\n') {
@@ -129,6 +146,9 @@ func codeBlockText(lines *gmtext.Segments, source []byte) []*Node {
 		}
 	}
 	value = strings.TrimSuffix(value, "\n")
+	if pieces != nil {
+		*pieces = piecesWithin(*pieces, 0, len(value))
+	}
 	if value == "" {
 		return nil
 	}

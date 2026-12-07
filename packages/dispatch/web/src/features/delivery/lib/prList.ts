@@ -44,13 +44,18 @@ export interface PRListRow {
   size: number | undefined;
   deployedLabel: string;
   deployedMs: number | undefined;
-  /** Merge-to-production lead time in minutes; undefined while not deployed. */
+  /** Merge-to-production lead time in minutes; undefined while not deployed, and for a PR that
+   *  is not lead-timed (`leadTimeMinutes`). */
   leadTimeMinutes: number | undefined;
 }
 
-/** A PR's lead time: merge to production, in minutes; undefined while it isn't deployed. */
+/** A PR's lead time: merge to production, in minutes; undefined while it isn't deployed, and for
+ *  one the server says is not lead-timed (`lead_timed` false): merged before its repository's
+ *  first recorded deploy, it reads deployed but Dispatch has no record of the deploy that shipped
+ *  it first, so it has no lead time. An absent `lead_timed`, from a Dispatch of the release
+ *  before the member, reads as lead-timed. */
 export function leadTimeMinutes(pr: DeliveryPR): number | undefined {
-  if (pr.merged_at === null || pr.deployed_at === null) return undefined;
+  if (pr.merged_at === null || pr.deployed_at === null || pr.lead_timed === false) return undefined;
   return (Date.parse(pr.deployed_at) - Date.parse(pr.merged_at)) / 60_000;
 }
 

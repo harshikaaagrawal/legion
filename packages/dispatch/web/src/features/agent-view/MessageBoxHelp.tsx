@@ -48,6 +48,7 @@ export function MessageBoxHelp({
         aria-haspopup="dialog"
         aria-label="What the message box does"
         className={`flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold ${secondaryButtonBorder} ${secondaryButtonText} ${secondaryButtonHoverBorder}`}
+        data-dd-action-name="Agent live help"
         data-testid="agent-help"
         onClick={() => onOpenChange(!open)}
         ref={triggerRef}

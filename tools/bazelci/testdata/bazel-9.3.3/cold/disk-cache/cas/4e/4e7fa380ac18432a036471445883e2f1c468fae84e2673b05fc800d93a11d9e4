@@ -1,0 +1,26 @@
+
+-external/bazel_tools/tools/test/test-setup.sh
+./reports_testA
+JAVA_RUNFILES0bazel-out/k8-fastbuild/bin/reports_test.runfiles$
+PATH/bin:/usr/bin:/usr/local/binC
+PYTHON_RUNFILES0bazel-out/k8-fastbuild/bin/reports_test.runfiles@
+RUNFILES_DIR0bazel-out/k8-fastbuild/bin/reports_test.runfiles
+RUN_UNDER_RUNFILES1
+TEST_BINARY./reports_testl
+ TEST_INFRASTRUCTURE_FAILURE_FILEHbazel-out/k8-fastbuild/testlogs/reports_test/test.infrastructure_failuren
+TEST_LOGSPLITTER_OUTPUT_FILENbazel-out/k8-fastbuild/testlogs/reports_test/test.raw_splitlogs/test.splitlogs`
+TEST_PREMATURE_EXIT_FILEDbazel-out/k8-fastbuild/testlogs/reports_test/test.exited_prematurely
+	TEST_SIZEmedium?
+TEST_SRCDIR0bazel-out/k8-fastbuild/bin/reports_test.runfiles
+TEST_TARGET//:reports_test
+TEST_TIMEOUT3004
+TEST_TMPDIR%_tmp/bc074633299b2e356223a6d8e8e37835u
+#TEST_UNDECLARED_OUTPUTS_ANNOTATIONSNbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifest/ANNOTATIONSm
+'TEST_UNDECLARED_OUTPUTS_ANNOTATIONS_DIRBbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifestX
+TEST_UNDECLARED_OUTPUTS_DIR9bazel-out/k8-fastbuild/testlogs/reports_test/test.outputso
+ TEST_UNDECLARED_OUTPUTS_MANIFESTKbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifest/MANIFESTf
+TEST_UNUSED_RUNFILES_LOG_FILEEbazel-out/k8-fastbuild/testlogs/reports_test/test.unused_runfiles_logW
+TEST_WARNINGS_OUTPUT_FILE:bazel-out/k8-fastbuild/testlogs/reports_test/test.warnings
+TEST_WORKSPACE_main	
+TZUTCH
+XML_OUTPUT_FILE5bazel-out/k8-fastbuild/testlogs/reports_test/test.xml:Dbazel-out/k8-fastbuild/testlogs/reports_test/test.exited_prematurely:Hbazel-out/k8-fastbuild/testlogs/reports_test/test.infrastructure_failure:9bazel-out/k8-fastbuild/testlogs/reports_test/test.outputs:Nbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifest/ANNOTATIONS:Qbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifest/ANNOTATIONS.pb:Kbazel-out/k8-fastbuild/testlogs/reports_test/test.outputs_manifest/MANIFEST:Nbazel-out/k8-fastbuild/testlogs/reports_test/test.raw_splitlogs/test.splitlogs:Ebazel-out/k8-fastbuild/testlogs/reports_test/test.unused_runfiles_log::bazel-out/k8-fastbuild/testlogs/reports_test/test.warnings:5bazel-out/k8-fastbuild/testlogs/reports_test/test.xml

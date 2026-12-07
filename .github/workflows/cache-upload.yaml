@@ -1,0 +1,115 @@
+name: Cache upload
+run-name: cache upload of run ${{ github.event.workflow_run.id || inputs.run_id }} attempt ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+
+# why: .github/ci-notes/cache-upload.md#when-the-upload-runs-and-the-one-copy-it-runs
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The id of the ci.yaml run to upload. The upload reads every other fact of the run from GitHub's API.
+        type: string
+        required: true
+      attempt:
+        description: The attempt of that run to upload.
+        type: string
+        required: true
+
+# why: .github/ci-notes/cache-upload.md#when-the-upload-runs-and-the-one-copy-it-runs
+concurrency:
+  group: cache-upload-${{ github.event.workflow_run.id || inputs.run_id }}-${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  upload:
+    # A fork's run gets no write: the program skips it too, and this only spares the job's
+    # checkout and build. The event data decides nothing but the skip.
+    # why: .github/ci-notes/cache-upload.md#when-the-upload-runs-and-the-one-copy-it-runs
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    # The program's own 15 minutes (--deadline), its build and the sign-in, within the role
+    # session's hour.
+    # why: .github/ci-notes/cache-upload.md#the-uploads-identity-and-its-names
+    timeout-minutes: 20
+    # why: .github/ci-notes/cache-upload.md#the-uploads-identity-and-its-names
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    # The one place the workflow reads the writer's three names; every step reads them from here.
+    # why: .github/ci-notes/cache-upload.md#the-uploads-identity-and-its-names
+    env:
+      LEGION_CACHE_BUCKET: ${{ secrets.LEGION_CACHE_BUCKET }}
+      LEGION_CACHE_REGION: ${{ secrets.LEGION_CACHE_REGION }}
+      LEGION_CACHE_WRITER_ROLE: ${{ secrets.LEGION_CACHE_WRITER_ROLE }}
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+    steps:
+      - id: writer
+        name: Check the writer's names are set
+        env:
+          SET: ${{ env.LEGION_CACHE_BUCKET != '' && env.LEGION_CACHE_REGION != '' && env.LEGION_CACHE_WRITER_ROLE != '' }}
+        run: echo "set=$SET" >> "$GITHUB_OUTPUT"
+
+      - name: Say that nothing is written
+        if: ${{ steps.writer.outputs.set != 'true' }}
+        run: >-
+          echo "cache upload of run $RUN_ID attempt $ATTEMPT: LEGION_CACHE_BUCKET, LEGION_CACHE_REGION
+          or LEGION_CACHE_WRITER_ROLE is empty, so no writer signs in and nothing is written"
+
+      # why: .github/ci-notes/cache-upload.md#when-the-upload-runs-and-the-one-copy-it-runs
+      - if: ${{ steps.writer.outputs.set == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools
+          persist-credentials: false
+
+      - if: ${{ steps.writer.outputs.set == 'true' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.work
+          go-download-base-url: https://go.dev/dl
+          token: ''
+          cache: false
+
+      - name: Build bazel-cache from main's checkout
+        if: ${{ steps.writer.outputs.set == 'true' }}
+        run: go -C tools build -o "$RUNNER_TEMP/bazel-cache" ./bazelci/cmd/bazel-cache
+
+      # why: .github/ci-notes/cache-upload.md#the-uploads-identity-and-its-names
+      - id: aws
+        if: ${{ steps.writer.outputs.set == 'true' }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.LEGION_CACHE_WRITER_ROLE }}
+          aws-region: ${{ env.LEGION_CACHE_REGION }}
+          role-duration-seconds: 3600
+          mask-aws-account-id: true
+          output-credentials: true
+
+      # why: .github/ci-notes/cache-upload.md#what-the-upload-writes-in-which-order
+      - name: Upload the run's cache entries
+        if: ${{ steps.writer.outputs.set == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.event_name }}
+          CREDENTIAL_EXPIRY: ${{ steps.aws.outputs.aws-expiration }}
+        run: >-
+          "$RUNNER_TEMP/bazel-cache" upload --run "$RUN_ID" --attempt "$ATTEMPT" --trigger "$TRIGGER"
+          --bucket "$LEGION_CACHE_BUCKET" --region "$LEGION_CACHE_REGION" --deadline 15m
+          --credential-expiry "$CREDENTIAL_EXPIRY"
+          --request-record "$RUNNER_TEMP/results/s3-requests"
+
+      # why: .github/ci-notes/cache-upload.md#the-uploads-request-record
+      - name: Keep the upload's results, the record of its bucket requests
+        if: ${{ always() && steps.writer.outputs.set == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cache-upload-results-${{ env.RUN_ID }}-${{ env.ATTEMPT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: ignore
+          retention-days: 30

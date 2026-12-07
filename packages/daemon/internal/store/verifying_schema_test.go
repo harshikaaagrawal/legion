@@ -8,17 +8,17 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/store/migrations"
 )
 
-// verifyingOutboxKinds are the outbox kinds the done-by-checks migration (close_read and
-// close_wait_publish) and the merged-new-work migration (merge_read) add. They are on no lane of
-// record.OutboxLanes, so TestTheOutboxCheckAdmitsEveryKindWhicheverOrderTheMigrationsRan, which
-// reads its kinds from the lanes, leaves them out.
-var verifyingOutboxKinds = []record.OutboxKind{"close_read", "close_wait_publish", "merge_read"}
-
+// The done-by-checks migration adds close_read and close_wait_publish, and the merged-new-work
+// migration adds merge_read. close_read and merge_read run on record.LaneDocuments, and
+// close_wait_publish runs on record.LaneBoard. This test and
+// TestTheOutboxCheckAdmitsEveryKindWhicheverOrderTheMigrationsRan read these kinds from the lanes,
+// seed whichever the starting schema admits, and queue each after the upgrade.
+//
 // The outbox admits every kind of a lane, project_controller_publish and task_branch among them,
-// and the three of verifyingOutboxKinds, and refuses merge_holds_changed, on each database shape
+// and refuses merge_holds_changed on each database shape
 // that TestTheOutboxCheckAdmitsEveryKindWhicheverOrderTheMigrationsRan builds, seeded and
 // upgraded as it does them, and on one more: a database of every migration below
-// 20261201223437_done_by_checks. It lacks that one and the seventeen above it,
+// 20261201223437_done_by_checks. It lacks that one and the twenty above it,
 // 20261201223438_merged_new_work, the task copies' 20261202072600_task_copies, the pull requests
 // by task's 20261202072700_pull_requests_by_task, 20261202160500_branch_refusals,
 // 20261203030000_merged_into_issue_base, the outbox kinds' 20261203030347_outbox_kinds,
@@ -26,9 +26,12 @@ var verifyingOutboxKinds = []record.OutboxKind{"close_read", "close_wait_publish
 // 20261204000100_task_held, the step wait's 20261204000200_step_wait, the waited starts'
 // 20261204000201_waited_starts, the delivery branch's 20261204000300_delivery_branch,
 // 20261204000400_tree_run, 20261204000500_stacked_merge_snapshots, the cap prompt's
-// 20261204085751_cap_prompt, the starting time's 20261205154717_claim_starting_since and the
-// release holds' 20261205174728_release_cyber_policy_holds, with any later migration, and the
-// upgrade applies them after every other list, in version order, as a fresh database does.
+// 20261204085751_cap_prompt, the starting time's 20261205154717_claim_starting_since, the release
+// holds' 20261205174728_release_cyber_policy_holds, the claim launch failure times'
+// 20261205212853_claim_launch_failure_times, the stranded report's index
+// 20261205224500_pod_releases_issue_suspending and the production check of each merge's
+// 20261207001429_production_check_of_each_merge, with any later migration, and the upgrade
+// applies them after every other list, in version order, as a fresh database does.
 // The task copies' 20261202072600 is the last migration that writes outbox_kind_check: of the
 // migrations above it, the outbox kinds' 20261203030347 replaces it and every other writes none.
 // It stands above the merged-new-work migration's 20261201223438, the done-by-checks
@@ -56,7 +59,6 @@ func TestTheOutboxCheckAdmitsTheKindsOfTheCloseWhicheverOrderTheMigrationsRan(t 
 	for _, lane := range record.OutboxLanes() {
 		kinds = append(kinds, record.LaneKinds(lane)...)
 	}
-	kinds = append(kinds, verifyingOutboxKinds...)
 	insert := "insert into outbox (kind, issue, payload, attempts, next_at, last_error) values ($1, 'LEGION-208', '{}', 0, now(), '')"
 	for _, tc := range []struct {
 		name  string

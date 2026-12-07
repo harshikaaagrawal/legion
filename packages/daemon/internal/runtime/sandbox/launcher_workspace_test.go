@@ -3,7 +3,10 @@ package sandbox
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +133,7 @@ func readThroughALauncher(t *testing.T, answer shimwire.WorkspaceWorkResult, all
 		result.ID = request.ID
 		answered <- shimwire.NewWriter(peer).WriteFrame(result)
 	}()
-	work, err := (&Runtime{launchers: launchers, slowCommandTimeout: testSlowCommandTimeout}).launcherWorkspaceWork(testwait.Context(t), testTree, "pod-a", allHeads)
+	work, err := (&Runtime{launchers: launchers, slowCommandTimeout: testSlowCommandTimeout}).launcherWorkspaceWork(testwait.Context(t), testTree, "pod-a", allHeads, nil)
 	if err != nil {
 		_ = peer.Close()
 	}
@@ -214,7 +217,7 @@ func TestAReadOfAPodTheRuntimeCannotNameOrHoldsNoneOfIsAReadThatCouldNotBeMade(t
 		{"no_pod", "LEGION-999", "the runtime holds no pod of the issue"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			work, err := g.r.PodWorkspaceWork(ctx, tc.issue, false)
+			work, err := g.r.PodWorkspaceWork(ctx, tc.issue, false, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.says) || work.PodUID != "" || work.HoldsWork() || work.Head != "" {
 				t.Fatalf("the read of %q = %+v, %v; want an error that says %q and names no pod", tc.issue, work, err, tc.says)
 			}
@@ -223,11 +226,53 @@ func TestAReadOfAPodTheRuntimeCannotNameOrHoldsNoneOfIsAReadThatCouldNotBeMade(t
 	t.Run("control:_a_pod_whose_launcher_reads_no_workspace", func(t *testing.T) {
 		loc := g.spawn(workerSpec(t))
 		pod := loc.Sandbox.PodUID
-		work, err := g.r.PodWorkspaceWork(ctx, testTree, false)
+		work, err := g.r.PodWorkspaceWork(ctx, testTree, false, nil)
 		if err == nil || !strings.Contains(err.Error(), "no launcher of pod "+pod) || work.PodUID != pod || work.HoldsWork() {
 			t.Fatalf("the read of %s = %+v, %v; want an error that names its pod %s", testTree, work, err, pod)
 		}
 	})
+}
+
+// The read through a pod's launcher sends the merged heads it is given in its frame
+// (shimwire.WorkspaceWork.MergedHeads), in their order and in either scope, the ordinary read and
+// the all-head read of a disk a pause holds, so the launcher leaves each and its ancestors out of
+// the work it counts; its answer names the pod it read. More heads than
+// shimwire.MaxWorkspaceWorkMergedHeads is the read's error, the frame's own refusal, that names the
+// pod and holds no work, and no frame reaches the launcher.
+func TestAReadThroughAPodsLauncherSendsTheMergedHeadsItIsGiven(t *testing.T) {
+	t.Parallel()
+	commit := strings.Repeat("f", 40)
+	g := newRig(t, nil, withWorkspaceRead(shimwire.WorkspaceWorkResult{OK: true, Head: commit, Count: 1, Commits: []string{commit}, AllHeads: true}))
+	loc := g.spawn(workerSpec(t))
+	pod := loc.Sandbox.PodUID
+	heads := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
+	for i, allHeads := range []bool{false, true} {
+		work, err := g.r.PodWorkspaceWork(g.ctx, testTree, allHeads, heads)
+		if err != nil || work.PodUID != pod || work.Count != 1 {
+			t.Fatalf("allHeads=%t: the read = %+v, %v; want the launcher's one commit in pod %s", allHeads, work, err, pod)
+		}
+		sent := g.workspaceReadsSent()
+		if len(sent) != i+1 || sent[i].AllHeads != allHeads || !slices.Equal(sent[i].MergedHeads, heads) {
+			t.Fatalf("allHeads=%t: the launcher was sent %+v, want read %d to carry the merged heads %q", allHeads, sent, i+1, heads)
+		}
+	}
+
+	over := headsOverTheBound()
+	work, err := g.r.PodWorkspaceWork(g.ctx, testTree, false, over)
+	if !errors.Is(err, shimwire.ErrMalformedFrame) || work.PodUID != pod || work.HoldsWork() {
+		t.Fatalf("a read with %d merged heads = %+v, %v; want the frame's own refusal naming pod %s and no work", len(over), work, err, pod)
+	}
+	if sent := g.workspaceReadsSent(); len(sent) != 2 {
+		t.Fatalf("the launcher was sent %d reads, want the two before: a frame over the bound reached it", len(sent))
+	}
+}
+
+func headsOverTheBound() []string {
+	over := make([]string, shimwire.MaxWorkspaceWorkMergedHeads+1)
+	for i := range over {
+		over[i] = fmt.Sprintf("%040x", i+1)
+	}
+	return over
 }
 
 // unexpectedFrame is a frame the launcher's side of a test did not expect.

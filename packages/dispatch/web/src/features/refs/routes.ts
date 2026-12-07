@@ -22,6 +22,7 @@ import type { Artifact } from "../../api/types";
 import { addressPath } from "../../lib/page-address";
 import { agentsAddress } from "../agents/agent-search";
 import { INBOX_ROW_TYPES } from "../inbox/list-row";
+import { artifactSlugPattern } from "./artifact-slug";
 import { blockFragment, itemOfBlock, parseBlockReference, withBlock } from "./block-reference";
 import {
   artifactRoute,
@@ -132,8 +133,6 @@ export const INBOX_FILTER_VOCABULARY: Readonly<
 
 const issueKeyOnlyPattern = new RegExp(`^${issueKeyPattern}$`);
 const projectKeyOnlyPattern = new RegExp(`^${projectKeyPattern}$`);
-/** The slug Dispatch gives a document, the one a reference can name. */
-const artifactSlugPattern = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const artifactSlugOnlyPattern = new RegExp(`^${artifactSlugPattern}$`);
 const issueArtifactReferencePattern = new RegExp(
   `^artifact/(${artifactSlugPattern})(?:@v([1-9]\\d*))?$`
@@ -638,18 +637,18 @@ export function pictureReference(attrs: {
   return { caption: alt === "" ? (named?.slug ?? "") : alt, named, route, source };
 }
 
-/** Draws a pending picture's caption without loading an image. */
 export function pendingPictureSpec(attrs: {
   readonly alt?: unknown;
   readonly src?: unknown;
 }): DOMOutputSpec | undefined {
   if (!isPendingPictureAddress(String(attrs.src ?? ""))) return;
-  const alt = String(attrs.alt ?? "");
-  const caption = alt.trim() === "" ? "picture" : alt;
+  const alt = String(attrs.alt ?? "").trim();
+  const caption = alt === "" ? "picture" : alt;
+  const name = `Uploading ${caption}`;
   return [
     "span",
-    { "data-dispatch-pending-picture": "", role: "img", "aria-label": `Uploading ${caption}` },
-    caption,
+    { "data-dispatch-pending-picture": "", role: "img", "aria-label": name },
+    `${name}…`,
   ];
 }
 

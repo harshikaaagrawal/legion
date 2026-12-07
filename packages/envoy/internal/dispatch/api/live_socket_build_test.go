@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	gws "github.com/gorilla/websocket"
 
 	"github.com/sjawhar/envoy/internal/contracts"
+	"github.com/sjawhar/envoy/internal/dispatch/accesslog"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
+	"github.com/sjawhar/envoy/internal/logtest"
 )
 
 // firstStartedAgo moves build's dashboard_builds row to a first start ago before the database's
@@ -80,6 +83,78 @@ func TestALiveSocketOfARetiredBuildIsClosedAsRetired(t *testing.T) {
 			closed.Code, closed.Text, contracts.LiveSocketBuildRetiredClose)
 	}
 	rig.sockets(t, 0)
+}
+
+// The line a socket closed as retired writes says which page was closed: web_build, the build the
+// page named on its upgrade, cut as the request's own line cuts it (accesslog.Clip), beside
+// live_entry, the entry chunk of the build the fleet serves. A socket that is served writes no
+// such line: the live build's own, one naming no build, and one naming an entry chunk longer than
+// 256 bytes, which retiredBuild never retires, so no retired page's build is long enough to cut.
+func TestARetiredSocketsLineNamesItsOwnBuild(t *testing.T) {
+	// Not parallel: it swaps the default logger (logtest.SetDefault).
+	const retiredLine = "dispatch: live socket closed: its page's build is retired"
+	records := &logtest.Recorder{}
+	logtest.SetDefault(t, records)
+	rig := newLiveSocketRig(t, testServerOptions{}, nil)
+	oneSettledBuild(t, rig.database)
+	// retiredLines is the attributes of each retirement line written so far, in order.
+	retiredLines := func() []map[string]string {
+		var lines []map[string]string
+		for _, record := range records.Records() {
+			if record.Message != retiredLine {
+				continue
+			}
+			attributes := map[string]string{}
+			record.Attrs(func(attr slog.Attr) bool {
+				attributes[attr.Key] = attr.Value.String()
+				return true
+			})
+			lines = append(lines, attributes)
+		}
+		return lines
+	}
+
+	for _, row := range []struct{ name, build string }{
+		{"the live build's own", "/assets/index-new.js"},
+		{"an entry chunk longer than 256 bytes", "/assets/index-" + strings.Repeat("x", 256) + ".js"},
+		{"no build", ""},
+	} {
+		client := openLiveSocketAt(t, gws.DefaultDialer, liveSocketOfBuild(rig, row.build), asUser("alice")).
+			servedBy(rig.database).read()
+		// A served socket answers a frame it cannot read with an error frame and stays open. The
+		// retirement line is written before a socket is served, so once the refusal arrives a line
+		// for this socket would already be recorded.
+		client.sendText(t, []byte(`{"type":"unsubscribe"}`))
+		client.refusal(t, "", "INVALID_FRAME")
+		if !client.open() {
+			t.Fatalf("the socket of %s ended, want it served", row.name)
+		}
+		if lines := retiredLines(); len(lines) != 0 {
+			t.Fatalf("the socket of %s wrote %d lines %q %v, want none", row.name, len(lines), retiredLine, lines)
+		}
+	}
+
+	client := openLiveSocketAt(t, gws.DefaultDialer, liveSocketOfBuild(rig, "/assets/index-old.js"), asUser("alice")).
+		servedBy(rig.database).read()
+	if closed := client.closeError(t); closed.Code != contracts.LiveSocketBuildRetiredClose {
+		t.Fatalf("the socket of a retired build closed with %d %q, want %d", closed.Code, closed.Text, contracts.LiveSocketBuildRetiredClose)
+	}
+	lines := retiredLines()
+	if len(lines) != 1 {
+		t.Fatalf("the socket of a retired build wrote %d lines %q %v, want one", len(lines), retiredLine, lines)
+	}
+	for _, want := range []struct{ key, value string }{
+		{"live_entry", "/assets/index-new.js"},
+		{"web_build", accesslog.Clip("/assets/index-old.js")},
+	} {
+		got, carried := lines[0][want.key]
+		switch {
+		case !carried:
+			t.Errorf("the retirement line carries no %s, want %s=%q (it carries %v)", want.key, want.key, want.value, lines[0])
+		case got != want.value:
+			t.Errorf("the retirement line's %s is %q, want %q", want.key, got, want.value)
+		}
+	}
 }
 
 // Every other page is served as before: the live build's own, one that names a value no build's

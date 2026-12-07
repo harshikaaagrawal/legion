@@ -9,10 +9,12 @@ import {
 } from "../src/lib";
 import { createHeadlessProof } from "../src/lib-headless.js";
 import { withDomWindow } from "./dom-window";
+import { withDomGlobals } from "./paste";
 
 /**
  * The keydown each chord `press` sends, as a browser reports it. A browser reports Shift+Z as key
- * "Z" with key code 90; prosemirror-keymap finds "Mod-Shift-z" through the key code.
+ * "Z" with key code 90; prosemirror-keymap finds "Mod-Shift-z" through the key code. An arrow
+ * keeps its key name with Shift held, as prosemirror-tables' keymap reads it ("Shift-ArrowDown").
  */
 const KEYS = {
   "Mod-z": { key: "z", keyCode: 90, ctrlKey: true, shiftKey: false },
@@ -20,6 +22,13 @@ const KEYS = {
   "Mod-y": { key: "y", keyCode: 89, ctrlKey: true, shiftKey: false },
   Backspace: { key: "Backspace", keyCode: 8, ctrlKey: false, shiftKey: false },
   Enter: { key: "Enter", keyCode: 13, ctrlKey: false, shiftKey: false },
+  Tab: { key: "Tab", keyCode: 9, ctrlKey: false, shiftKey: false },
+  "Shift-Tab": { key: "Tab", keyCode: 9, ctrlKey: false, shiftKey: true },
+  ArrowDown: { key: "ArrowDown", keyCode: 40, ctrlKey: false, shiftKey: false },
+  "Shift-ArrowDown": { key: "ArrowDown", keyCode: 40, ctrlKey: false, shiftKey: true },
+  ArrowUp: { key: "ArrowUp", keyCode: 38, ctrlKey: false, shiftKey: false },
+  "Shift-ArrowUp": { key: "ArrowUp", keyCode: 38, ctrlKey: false, shiftKey: true },
+  "Shift-ArrowRight": { key: "ArrowRight", keyCode: 39, ctrlKey: false, shiftKey: true },
 } as const;
 
 export function keyEvent(chord: keyof typeof KEYS): KeyboardEvent {
@@ -28,6 +37,13 @@ export function keyEvent(chord: keyof typeof KEYS): KeyboardEvent {
     cancelable: true,
     ...KEYS[chord],
   });
+}
+
+export function pressKey(view: EditorView, chord: keyof typeof KEYS): KeyboardEvent {
+  const event = keyEvent(chord);
+  // The checkbox plugin checks the browser's global constructor during DOM dispatch.
+  withDomGlobals(["KeyboardEvent"], () => view.dispatchEvent(event));
+  return event;
 }
 
 /**
@@ -47,8 +63,10 @@ export function typeText(view: EditorView, text: string): void {
 export interface MarksEditor {
   readonly handle: ProofEditorHandle;
   readonly view: EditorView;
-  /** Offers the key to the view and plugins. Mod+Z takes ProseMirror history first in local
-   *  mode; in shared mode it takes Yjs first, falling back to ProseMirror on an empty stack. */
+  /** Offers the key to the view and its plugins as a reader's keydown reaches them (each
+   *  `handleDOMEvents.keydown`, then `handleKeyDown`). Mod+Z takes ProseMirror history first in
+   *  local mode; in shared mode it takes Yjs first, falling back to ProseMirror on an empty
+   *  stack. */
   press(chord: keyof typeof KEYS): void;
   depths(): { history: number; yjs: number };
   readonly ydoc: Y.Doc;
@@ -57,20 +75,25 @@ export interface MarksEditor {
 /**
  * Runs `run` against the editor `createProofEditor` builds - Milkdown's presets, the collab
  * binding with both undo managers, and every plugin of the stack - in happy-dom, configured as
- * Dispatch's margin configures it, over a Y.Doc seeded with `markdown` (parsed with
- * `options.blockSchema` when given); `options` adds to or overrides that configuration (an
- * `onMarkAction`, `access`, a `blockSchema`). The real stack matters:
- * plugins such as commonmark's hard-break mark cleaner append transactions after a mark write, and
- * only the whole stack shows what reaches each undo manager.
+ * Dispatch's margin configures it, over `seed`: a string is parsed (with `options.blockSchema`
+ * when given) into a new Y.Doc, and a Y.Doc is used as its caller seeded it. `options` adds to or
+ * overrides that configuration (an `onMarkAction`, `access`, a `blockSchema`). The real stack
+ * matters: plugins such as commonmark's hard-break mark cleaner append transactions after a mark
+ * write, and only the whole stack shows what reaches each undo manager.
  */
 export async function withMarksEditor(
-  markdown: string,
+  seed: string | Y.Doc,
   run: (editor: MarksEditor) => void | Promise<void>,
-  options: Partial<CreateProofEditorOptions> = {}
+  options: Partial<Omit<CreateProofEditorOptions, "ydoc">> = {}
 ): Promise<void> {
-  const { parseMarkdown } = await createHeadlessProof({ blockSchema: options.blockSchema });
-  const ydoc = new Y.Doc();
-  prosemirrorToYXmlFragment(parseMarkdown(markdown), ydoc.getXmlFragment("prosemirror"));
+  let ydoc: Y.Doc;
+  if (typeof seed === "string") {
+    ydoc = new Y.Doc();
+    const { parseMarkdown } = await createHeadlessProof({ blockSchema: options.blockSchema });
+    prosemirrorToYXmlFragment(parseMarkdown(seed), ydoc.getXmlFragment("prosemirror"));
+  } else {
+    ydoc = seed;
+  }
   await withDomWindow(async (window) => {
     const root = window.document.body.appendChild(window.document.createElement("div"));
     const handle = await createProofEditor(root as unknown as HTMLElement, {
@@ -91,7 +114,23 @@ export async function withMarksEditor(
         handle,
         press: (chord) => {
           const event = keyEvent(chord);
-          view.someProp("handleKeyDown", (handleKeyDown) => handleKeyDown(view, event));
+          // What ProseMirror's own keydown listener does with the event (prosemirror-view's
+          // `dispatchEvent`): it offers the event to each plugin's handleDOMEvents.keydown, and
+          // only when none of them takes it, by returning true or preventing its default, does
+          // its keydown handler offer it to every plugin's handleKeyDown in order. The editor's
+          // tableKeyboardPlugin takes Backspace there first: on a row selection it deletes the
+          // selected rows. happy-dom does not deliver a synthetic keydown to that listener, so the
+          // harness makes the calls itself. The task checkboxes' and the link card's keydown
+          // handlers ask whether the event is a `KeyboardEvent`, a global a browser has and Bun
+          // does not, so for the press that global is the window's.
+          withDomGlobals(["KeyboardEvent"], () => {
+            const taken = view.someProp("handleDOMEvents", (handlers) =>
+              handlers.keydown ? handlers.keydown(view, event) || event.defaultPrevented : false
+            );
+            if (!taken) {
+              view.someProp("handleKeyDown", (handleKeyDown) => handleKeyDown(view, event));
+            }
+          });
         },
         view,
         ydoc,

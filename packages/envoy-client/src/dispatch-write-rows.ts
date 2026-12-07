@@ -426,4 +426,78 @@ export const WRITE_ROWS = {
     version: pictureUpload.version,
     advice,
   }),
+  invokeLens: z.looseObject({
+    address: z.string(),
+    kind: z.string(),
+    on: z.string(),
+    visibility: z.string(),
+    author: z.looseObject({ kind: z.string(), id: z.string() }).nullable(),
+    triggered_by: z.string().nullable(),
+    verdict: z.string().nullable(),
+    findings: z
+      .array(z.looseObject({ address: z.string(), text: z.string(), visibility: z.string() }))
+      .nullable(),
+  }),
+  addLensFinding: z.looseObject({
+    address: z.string(),
+    lens: z.string(),
+    visibility: z.string(),
+  }),
+  writeRisk: z.looseObject({
+    address: z.string(),
+    lens: z.string(),
+    visibility: z.string(),
+    prevented_by: z.array(z.string()).nullable(),
+  }),
+  writeConstraint: z.looseObject({
+    address: z.string(),
+    visibility: z.string(),
+    standard: z.string().nullable(),
+    reference: z.string().nullable(),
+    measurement: z.string().nullable(),
+    value: z.string().nullable(),
+    taken_where: z.string().nullable(),
+  }),
+  writePointer: z.looseObject({
+    action: z.string(),
+    kind: z.string(),
+    node: z.looseObject({ address: z.string() }),
+    to: z.looseObject({ address: z.string() }),
+    from: z.looseObject({ address: z.string() }).nullable(),
+  }),
+  writeNodeState: z.looseObject({
+    previous: z.string(),
+    node: z.looseObject({
+      address: z.string(),
+      kind: z.string(),
+      state: z.string(),
+      visibility: z.string(),
+    }),
+  }),
+  settleNode: z.looseObject({
+    previous: z.string(),
+    node: z.looseObject({
+      address: z.string(),
+      kind: z.string(),
+      state: z.string(),
+      visibility: z.string(),
+    }),
+  }),
+  convertPremortem: z.looseObject({
+    summary: z.string(),
+    dry_run: z.boolean(),
+    already_converted: z.boolean(),
+    document: z.looseObject({ address: z.string() }),
+    lens: z.looseObject({ address: z.string().nullable() }),
+    risks: z
+      .array(
+        z.looseObject({
+          number: z.number().int(),
+          address: z.string().nullable(),
+          heading: z.string(),
+          prevented_by: z.array(z.string()).nullable(),
+        })
+      )
+      .nullable(),
+  }),
 } satisfies Record<string, z.ZodType>;

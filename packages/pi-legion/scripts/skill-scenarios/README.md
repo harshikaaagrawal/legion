@@ -11,6 +11,10 @@ The tool trades a read-only Dispatch token cut at the case's time (`at`, at most
 It refuses a case if the issue returns 404, but keeps a 404 for any other read. It records outages as `unavailable` and refuses other unsuccessful statuses.
 Set `SKILL_REBUILD_PG_SERVICE_FILE` to a libpq service file with a `[rebuild]` entry for the read-only session-store login and `SKILL_REBUILD_PG_PASS_FILE` to that login's private password file.
 Set `SKILL_REBUILD_STAGING_PREFIX` to the deployment's `gs://<bucket>/in/` prefix.
+The session store keeps 14 days of sessions: the archive job copies each older session group to the session archive and then deletes its rows.
+For a case whose session the store no longer holds, set `SESSION_ARCHIVE` to that archive, `gs://<bucket>` or `dir:<path>`, and the command reads the session from the archive's copy of the database that the `[rebuild]` entry names.
+A session the store holds is always read from the store, and with `SESSION_ARCHIVE` unset or empty the command reads the store alone.
+`SESSION_ARCHIVE_TIMEOUT_MS` bounds each request to the bucket, 120000 ms by default (`scripts/sessions/archive.ts`).
 The repository contains no defaults for those inputs.
 
 Keep the case JSON outside the checkout:

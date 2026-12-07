@@ -68,6 +68,7 @@ func seedWorkerWithLostTask(t *testing.T, pool *pgxpool.Pool, key string, stands
 // be opened with no architect running (record.WaitsForSlot), so a person's decision on it
 // reaches that architect rather than being kept for a start that is never queued.
 func TestReturningASlotStopsNothing(t *testing.T) {
+	t.Parallel()
 	t.Run("the work of a waiting issue is untouched", func(t *testing.T) {
 		const (
 			waiter  = "LEGION-10"
@@ -211,7 +212,7 @@ func TestReturningASlotStopsNothing(t *testing.T) {
 			t.Fatalf("%s holds a row while it waits, want none", waiter)
 		}
 
-		if _, err := intake.ApplyFact(context.Background(), pool, "api", "implemented", intake.HandoffComplete{
+		if _, err := applyRankedFact(t, context.Background(), pool, "api", "implemented", intake.HandoffComplete{
 			Generation: 1, Issue: waiter, Role: claim.RoleImplementer, Claim: "implementer", Summary: "implemented",
 			Commit: "head", HandoffRecord: "implement", HandoffVersion: 1}, engine, admission); err != nil {
 			t.Fatalf("complete the implementer's phase of %s: %v", waiter, err)
@@ -352,6 +353,7 @@ func finishControllerNotices(t *testing.T, pool *pgxpool.Pool) {
 // and names it past the day. The control is a worker of an issue that waits on nothing, quiet as
 // long, which the list names at the configured bound in both ticks.
 func TestSilentPhaseWorkerOfAnIssueWaitingOnAnotherIsOutOfTheTickListUnderADay(t *testing.T) {
+	t.Parallel()
 	const (
 		waiter  = "LEGION-60"
 		control = "LEGION-61"
@@ -410,6 +412,7 @@ func TestSilentPhaseWorkerOfAnIssueWaitingOnAnotherIsOutOfTheTickListUnderADay(t
 // issue its slot back and clears the mark, and the first application of the same fact after it
 // writes the start row and the architect's notice.
 func TestSilentPhaseWorkerOfAnIssueWaitingOnAnotherIsSentItsTaskOnceItsBlockerIsDone(t *testing.T) {
+	t.Parallel()
 	const (
 		waiter  = "LEGION-70"
 		blocker = "LEGION-97"

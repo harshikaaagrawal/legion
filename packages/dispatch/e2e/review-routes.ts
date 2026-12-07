@@ -2,17 +2,18 @@
  *  open against `e2e/review-seed.ts`'s corpus, and the locator that says the page is drawn. Two
  *  layers read it - an accessibility pass and a containerised visual review - so the count of
  *  pages each covers is a program's answer rather than a sentence in a plan, and
- *  `e2e/__tests__/review-routes.test.ts` holds every row to the router in `web/src/app.tsx`
- *  through `e2e/two-builds-routes.ts`: a page the router adds is reviewed or excluded with a
- *  reason, never silently unreviewed.
+ *  `e2e/__tests__/review-routes.test.ts` holds every row to the router's route list, `ROUTES` in
+ *  `web/src/route-data.ts`, through `e2e/two-builds-routes.ts`: a page the router adds is reviewed
+ *  or excluded with a reason, never silently unreviewed.
  *
  *  This module holds data, locators, the one wait built from them, and the two sources that wait
- *  reads requests in flight from: `listedRequests`, Playwright's own list, and
- *  `trackDocumentRequests`, which opens a CDP session on the test's own page. The visual review
- *  runs in a container that carries no `psql` binary, so nothing here may reach `./psql`,
- *  `./seed` or `./delivery-seed`: its only imports are `@playwright/test` - its types and
- *  `expect`, which `waitForRouteSettled` asserts with - and `./two-builds-routes`'s route paths,
- *  and that module imports nothing at all. */
+ *  reads requests in flight from, each saying what answers its page: `listedRequests`, Playwright's
+ *  own list, for a real server, and `trackDocumentRequests`, which opens a CDP session on the
+ *  test's own page, for routes. The visual review runs in a container that carries no `psql`
+ *  binary, so nothing here may reach `./psql`, `./seed` or `./delivery-seed`: its only imports are
+ *  `@playwright/test` - its types and `expect`, which `waitForRouteSettled` asserts with - and
+ *  `./two-builds-routes`'s route paths, a type, from a module whose one import,
+ *  `web/src/route-data.ts`, imports nothing. */
 import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 import type { WalkRoutePath } from "./two-builds-routes";
@@ -71,16 +72,16 @@ export type ReviewRoute =
       readonly kind: "reviewed";
       /** The entry's own name, which a row's title and a snapshot's file name are built from. */
       readonly name: string;
-      /** The router path this entry stands for, exactly as `e2e/two-builds-routes.ts` writes
-       *  it: typed as that list's own paths, so a pattern no router route has is a compile
-       *  error and `e2e/__tests__/review-routes.test.ts` is left the direction no type can
-       *  express - that every router route is covered. */
+      /** The router path this entry stands for, exactly as `ROUTES` (`web/src/route-data.ts`)
+       *  writes it: typed as that list's own paths (`WalkRoutePath`), so a pattern no router
+       *  route has is a compile error and `e2e/__tests__/review-routes.test.ts` is left the
+       *  direction no type can express - that every router route is covered. */
       readonly pattern: WalkRoutePath;
       readonly path: (seed: ReviewSeed) => string;
-      /** Everything that has to be on the screen before this page has settled, one locator per
-       *  fact: a page draws in parts, and the part that arrives last is not always the part a
-       *  heading proves. Each row's comment says what each of its locators proves, and
-       *  `waitForRouteSettled` is what both layers wait on, never one of these alone. */
+      /** Everything whose content has to be on the screen before this page has settled, one
+       *  locator per fact: a page draws in parts, and the part that arrives last is not always the
+       *  part a heading proves. Each row's comment says what each of its locators proves, and
+       *  `waitForRouteSettled` is what every layer waits on, never one of these alone. */
       readonly ready: (page: Page) => readonly Locator[];
       readonly layers: readonly ReviewLayer[];
     }
@@ -116,6 +117,24 @@ export function inboxApprovalDrawn(page: Page): Locator {
     .filter({ has: page.getByTestId("pane-approval-question") })
     .getByRole("article", { exact: true, name: "Document" })
     .filter({ hasText: /\S/ });
+}
+
+/** A document drawn: its connection dot once its socket is up, and its editor. The dot's
+ *  accessible name is its `title` (`web/src/features/doc/ConnectionDot.tsx`), which reads
+ *  "connected" only in that state, so it matches nothing while the page still draws "Connecting
+ *  to the document…"; it is drawn in the document's header, so it proves the header is on the
+ *  screen as well as connected. The editor has its role and name from
+ *  `web/src/features/doc/editor.ts` only once it is built and bound, after the dot reads
+ *  "connected", so it proves the document body is drawn. Both are spelled here rather than
+ *  imported from `./editor`, which locates the same two: `./editor` reaches no `./psql`, so the
+ *  container rule would allow it, but it pulls `@hocuspocus/provider`, `lib0` and
+ *  `web/src/api/live-socket` - and so React and @tanstack/react-query - into a module of data and
+ *  locators that a bun unit test imports. */
+function documentDrawn(page: Page): readonly Locator[] {
+  return [
+    page.getByRole("status", { name: "connected" }),
+    page.getByRole("textbox", { name: "Document editor" }),
+  ];
 }
 
 export const reviewRoutes: readonly ReviewRoute[] = [
@@ -225,15 +244,8 @@ export const reviewRoutes: readonly ReviewRoute[] = [
     pattern: "/issues/:key/*",
     // Two facts, each of which one run of the drift probe caught this page without.
     //
-    // The document's connection dot once its socket is up: its accessible name is its `title`
-    // (`web/src/features/doc/ConnectionDot.tsx`), which reads "connected" only in that state,
-    // so it matches nothing while the page still draws "Connecting to the document…". The dot
-    // is drawn by the spec's own toolbar (`SpecToolbar.tsx`), which is drawn with the
-    // document, so it proves the header and the editor are on the screen as well as
-    // connected. Spelled here rather than imported from `./editor`, which locates the same
-    // dot: `./editor` reaches no `./psql`, so the container rule would allow it, but it pulls
-    // `@hocuspocus/provider`, `lib0` and `web/src/api/live-socket` - and so React and
-    // @tanstack/react-query - into a module of data and locators that a bun unit test imports.
+    // The document, drawn (`documentDrawn`): its header here is the spec's own toolbar
+    // (`SpecToolbar.tsx`), which is drawn with the document.
     //
     // And the margin's decision card with the block its decision shaped named by that block's
     // own words. The card arrives with the decisions view, after the document; its preview
@@ -245,18 +257,17 @@ export const reviewRoutes: readonly ReviewRoute[] = [
     // The margin is a column beside the document at the wide layout's width and a bottom sheet
     // below it, shut until a button opens it (`web/src/features/margin/MarginSheet.tsx`), so the
     // card is on the screen at a desktop width and nowhere narrower. The phone row of this page
-    // waits on the dot alone, as the Inbox row waits on its heading alone.
+    // waits on the document alone, as the Inbox row waits on its heading alone.
     ready: (page) => {
-      const connected = page.getByRole("status", { name: "connected" });
       const wideEnoughForMargin = wideLayout(page);
       return wideEnoughForMargin
         ? [
-            connected,
+            ...documentDrawn(page),
             page
               .locator("[data-margin-item] [data-decision-statements]")
               .getByText("One command, a seeded corpus, a signed-in browser."),
           ]
-        : [connected];
+        : documentDrawn(page);
     },
   },
   {
@@ -368,17 +379,10 @@ export const reviewRoutes: readonly ReviewRoute[] = [
     name: "issue-artifact",
     path: (seed) => `/issues/${seed.issue}/artifacts/${seed.issueArtifactSlug}`,
     pattern: "/issues/:key/*",
-    // Two facts. The document's connection dot, as the issue-spec row reads it and for the same
-    // reason: `artifact-header` is drawn while the editor still says "Connecting to the
-    // document…", and `ArtifactHeader.tsx` draws the dot inside that header. And the header with
-    // its arrival ring gone: `ArtifactRoutePanel.tsx` opens every document of this route
-    // highlighted, and the ring (`highlightRing`) stays for 2 s after the header mounts, so a page
-    // that connected inside those 2 s was shot with the ring and one that connected later
-    // without it (CI run 44032912332, dark: the header's border drawn as the ring's sky blue).
-    ready: (page) => [
-      page.getByRole("status", { name: "connected" }),
-      page.locator('[data-testid="artifact-header"]:not([data-highlighted])'),
-    ],
+    // The document, drawn (`documentDrawn`): `artifact-header` is drawn while the editor still
+    // says "Connecting to the document…", and `ArtifactHeader.tsx` draws the dot inside that
+    // header.
+    ready: documentDrawn,
   },
   // `/priorities` draws one table at a time, on one of three tabs the address names (`?tab=`,
   // `web/src/features/priorities/PrioritiesPage.tsx`), so each tab is an entry of its own. The
@@ -473,11 +477,11 @@ export const reviewRoutes: readonly ReviewRoute[] = [
     name: "project-document",
     path: (seed) => `/projects/${seed.project}/documents/${seed.projectDocumentSlug}`,
     pattern: "/projects/:key/documents/:slug",
-    // The document's connection dot, as the issue-artifact row reads it: this page draws the
-    // same `ArtifactHeader` over the same editor. It did not drift in the probe's two runs,
-    // which says its socket was up both times, not that it must be - the race is the one the
-    // other two rows lost, so the row is held to the same proof rather than to its luck.
-    ready: (page) => [page.getByRole("status", { name: "connected" })],
+    // The document, drawn (`documentDrawn`): this page draws the issue-artifact row's
+    // `ArtifactHeader` over the same editor. It did not drift in the probe's two runs, which says
+    // its socket was up both times, not that it must be - the race is the one the other two rows
+    // lost, so the row is held to the same proof rather than to its luck.
+    ready: documentDrawn,
   },
   {
     kind: "reviewed",
@@ -610,7 +614,8 @@ export const reviewRoutes: readonly ReviewRoute[] = [
     kind: "excluded",
     name: "credentials",
     pattern: "/credentials/*",
-    reason: "It draws InboxPage, the same component as / (web/src/app.tsx).",
+    reason:
+      "It draws InboxPage, the same component as / (the inbox entry of ROUTES, web/src/route-data.ts).",
   },
   {
     kind: "reviewed",
@@ -680,20 +685,14 @@ export const phoneShotRoutes: readonly ReviewedRoute[] = reviewed.filter((route)
  *  names everything its page draws only once its data is in, which is the half of this wait
  *  that is a route's own.
  *
- *  The other half is page-wide and belongs to no row, and it is three waits. No element may be
- *  left carrying `data-markdown-pending`, the mark a body wears while the parse worker owes its
- *  formatting (`web/src/features/refs/MarkdownBody.tsx`, `MarkdownPreview.tsx`). A body that
- *  long holds its own literal text until the answer lands, so a page read in between is a page
- *  of unformatted source, and it is cheap to rule out for every row at once rather than to argue
- *  per row about which bodies cross the threshold. No artifact header may still wear the ring it
- *  draws for 2 s after a link lands on its artifact (`ArtifactHeader.tsx`'s `highlighted`): a
- *  shot inside those 2 s draws it and one after does not, so a scheme shot after a slower settle
- *  lost it while the other kept it (CI runs 44308307388 and 44323538727 read the dark
- *  `issue-artifact` row without it and with it). It is counted, as the pending mark is, because
- *  most pages draw no artifact header: an assertion on the header itself waits for one to exist,
- *  and timed out every row of a page without one (run 44326108595). And the shell's one Inbox
- *  number must have stopped moving (`waitForInboxCountSettled` below), which every page draws
- *  and no row names.
+ *  The other half is page-wide and belongs to no row. No element may be left carrying
+ *  `data-markdown-pending`, the mark a body wears while the parse worker owes its formatting
+ *  (`web/src/features/refs/MarkdownBody.tsx`, `MarkdownPreview.tsx`). A body that long holds its
+ *  own literal text until the answer lands, so a page read in between is a page of unformatted
+ *  source, and it is cheap to rule out for every row at once rather than to argue per row about
+ *  which bodies cross the threshold. And the shell's one Inbox number must be final, which every
+ *  page draws and no row names; what tells a final number depends on what answers the page
+ *  (below).
  *
  *  Both layers wait on this, and for the same reason. The visual one would otherwise commit a
  *  baseline of a state that lasted a few hundred milliseconds and compare every later run
@@ -702,28 +701,58 @@ export const phoneShotRoutes: readonly ReviewedRoute[] = reviewed.filter((route)
  *  skeleton, the name of a chip that is about to be replaced - and misses the findings of the
  *  page a reader does read.
  *
- *  `inFlight` is where the Inbox half reads the requests still waiting for their answer: a page
- *  answered by a real server reads `listedRequests`, and one answered from routes reads
- *  `trackDocumentRequests`, which says why. */
+ *  `requests` is where the page's requests in flight are read from, and its type says what
+ *  answers the page, which chooses the rest of the wait. A page a real server answers
+ *  (`listedRequests`: the shots, the scan and the foot sweep) waits for the ring an artifact
+ *  header draws for 2 s after a link lands on its artifact (`ArtifactHeader.tsx`'s
+ *  `highlighted`) to go: a shot inside those 2 s draws it and one after does not. The ring is
+ *  counted page-wide, as the pending mark is, because most pages draw no artifact header, and an
+ *  assertion on the header itself would wait for one to exist. And it waits for the Inbox number
+ *  to hold one value for `INBOX_COUNT_QUIET_MS`, with nothing that moves it in flight
+ *  (`waitForInboxCountQuiet`): there a write moves the number through a socket event, after a
+ *  gap that no request and no mark shows. A page answered from routes (`trackDocumentRequests`:
+ *  the layout rows, which measure geometry, and the settle row of
+ *  `e2e/layout-measure.stub.e2e.ts`, which times this wait) waits for neither: not for the ring,
+ *  a shadow that moves no box, and not for a window, but until no element carries the mark the
+ *  app puts on the number while a read of it is out, with nothing that moves the number in
+ *  flight (`waitForInboxCountUnmarked`). */
 export async function waitForRouteSettled(
   page: Page,
   route: Pick<ReviewedRoute, "ready">,
-  inFlight: InFlightRequests
+  requests: PageRequests
 ): Promise<void> {
   for (const locator of route.ready(page)) {
     await expect(locator).toBeVisible();
   }
   await expect(page.locator("[data-markdown-pending]")).toHaveCount(0);
-  await expect(page.locator('[data-testid="artifact-header"].ring-2')).toHaveCount(0);
-  await waitForInboxCountSettled(page, inFlight);
+  switch (requests.answers) {
+    case "routes":
+      await waitForInboxCountUnmarked(page, requests.inFlight);
+      return;
+    case "server":
+      await expect(page.locator('[data-testid="artifact-header"].ring-2')).toHaveCount(0);
+      await waitForInboxCountQuiet(page, requests.inFlight);
+      return;
+    default:
+      throw new Error(
+        `no Inbox wait for the requests of ${JSON.stringify(requests satisfies never)}`
+      );
+  }
 }
 
-/** How long the Inbox number has to hold one value, with nothing it is read from in flight, before
- *  the page counts as settled. The write that moves it reaches the rail as a refetch the live
- *  socket's event starts (`user_agent_state.updated`, `web/src/api/event-refresh.ts`), so there is
- *  a gap after the write has answered and before the next read is sent; this window has to be
- *  longer than that gap, which is tens of milliseconds over a local socket. */
+/** How long the Inbox number of a page a real server answers has to hold one value, with nothing
+ *  it is read from in flight, before the page counts as settled. There the write that moves it
+ *  reaches the rail as a refetch the live socket's event starts (`user_agent_state.updated`,
+ *  `web/src/api/event-refresh.ts`), so there is a gap after the write has answered and before the
+ *  next read is sent, in which no request is out and the number is not marked; this window has
+ *  to be longer than that gap, which is tens of milliseconds over a local socket. */
 const INBOX_COUNT_QUIET_MS = 500;
+
+/** The mark the app puts on every element that draws the shell's Inbox number while a read the
+ *  number adds up is being fetched (`useDrawnInboxCount`,
+ *  `web/src/features/inbox/useInboxCount.ts`), as `data-markdown-pending` marks a body whose
+ *  formatting is owed. */
+const INBOX_COUNT_PENDING = "[data-inbox-count-pending]";
 
 /** Whether a request to `url` feeds the shell's one Inbox number
  *  (`web/src/features/inbox/useInboxCount.ts`) or moves it. The reads are the asks
@@ -744,7 +773,26 @@ function feedsInboxCount(url: string): boolean {
 
 /** The URLs of the requests a page has in flight that feed the Inbox number. A source may leave
  *  out a request `feedsInboxCount` rejects, since the wait reads no other. */
-export type InFlightRequests = () => Promise<readonly string[]>;
+type InFlightRequests = () => Promise<readonly string[]>;
+
+/** The requests of a page a real server answers (`listedRequests`), whose Inbox number is waited
+ *  for by its quiet window (`waitForInboxCountQuiet`). */
+interface ServerAnsweredRequests {
+  readonly answers: "server";
+  readonly inFlight: InFlightRequests;
+}
+
+/** The requests of a page answered from routes (`trackDocumentRequests`), whose Inbox number is
+ *  waited for by its mark (`waitForInboxCountUnmarked`). */
+export interface RouteAnsweredRequests {
+  readonly answers: "routes";
+  readonly inFlight: InFlightRequests;
+}
+
+/** A page's requests in flight, and what answers them: `waitForRouteSettled` chooses the Inbox
+ *  wait by `answers`, so a source that does not say what answers its page is refused by the
+ *  compiler rather than handed one of the two waits. */
+type PageRequests = RouteAnsweredRequests | ServerAnsweredRequests;
 
 /** The requests of `page.requests()` - the page's latest hundred, which holds every request
  *  recent enough to still be waiting - that can still answer: the ones the page's current
@@ -754,34 +802,35 @@ export type InFlightRequests = () => Promise<readonly string[]>;
  *  `stillAnswering` asks Playwright's server about a request it has not heard the end of, so only
  *  the requests the wait reads are asked: a page draws a hundred of them and reads the Inbox
  *  number through four. */
-export function listedRequests(page: Page): InFlightRequests {
-  return async () => {
-    const waiting: string[] = [];
-    // Every request is asked, not only those up to the first still in flight, so the next poll
-    // has heard of each one that has already ended.
-    for (const request of await requestsOfThisDocument(page)) {
-      if (feedsInboxCount(request.url()) && stillAnswering(request)) waiting.push(request.url());
-    }
-    return waiting;
+export function listedRequests(page: Page): ServerAnsweredRequests {
+  return {
+    answers: "server",
+    inFlight: async () => {
+      const waiting: string[] = [];
+      // Every request is asked, not only those up to the first still in flight, so the next poll
+      // has heard of each one that has already ended.
+      for (const request of await requestsOfThisDocument(page)) {
+        if (feedsInboxCount(request.url()) && stillAnswering(request)) waiting.push(request.url());
+      }
+      return waiting;
+    },
   };
 }
 
-/** Starts reading `page`'s requests by the document that sent them, and answers the requests in
- *  flight that the document the page shows now sent. Call it before the page's first load: a
- *  request sent before it is not seen. Chromium only: it opens a CDP session on the page.
+/** Starts reading `page`'s requests by the document that sent them, for a page whose answers come
+ *  from routes, and answers the requests in flight that the document the page shows now sent.
+ *  Call it before the page's first load: a request sent before it is not seen. Chromium only: it
+ *  opens a CDP session on the page.
  *
- *  A page whose answers come from routes needs it (the layout rows, `e2e/layout-check.ts`). Such
- *  a page can replace its document on its own after the load - the app reloads when a lazy chunk
- *  fails to download (`features/shell/DeploymentResilience.tsx`), which a network change on a
- *  busy host provokes - and a request a route held when its document went stays in
- *  `page.requests()` for ever, with neither an answer nor a failure, so a wait that read
- *  `listedRequests` never settled. Traced in dispatch://INFRA-5200's reproduction (the
- *  issue-spec-outline row repeated 80 times while the host's addresses changed every 150 ms): 10
- *  rows failed in the wait, each with a replaced document's Inbox reads listed as in flight 15 s
- *  after the page had loaded again, some of them sent after the next document's own navigation
- *  request had gone out. The document that sent a request (its `loaderId`) is what tells them
- *  apart, and only Chromium's own events carry it. */
-export async function trackDocumentRequests(page: Page): Promise<InFlightRequests> {
+ *  A page whose answers come from routes needs it (the layout rows, `e2e/layout-check.ts`, and
+ *  `e2e/layout-measure.stub.e2e.ts`). Such a page can replace its document on its own after the
+ *  load - the app reloads when a lazy chunk fails to download
+ *  (`features/shell/DeploymentResilience.tsx`), which a network change on a busy host provokes -
+ *  and a request a route held when its document went stays in `page.requests()` for ever, with
+ *  neither an answer nor a failure, so a wait that read `listedRequests` would never settle. The
+ *  document that sent a request (its `loaderId`) is what tells them apart, and only Chromium's
+ *  own events carry it. */
+export async function trackDocumentRequests(page: Page): Promise<RouteAnsweredRequests> {
   const cdp = await page.context().newCDPSession(page);
   const inFlight = new Map<string, { readonly document: string; readonly url: string }>();
   let shown = "";
@@ -796,14 +845,16 @@ export async function trackDocumentRequests(page: Page): Promise<InFlightRequest
   await cdp.send("Network.enable");
   await cdp.send("Page.enable");
   shown = (await cdp.send("Page.getFrameTree")).frameTree.frame.loaderId;
-  const shownInFlight: InFlightRequests = async () =>
-    [...inFlight.values()].filter((sent) => sent.document === shown).map((sent) => sent.url);
-  return shownInFlight;
+  return {
+    answers: "routes",
+    inFlight: async () =>
+      [...inFlight.values()].filter((sent) => sent.document === shown).map((sent) => sent.url),
+  };
 }
 
 /** The rail's Inbox entry, the link whose text carries the shell's one Inbox number from the wide
  *  layout up (`Sidebar.tsx`). Below that width the rail is not drawn and this matches nothing.
- *  The settle wait below reads the number through it, and the visual review masks it
+ *  The quiet wait below reads the number through it, and the visual review masks it
  *  (e2e/visual.e2e.ts says why). */
 export function railInboxLink(page: Page): Locator {
   return page.getByRole("navigation", { name: "Navigation" }).getByRole("link", { name: /^Inbox/ });
@@ -811,7 +862,7 @@ export function railInboxLink(page: Page): Locator {
 
 /** The compact top bar's Inbox badge, which carries the shell's one Inbox number below the wide
  *  layout (`web/src/app.tsx`), where the rail is not drawn. From the wide layout up the top bar is
- *  not drawn and this matches nothing. The settle wait below reads the number through it, and the
+ *  not drawn and this matches nothing. The quiet wait below reads the number through it, and the
  *  visual review masks it as it masks the rail's entry (e2e/visual.e2e.ts says why). */
 export function topBarInboxBadge(page: Page): Locator {
   return page
@@ -820,25 +871,19 @@ export function topBarInboxBadge(page: Page): Locator {
     .getByText(/^Inbox( \d+)?$/);
 }
 
-/** Waits until the shell's Inbox number has settled: none of the requests that feed it or move it
- *  is still waiting for its answer, and the number has then held one value for
- *  `INBOX_COUNT_QUIET_MS`. The number is drawn on every page, by the sidebar's entry from the wide
- *  layout up and by the compact top bar's badge below it (`Sidebar.tsx`, `web/src/app.tsx`), and
- *  it is the sum of reads that answer on their own time, so a page whose own content has settled
- *  can still draw a count that is about to change.
- *
- *  Measured on the review corpus while the broadcast page's read mark was still its own: the page
- *  marked the planner's reply read as it drew it, and the rail's 7 became 6 once that write's event
- *  refetched the unread total. Three runs of the shot rows, waiting only for the page's own
- *  content, read that row as 7 in light and 6 in dark, as 7 in both, and as 6 in both. The seed
- *  now writes that mark first (`e2e/review-seed.ts`), so the page's own write moves nothing; the
- *  wait stays, since any page's number is still the sum of reads that answer on their own time.
+/** Waits until the Inbox number of a page a real server answers has settled: none of the requests
+ *  that feed it or move it is still waiting for its answer, and the number has then held one
+ *  value for `INBOX_COUNT_QUIET_MS`. The number is read where this width draws it, through the
+ *  rail's entry from the wide layout up and the first header's below (`railInboxLink`,
+ *  `topBarInboxBadge`). It is the sum of reads that answer on their own time, so a page whose own
+ *  content has settled can still draw a count that is about to change.
  *
  *  A stable value alone is not enough, because a value can hold for any window while the read
  *  that will change it is in flight; an idle network alone is not enough either, because the
- *  refetch a write causes is sent only once the socket's event arrives. So both are asked for,
- *  and the window restarts whenever either fails. The requests in flight come from `inFlight`. */
-async function waitForInboxCountSettled(page: Page, inFlight: InFlightRequests): Promise<void> {
+ *  refetch a write causes is sent only once the socket's event arrives, and nothing marks the
+ *  number before that refetch starts. So both are asked for, and the window restarts whenever
+ *  either fails. The requests in flight come from `inFlight`. */
+async function waitForInboxCountQuiet(page: Page, inFlight: InFlightRequests): Promise<void> {
   const count = wideLayout(page) ? railInboxLink(page) : topBarInboxBadge(page);
   let held: string | undefined;
   let heldSince = Date.now();
@@ -859,6 +904,70 @@ async function waitForInboxCountSettled(page: Page, inFlight: InFlightRequests):
       }
     )
     .toBeGreaterThanOrEqual(INBOX_COUNT_QUIET_MS);
+}
+
+/** Waits until the Inbox number of a page answered from routes is final: no element carries the
+ *  pending mark (`INBOX_COUNT_PENDING`) and none of the requests that feed the number or move it
+ *  is in flight, both read in each of two polls in a row, with no window.
+ *
+ *  The app marks every element that draws the number from TanStack Query's own fetch state
+ *  (`useDrawnInboxCount`): from the render that starts a read's fetch, or, for a refetch started
+ *  outside a render, from the render a scheduler tick after it starts; and it takes the mark away
+ *  in the commit that draws the number those reads answered. The marked elements are the rail's
+ *  Inbox link (`Sidebar.tsx`, whose placeholder is marked too while the rail is still to draw the
+ *  link), the compact top bar's badge (`web/src/app.tsx`) and the Inbox's own bar on a phone
+ *  (`PhoneInboxBar.tsx`), so the mark is read wherever a width draws the number. The new issue
+ *  page's icon rail (`IconRail.tsx`) holds the number only in its Inbox link's accessible name,
+ *  which draws nothing and moves no layout, so it carries no mark and this wait does not read it.
+ *
+ *  Such a page needs no window. The quiet window stands for the gap between a write's answer and
+ *  the refetch its socket event starts, and on a replay no such event follows a write: the frames
+ *  of the page's sockets are a recording's, sent as the page connects and subscribes and in
+ *  answer to its own frames (`e2e/layout-sockets.ts`). So the number changes only through a
+ *  read: a first read, a refetch or the credential list's poll. A recording run reaches the
+ *  harness itself, and is the one run of these rows in which a write's event can come after this
+ *  wait.
+ *
+ *  The requests in flight are still read, because a write under `/api/v1/me/` that moves the
+ *  number is no read and marks nothing while it is out. They are read before the mark: a read
+ *  whose end the tracker has heard of keeps its mark until the app has drawn the number it
+ *  answered, so the mark, read last, holds the wait through that render. The requests in flight
+ *  come from `inFlight`.
+ *
+ *  One final reading is not enough. A refetch started outside a render sends its request in the
+ *  tick before its mark is drawn, and the tracker may not have heard of that request yet, so a
+ *  poll inside that tick reads nothing in flight and nothing marked. The next poll comes at least
+ *  one interval later (20 ms or more), longer than that tick and than the tracker's latency, so
+ *  it reads the request or the mark; the wait answers only on two final readings in a row. */
+async function waitForInboxCountUnmarked(page: Page, inFlight: InFlightRequests): Promise<void> {
+  const marked = page.locator(INBOX_COUNT_PENDING);
+  let finalBefore = false;
+  await expect
+    .poll(
+      async () => {
+        const waiting = (await inFlight()).filter(feedsInboxCount);
+        if (waiting.length > 0) {
+          finalBefore = false;
+          return `in flight: ${waiting.join(", ")}`;
+        }
+        const count = await marked.count();
+        if (count > 0) {
+          finalBefore = false;
+          return `${count} element(s) marked ${INBOX_COUNT_PENDING}`;
+        }
+        if (!finalBefore) {
+          finalBefore = true;
+          return "final once";
+        }
+        return "final";
+      },
+      {
+        // Short at first, so a number that is final early is read early, then every 100 ms.
+        intervals: [20, 50, 100],
+        message: `the Inbox number stayed marked ${INBOX_COUNT_PENDING}, or a request that feeds it stayed in flight`,
+      }
+    )
+    .toBe("final");
 }
 
 /** The requests of `page.requests()`'s list, in the order they were sent, that the document

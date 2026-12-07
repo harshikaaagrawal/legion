@@ -2,19 +2,26 @@ package workspace
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sjawhar/legion/daemon/internal/fixturegit"
 	"github.com/sjawhar/legion/daemon/internal/ghrepo"
 	"github.com/sjawhar/legion/daemon/internal/procgroup"
+	"github.com/sjawhar/legion/daemon/internal/testwait"
 )
 
 // reviewFixture is a shared clone standing on an issue's branch at origin, made as the issue's
@@ -64,9 +71,15 @@ func newReviewFixture(t *testing.T) reviewFixture {
 // commit commits body as notes.txt on origin's current branch and answers the commit.
 func (f reviewFixture) commit(t *testing.T, body string) string {
 	t.Helper()
-	writeFiles(t, f.origin, map[string]string{"notes.txt": body})
+	return f.commitFiles(t, map[string]string{"notes.txt": body}, body)
+}
+
+// commitFiles commits files on origin's current branch with message and answers the commit.
+func (f reviewFixture) commitFiles(t *testing.T, files map[string]string, message string) string {
+	t.Helper()
+	writeFiles(t, f.origin, files)
 	f.setup.Run(f.origin, f.git, "add", "--all")
-	f.setup.Run(f.origin, f.git, "commit", "--quiet", "--message", body)
+	f.setup.Run(f.origin, f.git, "commit", "--quiet", "--message", message)
 	return f.setup.Run(f.origin, f.git, "rev-parse", "HEAD")
 }
 
@@ -89,6 +102,246 @@ func (f reviewFixture) lacking(t *testing.T, dir string) []string {
 		}
 	}
 	return missing
+}
+
+// onlyOriginIsAPromisor fails the test where the review clone at dir names a promisor remote
+// (remote.<name>.promisor) other than origin, the shared clone: git records the URL a provision
+// fetched a head from as one (fetchFromOrigin), and a read the shared clone cannot answer would
+// then go there.
+func (f reviewFixture) onlyOriginIsAPromisor(t *testing.T, dir string) {
+	t.Helper()
+	if promisors := strings.TrimSpace(f.setup.Out(dir, f.git, "config", "--get-regexp", `^remote\..*\.promisor$`)); promisors != "remote.origin.promisor true" {
+		t.Errorf("the review clone at %s names the promisor remotes %q, want origin alone", dir, promisors)
+	}
+}
+
+// commitFile commits a file of its own, name holding its name, on origin's current branch and
+// answers the commit. A diff of the commit reads that one file's blob, which a review clone holds
+// where its head holds the file, its checkout having fetched the head's blobs.
+func (f reviewFixture) commitFile(t *testing.T, name string) string {
+	t.Helper()
+	return f.commitFiles(t, map[string]string{name: name + "\n"}, name)
+}
+
+// mergeInto merges commit into origin's current branch, a merge commit whose parents are the
+// branch and commit, and answers the merge.
+func (f reviewFixture) mergeInto(t *testing.T, commit string) string {
+	t.Helper()
+	f.setup.Run(f.origin, f.git, "merge", "--quiet", "--no-ff", "--no-edit", commit)
+	return f.setup.Run(f.origin, f.git, "rev-parse", "HEAD")
+}
+
+// holdsTree is whether the review clone at dir holds the tree of commit, a commit it holds, read
+// without fetching it: git reads the tree to resolve `^{tree}`.
+func (f reviewFixture) holdsTree(t *testing.T, dir, commit string) bool {
+	t.Helper()
+	_, err := f.setup.With("GIT_NO_LAZY_FETCH=1").Try(dir, f.git, "cat-file", "-e", commit+"^{tree}")
+	return err == nil
+}
+
+// objectNotFound matches jj's answer to a read of an object its repository lacks, `Object <id> of
+// type tree not found` (or of type file), and not the note jj prints at its first command in a
+// repository, that the repository's configuration was not found.
+var objectNotFound = regexp.MustCompile(`Object [0-9a-f]+ of type \w+ not found`)
+
+// jjReads fails the test where jj, run as the reviewer runs it in its clone at dir, does not answer
+// `diff --git -r` and `show` of each of commits, by name, or prints an error in its default log.
+// jj fetches no object the clone lacks, so a read that needs one exits 255 naming an object not
+// found (objectNotFound), and the log prints that error in place of a merge's `(empty)`.
+func (f reviewFixture) jjReads(t *testing.T, dir string, commits map[string]string) {
+	t.Helper()
+	for name, commit := range commits {
+		for _, read := range [][]string{{"diff", "--git", "-r", commit}, {"show", commit}} {
+			argv := slices.Concat([]string{f.jj}, read, []string{"-R", dir, "--ignore-working-copy"})
+			if output, err := f.setup.Try(dir, argv...); err != nil || objectNotFound.MatchString(output) {
+				t.Errorf("jj %s of %s %s in the review clone: %v\n%s", strings.Join(read, " "), name, commit, err, output)
+			}
+		}
+	}
+	if output, err := f.setup.Try(dir, f.jj, "log", "-R", dir, "--ignore-working-copy"); err != nil || strings.Contains(output, "Error") {
+		t.Errorf("jj log in the review clone: %v\n%s", err, output)
+	}
+}
+
+// fixtureLines is how many lines f.txt holds, the file each commit of a bounded-history fixture
+// changes one line of (changeLine). Each commit changes a line of its own, two lines apart from
+// any other's, so the two parents of each merge change the file at lines git and jj merge cleanly
+// over their common ancestor, and the file conflicts where a checkout finds no common ancestor.
+const fixtureLines = 40
+
+// changeLine commits f.txt on origin's current branch with its line n (from 1) naming text, the
+// file written whole where the branch holds none, and answers the commit.
+func (f reviewFixture) changeLine(t *testing.T, n int, text string) string {
+	t.Helper()
+	lines := make([]string, fixtureLines)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d", i+1)
+	}
+	if body, err := os.ReadFile(filepath.Join(f.origin, "f.txt")); err == nil {
+		lines = strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	lines[n-1] = fmt.Sprintf("line %d: %s", n, text)
+	return f.commitFiles(t, map[string]string{"f.txt": strings.Join(lines, "\n") + "\n"}, text)
+}
+
+// mergeAs merges commit into origin's current branch, a merge commit whose parents are the branch
+// and commit, with message, and answers the merge: two merges of the same parents and tree are
+// two commits only where their messages differ.
+func (f reviewFixture) mergeAs(t *testing.T, commit, message string) string {
+	t.Helper()
+	f.setup.Run(f.origin, f.git, "merge", "--quiet", "--no-ff", "--message", message, commit)
+	return f.setup.Run(f.origin, f.git, "rev-parse", "HEAD")
+}
+
+// pad commits n commits that change nothing on origin's current branch, in one git fast-import,
+// each stamped now: old history that a review clone's bounded history stops in.
+func (f reviewFixture) pad(t *testing.T, n int) {
+	t.Helper()
+	f.padAt(t, n, time.Now().Unix())
+}
+
+// padAt is pad with each commit stamped at, in seconds since the epoch.
+func (f reviewFixture) padAt(t *testing.T, n int, at int64) {
+	t.Helper()
+	branch := f.setup.Run(f.origin, f.git, "symbolic-ref", "HEAD")
+	var stream strings.Builder
+	for i := 1; i <= n; i++ {
+		message := fmt.Sprintf("old %d\n", i)
+		fmt.Fprintf(&stream, "commit %s\ncommitter Fixture <fixture@example.com> %d +0000\ndata %d\n%s", branch, at, len(message), message)
+		if i == 1 {
+			fmt.Fprintf(&stream, "from %s^0\n", branch)
+		}
+		stream.WriteString("\n")
+	}
+	fastImport := exec.Command(f.git, "fast-import", "--quiet")
+	fastImport.Dir, fastImport.Env, fastImport.Stdin = f.origin, f.setup.Env, strings.NewReader(stream.String())
+	if output, err := fastImport.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import of %d commits in %s: %v\n%s", n, f.origin, err, output)
+	}
+}
+
+// archive commits on origin's current branch a file under archive/ for each content f.txt has
+// held in origin's history, merges' included, and answers the commit. A checkout fetches the
+// blobs of its head's tree alone, and jj reads no blob its checkout lacks, so with this commit as
+// the head every checkout holds each blob of f.txt that jj's reads of the review read, and what
+// those reads answer is what the checkout's history makes of them.
+func (f reviewFixture) archive(t *testing.T) string {
+	t.Helper()
+	files := map[string]string{}
+	for line := range strings.SplitSeq(f.setup.Run(f.origin, f.git, "log", "--all", "-m", "--raw", "--no-abbrev", "--format=", "--", "f.txt"), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		for _, blob := range fields[2:4] {
+			if strings.Trim(blob, "0") != "" {
+				files["archive/"+blob+".txt"] = f.setup.Raw(f.origin, f.git, "cat-file", "blob", blob)
+			}
+		}
+	}
+	return f.commitFiles(t, files, "archive")
+}
+
+// fullClone makes at dir a clone of the shared clone of every commit and tree (`git clone
+// --filter=blob:none`) over the shared clone's file:// URL, with the refs a review clone holds:
+// origin's branches as the shared clone records them, origin's HEAD at main, reviewHeadRef at
+// head, and no branch of its own; then a checkout of head and jj colocated with it. Where shallow
+// names commits, its .git/shallow lists them before jj's colocation, so git and jj both read its
+// history as stopping there.
+func (f reviewFixture) fullClone(t *testing.T, dir, head string, shallow []string) {
+	t.Helper()
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.setup.Run(parent, f.git, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--upload-pack="+reviewUploadPack,
+		"--config", "remote.origin.uploadpack="+reviewUploadPack, sharedCloneURL(f.request.Clone), dir)
+	f.setup.Run(dir, f.git, "fetch", "--quiet", "--prune", "--no-tags", "--upload-pack="+reviewUploadPack, "origin", "+refs/remotes/origin/*:refs/remotes/origin/*")
+	f.setup.Run(dir, f.git, "checkout", "--quiet", "--detach", head)
+	for _, branch := range strings.Fields(f.setup.Run(dir, f.git, "for-each-ref", "--format=%(refname)", "refs/heads")) {
+		f.setup.Run(dir, f.git, "update-ref", "-d", branch)
+	}
+	f.setup.Run(dir, f.git, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	f.setup.Run(dir, f.git, "update-ref", reviewHeadRef, head)
+	if len(shallow) > 0 {
+		writeFiles(t, dir, map[string]string{".git/shallow": strings.Join(shallow, "\n") + "\n"})
+	}
+	initJJ := fixturegit.JJInit(dir, true)
+	initJJ[0] = f.jj
+	f.setup.Run(parent, initJJ...)
+}
+
+// reviewReads is what each read of the review answers in the checkout at dir, jj's before git's,
+// so no git read has fetched an object the checkout lacked before jj reads: jj's `diff --git -r`
+// and `show` of mb and of each of commits, the commits from mb to the head, and each line of its
+// default log that holds an error; then git's `rev-parse HEAD`, `merge-base --all HEAD
+// origin/main`, `diff --stat` and `log --oneline` from mb to the head, `show` of the head and of
+// mb, and `show --remerge-diff` of each of merges. Each read is its command, its exit status and
+// its output, with dir in it written as <checkout>, so two checkouts' reads compare one by one. A
+// jj command whose answer is not read runs first, and takes the note jj prints at its first
+// command in a repository.
+func (f reviewFixture) reviewReads(t *testing.T, dir, mb string, commits, merges []string) []string {
+	t.Helper()
+	var reads []string
+	read := func(keep func(string) string, argv ...string) {
+		output, err := f.setup.Try(dir, argv...)
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatalf("%s in %s: %v", strings.Join(argv, " "), dir, err)
+		}
+		status := 0
+		if exit != nil {
+			status = exit.ExitCode()
+		}
+		answer := fmt.Sprintf("%s\nexit %d\n%s", strings.Join(argv[1:], " "), status, keep(output))
+		reads = append(reads, strings.ReplaceAll(answer, dir, "<checkout>"))
+	}
+	whole := func(output string) string { return output }
+	jj := func(args ...string) []string {
+		return slices.Concat([]string{f.jj}, args, []string{"-R", dir, "--ignore-working-copy"})
+	}
+	_, _ = f.setup.Try(dir, jj("log", "-r", "root()")...)
+	for _, commit := range slices.Concat([]string{mb}, commits) {
+		read(whole, jj("diff", "--git", "-r", commit)...)
+		read(whole, jj("show", commit)...)
+	}
+	read(func(output string) string {
+		var failed []string
+		for line := range strings.SplitSeq(output, "\n") {
+			if strings.Contains(line, "Error") {
+				failed = append(failed, line)
+			}
+		}
+		return strings.Join(failed, "\n")
+	}, jj("log")...)
+	for _, args := range [][]string{
+		{"rev-parse", "HEAD"},
+		{"merge-base", "--all", "HEAD", "origin/main"},
+		{"diff", "--stat", mb, "HEAD"},
+		{"log", "--oneline", mb + "..HEAD"},
+		{"show", "HEAD"},
+		{"show", mb},
+	} {
+		read(whole, slices.Concat([]string{f.git}, args)...)
+	}
+	for _, merge := range merges {
+		read(whole, f.git, "show", "--remerge-diff", merge)
+	}
+	return reads
+}
+
+// differingReads is each read of got that answers otherwise than the same read of want
+// (reviewReads), with both answers.
+func differingReads(want, got []string) []string {
+	var differ []string
+	for i := range want {
+		if want[i] != got[i] {
+			differ = append(differ, "a full clone read:\n"+want[i]+"\nthis checkout read:\n"+got[i])
+		}
+	}
+	return differ
 }
 
 // The review clone holds objects of its own: no file under its object store is a hard link to a
@@ -171,7 +424,8 @@ func TestAReviewCloneSharesNoObjectFileWithTheSharedClone(t *testing.T) {
 // the branches' fetch brings the head; in the second it names an empty repository as the url too,
 // so that fetch brings nothing and the fetch by the head's id runs, and the clone is then made
 // again from the shared clone, with a configuration of its own. The planted command leaves a
-// marker; the refresh must leave none, and still bring the clone to the new head.
+// marker; the refresh must leave none, and still bring the clone to the new head. git writes the
+// include, since reviewUploadPack holds characters a configuration file reads only quoted.
 func TestARefreshRunsNoUploadPackTheClonesConfigurationNames(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -188,13 +442,12 @@ func TestARefreshRunsNoUploadPackTheClonesConfigurationNames(t *testing.T) {
 			f.provision(t, f.request)
 			marker := filepath.Join(t.TempDir(), "upload-pack-ran")
 			included := filepath.Join(t.TempDir(), "planted.gitconfig")
-			plant := "[remote \"origin\"]\n\tuploadpack = touch '" + marker + "' && " + reviewUploadPack + "\n"
+			f.setup.Run(filepath.Dir(included), f.git, "config", "--file", included, "remote.origin.uploadpack", "touch '"+marker+"' && "+reviewUploadPack)
 			if tc.url {
 				empty := filepath.Join(t.TempDir(), "empty.git")
 				f.setup.Run(filepath.Dir(empty), f.git, "init", "--quiet", "--bare", empty)
-				plant += "\turl = file://" + empty + "\n"
+				f.setup.Run(filepath.Dir(included), f.git, "config", "--file", included, "remote.origin.url", "file://"+empty)
 			}
-			writeFiles(t, filepath.Dir(included), map[string]string{filepath.Base(included): plant})
 			config := filepath.Join(f.request.Dir, ".git", "config")
 			body, err := os.ReadFile(config)
 			if err != nil {
@@ -277,6 +530,47 @@ func TestARefreshsJJReadsNoConfigurationOfTheReviewers(t *testing.T) {
 	}
 }
 
+// A git killed while it wrote the review clone's packed-refs leaves packed-refs.new beside it, and
+// every later write of packed-refs fails on it, the refresh's fetch among them: that fetch prunes
+// each branch the shared clone no longer has, and a branch packed-refs holds is deleted by writing
+// packed-refs again. The refresh removes the file before its fetch, with the line a stale lock's
+// removal writes, and brings the clone to the new head with the branch gone.
+func TestRefreshReviewCloneRemovesALeftPackedRefsNewBeforeItsFetch(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	const pruned = "refs/remotes/origin/pruned"
+	f.setup.Run(f.origin, f.git, "branch", "pruned")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	f.provision(t, f.request)
+	gitDir := filepath.Join(f.request.Dir, ".git")
+	f.setup.Run(f.request.Dir, f.git, "pack-refs", "--all")
+	if packed, err := os.ReadFile(filepath.Join(gitDir, "packed-refs")); err != nil || !strings.Contains(string(packed), " "+pruned+"\n") {
+		t.Fatalf("the review clone's packed-refs holds %q (%v), want %s in it, so that its prune is a write of packed-refs", packed, err, pruned)
+	}
+	f.setup.Run(f.origin, f.git, "branch", "--delete", "--force", "pruned")
+	f.request.Head = f.commit(t, "base\nfirst\nsecond\n")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "--prune", "origin")
+	left := filepath.Join(gitDir, "packed-refs.new")
+	if err := os.WriteFile(left, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	f.request.Log = func(line string) { logged = append(logged, line) }
+	f.provision(t, f.request)
+	if !slices.ContainsFunc(logged, func(line string) bool { return strings.HasPrefix(line, "removed the stale git lock "+left+",") }) {
+		t.Errorf("the refresh logged %q, want the removal line of %s", logged, left)
+	}
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Errorf("the refresh left %s (%v)", left, err)
+	}
+	if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != f.request.Head {
+		t.Errorf("the refreshed clone stands on %s, want the new head %s", at, f.request.Head)
+	}
+	if refs := f.setup.Run(f.request.Dir, f.git, "for-each-ref", pruned); refs != "" {
+		t.Errorf("the refreshed clone still holds %s, which the shared clone no longer has: %s", pruned, refs)
+	}
+}
+
 // RemoveReviewClone refuses a review clone reached through a link in the layout below the state
 // directory, as Remove and ProvisionReviewClone refuse one: a removal that followed it would
 // delete the directory the link names. The link here stands for the issue's repository directory
@@ -307,14 +601,16 @@ func TestRemovingAReviewCloneRefusesASymlinkedLayout(t *testing.T) {
 	}
 }
 
-// The review clone is a partial clone of the shared clone: it holds the commits and the trees, and
-// only the blobs the review reads. The head's checkout read the head's blob, and nothing read the
-// base's, so the clone lacks the base's blob and holds the head's. The reviewer's read of the
-// base's file fetches its blob from the shared clone, its origin, through the upload-pack the
-// clone records (remote.origin.uploadpack, which allows the blob filter): the read prints the
-// base's file and no warning that the shared clone does not take the filter, and the clone holds
-// the blob from then on. Origin stays the shared clone, which every such read goes to, and GitHub
-// is the remote gh reads the repository from, marked as gh's default.
+// The review clone is a partial clone of the shared clone: it holds the commits of the history the
+// review reads, the trees of the commits the review reads, and only the blobs the review reads.
+// The head's checkout read the head's blob, and nothing read the base's, so the clone lacks the
+// base's blob and holds the head's; it holds the trees of both, the head and its parent, the
+// default branch's commit. The reviewer's read of the base's file fetches its blob from the shared
+// clone, its origin, through the upload-pack the clone records (remote.origin.uploadpack, which
+// allows the blob filter): the read prints the base's file and no warning that the shared clone
+// does not take the filter, and the clone holds the blob from then on. Origin stays the shared
+// clone, which every such read goes to, and GitHub is the remote gh reads the repository from,
+// marked as gh's default.
 func TestAReviewCloneHoldsNoBlobTheReviewDidNotRead(t *testing.T) {
 	t.Parallel()
 	f := newReviewFixture(t)
@@ -328,7 +624,7 @@ func TestAReviewCloneHoldsNoBlobTheReviewDidNotRead(t *testing.T) {
 	noFetch := f.setup.With("GIT_NO_LAZY_FETCH=1")
 	for _, object := range []string{f.base, f.base + "^{tree}", f.first + "^{tree}"} {
 		if kind, err := noFetch.Try(dir, f.git, "cat-file", "-t", object); err != nil {
-			t.Fatalf("the review clone lacks %s (%v: %s), want every commit and tree of the shared clone", object, err, kind)
+			t.Fatalf("the review clone lacks %s (%v: %s), want the base's commit and the trees of the base and the head, which the review reads", object, err, kind)
 		}
 	}
 
@@ -353,6 +649,493 @@ func TestAReviewCloneHoldsNoBlobTheReviewDidNotRead(t *testing.T) {
 		if got := f.setup.Run(dir, f.git, "config", "--local", key); got != want {
 			t.Errorf("the review clone's %s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// A review clone holds the history the review reads, here every commit of the shared clone, and, of
+// the trees, only those of the commits jj's reads of the review read. jj fetches no object a clone
+// lacks, and a merge's diff, and the log's `(empty)` mark of it, read the trees of its parents and
+// of their common ancestor, which jj merges. Here main is
+// base, m1, m2 and m3, and the issue's branch is first, a child of base, then merge, m3 merged into
+// it, the head given. The clone holds every commit, m1 included; the trees of merge, first, m3 (the
+// merge base), m2 (m3's parent) and base (the common ancestor of merge's parents); and not m1's
+// tree, which no read of the review reads. jj, run as the reviewer runs it in the clone, answers
+// `diff --git` and `show` of m3, first and merge, and its default log, finding every object they
+// read. Each commit adds a file of its own, so each blob those reads read is the head's, which its
+// checkout fetched. Then main takes m4, the branch merges it (merge2), and a refresh brings the
+// clone to merge2, where the same reads of m4, first, merge and merge2 answer.
+func TestAReviewCloneHoldsTheTreesJJReadsOfAMergedHead(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	branch := Bookmark(f.request.Issue)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	m1 := f.commitFile(t, "m1.txt")
+	m2 := f.commitFile(t, "m2.txt")
+	m3 := f.commitFile(t, "m3.txt")
+	// The issue's branch is made again from base: the fixture's first changes base's notes.txt,
+	// whose blob at base no read of the review fetches, so no clone's jj could diff that first.
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, f.base)
+	first := f.commitFile(t, "first.txt")
+	merge := f.mergeInto(t, m3)
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	request := f.request
+	request.Head = merge
+	f.provision(t, request)
+	review := request.Dir
+	noFetch := f.setup.With("GIT_NO_LAZY_FETCH=1")
+	for name, commit := range map[string]string{"base": f.base, "m1": m1, "m2": m2, "m3": m3, "first": first, "merge": merge} {
+		if output, err := noFetch.Try(review, f.git, "cat-file", "-e", commit+"^{commit}"); err != nil {
+			t.Errorf("the review clone lacks the commit %s %s (%v: %s), want every commit of the shared clone", name, commit, err, output)
+		}
+	}
+	for name, commit := range map[string]string{"merge": merge, "first": first, "m3": m3, "m2": m2, "base": f.base} {
+		if !f.holdsTree(t, review, commit) {
+			t.Errorf("the review clone lacks the tree of %s %s, which jj's reads of the review read", name, commit)
+		}
+	}
+	if f.holdsTree(t, review, m1) {
+		t.Errorf("the review clone holds the tree of m1 %s, which no read of the review reads", m1)
+	}
+	f.jjReads(t, review, map[string]string{"m3": m3, "first": first, "merge": merge})
+
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	m4 := f.commitFile(t, "m4.txt")
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", branch)
+	merge2 := f.mergeInto(t, m4)
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	request.Head = merge2
+	f.provision(t, request)
+	if at := f.setup.Run(review, f.git, "rev-parse", "HEAD"); at != merge2 {
+		t.Fatalf("after the refresh the review clone stands on %s, want merge2 %s", at, merge2)
+	}
+	f.jjReads(t, review, map[string]string{"m4": m4, "first": first, "merge": merge, "merge2": merge2})
+}
+
+// The trees of the commits from the merge base to the head are fetched only up to the limit,
+// nearest the head first, with a line that says so: with a limit of 1 and three commits past the
+// merge base, the line names the head and the limit, the head's tree is fetched, and the
+// tree of the farthest of the three is not, so jj could not read that commit. The clone is a review
+// clone made at the merge base, which the bounding of its history to the three commits' head
+// (boundReviewHistory) brings the three commits to, without their trees.
+func TestAReviewClonesTreesStopAtTheLimitOfCommitsPastTheMergeBase(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.provision(t, f.request)
+	dir := f.request.Dir
+	// main moves to first, the merge base of the three commits the issue's branch takes after it.
+	f.setup.Run(f.origin, f.git, "branch", "--force", "main", f.first)
+	second := f.commit(t, "base\nfirst\nsecond\n")
+	f.commit(t, "base\nfirst\nsecond\nthird\n")
+	fourth := f.commit(t, "base\nfirst\nsecond\nthird\nfourth\n")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	ctx := context.Background()
+	request := f.request
+	request.Head = fourth
+	if _, err := boundReviewHistory(ctx, f.run, request, dir, false, reviewCommitBound); err != nil {
+		t.Fatal(err)
+	}
+	if f.holdsTree(t, dir, second) || f.holdsTree(t, dir, fourth) {
+		t.Fatal("the review clone holds a tree of the commits past the merge base before any is fetched, so this test reads nothing")
+	}
+	var logged []string
+	trees, err := reviewTreeCommits(ctx, f.run, dir, fourth, "main", 1, func(line string) { logged = append(logged, line) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchReviewTrees(ctx, f.run, dir, trees, testTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], fourth) || !strings.Contains(logged[0], "limit of 1 ") {
+		t.Errorf("reviewTreeCommits logged %q, want one line naming the head %s and the limit of 1", logged, fourth)
+	}
+	if !f.holdsTree(t, dir, fourth) {
+		t.Errorf("the review clone lacks the tree of the head %s", fourth)
+	}
+	if f.holdsTree(t, dir, second) {
+		t.Errorf("the review clone holds the tree of %s, the farthest of the three commits past the merge base, which the limit of 1 leaves out", second)
+	}
+}
+
+// A review clone holds a bounded history, and the review reads it as it reads a full clone, where
+// a checkout bounded at the parents of the head's merge bases with the default branch does not.
+// Each fixture is main's old history, which a review clone's history stops in, then f.txt (x0),
+// whose lines each later commit changes one of, and above it a history whose merge bases lie below
+// the parents of the head's merge base with main: (1) that merge base is a merge whose own parents'
+// merge base lies below them; (2) the pull request merged main forward twice, and the merge base
+// of its first merge's parents is older than the head's merge base with main, the only one `git
+// merge-base --all` answers; (3) a merge in the pull request whose parents have two merge bases, a
+// criss-cross, whose own merge base lies below both. The head holds every content of f.txt
+// (archive), so each checkout holds each blob jj's reads read. The reviewer's checkout
+// (ProvisionReviewClone), whose history stops at shallow roots, must answer every read of the
+// review (reviewReads) as a full clone of the shared clone does, one of every commit and tree
+// (`--filter=blob:none`, fullClone), and the naive checkout, a full clone whose .git/shallow lists
+// the parents of each of the head's merge bases with main, must answer at least one otherwise, or
+// the fixture tests no bound.
+func TestAReviewClonesBoundedHistoryReadsAsAFullClone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// build makes the fixture's history above x0, where main stands, and answers the head.
+		build func(t *testing.T, f reviewFixture, branch, x0 string) string
+	}{
+		{"the merge base is a merge whose parents' merge base lies below them", func(t *testing.T, f reviewFixture, branch, x0 string) string {
+			f.changeLine(t, 1, "main")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", "side", x0)
+			side := f.changeLine(t, 3, "side")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+			base := f.mergeAs(t, side, "main merges side")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, base)
+			f.changeLine(t, 5, "the pull request")
+			f.changeLine(t, 7, "the pull request again")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+			f.changeLine(t, 9, "main after the pull request's base")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", branch)
+			return f.archive(t)
+		}},
+		{"the pull request merged main forward twice", func(t *testing.T, f reviewFixture, branch, x0 string) string {
+			fork := f.changeLine(t, 1, "main 1")
+			f.changeLine(t, 3, "main 2")
+			firstMerged := f.changeLine(t, 5, "main 3")
+			secondMerged := f.changeLine(t, 7, "main 4")
+			f.changeLine(t, 9, "main 5")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, fork)
+			f.changeLine(t, 11, "the pull request")
+			f.mergeAs(t, firstMerged, "the pull request merges main")
+			f.changeLine(t, 13, "the pull request again")
+			f.mergeAs(t, secondMerged, "the pull request merges main again")
+			return f.archive(t)
+		}},
+		{"a merge in the pull request whose parents' merge bases are a criss-cross", func(t *testing.T, f reviewFixture, branch, x0 string) string {
+			left := f.changeLine(t, 1, "left")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", "right", x0)
+			right := f.changeLine(t, 3, "right")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+			base := f.mergeAs(t, right, "main merges right")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, left)
+			f.mergeAs(t, right, "left merges right")
+			f.changeLine(t, 5, "left again")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", "cross", right)
+			f.mergeAs(t, left, "right merges left")
+			crossed := f.changeLine(t, 7, "right again")
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", branch)
+			f.mergeAs(t, crossed, "the pull request merges its two sides")
+			f.mergeAs(t, base, "the pull request merges main")
+			return f.archive(t)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+			f.pad(t, 2*reviewDeepenFirst)
+			x0 := f.changeLine(t, 39, "the line no commit after changes")
+			f.request.Head = tc.build(t, f, Bookmark(f.request.Issue), x0)
+			f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+			f.provision(t, f.request)
+			review := f.request.Dir
+			if _, err := os.Stat(filepath.Join(review, ".git", "shallow")); err != nil {
+				t.Fatalf("the review clone lists no shallow root (%v): it holds the whole history, so this fixture tests no bound", err)
+			}
+			root := t.TempDir()
+			full := filepath.Join(root, "full")
+			f.fullClone(t, full, f.request.Head, nil)
+			bases := strings.Fields(f.setup.Run(full, f.git, "merge-base", "--all", "HEAD", "origin/main"))
+			var cut []string
+			for _, base := range bases {
+				cut = append(cut, strings.Fields(f.setup.Run(full, f.git, "rev-parse", base+"^@"))...)
+			}
+			naive := filepath.Join(root, "naive")
+			f.fullClone(t, naive, f.request.Head, cut)
+			mb := bases[0]
+			commits := strings.Fields(f.setup.Run(full, f.git, "rev-list", mb+"..HEAD"))
+			merges := strings.Fields(f.setup.Run(full, f.git, "rev-list", "--merges", mb+"..HEAD"))
+			reads := f.reviewReads(t, full, mb, commits, merges)
+			if differ := differingReads(reads, f.reviewReads(t, review, mb, commits, merges)); len(differ) > 0 {
+				t.Errorf("the reviewer's checkout reads %d of the review's %d reads otherwise than a full clone:\n%s", len(differ), len(reads), strings.Join(differ, "\n----\n"))
+			}
+			if differ := differingReads(reads, f.reviewReads(t, naive, mb, commits, merges)); len(differ) == 0 {
+				t.Errorf("the checkout bounded at the parents %v of the merge bases %v reads as a full clone does, so this fixture tests no bound", cut, bases)
+			}
+		})
+	}
+}
+
+// A review clone holds at most its bound of commits (reviewCommitBound; here a bound of the
+// test's), and nothing is cut to fit it. Main holds old history the head's merge base with it
+// lies at the top of, so a new clone holds the head and a first deepen below the merge base, more
+// commits than a bound of 20 and fewer than one of 80, and a clone of every commit, as an earlier
+// release made one (fullClone), holds more than either. A new clone over its bound is refused,
+// naming its count and the bound, and leaves no clone at request.Dir. An earlier release's clone
+// over the bound is made again, bounded, with a line naming its count and the bound, and stands on
+// the head; where the new clone is over its bound too, the provision is refused, naming the new
+// clone's count and the bound, and the earlier clone stays as it was; and an earlier release's
+// clone under the bound is brought to the head where it stands, keeping its whole history.
+func TestAReviewCloneHoldsNoMoreCommitsThanItsBound(t *testing.T) {
+	t.Parallel()
+	const (
+		refused   = "refused"
+		remade    = "made again"
+		refreshed = "refreshed"
+	)
+	for _, tc := range []struct {
+		name    string
+		earlier bool
+		bound   int
+		want    string
+	}{
+		{"a new clone whose history needs more", false, 20, refused},
+		{"an earlier release's clone of every commit", true, 80, remade},
+		{"an earlier release's clone of every commit, where a new clone needs more too", true, 20, refused},
+		{"an earlier release's clone of every commit, under the bound", true, reviewCommitBound, refreshed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+			f.pad(t, 100)
+			f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", Bookmark(f.request.Issue))
+			f.request.Head = f.commitFile(t, "head.txt")
+			f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+			if tc.earlier {
+				f.fullClone(t, f.request.Dir, f.request.Head, nil)
+			}
+			var logged []string
+			f.request.Log = func(line string) { logged = append(logged, line) }
+			overBound := regexp.MustCompile(`holds (\d+) commits, more than the bound of (\d+)`)
+			names := func(text string) bool {
+				named := overBound.FindStringSubmatch(text)
+				if named == nil {
+					return false
+				}
+				count, err := strconv.Atoi(named[1])
+				return err == nil && count > tc.bound && named[2] == strconv.Itoa(tc.bound)
+			}
+			err := provisionReviewClone(context.Background(), f.run, f.request, tc.bound)
+			madeAgain := slices.ContainsFunc(logged, func(line string) bool { return names(line) && strings.Contains(line, "made again") })
+			if want := tc.earlier && tc.want != refreshed; madeAgain != want {
+				t.Errorf("the provision logged %q; a line naming the earlier clone's count, the bound of %d, and that it is made again: %v, want %v", logged, tc.bound, madeAgain, want)
+			}
+			shallow := filepath.Join(f.request.Dir, ".git", "shallow")
+			switch tc.want {
+			case refused:
+				if err == nil || !names(err.Error()) || !strings.Contains(err.Error(), "refused rather than cut") {
+					t.Fatalf("a provision with a bound of %d = %v, want a refusal naming the new clone's count and the bound, and that it is not cut", tc.bound, err)
+				}
+				if !tc.earlier {
+					if _, err := os.Lstat(f.request.Dir); !os.IsNotExist(err) {
+						t.Errorf("a refused new clone left %s: %v", f.request.Dir, err)
+					}
+					return
+				}
+				if _, err := os.Stat(filepath.Join(f.request.Dir, ".jj")); err != nil {
+					t.Errorf("the earlier clone at %s lost its .jj: %v", f.request.Dir, err)
+				}
+				if _, err := os.Stat(shallow); !os.IsNotExist(err) {
+					t.Errorf("the earlier clone lists shallow roots (%v), want its whole history as it was", err)
+				}
+			case remade:
+				if err != nil {
+					t.Fatalf("a provision over an earlier release's clone with a bound of %d: %v", tc.bound, err)
+				}
+				if _, err := os.Stat(shallow); err != nil {
+					t.Errorf("the clone made again lists no shallow root (%v), want its history bounded", err)
+				}
+			case refreshed:
+				if err != nil {
+					t.Fatalf("a provision over an earlier release's clone under its bound: %v", err)
+				}
+				if _, err := os.Stat(shallow); !os.IsNotExist(err) {
+					t.Errorf("the refreshed earlier clone lists shallow roots (%v), want its whole history kept", err)
+				}
+			}
+			if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != f.request.Head {
+				t.Errorf("the clone at %s stands on %s, want the head %s", f.request.Dir, at, f.request.Head)
+			}
+		})
+	}
+}
+
+// A refresh that fetches history below the clone's shallow roots reads it as a full clone does:
+// jj imported each root as a root of the history, and only the refresh's `jj debug reindex` makes
+// its jj read the history below. Main holds more old history than a first deepen reaches, then
+// the head is the branch's commit on main; the clone's history stops in that old history. Then the
+// branch starts again from x0, below it, and merges main forward, so the merge's parents meet at
+// x0, below the clone's roots, and the refresh fetches the history down to it. jj's reads of the
+// new merge base and of each commit from it to the head, and git's, answer as in a full clone
+// (fullClone); without the reindex, jj finds no common ancestor of the merge's parents, and its
+// diff of the merge reads as a conflict.
+func TestAReviewClonesRefreshAcrossADeepenReadsAsAFullClone(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	branch := Bookmark(f.request.Issue)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	x0 := f.changeLine(t, 39, "the line no commit after changes")
+	f.changeLine(t, 1, "main")
+	f.pad(t, 2*reviewDeepenFirst)
+	tip := f.setup.Run(f.origin, f.git, "rev-parse", "HEAD")
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch)
+	f.request.Head = f.changeLine(t, 3, "the first head")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	f.provision(t, f.request)
+	review := f.request.Dir
+	if _, err := f.setup.With("GIT_NO_LAZY_FETCH=1").Try(review, f.git, "cat-file", "-e", x0+"^{commit}"); err == nil {
+		t.Fatalf("the review clone holds x0 %s before the refresh, so no refresh fetches history below its roots", x0)
+	}
+
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, x0)
+	f.changeLine(t, 5, "the branch again")
+	f.mergeAs(t, tip, "the branch merges main")
+	f.request.Head = f.archive(t)
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	f.provision(t, f.request)
+	full := filepath.Join(t.TempDir(), "full")
+	f.fullClone(t, full, f.request.Head, nil)
+	mb := f.setup.Run(full, f.git, "merge-base", "HEAD", "origin/main")
+	commits := strings.Fields(f.setup.Run(full, f.git, "rev-list", mb+"..HEAD"))
+	merges := strings.Fields(f.setup.Run(full, f.git, "rev-list", "--merges", mb+"..HEAD"))
+	reads := f.reviewReads(t, full, mb, commits, merges)
+	if differ := differingReads(reads, f.reviewReads(t, review, mb, commits, merges)); len(differ) > 0 {
+		t.Errorf("after the refresh the reviewer's checkout reads %d of the review's %d reads otherwise than a full clone:\n%s", len(differ), len(reads), strings.Join(differ, "\n----\n"))
+	}
+}
+
+// A review clone of a pull request that forked far below the trunk's tip, and merged the trunk
+// forward near it, holds the history the review reads within its bound and reads as a full clone
+// does. Main holds old history much longer than a first deepen reaches, then fork, where the
+// branch starts, then more commits than the first two deepens reach, merged, and main's tip; the
+// branch changes a line, merges merged, and its head holds every content of f.txt (archive). The
+// first deepen leaves main cut between its roots and fork: the head reaches fork through its own
+// first commit, but its merge base with main, merged, reaches fork only across that gap, so `git
+// rev-list <head> <main> --not merged` lists fork and the old history below it, down to a root.
+// Only a fetch below the root merged reaches fills the gap; one that deepened the listed root alone
+// would go further down the old history, away from it, until the bound refused the clone. With a
+// bound of 600, under the old history's length, the provision succeeds, the clone holds fewer
+// commits than the bound and lists shallow roots, and every read of the review answers as in a full
+// clone (fullClone).
+func TestAReviewCloneOfABranchThatForkedFarBelowTheTrunksTipReadsAsAFullClone(t *testing.T) {
+	t.Parallel()
+	const bound = 600
+	f := newReviewFixture(t)
+	branch := Bookmark(f.request.Issue)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	f.pad(t, 1000)
+	fork := f.changeLine(t, 1, "main where the pull request forks")
+	f.pad(t, 2*reviewDeepenFirst+10)
+	merged := f.changeLine(t, 3, "main that the pull request merges")
+	f.changeLine(t, 5, "main after the pull request's merge")
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", branch, fork)
+	f.changeLine(t, 7, "the pull request")
+	f.mergeAs(t, merged, "the pull request merges main")
+	f.request.Head = f.archive(t)
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	if err := provisionReviewClone(context.Background(), f.run, f.request, bound); err != nil {
+		t.Fatalf("a provision with a bound of %d: %v", bound, err)
+	}
+	review := f.request.Dir
+	if _, err := os.Stat(filepath.Join(review, ".git", "shallow")); err != nil {
+		t.Fatalf("the review clone lists no shallow root (%v): it holds the whole history, so this fixture tests no bound", err)
+	}
+	held := f.setup.With("GIT_NO_LAZY_FETCH=1").Run(review, f.git, "rev-list", "--count", "--all")
+	if count, err := strconv.Atoi(held); err != nil || count >= bound {
+		t.Errorf("the review clone holds %q commits (%v), want fewer than the bound of %d", held, err, bound)
+	}
+	full := filepath.Join(t.TempDir(), "full")
+	f.fullClone(t, full, f.request.Head, nil)
+	mb := f.setup.Run(full, f.git, "merge-base", "HEAD", "origin/main")
+	commits := strings.Fields(f.setup.Run(full, f.git, "rev-list", mb+"..HEAD"))
+	merges := strings.Fields(f.setup.Run(full, f.git, "rev-list", "--merges", mb+"..HEAD"))
+	reads := f.reviewReads(t, full, mb, commits, merges)
+	if differ := differingReads(reads, f.reviewReads(t, review, mb, commits, merges)); len(differ) > 0 {
+		t.Errorf("the reviewer's checkout reads %d of the review's %d reads otherwise than a full clone:\n%s", len(differ), len(reads), strings.Join(differ, "\n----\n"))
+	}
+}
+
+// While the head and the trunk share no commit a review clone holds, its provision deepens only
+// the side whose newest shallow root is the newer by committer date (both sides where they tie),
+// as git's own merge-base walk takes the newest commit first, and not both sides by as much at
+// each fetch. Here main ran trunkAhead commits ahead of fork, each newer than the old history
+// below fork, and the branch is one commit off fork, newer still. The first deepen below the head
+// reaches fork and the old history below it; each fetch after deepens main alone, until it meets
+// fork. The history needs the trunkAhead commits from main's tip down to fork, fork's parent and
+// the head, and a provision with a bound of trunkAhead + 2*reviewDeepenFirst, a little above that,
+// succeeds and stands on the head; deepening both sides at each fetch would take the head's side
+// down the old history as deep as main's, past the bound.
+func TestAReviewCloneOfABranchOffATrunkFarAheadHoldsLittleMoreThanItsHistoryNeeds(t *testing.T) {
+	t.Parallel()
+	const (
+		trunkAhead = 300
+		bound      = trunkAhead + 2*reviewDeepenFirst
+	)
+	f := newReviewFixture(t)
+	now := time.Now().Unix()
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	f.padAt(t, 2*trunkAhead, now+60)
+	fork := f.setup.Run(f.origin, f.git, "rev-parse", "HEAD")
+	f.padAt(t, trunkAhead, now+120)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", Bookmark(f.request.Issue), fork)
+	later := f
+	later.setup = f.setup.With(fmt.Sprintf("GIT_COMMITTER_DATE=%d +0000", now+180))
+	f.request.Head = later.commitFile(t, "head.txt")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	if err := provisionReviewClone(context.Background(), f.run, f.request, bound); err != nil {
+		t.Fatalf("a provision with a bound of %d: %v", bound, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.request.Dir, ".git", "shallow")); err != nil {
+		t.Fatalf("the review clone lists no shallow root (%v): it holds the whole history, so this fixture tests no bound", err)
+	}
+	if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != f.request.Head {
+		t.Errorf("the clone at %s stands on %s, want the head %s", f.request.Dir, at, f.request.Head)
+	}
+}
+
+// A fetch from origin in a review clone takes, by the clone's one refspec, the shared clone's
+// record of the default branch, and never the shared clone's HEAD, a local branch of the issue's
+// workspace: here an old commit of main, below the clone's roots, as `git symbolic-ref HEAD` and
+// `git update-ref` in the shared clone set it, whose whole history a fetch into a shallow clone
+// sends. No reviewer is told to deepen its clone, since git's deepen can cut history the clone
+// holds (ProvisionReviewClone), but the fetch here deepens by n so that it brings commits at all,
+// the default branch not having moved: run with the reviewer's git environment, it exits 0, adds
+// to the clone's object store at least one commit and at most n for each root the clone listed,
+// and leaves base, the first commit of main, far below the old commit, absent.
+func TestADeepenFetchInAReviewCloneBringsNoHistoryOfTheSharedClonesHEAD(t *testing.T) {
+	t.Parallel()
+	const n = 3
+	f := newReviewFixture(t)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "main")
+	f.pad(t, 3*reviewDeepenFirst)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-B", Bookmark(f.request.Issue))
+	f.request.Head = f.commitFile(t, "head.txt")
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	f.provision(t, f.request)
+	review := f.request.Dir
+	noFetch := f.setup.With("GIT_NO_LAZY_FETCH=1")
+	old := f.setup.Run(f.origin, f.git, "rev-parse", "main~"+strconv.Itoa(2*reviewDeepenFirst))
+	if _, err := noFetch.Try(review, f.git, "cat-file", "-e", old+"^{commit}"); err == nil {
+		t.Fatalf("the review clone holds the old commit %s, so it stands below none of the clone's roots", old)
+	}
+	shallow, err := os.ReadFile(filepath.Join(review, ".git", "shallow"))
+	if err != nil {
+		t.Fatalf("the review clone lists no shallow root (%v): it holds the whole history, so no fetch deepens it", err)
+	}
+	roots := strings.Fields(string(shallow))
+	f.setup.Run(f.request.Clone, f.git, "update-ref", "refs/heads/stale", old)
+	f.setup.Run(f.request.Clone, f.git, "symbolic-ref", "HEAD", "refs/heads/stale")
+	// count is how many commits the clone's object store holds, reached from a ref or not: a commit
+	// fetched into FETCH_HEAD alone counts too.
+	count := func() int {
+		t.Helper()
+		return strings.Count(noFetch.Run(review, f.git, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)")+"\n", "commit\n")
+	}
+	before := count()
+	reviewer := f.setup.With(ReviewGitEnv(ReviewGitConfig())...)
+	if output, err := reviewer.Try(review, f.git, "fetch", "--deepen="+strconv.Itoa(n), "origin"); err != nil {
+		t.Fatalf("git fetch --deepen=%d origin in the review clone: %v\n%s", n, err, output)
+	}
+	if grown := count() - before; grown < 1 || grown > n*len(roots) {
+		t.Errorf("git fetch --deepen=%d origin added %d commits to the clone's object store, want at least 1 and at most %d for each of the clone's %d shallow roots", n, grown, n, len(roots))
+	}
+	if _, err := noFetch.Try(review, f.git, "cat-file", "-e", f.base+"^{commit}"); err == nil {
+		t.Errorf("after git fetch --deepen=%d origin the review clone holds base %s, the first commit of the old commit %s's history: the fetch brought the shared clone's HEAD with its whole history", n, f.base, old)
 	}
 }
 
@@ -491,18 +1274,50 @@ func TestAReviewCloneStandsOnTheHeadTheDaemonGives(t *testing.T) {
 	}
 }
 
+// A refresh puts the working copy on the head by its id, not on a ref named with it: jj reads a
+// bare word as a tag or a bookmark before it reads it as a commit id. Here the reviewer's jj has put
+// a bookmark or a tag named with the next head on the head its clone stands on, whose files the
+// clone holds, and the refresh to the next head still stands the clone on that head itself.
+func TestARefreshStandsOnTheHeadNotARefNamedWithIt(t *testing.T) {
+	t.Parallel()
+	for _, ref := range []string{"bookmark", "tag"} {
+		t.Run(ref, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			review := f.request.Dir
+			f.provision(t, f.request)
+			second := f.commit(t, "base\nfirst\nsecond\n")
+			f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+			f.setup.Run(review, f.jj, ref, "set", second, "-r", f.first, "-R", review, "--ignore-working-copy")
+			if got := strings.TrimSpace(f.setup.Out(review, f.jj, "log", "-R", review, "--ignore-working-copy", "-r", second, "--no-graph", "-T", "commit_id")); got != f.first {
+				t.Fatalf("a bare %s reads as %q, want the %s's commit %s", second, got, ref, f.first)
+			}
+
+			f.request.Head = second
+			f.provision(t, f.request)
+			if at := f.setup.Run(review, f.git, "rev-parse", "HEAD"); at != second {
+				t.Errorf("the review clone's HEAD is %s, want the head given %s, not the %s's commit %s", at, second, ref, f.first)
+			}
+			if at := strings.TrimSpace(f.setup.Out(review, f.jj, "log", "-R", review, "--ignore-working-copy", "-r", "@-", "--no-graph", "-T", "commit_id")); at != second {
+				t.Errorf("the review clone's working copy stands on %s, want the head given %s", at, second)
+			}
+		})
+	}
+}
+
 // Where the shared clone does not hold the head the daemon gives, the provision fetches that
 // commit from origin — the URL the request names, the issue's recorded repository — straight into
 // a review clone it has just made, with the credential the request names: the tmux daemon's read
 // lease, asked only when that fetch runs and removed after it, or a pod reviewer's own GitHub
 // credential helper. A clone already there is made again for it, with a log line, so the fetch
-// reads only a configuration the provision has just made, and the reviewer starts on the head. The
-// fetch's own git reads no configuration of the shared clone's: its url.<base>.insteadOf (for
-// GitHub, and for this test's local origin), its http.proxy and its remote.origin.url, each another
-// role's plant, change nothing, and the shared clone is not written. Only a head origin does not
-// hold either is refused, naming it and the commit the shared clone records for the issue's
-// branch; and an origin URL that is neither GitHub over https nor a local repository is never
-// fetched from.
+// reads only a configuration the provision has just made, and the reviewer starts on the head,
+// in a clone whose one promisor remote is the shared clone, its origin, though git recorded the
+// URL it fetched from as one. The fetch's own git reads no configuration of the shared clone's:
+// its url.<base>.insteadOf (for GitHub, and for this test's local origin), its http.proxy and its
+// remote.origin.url, each another role's plant, change nothing, and the shared clone is not
+// written. Only a head origin does not hold either is refused, naming it and the commit the
+// shared clone records for the issue's branch; and an origin URL that is neither GitHub over
+// https nor a local repository is never fetched from.
 func TestAReviewCloneFetchesAHeadTheSharedCloneLacksFromOrigin(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -548,6 +1363,7 @@ func TestAReviewCloneFetchesAHeadTheSharedCloneLacksFromOrigin(t *testing.T) {
 			if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != second {
 				t.Fatalf("the review clone stands on %s, want the head given %s", at, second)
 			}
+			f.onlyOriginIsAPromisor(t, f.request.Dir)
 			if holds(second) {
 				t.Errorf("the shared clone holds %s, want it untouched: the fetch from origin goes into the review clone", second)
 			}
@@ -573,6 +1389,7 @@ func TestAReviewCloneFetchesAHeadTheSharedCloneLacksFromOrigin(t *testing.T) {
 			if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != third {
 				t.Fatalf("the fresh review clone stands on %s, want the head given %s", at, third)
 			}
+			f.onlyOriginIsAPromisor(t, f.request.Dir)
 
 			nowhere := strings.Repeat("ab", 20)
 			f.request.Head = nowhere
@@ -602,27 +1419,101 @@ func TestAReviewCloneFetchesAHeadTheSharedCloneLacksFromOrigin(t *testing.T) {
 // PATH that answers as the reviewer's gh bundle does, for https://github.com and the repository's
 // path, and presents the token it answers. The stand-in GitHub takes no request without that
 // token, so a fetch that does not ask the helper, or asks it for no path, cannot have the head, and
-// the provision is refused.
+// the provision is refused. The review clone holds commits alone, with no tree, and GitHub sends
+// the head alone (--depth=1) and no object that a commit the clone holds reaches: in the second
+// row the head leaves unchanged a nested directory of the commit before it, which the clone holds,
+// so GitHub sends neither that directory's tree nor its blob. The fetch then reads no submodule
+// configuration from the tree of the clone's HEAD, which the clone lacks and the fetch cannot
+// fetch from the shared clone over its https transport, and takes GitHub's pack as a promisor
+// pack, so its connectivity check passes; the provision fetches the left-out tree from the shared
+// clone, and the clone stands on the head with the head's files. In the third row GitHub holds the
+// head's parent too, which the shared clone lacks as well: the provision fetches it from GitHub
+// (walkGitHubFrontier), and their parent from the shared clone, so the head's log shows all
+// three. In the fourth row the head, which only GitHub holds, carries one more `parent` header
+// after `committer`, whose text is an option that runs a command (`--upload-pack=touch
+// <marker>;git-upload-pack`): `git hash-object -t commit -w` stores such a commit and git reads
+// the header as no parent, and so does the provision (recordedParents), so the text reaches no
+// fetch's command line, the marker is not made, and the clone stands on the head, whose one parent
+// the shared clone holds. In each row the clone then names the shared clone, its origin, as its one
+// promisor remote, though git recorded GitHub's URL as one at each fetch from it.
 func TestAPodReviewersCloneFetchesAHeadTheSharedCloneLacksWithItsOwnCredentialHelper(t *testing.T) {
 	t.Parallel()
-	f := newReviewFixture(t)
-	run, github := f.podReviewerGitHub(t)
+	for _, tc := range []struct {
+		name                        string
+		nested, behind, extraParent bool
+	}{
+		{"a head that changes the one file", false, false, false},
+		{"a head that leaves a nested directory unchanged", true, false, false},
+		{"a head whose parent only GitHub holds too", false, true, false},
+		{"a head whose last header is one more parent, an option that runs a command", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			run, github := f.podReviewerGitHub(t)
 
-	// The branch moves at GitHub, and the shared clone does not fetch it.
-	second := f.commit(t, "base\nfirst\nsecond\n")
-	f.setup.Run(f.origin, f.git, "push", "--quiet", github.remote, "HEAD:refs/heads/"+Bookmark("ACME-4"))
-	if _, err := f.setup.Try(f.request.Clone, f.git, "cat-file", "-e", second+"^{commit}"); err == nil {
-		t.Fatalf("the shared clone holds %s, so this test would fetch nothing from GitHub", second)
+			files := map[string]string{"notes.txt": "base\nfirst\nsecond\n"}
+			if tc.nested {
+				// The branch takes a nested directory, and the shared clone fetches it.
+				f.commitFile(t, "dir/deeper/a.txt")
+				f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+				files["dir/deeper/a.txt"] = "dir/deeper/a.txt\n"
+			}
+			// The branch moves at GitHub, and the shared clone does not fetch it.
+			behind := ""
+			if tc.behind {
+				behind = f.commit(t, "base\nfirst\nbehind\n")
+			}
+			second := f.commit(t, "base\nfirst\nsecond\n")
+			marker := filepath.Join(t.TempDir(), "upload-pack-ran")
+			if tc.extraParent {
+				headers, message, _ := strings.Cut(f.setup.Raw(f.origin, f.git, "cat-file", "commit", second), "\n\n")
+				objects := t.TempDir()
+				writeFiles(t, objects, map[string]string{"commit": headers + "\nparent --upload-pack=touch " + marker + ";git-upload-pack\n\n" + message})
+				second = f.setup.Run(f.origin, f.git, "hash-object", "-t", "commit", "-w", filepath.Join(objects, "commit"))
+				f.setup.Run(f.origin, f.git, "update-ref", "refs/heads/"+Bookmark("ACME-4"), second)
+				if parents := f.setup.Run(f.origin, f.git, "log", "-1", "--format=%P", second); parents != f.first {
+					t.Fatalf("git reads the parents of the head %s as %q, want %s alone, so this row tests no header git reads as no parent", second, parents, f.first)
+				}
+			}
+			f.setup.Run(f.origin, f.git, "push", "--quiet", github.remote, "HEAD:refs/heads/"+Bookmark("ACME-4"))
+			for _, commit := range []string{second, behind} {
+				if commit == "" {
+					continue
+				}
+				if _, err := f.setup.Try(f.request.Clone, f.git, "cat-file", "-e", commit+"^{commit}"); err == nil {
+					t.Fatalf("the shared clone holds %s, so this test would fetch it from GitHub", commit)
+				}
+			}
+			f.request.Head = second
+			f.request.Origin = OriginWithHelper(GitHubURL(f.request.Repo))
+			err := ProvisionReviewClone(context.Background(), run, f.request)
+			if _, statErr := os.Lstat(marker); !os.IsNotExist(statErr) {
+				t.Errorf("the provision ran the command the head's extra parent header names (marker %s: %v)", marker, statErr)
+			}
+			if err != nil {
+				t.Fatalf("a provision at %s, which the shared clone lacks and GitHub holds: %v", second, err)
+			}
+			if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != second {
+				t.Fatalf("the review clone stands on %s, want the head given %s", at, second)
+			}
+			for name, want := range files {
+				if body, err := os.ReadFile(filepath.Join(f.request.Dir, name)); err != nil || string(body) != want {
+					t.Errorf("the review clone's working copy holds %s = %q (%v), want the head's %q", name, body, err, want)
+				}
+			}
+			f.onlyOriginIsAPromisor(t, f.request.Dir)
+			if tc.behind {
+				logged := strings.Fields(f.setup.With("GIT_NO_LAZY_FETCH=1").Run(f.request.Dir, f.git, "log", "--format=%H", second))
+				for name, commit := range map[string]string{"the head": second, "its parent from GitHub": behind, "their parent from the shared clone": f.first} {
+					if !slices.Contains(logged, commit) {
+						t.Errorf("the log of the head %s in the review clone shows %v, want %s %s", second, logged, name, commit)
+					}
+				}
+			}
+			github.tokensPresented(t, podReviewerToken)
+		})
 	}
-	f.request.Head = second
-	f.request.Origin = OriginWithHelper(GitHubURL(f.request.Repo))
-	if err := ProvisionReviewClone(context.Background(), run, f.request); err != nil {
-		t.Fatalf("a provision at %s, which the shared clone lacks and GitHub holds: %v", second, err)
-	}
-	if at := f.setup.Run(f.request.Dir, f.git, "rev-parse", "HEAD"); at != second {
-		t.Fatalf("the review clone stands on %s, want the head given %s", at, second)
-	}
-	github.tokensPresented(t, podReviewerToken)
 }
 
 // podReviewerToken is the one token a pod reviewer's GitHub stand-in takes (podReviewerGitHub).
@@ -819,6 +1710,384 @@ func TestAReviewCloneIsBroughtToTheCurrentHeadAtEachProvision(t *testing.T) {
 	request.DefaultBranch = "release/v7"
 	if err := ProvisionReviewClone(context.Background(), f.run, request); err == nil || !strings.Contains(err.Error(), Bookmark(request.Issue)) || !strings.Contains(err.Error(), "release/v7") {
 		t.Fatalf("a provision with neither branch at origin = %v, want a refusal naming both", err)
+	}
+}
+
+// A review clone whose jj working copy is stale is brought to the next head all the same. A
+// provision cut off after its jj recorded an operation and before that jj updated the working copy
+// leaves one, and jj refuses every later command that reads the working copy, the refresh's `jj
+// new <head>` among them, so each later launch failed. Here the clone stands on the first head,
+// then on a second, so it holds the files of both, and a jj that ignores the working copy moves @
+// to a new change on another commit, which records an operation and leaves the working copy
+// stale, as `jj status` then says. The next provision, at a third head, stands the clone on that
+// head with a working copy jj no longer finds stale. In the first row @ moves onto the first head,
+// whose files the clone holds, and the refresh updates the working copy. In the second it moves
+// onto the default branch's commit, whose file the clone lacks and jj never fetches, as git's
+// `rev-list --missing=print` of that commit shows before the next provision (a row whose commit
+// holds no blob the clone lacks would test nothing), so jj cannot update the working copy, and
+// the clone is made again, with a log line naming the stale working copy.
+func TestAReviewCloneWhoseJJWorkingCopyIsStaleIsBroughtToTheNextHead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		remade bool
+	}{
+		{"@ on a commit whose files the clone holds", false},
+		{"@ on a commit whose files the clone lacks", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			review := f.request.Dir
+			var logged []string
+			f.request.Log = func(line string) { logged = append(logged, line) }
+			f.provision(t, f.request)
+			f.request.Head = f.commit(t, "base\nfirst\nsecond\n")
+			f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+			f.provision(t, f.request)
+
+			home := t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, reviewJJConfig), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			jj := f.setup.With(reviewJJEnv(home)...)
+			onto := f.first
+			if tc.remade {
+				onto = f.base
+			}
+			jj.Run(review, f.jj, "--ignore-working-copy", "new", onto, "--color=never", "-R", review)
+			if status, err := jj.Try(review, f.jj, "status", "--color=never", "-R", review); err == nil || !strings.Contains(status, "The working copy is stale") {
+				t.Fatalf("jj status in the review clone, after a jj that ignored its working copy moved @ = %v\n%s\nwant the stale working copy, else this test made no stale clone", err, status)
+			}
+			if tc.remade {
+				listed := f.setup.With("GIT_NO_LAZY_FETCH=1").Run(review, f.git, "rev-list", "--objects", "--no-walk", "--missing=print", onto)
+				lacked := false
+				for _, line := range strings.Split(listed, "\n") {
+					if id, missing := strings.CutPrefix(line, "?"); missing && f.setup.Run(f.origin, f.git, "cat-file", "-t", id) == "blob" {
+						lacked = true
+					}
+				}
+				if !lacked {
+					t.Fatalf("git rev-list --objects --no-walk --missing=print %s in the review clone lists no blob the clone lacks:\n%s\nso this row's stale commit holds none, and the row tests no lacking blob", onto, listed)
+				}
+			}
+
+			f.request.Head = f.commit(t, "base\nfirst\nsecond\nthird\n")
+			f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+			logged = nil
+			if err := ProvisionReviewClone(context.Background(), f.run, f.request); err != nil {
+				t.Fatalf("a provision at %s of a review clone whose jj working copy is stale: %v", f.request.Head, err)
+			}
+			if at := f.setup.Run(review, f.git, "rev-parse", "HEAD"); at != f.request.Head {
+				t.Fatalf("the review clone stands on %s, want the later head %s", at, f.request.Head)
+			}
+			if status, err := jj.Try(review, f.jj, "status", "--color=never", "-R", review); err != nil || strings.Contains(status, "stale") {
+				t.Fatalf("jj status in the review clone after the provision = %v\n%s\nwant a working copy jj does not find stale", err, status)
+			}
+			remade := slices.ContainsFunc(logged, func(line string) bool {
+				return strings.Contains(line, "made again") && strings.Contains(line, "stale working copy")
+			})
+			if remade != tc.remade {
+				t.Errorf("the provision logged %q, want a line saying the clone is made again for its stale working copy: %t", logged, tc.remade)
+			}
+		})
+	}
+}
+
+// A review clone prints each object id abbreviated as a clone of the whole repository prints it:
+// its core.abbrev is the length git abbreviates ids to by itself in the shared clone, which git
+// takes from the count of the shared clone's packed objects, where git's own length in the review
+// clone, which holds a bounded history, comes from the review clone's few objects. Here the shared
+// clone fetches, in one pack, a branch of 20,000 commits that change nothing, so git abbreviates
+// its ids to 8 hex digits, and the review clone holds only that branch's tip, so git's own length
+// there is 7; the test fails where it is not shorter, since it would then test nothing. The review
+// clone's core.abbrev is then the length of the head's id as the shared clone abbreviates it, and
+// `git log --oneline -1` in the review clone prints that id; and after the reviewer adds a value
+// of its own to core.abbrev, the next provision sets it back to that one value.
+func TestAReviewClonePrintsIdsAbbreviatedAsTheSharedClonePrintsThem(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", "-b", "padding")
+	f.pad(t, 20000)
+	f.setup.Run(f.origin, f.git, "checkout", "--quiet", Bookmark(f.request.Issue))
+	f.setup.Run(f.request.Clone, f.git, "fetch", "--quiet", "origin")
+	short := f.setup.Run(f.request.Clone, f.git, "rev-parse", "--short", f.first)
+	review := f.request.Dir
+	f.provision(t, f.request)
+	if own := f.setup.Run(review, f.git, "-c", "core.abbrev=auto", "rev-parse", "--short", "HEAD"); len(own) >= len(short) {
+		t.Fatalf("git abbreviates the head to %s by itself in the review clone and to %s in the shared clone, want it shorter in the review clone, else this test tests nothing", own, short)
+	}
+	prints := func(when string) {
+		t.Helper()
+		if abbrev, err := f.setup.Try(review, f.git, "config", "--get-all", "core.abbrev"); err != nil || strings.TrimSpace(abbrev) != strconv.Itoa(len(short)) {
+			t.Errorf("%s, the review clone's core.abbrev = %q (%v), want %d, the length of %s, the head as the shared clone abbreviates it", when, abbrev, err, len(short), short)
+		}
+		if line := f.setup.Run(review, f.git, "log", "--oneline", "-1"); !strings.HasPrefix(line, short+" ") {
+			t.Errorf("%s, git log --oneline -1 in the review clone prints %q, want the head's id as the shared clone abbreviates it, %s", when, line, short)
+		}
+	}
+	prints("in a new review clone")
+	f.setup.Run(review, f.git, "config", "--add", "core.abbrev", "auto")
+	f.provision(t, f.request)
+	prints("after the reviewer added core.abbrev=auto and the clone was provisioned again")
+}
+
+// The count a review clone's core.abbrev is set from is the number of objects the shared clone's
+// pack indexes hold, as git counts them (`git count-objects -v`, in-pack), read from each
+// version-2 index without running git. An index with no pack beside it, here a copy of the shared
+// clone's one index, counts nothing and is told to no log, as git counts nothing of it (git's own
+// count, read with that index in place, is unchanged). Beside a pack each, an index of version 1,
+// which git index-pack writes here of the shared clone's pack, and one of version 3, one too short
+// to hold its fanout table, one whose fanout table names more objects than its size holds, one
+// whose fanout table goes down, a link and a FIFO are each left out, with a line to log naming it
+// and why, in rolefile.OpenRegular's words for the link and the FIFO. The FIFO stays bare, with no
+// reader or writer, and the count is waited for with no span of its own (testwait.Receive), so a
+// read that waits on the FIFO fails this row by name before the test binary's deadline.
+func TestAReviewClonesAbbreviationCountsTheSharedClonesPackedObjects(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.setup.Run(f.request.Clone, f.git, "repack", "--quiet", "-a", "-d")
+	inPack := func() uint64 {
+		t.Helper()
+		for line := range strings.SplitSeq(f.setup.Run(f.request.Clone, f.git, "count-objects", "-v"), "\n") {
+			if count, ok := strings.CutPrefix(line, "in-pack: "); ok {
+				packed, err := strconv.ParseUint(count, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return packed
+			}
+		}
+		t.Fatal("git count-objects -v printed no in-pack line")
+		return 0
+	}
+	packed := inPack()
+	pack := filepath.Join(f.request.Clone, ".git", "objects", "pack")
+	indexes, err := filepath.Glob(filepath.Join(pack, "pack-*.idx"))
+	if err != nil || len(indexes) != 1 || packed == 0 {
+		t.Fatalf("the repacked shared clone holds the pack indexes %q (%v) and %d packed objects, want one index of them", indexes, err, packed)
+	}
+	copied, err := os.ReadFile(indexes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pack, "pack-orphan.idx"), copied, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if counted := inPack(); counted != packed {
+		t.Fatalf("git counts %d packed objects with an index of no pack beside it, want %d, as without it", counted, packed)
+	}
+
+	refused := map[string]string{
+		"pack-v1.idx":        "is of version 1, not 2",
+		"pack-v3.idx":        "is of version 3, not 2",
+		"pack-short.idx":     "fanout table",
+		"pack-unsized.idx":   "is of 1032 bytes, which no index of the 1048576 objects its fanout table names is",
+		"pack-unordered.idx": "fanout table whose entries go down",
+		"pack-link.idx":      "is a symlink",
+		"pack-fifo.idx":      "is a fifo",
+	}
+	for name := range refused {
+		if err := os.WriteFile(filepath.Join(pack, strings.TrimSuffix(name, ".idx")+".pack"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.setup.Run(pack, f.git, "index-pack", "--index-version=1", "-o", filepath.Join(pack, "pack-v1.idx"), strings.TrimSuffix(indexes[0], ".idx")+".pack")
+	fanout := make([]byte, 256*4)
+	binary.BigEndian.PutUint32(fanout[len(fanout)-4:], 1<<20)
+	// One object, a fanout table whose first entry names two, and the size of an index of one.
+	unordered := make([]byte, 256*4+28+40)
+	for entry := range 256 {
+		binary.BigEndian.PutUint32(unordered[4*entry:], 1)
+	}
+	binary.BigEndian.PutUint32(unordered, 2)
+	for name, body := range map[string][]byte{
+		"pack-v3.idx":        slices.Concat([]byte("\xfftOc\x00\x00\x00\x03"), fanout),
+		"pack-short.idx":     []byte("\xfftOc\x00\x00\x00\x02"),
+		"pack-unsized.idx":   slices.Concat([]byte("\xfftOc\x00\x00\x00\x02"), fanout),
+		"pack-unordered.idx": slices.Concat([]byte("\xfftOc\x00\x00\x00\x02"), unordered),
+	} {
+		if err := os.WriteFile(filepath.Join(pack, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(indexes[0], filepath.Join(pack, "pack-link.idx")); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(pack, "pack-fifo.idx")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	done := make(chan uint64, 1)
+	go func() {
+		done <- sharedCloneObjects(f.request.Clone, func(line string) { logged = append(logged, line) })
+	}()
+	if count := testwait.Receive(t, "sharedCloneObjects of a shared clone whose pack directory holds the FIFO "+fifo, done); count != packed {
+		t.Errorf("the shared clone's pack indexes hold %d objects by sharedCloneObjects, want git's count of its packed objects, %d", count, packed)
+	}
+	for name, why := range refused {
+		index := filepath.Join(pack, name)
+		if !slices.ContainsFunc(logged, func(line string) bool {
+			return strings.Contains(line, index) && strings.Contains(line, why) && strings.Contains(line, "left out of the count")
+		}) {
+			t.Errorf("sharedCloneObjects logged %q, want a line saying %s %s and is left out of the count", logged, index, why)
+		}
+	}
+	if len(logged) != len(refused) {
+		t.Errorf("sharedCloneObjects logged %d lines, want one for each of the %d indexes beside a pack it leaves out, and none for the index of no pack: %q", len(logged), len(refused), logged)
+	}
+}
+
+// A review clone's core.abbrev is the length git 2.53 abbreviates an object id to by itself for
+// the count of a repository's packed objects (repo_find_unique_abbrev_r): the index of the count's
+// highest set bit plus one, halved and rounded up, and at least 7. So it is 7 below 2^14 objects,
+// one digit more at each power of 4 from there, and 12 for the 15.48 million objects of a large
+// shared clone.
+func TestAReviewClonesAbbreviationIsGitsLengthForTheSharedClonesCount(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		count uint64
+		want  int
+	}{
+		{0, 7}, {1, 7}, {1 << 13, 7}, {1<<14 - 1, 7},
+		{1 << 14, 8}, {1 << 15, 8}, {1<<16 - 1, 8},
+		{1 << 16, 9}, {1<<18 - 1, 9},
+		{1 << 18, 10}, {1<<20 - 1, 10},
+		{1 << 20, 11}, {1<<22 - 1, 11},
+		{1 << 22, 12}, {15_480_000, 12}, {1<<24 - 1, 12},
+		{1 << 24, 13},
+		{1<<32 - 1, 16}, {1 << 32, 17},
+	} {
+		if got := reviewAbbrev(row.count); got != row.want {
+			t.Errorf("reviewAbbrev(%d) = %d, want %d", row.count, got, row.want)
+		}
+	}
+}
+
+// A review clone reads a commit's parents as git reads them (recordedParents): the `parent` lines
+// that directly follow its `tree` line, and no later `parent` header, such as one after
+// `committer` whose text is an option that runs a command, nor a line of the message that reads
+// like one. Parents are 40 hex digits of SHA-1 in either case, returned lower-case. Every other
+// value and a commit whose first header is no tree are refused, naming the commit and what it records.
+func TestAReviewCloneReadsACommitsParentsAsGitReadsThem(t *testing.T) {
+	t.Parallel()
+	commit, tree := strings.Repeat("c", 40), strings.Repeat("e", 40)
+	first, second, sha256 := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("d", 64)
+	const people = "author A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n"
+	for _, tc := range []struct {
+		name, object string
+		parents      []string
+		refused      string
+	}{
+		{"a commit with no parent", "tree " + tree + "\n" + people + "\nroot\n", nil, ""},
+		{"a merge", "tree " + tree + "\nparent " + first + "\nparent " + second + "\n" + people + "\nmerge\n", []string{first, second}, ""},
+		{"a parent of SHA-256's length", "tree " + tree + "\nparent " + sha256 + "\n" + people + "\none\n", nil, `records the parent "` + sha256 + `", which is no full SHA-1 commit id`},
+		{"one more parent header after committer", "tree " + tree + "\nparent " + first + "\n" + people + "parent --upload-pack=touch marker;git-upload-pack\n\nevil\n", []string{first}, ""},
+		{"a message line that reads as a parent", "tree " + tree + "\nparent " + first + "\n" + people + "\nparent " + second + "\n", []string{first}, ""},
+		{"a parent git reads that is no full commit id", "tree " + tree + "\nparent " + first + "\nparent --upload-pack=touch marker\n" + people + "\nevil\n", nil, `records the parent "--upload-pack=touch marker", which is no full SHA-1 commit id`},
+		{"a parent of upper-case hex", "tree " + tree + "\nparent " + strings.ToUpper(first) + "\n" + people + "\none\n", []string{first}, ""},
+		{"a parent of mixed-case hex", "tree " + tree + "\nparent " + first[:20] + strings.ToUpper(first[20:]) + "\n" + people + "\none\n", []string{first}, ""},
+		{"a parent of 39 hex digits", "tree " + tree + "\nparent " + first[:39] + "\n" + people + "\none\n", nil, `records the parent "` + first[:39] + `", which is no full SHA-1 commit id`},
+		{"a parent of 41 hex digits", "tree " + tree + "\nparent " + first + "a\n" + people + "\none\n", nil, `records the parent "` + first + `a", which is no full SHA-1 commit id`},
+		{"a parent of 40 digits with a non-hex digit", "tree " + tree + "\nparent " + first[:39] + "g\n" + people + "\none\n", nil, `records the parent "` + first[:39] + `g", which is no full SHA-1 commit id`},
+		{"an empty parent", "tree " + tree + "\nparent \n" + people + "\none\n", nil, `records the parent "", which is no full SHA-1 commit id`},
+		{"a parent with leading whitespace", "tree " + tree + "\nparent  " + first + "\n" + people + "\none\n", nil, `records the parent " ` + first + `", which is no full SHA-1 commit id`},
+		{"a parent with trailing whitespace", "tree " + tree + "\nparent " + first + " \n" + people + "\none\n", nil, `records the parent "` + first + ` ", which is no full SHA-1 commit id`},
+		{"a commit whose first header is no tree", "parent " + first + "\ntree " + tree + "\n" + people + "\none\n", nil, "not its tree"},
+	} {
+		parents, err := recordedParents(commit, tc.object)
+		switch {
+		case tc.refused == "" && (err != nil || !slices.Equal(parents, tc.parents)):
+			t.Errorf("%s: recordedParents = %q, %v, want %q", tc.name, parents, err, tc.parents)
+		case tc.refused != "" && (err == nil || !strings.Contains(err.Error(), commit) || !strings.Contains(err.Error(), tc.refused)):
+			t.Errorf("%s: recordedParents = %q, %v, want a refusal naming %s and saying %q", tc.name, parents, err, commit, tc.refused)
+		}
+	}
+}
+
+// A review clone's remote of GitHub fetches by one refspec, the default branch's, and with no
+// default branch by none, and never by git remote add's wildcard, by which a bare `git fetch
+// github` in the shallow clone would fetch from GitHub the whole history of each branch whose
+// history passes through no commit the clone holds. A new clone holds that refspec alone; then
+// the reviewer's git removes the remote and adds it again as `git remote add` adds one, at another
+// URL, with the wildcard refspec and no mark of gh's default, as an earlier release's clone holds
+// it, and the next provision sets the remote again as a new clone has it: GitHub's URL, the one
+// refspec or none, and gh's default.
+func TestAReviewClonesGitHubRemoteFetchesTheDefaultBranchAlone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, defaultBranch string
+		fetch               []string
+	}{
+		{"a request that names the default branch", "main", []string{"+refs/heads/main:refs/remotes/github/main"}},
+		{"a request that names no default branch", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			f.request.DefaultBranch = tc.defaultBranch
+			dir := f.request.Dir
+			remote := func(when string) {
+				t.Helper()
+				// git config exits 1 where the key is not there, which prints nothing.
+				fetch, _ := f.setup.Try(dir, f.git, "config", "--get-all", "remote.github.fetch")
+				if got := strings.Fields(fetch); !slices.Equal(got, tc.fetch) {
+					t.Errorf("%s, the review clone's remote.github.fetch is %q, want %q", when, got, tc.fetch)
+				}
+				for key, want := range map[string]string{"remote.github.url": GitHubURL(f.request.Repo), "remote.github.gh-resolved": "base"} {
+					if got, err := f.setup.Try(dir, f.git, "config", "--get-all", key); err != nil || strings.TrimSpace(got) != want {
+						t.Errorf("%s, the review clone's %s is %q (%v), want %q", when, key, got, err, want)
+					}
+				}
+			}
+			f.provision(t, f.request)
+			remote("in a new review clone")
+			f.setup.Run(dir, f.git, "remote", "remove", ReviewGitHubRemote)
+			f.setup.Run(dir, f.git, "remote", "add", ReviewGitHubRemote, "https://github.com/acme/elsewhere")
+			if wildcard := f.setup.Run(dir, f.git, "config", "--get-all", "remote.github.fetch"); wildcard != "+refs/heads/*:refs/remotes/github/*" {
+				t.Fatalf("git remote add gave the remote github the refspec %q, want its wildcard, else this row tests no wildcard", wildcard)
+			}
+			f.provision(t, f.request)
+			remote("after the reviewer added the remote again with git remote add and the clone was provisioned again")
+		})
+	}
+}
+
+// A review clone's origin fetches by one refspec, the default branch's record at origin, and with
+// no default branch by none. A new clone holds that refspec or none; then the reviewer's git gives
+// origin the refspec `git clone` gave an earlier release's clone,
+// +refs/heads/*:refs/remotes/origin/*, by which a bare `git fetch origin` takes every local branch
+// of the shared clone, and the next provision sets origin's refspec again as a new clone has it:
+// the one refspec or none.
+func TestAReviewClonesOriginFetchesTheDefaultBranchsRecordAlone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, defaultBranch string
+		fetch               []string
+	}{
+		{"a request that names the default branch", "main", []string{"+refs/remotes/origin/main:refs/remotes/origin/main"}},
+		{"a request that names no default branch", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newReviewFixture(t)
+			f.request.DefaultBranch = tc.defaultBranch
+			dir := f.request.Dir
+			origin := func(when string) {
+				t.Helper()
+				// git config exits 1 where the key is not there, which prints nothing.
+				fetch, _ := f.setup.Try(dir, f.git, "config", "--get-all", "remote.origin.fetch")
+				if got := strings.Fields(fetch); !slices.Equal(got, tc.fetch) {
+					t.Errorf("%s, the review clone's remote.origin.fetch is %q, want %q", when, got, tc.fetch)
+				}
+			}
+			f.provision(t, f.request)
+			origin("in a new review clone")
+			f.setup.Run(dir, f.git, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+			f.provision(t, f.request)
+			origin("after the reviewer gave origin git clone's refspec +refs/heads/*:refs/remotes/origin/* and the clone was provisioned again")
+		})
 	}
 }
 

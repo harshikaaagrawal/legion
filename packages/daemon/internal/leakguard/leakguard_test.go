@@ -1052,6 +1052,13 @@ func sha256sumLineDigest(t *testing.T, dir string, files []string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
+// manifestSHA256 is the manifest digest (Manifest) of the check that runs at check: of the four
+// files in its directory (runningCheckDir), each read as readManifestFile reads it.
+func manifestSHA256(check string) (string, error) {
+	held, err := readHeldCheck(check)
+	return held.digest, err
+}
+
 // A refusal written to a log or a terminal writes no character of a path that a terminal could act
 // on or show as something else: a path is the push author's choice, and an escape sequence in it
 // (C0 or C1) would act on the terminal that shows the refusal, erasing the line that names the

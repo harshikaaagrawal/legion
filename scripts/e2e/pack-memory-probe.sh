@@ -716,8 +716,8 @@ fetch_jj() {
   asset_got=$( (curl -fsSL --retry 3 -o "$dir/jj.tar.gz" "$url" && sha256sum "$dir/jj.tar.gz" | cut -d' ' -f1) 2>&1)
   same "setup $copy jj asset" "$asset_got" "$asset_sha256"
   [ "$asset_got" = "$asset_sha256" ] || return 0
-  # Python's tarfile, not GNU tar: a tar built on glibc 2.43 or later calls openat2, which gVisor
-  # does not implement.
+  # Python's tarfile, not GNU tar: Ubuntu's GNU tar calls openat2, which a gVisor without openat2
+  # answers with ENOSYS.
   binary_got=$(python3 - "$dir/jj.tar.gz" "$dir/jj" 2>&1 << 'PY'
 import hashlib, sys, tarfile
 with tarfile.open(sys.argv[1]) as archive:

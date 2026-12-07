@@ -27,6 +27,7 @@ import (
 //
 // Control in provider.go: writeError without its ErrUnstorableText arm (500 server_error).
 func TestATokenRequestWhoseProofJTIHoldsNULIsTheCallersRefusal(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

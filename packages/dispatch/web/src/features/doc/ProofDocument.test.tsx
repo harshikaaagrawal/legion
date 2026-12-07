@@ -401,6 +401,19 @@ test("ProofDocument highlights a routed search term again after route and docume
       expect(highlight?.ranges.map((range) => range.toString())).toEqual(["astrolabe"]);
     });
 
+    rerender({ highlightTerm: "astrolabe reads" });
+    const tokenized = document.createElement("template");
+    tokenized.innerHTML =
+      "<p>The <span>astro</span><span>labe</span> reads altitude.</p>" +
+      "<p>The astro<br>labe reads altitude.</p>" +
+      "<p>The astro</p><p>labe reads altitude.</p>";
+    act(() => editors[0]?.root.replaceChildren(tokenized.content));
+    await waitFor(() => {
+      const highlight = highlights.get("dispatch-search");
+      expect(highlight?.ranges.map((range) => range.toString())).toEqual(["astrolabe reads"]);
+      expect(highlight?.ranges[0]?.startContainer.isConnected).toBe(true);
+    });
+
     editors[0]?.root.replaceChildren(document.createTextNode("The sextant reads altitude."));
     rerender({ highlightTerm: "sextant" });
     await waitFor(() => {

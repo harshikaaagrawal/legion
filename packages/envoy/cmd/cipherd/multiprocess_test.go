@@ -1591,6 +1591,7 @@ func TestAFixedSessionNameAcrossARollout(t *testing.T) {
 			}
 		}
 		for _, broker := range []rolloutBroker{old, twin} {
+			awaitLogCaughtUp(t, broker.process)
 			if took := recordsWith(broker.process.Log(), takeoverWarning, nil); len(took) != 0 {
 				t.Errorf("%s logged that it took a fixed name from its holder, where both processes fix it for the one entry they served: %v",
 					broker.name, took)
@@ -1640,6 +1641,7 @@ func TestAFixedSessionNameAcrossARollout(t *testing.T) {
 			t.Errorf("after %s started and served, %s answered a pod of %s, for which its configuration fixes no name, asking for %s, %d %v; want 400 invalid_grant naming the name another identity's",
 				restarted.name, next.name, oldEntryAccount, rolloutSession, status, body)
 		}
+		awaitLogCaughtUp(t, restarted.process)
 		log := restarted.process.Log()
 		if took := recordsWith(log, takeoverWarning, nil); len(took) != 0 {
 			t.Errorf("%s logged that it took a fixed name from its holder: %v", restarted.name, took)
@@ -1678,17 +1680,14 @@ func TestAFixedSessionNameAcrossARollout(t *testing.T) {
 					after, rolloutSession, holder, fixed, want)
 			}
 		}
-		// requireTakes waits for broker to have logged want takes in all, then fails unless it
-		// logged exactly that many and the last moved the name from from to to. A take is logged
-		// before the exchange is answered, so the wait is only for the log's copy out of the
-		// child; and because every take a process logs is counted here, a take logged where none
-		// was expected shows up at the next count.
+		// requireTakes fails unless broker has logged exactly want takes in all, the last moving
+		// the name from from to to. It counts once broker's log has caught up (awaitLogCaughtUp),
+		// so a count that must not have grown still reads every take logged so far, and a take
+		// logged where none was expected shows up at this count.
 		requireTakes := func(broker rolloutBroker, want int, from, to string) {
 			t.Helper()
-			took := testwait.Until(t, fmt.Sprintf("%s to have logged %d takeovers", broker.name, want), func() ([]map[string]any, bool) {
-				took := recordsWith(broker.process.Log(), takeoverWarning, nil)
-				return took, len(took) >= want
-			})
+			awaitLogCaughtUp(t, broker.process)
+			took := recordsWith(broker.process.Log(), takeoverWarning, nil)
 			if len(took) != want || want > 0 &&
 				!carries(took[want-1], map[string]any{"from": from, "to": to}) {
 				t.Fatalf("%s logged %d takeovers %v; want %d, the last from %s to %s", broker.name, len(took), took, want, from, to)

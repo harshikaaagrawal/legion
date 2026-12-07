@@ -174,7 +174,7 @@ func createWorkspace(ctx context.Context, run Runner, workspace Workspace, log f
 	// empty), so it is quick under the store lock; Provision writes the working copy after letting
 	// the lock go (checkout).
 	add := []string{
-		"jj", "workspace", "add", workspace.Dir, "--name", workspaceName, "--revision", revision, "--sparse-patterns", "empty", "-R", cloneDir,
+		"jj", "workspace", "add", workspace.Dir, "--name", workspaceName, "--revision", byCommitID(revision), "--sparse-patterns", "empty", "-R", cloneDir,
 	}
 	// The add and its retry run in the shared clone, the directory their own -R names: it is
 	// there, since the clone is what this workspace is added to.
@@ -221,7 +221,7 @@ func createWorkspace(ctx context.Context, run Runner, workspace Workspace, log f
 // nothing (a bookmark moved backwards off its last push) returns none too, and keeps the conflict's
 // refusal.
 func undescribedMove(ctx context.Context, run Runner, workspace Workspace, local bookmarkRow) ([]string, error) {
-	revset := "(" + strings.Join(local.removed, " | ") + ")..(" + strings.Join(local.added, " | ") + ")"
+	revset := "(" + byCommitID(local.removed...) + ")..(" + byCommitID(local.added...) + ")"
 	result, err := runCheckedOnClone(ctx, run, workspace.Clone, "log", "-r", revset, "--reversed", "--no-graph", "-T", `commit_id ++ "|" ++ if(description, "1", "0") ++ "\n"`)
 	if err != nil {
 		return nil, err
@@ -246,7 +246,7 @@ func undescribedMove(ctx context.Context, run Runner, workspace Workspace, local
 // given the first alone: it has no default branch to start at, and its branch holds the task's
 // commits.
 func conflictRefusal(workspace Workspace, local, origin bookmarkRow) error {
-	keep, commit := "its added commit", local.added[0]
+	keep, commit := "its added commit", byCommitID(local.added[0])
 	if len(local.added) > 1 {
 		keep, commit = "one of its added commits", "<commit>"
 	}
@@ -541,7 +541,7 @@ func Remove(ctx context.Context, run Runner, workspace Workspace, store sync.Loc
 	}
 	if registered {
 		if len(commits) > 0 {
-			if _, err := runCheckedOnClone(ctx, run, cloneDir, "abandon", "-r", strings.Join(commits, " | ")); err != nil {
+			if _, err := runCheckedOnClone(ctx, run, cloneDir, "abandon", "-r", byCommitID(commits...)); err != nil {
 				return err
 			}
 		}

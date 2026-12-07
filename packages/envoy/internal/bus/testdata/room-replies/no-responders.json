@@ -1,0 +1,12 @@
+{
+  "subject": "dispatch.rooms.doc-1.query.CrTrSCWZi3mOIiR4gTSzNz",
+  "header": {
+    "Nats-Subject": [
+      "dispatch.rooms.doc-1.query"
+    ],
+    "Status": [
+      "503"
+    ]
+  },
+  "data": ""
+}

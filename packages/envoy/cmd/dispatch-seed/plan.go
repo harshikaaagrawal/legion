@@ -72,6 +72,13 @@ type issuePlan struct {
 	Primary   int // index into documents
 }
 
+// closed is whether the seed writes the issue closed: a done issue is the one writeIssues writes
+// with closed_at set, as a close leaves it. planAsks reads it too, since a close leaves no ask of
+// its issue open.
+func (issue issuePlan) closed() bool {
+	return issue.Status == "done"
+}
+
 // documentPlan is one `doc` artifact: its uuid, the owner it hangs under (an issue, or a project
 // when Issue is -1), its slug and ref_key, how many versions it holds and whether its latest
 // version is one of the large ones.
@@ -93,6 +100,8 @@ type documentPlan struct {
 // is owned by the document it is anchored in, and a block ask names a document and a block of it
 // through block_artifact_id. Options is how many options it offers, each of them a part of the
 // ask beside its question (refs.AskParts); an ask with none takes a free-text answer alone.
+// Withdrawn marks a resolved ask as one its issue's close withdrew (api's planWithdrawal), whose
+// resolution is of kind withdrawn rather than resolved (drawAsk).
 type askPlan struct {
 	ID        string
 	Issue     int
@@ -103,6 +112,7 @@ type askPlan struct {
 	TableRow  bool
 	Options   int
 	State     string
+	Withdrawn bool
 	CreatedAt time.Time
 	Follower  string
 }
@@ -370,10 +380,30 @@ func (p *seedPlan) planComponents() {
 // The options cycle none, one, two and three, so the parts of the asks (refs.AskParts) hold every
 // shape a reader of them meets: an ask that is its question alone, one that offers options, and,
 // where the cycle of the states falls on answered, one whose answer is a part of its own.
+//
+// Another tenth are block asks: asks of an issue whose row names a paragraph of a document
+// (block_artifact_id, block_id). That document is one planDocuments lays out after the issues'
+// primary specs, a project's brief or an issue's notes, and never a spec. The decisions step's
+// restore (docs.DecisionStep's third phase, whose work graphcensus.ReadRestoreWork reads) writes
+// back into its spec every answered ask whose row names its own issue's spec and whose block id
+// the spec does not hold as an ask block, and the seed's documents hold no ask block. So an
+// answered block ask on its issue's spec would be work the server's step takes up on its ticks,
+// writing into a spec the seed wrote, or failing and logging an error on every tick, and /healthz
+// would count it in decisions_step_owed.
+//
+// The states cycle open, answered and resolved over every owner, but an issue the seed writes
+// closed (issuePlan.closed) holds no open ask: a close withdraws every open ask of its issue, and
+// api's RepairIssueAsks lists a closed issue still holding one, withdraws it on the server's boot,
+// and logs the issue when no issue.closed event names its closer, which the seed writes none of.
+// So an ask the cycle leaves open on a closed issue is resolved and withdrawn, as its issue's
+// close leaves it (api's planWithdrawal). An ask of an open issue or of a document keeps the state
+// the cycle gives it, so no open issue holds a withdrawn ask, which RepairIssueAsks would restore.
+// planIssues has settled every issue's status by now, so this reads the plan alone.
 func (p *seedPlan) planAsks() {
 	s := p.sizes
 	p.asks = make([]askPlan, s.Asks)
 	states := []string{"open", "answered", "resolved"}
+	briefsAndNotes := len(p.documents) - len(p.issues)
 	for index := range p.asks {
 		ask := askPlan{
 			ID:        uuidFor("ask", index),
@@ -394,12 +424,21 @@ func (p *seedPlan) planAsks() {
 			ask.Document = index % len(p.documents)
 		case 2:
 			ask.Issue = index % len(p.issues)
-			// asks_block_id_unique holds one ask to a block, so each block ask takes a
-			// document of its own and, once the documents run out, the next paragraph of it.
-			ask.BlockDoc = index % len(p.documents)
-			ask.BlockID = fmt.Sprintf("b%d", 2+(index/len(p.documents))%paragraphsPerVersion)
+			// A block ask names one of the documents after the specs, so no answered one is the
+			// decisions step's restore work (graphcensus.ReadRestoreWork). asks_block_id_unique
+			// holds one ask to a block, so each block ask takes a document of its own among them
+			// and, once they run out, the next paragraph of it. A scale small enough to round the
+			// documents down to one for each issue (newSizes) leaves none, and there a block ask
+			// is an ask of its issue with no block.
+			if briefsAndNotes > 0 {
+				ask.BlockDoc = len(p.issues) + index%briefsAndNotes
+				ask.BlockID = fmt.Sprintf("b%d", 2+(index/briefsAndNotes)%paragraphsPerVersion)
+			}
 		default:
 			ask.Issue = index % len(p.issues)
+		}
+		if ask.Issue >= 0 && ask.State == "open" && p.issues[ask.Issue].closed() {
+			ask.State, ask.Withdrawn = "resolved", true
 		}
 		p.asks[index] = ask
 	}

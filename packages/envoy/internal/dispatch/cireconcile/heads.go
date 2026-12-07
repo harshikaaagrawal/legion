@@ -131,7 +131,7 @@ func (r *Reconciler) readWhole(ctx context.Context, head pullHead, c *counts) (h
 		return r.GitHub.CommitStatuses(ctx, head.token, head.owner, head.repo, head.sha, page, "")
 	})
 	if err != nil {
-		if stopAt(err, head.scope) != nil || ctx.Err() != nil {
+		if r.stopAt(err, head.scope) != nil || ctx.Err() != nil {
 			return headAnswer{}, err
 		}
 		r.statusesUnread(ctx, head, err)

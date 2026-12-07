@@ -209,14 +209,39 @@ func (s *Postgres) SetStepWait(ctx context.Context, tx pgx.Tx, issue string, gen
 // is refused, naming it.
 func (s *Postgres) KeepWaitedStart(ctx context.Context, tx pgx.Tx, issue string, generation uint64, task string, start WaitedStart) error {
 	describe := fmt.Sprintf("keep the start of the step of task %s of %s at generation %d for after its wait", task, issue, generation)
-	tag, err := tx.Exec(ctx, `update plan_tasks set step_wait_from = $4, start_report = $5, start_reason = $6, start_task = $7, start_moved_back = $8
+	tag, err := tx.Exec(ctx, `update plan_tasks set step_wait_from = $4, start_report = $5, start_reason = $6, start_task = $7, start_moved_back = $8,
+		start_readmission = $9
 		where issue = $1 and generation = $2 and task = $3 and state = 'running' and step_wait = 'agent'`,
-		issue, int64(generation), task, string(start.StepWaitFrom), start.StartReport, start.StartReason, start.StartTask, start.StartMovedBack)
+		issue, int64(generation), task, string(start.StepWaitFrom), start.StartReport, start.StartReason, start.StartTask, start.StartMovedBack,
+		readmissionColumn(start.Readmission))
 	if err != nil {
 		return fmt.Errorf("%s: %w", describe, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%s: the plan holds no such task that is running with a step that waits for its agent", describe)
+	}
+	noteRecordWrite(ctx)
+	return nil
+}
+
+// SetStartReadmission writes r as the person's re-admission the next start of task of the plan of
+// issue at generation names (PlanTask.WaitedStart.Readmission), where the task waits at no act for
+// that start: a person's todo on a held root that leaves a stopped task waiting for its first step,
+// or for the tasks it needs, writes it (workflow's waitAtNoAct), so the start of that step, which
+// admission or a need's completion makes on a later fact (workflow's startReady), names it too.
+// The task's arrival at that step clears it (MoveTask), and a nil r
+// writes none. A task that is not waiting at no act, or that the plan does not hold, is refused,
+// naming it.
+func (s *Postgres) SetStartReadmission(ctx context.Context, tx pgx.Tx, issue string, generation uint64, task string, r *Readmission) error {
+	describe := fmt.Sprintf("keep the re-admission of the next start of task %s of %s at generation %d", task, issue, generation)
+	tag, err := tx.Exec(ctx, `update plan_tasks set start_readmission = $4
+		where issue = $1 and generation = $2 and task = $3 and state = 'waiting' and running_kind = ''`,
+		issue, int64(generation), task, readmissionColumn(r))
+	if err != nil {
+		return fmt.Errorf("%s: %w", describe, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%s: the plan holds no such task that waits at no act", describe)
 	}
 	noteRecordWrite(ctx)
 	return nil
@@ -237,9 +262,10 @@ func (s *Postgres) SetHeldStart(ctx context.Context, tx pgx.Tx, issue string, ge
 		return fmt.Errorf("%s: a held start is of planning through accepting or of step, with its task and its reason; this one has a task of %d bytes and reason %q",
 			describe, len(start.Task), start.Reason)
 	}
-	tag, err := tx.Exec(ctx, `update plan_tasks set children_wait_start = $4, children_wait_task = $5, children_wait_reason = $6
+	tag, err := tx.Exec(ctx, `update plan_tasks set children_wait_start = $4, children_wait_task = $5, children_wait_reason = $6,
+		children_wait_readmission = $8
 		where issue = $1 and generation = $2 and task = $3 and (not $7 or state = 'running')`,
-		issue, int64(generation), task, string(start.Start), start.Task, start.Reason, held)
+		issue, int64(generation), task, string(start.Start), start.Task, start.Reason, held, readmissionColumn(start.Readmission))
 	if err != nil {
 		return fmt.Errorf("%s: %w", describe, err)
 	}

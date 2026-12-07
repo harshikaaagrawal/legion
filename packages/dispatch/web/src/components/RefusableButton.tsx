@@ -77,7 +77,7 @@ export function RefusableButton({
   /** Told of the press as it starts, before the browser moves the focus; a host that keeps the
    *  focus where it is prevents the event's default. */
   readonly onMouseDown?: MouseEventHandler<HTMLButtonElement>;
-  readonly onPress?: () => void;
+  readonly onPress?: MouseEventHandler<HTMLButtonElement>;
   /** Told of a press the refusal swallowed, for a host whose line reads nothing until then. */
   readonly onRefusedPress?: () => void;
   /** Why the button cannot be pressed, or null while it can. */
@@ -113,7 +113,7 @@ export function RefusableButton({
             event.preventDefault();
             return;
           }
-          onPress?.();
+          onPress?.(event);
         }}
         onMouseDown={onMouseDown}
         title={tooltips ? (refusal ?? undefined) : undefined}

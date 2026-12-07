@@ -45,6 +45,7 @@ func (s *toldMarks) MarkProcessed(ctx context.Context, tx pgx.Tx, source, eventI
 // it, however many passes run. The hold itself, which the reviewer's pass enters, is workflow's
 // TestAChildNeverReleasedHoldsAParentBeforeItsRetro.
 func TestAParentHeldForAChildNeverReleasedStartsItsRetroWhenDispatchClosesIt(t *testing.T) {
+	t.Parallel()
 	pool := migratedPool(t)
 	admission := quiet(t, 2)
 	spSeedParent(t, pool, spParent, phase.Held, false, func(issue *record.Issue) {
@@ -88,6 +89,7 @@ func TestAParentHeldForAChildNeverReleasedStartsItsRetroWhenDispatchClosesIt(t *
 // the facts, and the pass after it reads the parent again, tells nothing new, since the same hold
 // holds it, and leaves it held. Once Dispatch closes both, the pass starts the retro.
 func TestAPassReadsAHeldParentOnlyWhenItsFactsChange(t *testing.T) {
+	t.Parallel()
 	const secondChild = "LEGION-302"
 	pool := migratedPool(t)
 	marks := &toldMarks{Store: record.NewStore()}
@@ -135,6 +137,7 @@ func TestAPassReadsAHeldParentOnlyWhenItsFactsChange(t *testing.T) {
 // that runs once a later pass has begun, as the commit watcher runs one late after a lost commit
 // reply, writes nothing (rememberHeldRetro): it would put an older read over the later pass's.
 func TestTheHeldRetroMemoryHoldsOnlyHeldParentsAndNoLateRead(t *testing.T) {
+	t.Parallel()
 	const kept, released, late = "LEGION-310", "LEGION-311", "LEGION-312"
 	pool := migratedPool(t)
 	admission := quiet(t, 2)

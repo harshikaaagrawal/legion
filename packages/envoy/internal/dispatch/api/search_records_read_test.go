@@ -19,7 +19,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/accesslog"
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
-	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphstoretest"
+	"github.com/sjawhar/envoy/internal/dispatch/graphstore/graphseedtest"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
@@ -432,16 +432,14 @@ func TestAReaderSeesAListedRecordsWordsAndOnlyTheItemsTheyMaySee(t *testing.T) {
 	if _, _, err := access.SetVisibility(ctx, tx, deps.Events, "HIDDEN", model.ProjectPrivate, by); err != nil {
 		t.Fatalf("make HIDDEN private: %v", err)
 	}
-	// No route reserves a node for its author yet, so the store's own writer does, as a route that
-	// asked for it would (graphstoretest.VisibilityFor, as the node visibility test writes one).
-	visibility, err := graphstoretest.VisibilityFor(graphstore.VisibilityAuthor, graphstore.ProvesAuthor(by))
-	if err != nil {
-		t.Fatalf("reserve the comment for its author: %v", err)
-	}
-	if err := graphstore.Write(ctx, tx, []graphstore.Node{{
+	// The store's writers take no comment reserved for its author
+	// (graphstore.ErrVisibilityNotAdmitted), so the rows a route that asked for `author` would
+	// store are seeded straight into the store (graphseedtest.SeedAuthorOnly), as the node
+	// visibility test seeds its own.
+	if err := graphseedtest.SeedAuthorOnly(ctx, tx, graphstore.Node{
 		Kind: graphstore.KindComment, ID: private.ID, Supertag: graphstore.KindComment,
-		Visibility: visibility, State: graphstore.StateLive, MadeAt: private.CreatedAt, MadeBy: by, SourceEvent: graphstore.NoEvent,
-	}}, nil); err != nil {
+		State: graphstore.StateLive, MadeAt: private.CreatedAt, MadeBy: by, SourceEvent: graphstore.NoEvent,
+	}); err != nil {
 		t.Fatalf("keep alice's comment to herself: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

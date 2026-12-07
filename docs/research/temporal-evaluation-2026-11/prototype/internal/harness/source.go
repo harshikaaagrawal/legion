@@ -44,8 +44,6 @@ func RepoRoot(configured string) (string, error) {
 	}
 }
 
-// FileLines is how many lines of text a file holds, counting a last line that ends
-// without a newline.
 func FileLines(path string) (int, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
