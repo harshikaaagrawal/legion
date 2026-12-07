@@ -271,3 +271,27 @@ test("a check that compared nothing is UNKNOWN, never PASS", () => {
   expect(out.status).toBe("UNKNOWN");
   done();
 });
+
+test("a fact the store has not read yet is a lag inside its allowance and a mismatch past it", () => {
+  for (const [minutes, status] of [[65, "PASS"], [75, "FAIL"]] as const) {
+    const { store, done } = scratch();
+    store.applyPrs([raw({ seenAt: at(0) })], [], at(0));
+    const seen = at(80 / 60);
+    const fresh = freshOf({
+      at: seen, issues: new Map([["INFRA-7", issueOf("INFRA-7", { seenAt: seen })]]), roles: new Map([["INFRA-7", member("T-1")]]),
+      prs: [{ ...raw({ rollup: "SUCCESS", lastWorkAt: at((80 - minutes) / 60), seenAt: seen }), tree: "T-1", issue: "INFRA-7" }],
+    });
+    const out = compare(fresh, store, seen, ["o/r#1"], ["T-1"]);
+    expect([minutes, out.status, out.lags]).toEqual([minutes, status, status === "PASS" ? 2 : 0]);
+    done();
+  }
+});
+
+test("a query whose cost was estimated low cannot take the hour past 300 points", () => {
+  const { store, done } = scratch();
+  const budget = store.budget(300);
+  budget.spend(budget.reserve(3, "page") ?? 0, 4, "page");
+  store.db.run("INSERT INTO spend (at, points) VALUES (?, ?)", [Date.now(), 293]);
+  expect([budget.reserve(3, "page"), store.spent()]).toEqual([null, 297]);
+  done();
+});

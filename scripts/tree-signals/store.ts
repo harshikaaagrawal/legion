@@ -33,6 +33,8 @@ interface Row {
   link: string | null;
   facts: string | null;
   mem: string;
+  /** When the item's facts were last read. */
+  read_at?: string | null;
 }
 export interface SignalRow extends Active {
   numbers: string;
@@ -88,7 +90,7 @@ export class Store {
     const prev = this.item(key);
     const was = prev?.facts ? (JSON.parse(prev.facts) as Issue).status : null;
     if (issue !== null && was !== issue.status) this.transition(at, key, "status", issue.status);
-    this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, at);
+    this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, issue?.seenAt ?? at);
   }
   /** A full walk: every issue it reached. Issues it did not reach leave the trees when no read
    *  failed, and otherwise lose their facts: they may sit behind the issue whose read failed. */
@@ -285,24 +287,29 @@ export class Store {
     return this.db.query<{ n: number }, [number]>("SELECT coalesce(sum(points), 0) n FROM spend WHERE at > ?").get(Date.now() - 3_600_000)?.n ?? 0;
   }
 
-  /** The hourly allowance shared by every process that reads GitHub for the trees: a read takes
-   *  its estimate before it is sent and is charged its measured cost after. */
-  budget(pointsPerHour: number): Budget {
+  /** The listener's hourly allowance: a read reserves its estimate, or the most its kind of query
+   *  has cost, whichever is more, before it is sent, and is charged its measured cost after. So an
+   *  estimate that was once low cannot take the hour past the allowance again. */
+  budget(pointsPerHour: number): Budget & { reserve(points: number, kind: string): number | null } {
     const hour = 3_600_000;
+    const reserve = (points: number, kind: string) => {
+      const need = Math.max(points, Number(this.kv(`cost:${kind}`) ?? 0));
+      if (this.spent() + need > pointsPerHour) return null;
+      return Number(this.db.run("INSERT INTO spend (at, points) VALUES (?, ?)", [Date.now(), need]).lastInsertRowid);
+    };
     return {
-      take: async (points) => {
-        for (;;) {
-          const since = Date.now() - hour;
-          const used = this.db.query<{ n: number; first: number }, [number]>("SELECT coalesce(sum(points), 0) n, min(at) first FROM spend WHERE at > ?").get(since);
-          if ((used?.n ?? 0) + points <= pointsPerHour) {
-            return Number(this.db.run("INSERT INTO spend (at, points) VALUES (?, ?)", [Date.now(), points]).lastInsertRowid);
-          }
-          console.error(`budget: ${used?.n} of ${pointsPerHour} points spent in the last hour; waiting`);
-          await Bun.sleep(Math.max(1_000, (used?.first ?? Date.now()) + hour - Date.now() + 1_000));
+      reserve,
+      take: async (points, kind) => {
+        for (let ticket = reserve(points, kind); ; ticket = reserve(points, kind)) {
+          if (ticket !== null) return ticket;
+          const first = this.db.query<{ first: number }, [number]>("SELECT min(at) first FROM spend WHERE at > ?").get(Date.now() - hour)?.first;
+          console.error(`budget: ${this.spent()} of ${pointsPerHour} points spent in the last hour; waiting`);
+          await Bun.sleep(Math.max(1_000, (first ?? Date.now()) + hour - Date.now() + 1_000));
         }
       },
-      spend: (ticket, points) => {
+      spend: (ticket, points, kind) => {
         this.db.run("UPDATE spend SET points = ? WHERE id = ?", [points, ticket]);
+        if (points > Number(this.kv(`cost:${kind}`) ?? 0)) this.setKv(`cost:${kind}`, String(points));
       },
     };
   }

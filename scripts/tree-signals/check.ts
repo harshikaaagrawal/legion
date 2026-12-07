@@ -9,6 +9,10 @@ import { plus } from "./signals";
 import { DB_PATH, STATE_DIR, Store } from "./store";
 
 const AT_WORK = ["in_progress", "testing", "needs_review"];
+/** How many minutes the store may trail the source: event reads run each minute (SHORT); a check
+ *  run sends no frame until it settles, and the hourly read covers it (LONG). */
+const SHORT = 10;
+const LONG = 70;
 const later = (a: string | null, b: string | null) => (a === null ? b : b === null || Date.parse(a) > Date.parse(b) ? a : b);
 
 /** Compares a fresh read with the store at `now`, with `plant` added to the sample. */
@@ -18,15 +22,32 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   let mismatches = 0;
   let compared = 0;
   let sampled = 0;
+  let lags = 0;
   const unknown = new Map<string, number>();
   const bad = (item: string, what: string) => {
     mismatches++;
     lines.push(`MISMATCH ${item}: ${what}`);
   };
   const unknowable = (why: string) => unknown.set(why, (unknown.get(why) ?? 0) + 1);
-  const same = (item: string, fact: string, stored: unknown, source: unknown) => {
+  const ms = (t: string | null | undefined) => (t ? Date.parse(t) : Number.NEGATIVE_INFINITY);
+  /** A difference is no mismatch when the store read the item after the fresh read did (store
+   *  newer), or when the source dates the change after the store's last read and at most `allow`
+   *  minutes before the fresh read (lag). */
+  const differ = (item: string, what: string, storeRead: string | null | undefined, freshSeen: string, changedAt: string | null | undefined, allow: number) => {
+    if (ms(storeRead) > ms(freshSeen)) return unknowable("store newer");
+    const age = (ms(freshSeen) - ms(changedAt)) / 60_000;
+    if (ms(changedAt) > ms(storeRead) && age <= allow) {
+      lags++;
+      lines.push(`LAG ${item}: ${what}, changed ${Math.round(age)} min before the fresh read`);
+    } else bad(item, what);
+  };
+  type When = { read: string | null | undefined; seen: string; changed: string | null | undefined; allow: number };
+  const same = (item: string, fact: string, stored: unknown, source: unknown, when?: When) => {
     compared++;
-    if (JSON.stringify(stored) !== JSON.stringify(source)) bad(item, `${fact} is ${JSON.stringify(stored)} in the store, ${JSON.stringify(source)} at the source`);
+    if (JSON.stringify(stored) === JSON.stringify(source)) return;
+    const what = `${fact} is ${JSON.stringify(stored)} in the store, ${JSON.stringify(source)} at the source`;
+    if (when === undefined) bad(item, what);
+    else differ(item, what, when.read, when.seen, when.changed, when.allow);
   };
 
   // Membership: each item with its tree and role, or its tree and issue link.
@@ -35,23 +56,28 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   }
   const freshOpen = new Map(fresh.prs.filter((p) => p.state === "OPEN").map((p) => [p.key, p]));
   const storedIssues = new Map(store.rows("issue").map((r) => [r.key, r]));
-  const storedOpen = new Map<string, { tree: string | null; link: string | null }>();
-  for (const r of store.rows("pr")) {
+  const storedPrs = new Map(store.rows("pr").map((r) => [r.key, r]));
+  const storedOpen = new Map<string, { tree: string | null; link: string | null; read_at?: string | null }>();
+  for (const r of storedPrs.values()) {
     if (r.facts === null) unknowable("pull request facts unknown in the store");
     else if (JSON.parse(r.facts).state === "OPEN") storedOpen.set(r.key, r);
   }
   for (const [key, role] of fresh.roles) {
     const r = storedIssues.get(key);
-    if (r === undefined) bad(key, `issue of ${role.tree} is not in the store`);
+    const i = fresh.issues.get(key);
+    if (r === undefined) differ(key, `issue of ${role.tree} is not in the store`, undefined, i?.seenAt ?? fresh.at, i?.createdAt, SHORT);
     else if (r.tree !== role.tree || r.role !== role.role) bad(key, `tree is ${r.tree} ${r.role} in the store, ${role.tree} ${role.role} at the source`);
   }
-  for (const key of storedIssues.keys()) if (!fresh.roles.has(key)) bad(key, "the store holds an issue the fresh read lacks");
+  for (const [key, r] of storedIssues) if (!fresh.roles.has(key)) differ(key, "the store holds an issue the fresh read lacks", r.read_at, fresh.at, null, SHORT);
   for (const [key, p] of freshOpen) {
     const r = storedOpen.get(key);
-    if (r === undefined) bad(key, "open pull request is not open in the store");
+    if (r === undefined) differ(key, "open pull request is not open in the store", storedPrs.get(key)?.read_at, p.seenAt ?? fresh.at, p.createdAt, SHORT);
     else if (r.tree !== p.tree || r.link !== p.issue) bad(key, `tree is ${r.tree} by ${r.link} in the store, ${p.tree} by ${p.issue} at the source`);
   }
-  for (const key of storedOpen.keys()) if (!freshOpen.has(key)) bad(key, "the store holds an open pull request the fresh read lacks");
+  for (const [key, r] of storedOpen) {
+    const merged = fresh.merges?.find((m) => m.key === key)?.mergedAt;
+    if (!freshOpen.has(key)) differ(key, "the store holds an open pull request the fresh read lacks", r.read_at, fresh.at, merged, SHORT);
+  }
   summary.push(`membership: fresh ${fresh.roles.size} issues and ${freshOpen.size} open pull requests; store ${storedIssues.size} and ${storedOpen.size}`);
 
   // The sample.
@@ -94,12 +120,14 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
         continue;
       }
       sampled++;
-      same(key, "approval on the head", s.approvedAt, pr.approvedAt);
-      same(key, "in the merge queue", s.inQueue, pr.inQueue);
-      same(key, "check rollup", s.rollup, pr.rollup);
+      const read = store.item(key)?.read_at;
+      const seen = pr.seenAt ?? fresh.at;
+      same(key, "approval on the head", s.approvedAt, pr.approvedAt, { read, seen, changed: typeof pr.approvedAt === "string" ? pr.approvedAt : pr.headAt, allow: SHORT });
+      same(key, "in the merge queue", s.inQueue, pr.inQueue, { read, seen, changed: pr.inQueue ? pr.enqueuedAt : null, allow: SHORT });
+      same(key, "check rollup", s.rollup, pr.rollup, { read, seen, changed: pr.lastWorkAt, allow: LONG });
       if (s.mergeable !== "UNKNOWN" && pr.mergeable !== "UNKNOWN") same(key, "conflict", s.mergeable, pr.mergeable);
       const due = plus(pr.createdAt, 72);
-      same(key, "S8 active", active.get(key)?.has("S8") ?? false, due <= now);
+      same(key, "S8 active", active.get(key)?.has("S8") ?? false, due <= now, { read, seen, changed: due, allow: SHORT });
       if (s8.has(key)) same(key, "S8 start", s8.get(key), due);
       mustBeActive(key, "S4", pr.crCount >= 3 ? pr.crThirdAt : null);
       const issue = pr.issue ? fresh.issues.get(pr.issue) : undefined;
@@ -116,15 +144,17 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       continue;
     }
     sampled++;
-    same(key, "status", s.status, issue.status);
-    same(key, "blockers", [...s.blockedBy].sort(), [...issue.blockedBy].sort());
+    const read = store.item(key)?.read_at;
+    const seen = issue.seenAt ?? fresh.at;
+    same(key, "status", s.status, issue.status, { read, seen, changed: issue.updatedAt, allow: SHORT });
+    same(key, "blockers", [...s.blockedBy].sort(), [...issue.blockedBy].sort(), { read, seen, changed: issue.updatedAt, allow: SHORT });
     // The fresh read sees only open pull requests; the store also keeps closed ones' work, so its
     // last work may be later than the source's, never earlier.
     const work = lastWork(issue, fresh.prs.filter((p) => p.issue === key && p.state === "OPEN").map((p) => p.lastWorkAt ?? ""));
     const stored = views.get(key)?.lastWorkAt ?? null;
     compared++;
     if (work === null || stored === null) unknowable("last work unknown");
-    else if (Date.parse(stored) < Date.parse(work)) bad(key, `last work is ${stored} in the store, ${work} at the source`);
+    else if (Date.parse(stored) < Date.parse(work)) differ(key, `last work is ${stored} in the store, ${work} at the source`, read, seen, work, LONG);
     const watched = (role.role !== "member" && issue.status !== "done") || (role.role !== "blocker" && AT_WORK.includes(issue.status));
     const since = later(work, stored);
     mustBeActive(key, "S7", watched && since !== null ? plus(since, 24) : null);
@@ -137,7 +167,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   }
   const status = mismatches > 0 ? "FAIL" : sampled === 0 ? "UNKNOWN" : "PASS";
   const unknownText = [...unknown].map(([why, n]) => `${n} ${why}`).join("; ") || "none";
-  return { status, lines, summary, mismatches, compared, sampled, unknownText };
+  return { status, lines, summary, mismatches, lags, compared, sampled, unknownText };
 }
 
 if (import.meta.main) {
@@ -152,19 +182,22 @@ if (import.meta.main) {
     const revive = (_k: string, v: { map?: []; set?: [] } | null) => (v?.map && !Array.isArray(v) ? new Map(v.map) : v?.set && !Array.isArray(v) ? new Set(v.set) : v);
     fresh = JSON.parse(readFileSync(freshFile, "utf8"), revive);
   } else {
-    const take = async (points: number) => {
-      if (spent + points > config.checkPoints) throw new Error(`the check's ${config.checkPoints} points are spent`);
-      spent += points;
-      return points;
+    const most = new Map<string, number>();
+    const take = async (points: number, kind: string) => {
+      const need = Math.max(points, most.get(kind) ?? 0);
+      if (spent + need > config.checkPoints) throw new Error(`the check's ${config.checkPoints} points are spent`);
+      spent += need;
+      return need;
     };
-    const spend = (ticket: number, points: number) => {
+    const spend = (ticket: number, points: number, kind: string) => {
       spent += points - ticket;
+      most.set(kind, Math.max(points, most.get(kind) ?? 0));
     };
     fresh = await readAll(config, { dispatch: (await settings()).dispatch, budget: { take, spend }, tracked: [], mergedSince: `${new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 19)}Z` });
     writeFileSync(freshFile, JSON.stringify(fresh, (k, v) => (k === "body" ? undefined : v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v)));
   }
   const out = compare(fresh, store, now, values.plant ?? [], config.roots);
-  const result = `${now} ${values.daily ? "daily " : ""}${out.status}: ${out.mismatches} mismatches, ${out.compared} comparisons over ${out.sampled} sampled items, ${spent} points; ${out.summary.join("; ")}; unknown: ${out.unknownText}`;
+  const result = `${now} ${values.daily ? "daily " : ""}${out.status}: ${out.mismatches} mismatches, ${out.lags} lags, ${out.compared} comparisons over ${out.sampled} sampled items, ${spent} points; ${out.summary.join("; ")}; unknown: ${out.unknownText}`;
   console.log([...out.summary, ...out.lines, `UNKNOWN (not a pass): ${out.unknownText}`, result].join("\n"));
   if (values.db === undefined) {
     appendFileSync(join(STATE_DIR, "checks.log"), `${result}\n`);

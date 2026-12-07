@@ -49,7 +49,10 @@ output of `cli.ts --all` after each full read. `bun test scripts/tree-signals` r
 `check.ts` reads the trees afresh and compares them with the store: membership with each item's
 tree, role and link, both ways, then the facts and signal states of a random sample. It exits 1 on
 any mismatch, naming it, and 2 (UNKNOWN, never a pass) when it compared no sampled item; it appends
-one line to `checks.log`. Unknown starts are reported as unknown, never as a pass. Its fresh read spends
+one line to `checks.log`. A difference is `unknown: store newer` when the store read the item after
+the fresh read, and a `lag` when the source dates the change after the store's last read and at most
+10 minutes (70 for check rollup and last work) before the fresh read; the line counts both. Unknown
+starts are reported as unknown, never as a pass. Its fresh read spends
 from its own 150 points a run (`checkPoints`), never from the listener's 300 an hour.
 `--db <copy>` checks a copy and logs nothing, `--plant <item>` adds an item to the sample, and
 `--reuse-fresh` takes the last fresh read (`fresh.json`); the controls use all three. The timer

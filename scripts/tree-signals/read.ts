@@ -22,6 +22,10 @@ export interface Issue {
   createdAt: string;
   closedAt: string | null;
   lastStepAt: string | null;
+  /** Dispatch's `updated_at`, the latest date a status or blocker change can have. */
+  updatedAt?: string;
+  /** When this issue was read. */
+  seenAt?: string;
 }
 /** An issue's place: a tree issue, a blocker of one, or both (a child also named in `blocked_by`). */
 export interface Role {
@@ -35,6 +39,8 @@ export interface PrRaw {
   state: string;
   head: string;
   headRef: string;
+  /** When the head commit was made: the date an approval on the old head ended. */
+  headAt?: string | null;
   title: string;
   body?: string;
   createdAt: string;
@@ -72,10 +78,11 @@ export interface Snapshot {
 }
 /** The shared hourly allowance of GraphQL points: `take` waits until a read fits. */
 export interface Budget {
-  /** Waits until `points` fit in the last hour, reserves them and answers the reservation. */
-  take(points: number): Promise<number>;
-  /** Charges a reservation the cost GitHub measured. */
-  spend(ticket: number, points: number): void;
+  /** Waits until `points`, or more if a `kind` of query has cost more before, fit in the last
+   *  hour, reserves them and answers the reservation. */
+  take(points: number, kind: string): Promise<number>;
+  /** Charges a reservation the cost GitHub measured, and keeps the most a `kind` has cost. */
+  spend(ticket: number, points: number, kind: string): void;
 }
 export type Dispatch = Pick<ActiveDispatchConfig, "url" | "credential">;
 
@@ -97,8 +104,8 @@ const PR_FIELDS = `fragment F on PullRequest { number state headRefName headRefO
 type Node = any;
 
 /** One GraphQL call through the `gh` shim, which routes it to the GitHub App for `repo`'s owner. */
-async function gql(repo: string, query: string, vars: Record<string, string>, budget: Budget, estimate: number) {
-  const ticket = await budget.take(estimate);
+async function gql(repo: string, query: string, vars: Record<string, string>, budget: Budget, estimate: number, kind: string) {
+  const ticket = await budget.take(estimate, kind);
   const args = ["gh", "api", "graphql", "-f", `query=${query}`];
   for (const [name, value] of Object.entries(vars)) args.push("-f", `${name}=${value}`);
   const proc = Bun.spawn(args, { env: { ...process.env, GH_REPO: repo }, stdout: "pipe", stderr: "pipe" });
@@ -110,7 +117,7 @@ async function gql(repo: string, query: string, vars: Record<string, string>, bu
     body = undefined;
   }
   const cost: number = body?.data?.rateLimit?.cost ?? estimate;
-  budget.spend(ticket, cost);
+  budget.spend(ticket, cost, kind);
   if (code !== 0 || body?.errors !== undefined || body?.data === undefined) {
     throw new Error(`gh api graphql (${repo}) exit ${code}: ${(body?.errors ? JSON.stringify(body.errors) : err).slice(0, 300)}`);
   }
@@ -132,7 +139,7 @@ export function toPr(repo: string, n: Node): PrRaw {
     approvedAt: reviews.totalCount > 50 ? null : (onHead[0] ?? false),
     rollup: commit?.statusCheckRollup?.state ?? "NONE", mergeable: n.mergeable, inQueue: n.isInMergeQueue,
     crCount: n.changesRequested.totalCount, crThirdAt: n.changesRequested.nodes[2]?.submittedAt ?? null,
-    lastWorkAt: work.filter((w): w is string => typeof w === "string").sort().at(-1) ?? null,
+    lastWorkAt: work.filter((w): w is string => typeof w === "string").sort().at(-1) ?? null, headAt: commit?.committedDate ?? null,
   };
 }
 
@@ -169,7 +176,7 @@ export async function readPrs(repo: string, numbers: number[], budget: Budget) {
     const batch = numbers.slice(i, i + 25);
     const fields = batch.map((n) => `p${n}: pullRequest(number: ${n}) { ...F }`).join(" ");
     try {
-      const { data, cost } = await gql(repo, `query { rateLimit { cost } repository(owner: "${owner}", name: "${name}") { ${fields} } } ${PR_FIELDS}`, {}, budget, 2 + Math.ceil(batch.length / 4));
+      const { data, cost } = await gql(repo, `query { rateLimit { cost } repository(owner: "${owner}", name: "${name}") { ${fields} } } ${PR_FIELDS}`, {}, budget, 2 + Math.ceil(batch.length / 4), "batch");
       points += cost;
       const seenAt = new Date().toISOString();
       for (const n of batch) prs.push({ ...toPr(repo, data.repository[`p${n}`]), seenAt });
@@ -193,6 +200,7 @@ export async function readIssue(dispatch: Dispatch, key: string): Promise<Issue>
   return {
     key, status: raw.status, parent: raw.parent ?? null, children: (raw.children ?? []).map((c: Node) => c.key), blockedBy: raw.blocked_by ?? [],
     pr: pr ? `${pr.repo}#${pr.number}` : null, createdAt: raw.created_at, closedAt: raw.closed_at ?? null, lastStepAt,
+    updatedAt: raw.updated_at, seenAt: new Date().toISOString(),
   };
 }
 
@@ -275,7 +283,7 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
         const vars: Record<string, string> = { owner, name, ...(after ? { after } : {}) };
         const { data, cost } = await gql(repo, `query($owner: String!, $name: String!, $after: String) { rateLimit { cost }
           repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 50, after: $after) {
-          pageInfo { hasNextPage endCursor } nodes { ...F } } } } ${PR_FIELDS}`, vars, deps.budget, 5);
+          pageInfo { hasNextPage endCursor } nodes { ...F } } } } ${PR_FIELDS}`, vars, deps.budget, 5, "page");
         points += cost;
         pages++;
         const page = data.repository.pullRequests;
@@ -302,7 +310,7 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
         const vars: Record<string, string> = { q: `repo:${repo} is:pr is:merged merged:>=${deps.mergedSince}`, ...(cursor ? { cursor } : {}) };
         const { data, cost } = await gql(repo, `query($q: String!, $cursor: String) { rateLimit { cost }
           search(query: $q, type: ISSUE, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor }
-          nodes { ... on PullRequest { number mergedAt headRefName title body } } } }`, vars, deps.budget, 2);
+          nodes { ... on PullRequest { number mergedAt headRefName title body } } } }`, vars, deps.budget, 2, "search");
         points += cost;
         pages++;
         for (const n of data.search.nodes) {
