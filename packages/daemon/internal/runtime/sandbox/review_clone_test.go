@@ -67,9 +67,10 @@ func TestAReviewersLaunchIntoAPodBelowTheFloorWaitsForItsRound(t *testing.T) {
 // the daemon gives it (workspace.ReviewHeadEnv, from the spec's ReviewHead), or, where the daemon
 // gives none, at the issue's branch or else the default branch it is told
 // (LEGION_DEFAULT_BRANCH); its git reads no global or system configuration, and, after the pairs
-// every role's git reads, the fsmonitor off and the hooks at /dev/null, which git takes since it
-// reads them last. Every other role works in the issue's workspace and is told none of it, and a
-// spec that names any of these is refused, as it is for every name the runtime sets.
+// every role's git reads, the fsmonitor off, the hooks at /dev/null, gc.auto=0 and
+// maintenance.auto=false (workspace.ReviewGitConfig), which git takes since it reads them last.
+// Every other role works in the issue's workspace and is told none of it, and a spec that names
+// any of these is refused, as it is for every name the runtime sets.
 func TestAPodReviewerIsToldItsOwnCloneAndGit(t *testing.T) {
 	t.Parallel()
 	r, err := configure(goldenOptions())
@@ -88,7 +89,7 @@ func TestAPodReviewerIsToldItsOwnCloneAndGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pairs := slices.Concat(gitConfigPairs, [][2]string{{"core.fsmonitor", "false"}, {"core.hooksPath", "/dev/null"}})
+	pairs := slices.Concat(gitConfigPairs, workspace.ReviewGitConfig())
 	want := map[string]string{
 		"LEGION_WORKSPACE": review, "LEGION_DEFAULT_BRANCH": "release/v7", workspace.ReviewHeadEnv: head,
 		"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": strconv.Itoa(len(pairs)),

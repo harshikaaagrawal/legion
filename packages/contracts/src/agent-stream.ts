@@ -71,6 +71,41 @@ export const AGENT_STREAM_LIMITS = {
 
 export const AGENT_STREAM_TRUNCATION_SUFFIX = "\n… truncated";
 
+/** Sequence for a transcript-only copy, so it never replaces a live or replayed copy. */
+export const AGENT_STREAM_TRANSCRIPT_SEQ = 1;
+
+/** A SHA-256 digest encoded as unpadded base64url, including zero padding bits. */
+export const AGENT_STREAM_HISTORY_TIE_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+
+export function isAgentStreamHistoryTie(value: unknown): value is string {
+  return typeof value === "string" && AGENT_STREAM_HISTORY_TIE_PATTERN.test(value);
+}
+
+interface AgentStreamHistoryPosition {
+  readonly at: number;
+  readonly historyTie?: string;
+}
+
+function wireHistoryTie(position: AgentStreamHistoryPosition): string | undefined {
+  return position.historyTie;
+}
+
+/** Compare times, then ties bytewise. At the same time, positions without a tie come last.
+ *  A caller can break any remaining equality using its own sequence or identity rules. */
+export function compareAgentStreamHistoryPosition<T extends AgentStreamHistoryPosition>(
+  left: T,
+  right: T,
+  tieOf: (position: T) => string | undefined = wireHistoryTie
+): number {
+  if (left.at !== right.at) return left.at - right.at;
+  const leftTie = tieOf(left);
+  const rightTie = tieOf(right);
+  if (leftTie === rightTie) return 0;
+  if (leftTie === undefined) return 1;
+  if (rightTie === undefined || leftTie < rightTie) return -1;
+  return 1;
+}
+
 export type AgentStreamPart =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "reasoning"; readonly text: string }
@@ -85,8 +120,18 @@ export type AgentStreamPart =
 export interface AgentStreamMessage {
   readonly id: string;
   readonly role: "user" | "assistant";
-  /** The host's own timestamp for the message, in epoch milliseconds: the conversation order. */
+  /**
+   * The message's place in the conversation order, in epoch milliseconds: the host's own timestamp
+   * for it, except for a user message the host wrote after a turn that sorts after that timestamp.
+   * Such a message takes the `at` of the newest turn written before it plus one, so it sorts after
+   * every turn the host published before it (`ConversationOrder` in pi-shared). Its `id` and
+   * `historyTie` do not change.
+   */
   readonly at: number;
+  /** Optional history tie-breaker in `AGENT_STREAM_HISTORY_TIE_PATTERN` format, compared bytewise
+   *  at the same `at`. Readers ignore absent or unrecognized ties, not the enclosing frame.
+   *  The tie does not change the message's identity. */
+  readonly historyTie?: string;
   readonly parts: readonly AgentStreamPart[];
   readonly streaming: boolean;
   /**
@@ -180,6 +225,29 @@ export interface AgentStreamSettingsUnreported {
 
 export type AgentStreamSettings = AgentStreamSettingsReported | AgentStreamSettingsUnreported;
 
+/** Announces the active chain on the frames subject, including when the chain is empty.
+ *  `id` is stable across publisher restarts. `seq` orders announcements, not identities. */
+export interface AgentStreamConversationFrame {
+  readonly v: typeof AGENT_STREAM_PROTOCOL;
+  readonly kind: "conversation";
+  readonly seq: number;
+  readonly id: string;
+  /** This publisher observed a replacement rather than just taking up an existing chain. */
+  readonly changed?: true;
+}
+
+/**
+ * Sent only on the live frames subject, on the first arm of a transcript attachment or after
+ * keeping more records while unwatched. `seq` is the attachment's sequence or the last such
+ * record's sequence, not a transcript restore sequence. A new attachment can follow a process
+ * that left unpublished turns on disk. The viewer can ask for a bounded replay and page from it.
+ */
+export interface AgentStreamReplayNeededFrame {
+  readonly v: typeof AGENT_STREAM_PROTOCOL;
+  readonly kind: "replay-needed";
+  readonly seq: number;
+}
+
 /**
  * The latest turn state for this session. The session sends it at start, at each turn's start and
  * end, and when its stop ability changes. The frame opens the replay's tail, before settings,
@@ -199,13 +267,15 @@ export type AgentStreamTurnFrame = {
   );
 
 /**
- * One frame. `seq` is the session's own monotonic counter, monotonic across the session's
- * processes too: a session relaunched with `--resume` numbers its frames above every frame the
- * earlier process sent, so a page held open across the relaunch keeps applying them. The publisher
- * seeds it from its clock (milliseconds × 1,000), so that holds while a process averages under
+ * A conversation or state frame. Live and replay frames use the session's own `seq` counter,
+ * monotonic across the session's processes too: a session relaunched with `--resume` numbers its
+ * frames above what the page already applied. The publisher seeds it from its clock
+ * (milliseconds × 1,000), so that holds while a process averages under
  * 1,000 frames a millisecond and the clock does not run back across a relaunch. Frames for one
  * message arrive in any order the host's concurrent handlers produce them, so a viewer applies a
  * frame only when its `seq` beats the one it already holds for that id.
+ * A history page may use a lower sequence for a transcript-only copy, which must not replace
+ * the version already held by a viewer.
  * Output frames can also carry epoch milliseconds for live timing: the session's `publishedAt`
  * and Dispatch's `relayedAt`. Neither changes the message's own `at` or how frames are applied.
  */
@@ -226,6 +296,7 @@ export type AgentStreamFrame =
       readonly publishedAt?: number;
       readonly relayedAt?: number;
     }
+  | AgentStreamConversationFrame
   | AgentStreamTurnFrame
   | AgentStreamSettings
   /**
@@ -303,6 +374,34 @@ export type AgentStreamFrame =
 export interface AgentStreamControlMessage {
   readonly v: typeof AGENT_STREAM_PROTOCOL;
   readonly type: "replay" | "watch";
+}
+
+export const AGENT_STREAM_HISTORY_PROBE = "probe" as const;
+export const AGENT_STREAM_HISTORY_CURSOR_BYTES = 256;
+
+/** A page request on the control subject. It needs a reply subject and does not arm a viewer. */
+export interface AgentStreamHistoryRequest {
+  readonly v: typeof AGENT_STREAM_PROTOCOL;
+  readonly type: "history";
+  readonly before: string;
+}
+
+const historyCursorEncoder = new TextEncoder();
+
+export function parseAgentStreamHistoryRequest(value: unknown): AgentStreamHistoryRequest | null {
+  if (!isWireObject(value)) return null;
+  const { v, type, before } = value;
+  if (
+    v !== AGENT_STREAM_PROTOCOL ||
+    type !== "history" ||
+    typeof before !== "string" ||
+    before.length === 0 ||
+    before.length > AGENT_STREAM_HISTORY_CURSOR_BYTES ||
+    historyCursorEncoder.encode(before).length > AGENT_STREAM_HISTORY_CURSOR_BYTES
+  ) {
+    return null;
+  }
+  return { v, type, before };
 }
 
 /** A stop request on the control subject. It needs a reply subject and does not arm a viewer. */
@@ -420,12 +519,30 @@ export interface AgentStreamReplay {
   readonly v: typeof AGENT_STREAM_PROTOCOL;
   readonly session_id: string;
   readonly frames: readonly AgentStreamFrame[];
+  /** The active chain on this route. Older publishers omit it and their replays still merge. */
+  readonly conversation?: AgentStreamConversationFrame;
+  /** Omitted without a history source, null at the start, or a cursor for an older page. */
+  readonly earlier?: string | null;
+  /** Covers any queued `replay-needed` notice through this sequence, even if some turns need a page. */
+  readonly unwatchedThrough?: number;
 }
 
-/** Cuts `text` to `limit` characters, marking it when it had to. */
+/** A session's answer on the request's reply subject, strictly before `before`, oldest first. */
+export interface AgentStreamHistoryPage {
+  readonly v: typeof AGENT_STREAM_PROTOCOL;
+  readonly kind: "history";
+  readonly session_id: string;
+  readonly frames: readonly AgentStreamFrame[];
+  /** Omitted when there is nothing older to request. */
+  readonly earlier?: string;
+}
+
+/** Cuts `text` to at most `limit` UTF-16 code units before adding a truncation marker. */
 export function capAgentStreamText(text: string, limit: number): string {
   if (text.length <= limit) return text;
-  return text.slice(0, limit) + AGENT_STREAM_TRUNCATION_SUFFIX;
+  // Omit the whole surrogate pair if it starts at the last allowed code unit.
+  const end = (text.codePointAt(limit - 1) ?? 0) >= 0x10000 ? limit - 1 : limit;
+  return text.slice(0, end) + AGENT_STREAM_TRUNCATION_SUFFIX;
 }
 
 /** The command a person's message says to run, or undefined for a message that is no command: the

@@ -17,9 +17,9 @@ const (
 	// readWritesUnset is the zero value: an entry that decides nothing. It is never a class, so
 	// an entry that leaves Writes unset is a row nobody has read yet.
 	readWritesUnset readWrites = iota
-	// readWritesNothing is a read: a route a read-only credential may call. Wherever its writes
-	// run, on the request's own context or on the server's context in work the request starts or
-	// waits on, such a route writes nothing but these nine:
+	// readWritesNothing is a read. Wherever its writes run, on the request's own context or on
+	// the server's context in work the request starts or waits on, such a route writes nothing
+	// but these nine:
 	//
 	//   - the insert into dpop_proofs that spends a broker token's proof;
 	//   - the update of a personal token's last_used_at;
@@ -88,6 +88,8 @@ func asOfCallerRows(name string) bool {
 type readEntry struct {
 	// Writes is the row's class: readWritesNothing or readWritesState, never readWritesUnset.
 	Writes readWrites
+	// RefuseReadOnly preserves the live socket's credential boundary for conversation reads.
+	RefuseReadOnly bool
 	// WriteNote names what the row writes, and the statement or the function that writes it. A
 	// readWritesState row always carries one. A readWritesNothing row carries one when its
 	// handler makes the server write on its own context, or when its class differs from what a

@@ -214,6 +214,10 @@ func shapeRules() []shapeRule {
 			faults: func(route apiRoute, _ shapeTable) []string {
 				var faults []string
 				for _, segment := range shapeSegments(route) {
+					if segment == "history" && shapePath(route) == "/agents/{session_id}/stream/history" {
+						// This route names the session's own history, not revisions of a Dispatch object.
+						continue
+					}
 					if word := actionWordOf(segment); word != "" {
 						faults = append(faults, fmt.Sprintf("segment %q is the action word %q", segment, word))
 					}
@@ -424,12 +428,14 @@ func shapeRules() []shapeRule {
 				fields := queryFieldsOf(route)
 				_, after := fields["after"]
 				_, before := fields["before"]
+				// This route relays a host's opaque before cursor, not a Dispatch log position.
+				opaqueHistoryBefore := route.Pattern == "/api/v2/agents/{session_id}/stream/history"
 				switch {
 				case route.Kind == kindLog && route.Position.Field == "":
 					return []string{"a log naming no position field"}
 				case route.Kind == kindLog && (!after || !before):
 					return []string{"a log that does not take both after and before"}
-				case route.Kind != kindLog && (route.Position != (positionField{}) || after || before):
+				case route.Kind != kindLog && (route.Position != (positionField{}) || after || (before && !opaqueHistoryBefore)):
 					return []string{"no log, and names a position"}
 				}
 				return nil

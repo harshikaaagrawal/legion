@@ -614,6 +614,12 @@ export function isAgentListRefilling(error: unknown): boolean {
   return error instanceof ApiError && error.status === 503 && error.code === "ENVOY_REFILLING";
 }
 
+export function isAgentHistoryNoAnswer(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 409 && error.code === "AGENT_HISTORY_NO_ANSWER"
+  );
+}
+
 // The retry policy every query in the app shares: an auth outcome (401), a missing architecture
 // source, an unconfigured credential broker or delivery timeline, a stored document outside
 // Proof's schema, a stored history that cannot load, a reference closure or a search cut at its
@@ -1872,6 +1878,15 @@ export class DispatchApiClient {
       { session_id: sessionID },
       undefined,
       press
+    );
+  }
+
+  getAgentStreamHistory(sessionID: string, before: string, signal: AbortSignal) {
+    return this.read(
+      "/api/v1/agents/{session_id}/stream/history",
+      { session_id: sessionID },
+      { before },
+      { signal }
     );
   }
 

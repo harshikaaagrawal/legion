@@ -2456,6 +2456,9 @@ const COMMAND_OF: Partial<Record<ClientMethod, string>> = {
   // The route, and the older route where Dispatch has no route for the newer one.
   syncArchitectureSources: "architecture-sync",
   syncArchitectureSource: "architecture-sync",
+  // `dispatch architecture-source --action add` and `--action remove`.
+  putArchitectureSource: "architecture-source",
+  deleteArchitectureSource: "architecture-source",
   // `dispatch spec-source --action add` and `--action remove`.
   putSpecSource: "spec-source",
   deleteSpecSource: "spec-source",

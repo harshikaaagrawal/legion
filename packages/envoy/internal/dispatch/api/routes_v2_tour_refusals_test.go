@@ -58,6 +58,11 @@ var tourRefusals = map[string][]tourRefusal{
 	"GET /api/v2/agents/{session_id}/artifacts": {
 		{Name: "the list, on a person's broker token, naming another session", Change: refusalAnotherSession, Code: apicode.ActorSessionMismatch},
 	},
+	"GET /api/v2/agents/{session_id}/stream/history": {
+		{Name: "a session_id that is not a UUID", Change: refusalPath("session_id", "no session"), Code: apicode.SessionIDInput},
+		{Name: "an empty cursor", Change: refusalQueryReplaced("before", ""), Code: apicode.InvalidQuery},
+		{Name: "a cursor the session did not answer", Change: refusalQueryReplaced("before", "unanswered"), Code: apicode.AgentHistoryNoAnswer},
+	},
 	"GET /api/v2/artifacts/{id}/versions/{number}": {
 		{Name: "the blocks of a version holding an element a newer build wrote", Change: refusalStoredVersion(tourNewerContentVersion), Code: apicode.DocNewerContent},
 		{Name: "the blocks of a version outside the schema", Change: refusalStoredVersion(tourMarkdownRefused), Code: apicode.DocSchema},
@@ -333,10 +338,25 @@ func refusalPath(name, value string) func(*testing.T, *routeTour, tourRequest) t
 	}
 }
 
-// refusalQuery sets the query key name to value.
+// refusalQuery adds value to the query key name, after any value the step's request holds.
 func refusalQuery(name, value string) func(*testing.T, *routeTour, tourRequest) tourRequest {
 	return func(_ *testing.T, _ *routeTour, request tourRequest) tourRequest {
 		request.Query = withQueryValue(request.Query, name, value)
+		return request
+	}
+}
+
+// refusalQueryReplaced sets the query key name to value alone, in place of any value the step's
+// request holds: a key the route takes once is refused when given twice, whatever the value.
+func refusalQueryReplaced(name, value string) func(*testing.T, *routeTour, tourRequest) tourRequest {
+	return func(_ *testing.T, _ *routeTour, request tourRequest) tourRequest {
+		query := url.Values{name: {value}}
+		for key, values := range request.Query {
+			if key != name {
+				query[key] = slices.Clone(values)
+			}
+		}
+		request.Query = query
 		return request
 	}
 }

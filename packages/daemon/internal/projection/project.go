@@ -556,6 +556,9 @@ func Project(ctx context.Context, in Inputs) (api.State, error) {
 		// New starts wait behind returned work in the same band.
 		returned := bandPart{entry.Band, record.PartReturned}
 		view.WaitingLine.Reason = waitingLineReason(entry, view.WaitingLine.PartLength, parts[returned])
+		if facts.RankFallback {
+			view.WaitingLine.Reason = fallbackLineReason(entry)
+		}
 		projected.Issues[key] = view
 	}
 	// What the slots in use are spent on: each holder counted by what it is doing, the two

@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  The bundled `dispatch` command gets `dispatch architecture-source --action add|list|remove`,
+  which adds, lists and removes the architecture sources of a project, so a session whose AskGate
+  lets `dispatch api` send only GET can save a source.
+time: 2026-12-07T14:02:30Z
+custom:
+  Issue: pr7756

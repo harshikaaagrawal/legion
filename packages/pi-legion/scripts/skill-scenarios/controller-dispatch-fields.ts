@@ -259,7 +259,10 @@ const SCOPED_QUERY = [
       ["POST", "/api/v1/agents/{session_id}/stream/_test/publish"],
       ["POST", "/api/v2/_test/agents/{session_id}/stream/publish"],
     ]),
-    fields: exclusions(["as", "test-only stream selector"]),
+    fields: exclusions(
+      ["as", "test-only stream selector"],
+      ["before", "test-only history cursor the hook answers"]
+    ),
   },
 ];
 export const UPLOAD_METADATA_FIELDS = ["name", "summary"] as const;

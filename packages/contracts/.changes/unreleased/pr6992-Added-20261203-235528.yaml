@@ -1,0 +1,5 @@
+kind: Added
+body: Agent live-view replay can name an earlier-history cursor. A separate history request reads one bounded page. A session can notify an open view that it needs another replay. The replay identifies which notices it covers.
+time: 2026-12-03T23:55:28.39782366Z
+custom:
+    Issue: pr6992

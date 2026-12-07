@@ -21,7 +21,9 @@ import (
 )
 
 // TestDeliveryRankReaderRetriesTheBootAsk starts the loop with no wake, as if the
-// boot's wake had already passed. The next attempt waits out the real reader's backoff.
+// boot's wake had already passed. The next attempt waits out the real reader's backoff. The first
+// read fails with no answer, which starts nothing: a missing route would start the line in the
+// order before the reader release (record.RankReasonNoRoute) and change the retry's ask.
 func TestDeliveryRankReaderRetriesTheBootAsk(t *testing.T) {
 	t.Parallel()
 	w := rankReaderAtBoot(t)
@@ -36,7 +38,7 @@ func TestDeliveryRankReaderRetriesTheBootAsk(t *testing.T) {
 		switch calls {
 		case 1:
 			first <- time.Now()
-			return dispatch.DeliveryRankAnswer{}, dispatch.ErrNoDeliveryRankRoute
+			return dispatch.DeliveryRankAnswer{}, errors.New("test: Dispatch did not answer in time")
 		case 2:
 			second <- time.Now()
 			select {
@@ -57,7 +59,7 @@ func TestDeliveryRankReaderRetriesTheBootAsk(t *testing.T) {
 	state, err := store.ReadOnly(t.Context(), w.pool, "read rank state", func(ctx context.Context, tx pgx.Tx) (record.RankState, error) {
 		return record.NewStore().RankState(ctx, tx, project)
 	})
-	if err != nil || state.Unread == nil || state.Unread.Reason != "Dispatch has no delivery-rank route: it runs a release before the reader release" {
+	if err != nil || state.Unread == nil || state.Unread.Reason != "Dispatch did not answer the read: test: Dispatch did not answer in time" {
 		t.Fatalf("state while Dispatch holds retry = %+v, %v", state.Unread, err)
 	}
 	if got := slotHolders(t, w.pool); len(got) != 0 {

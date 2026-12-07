@@ -1,6 +1,7 @@
 import type { dispatchToolSpecs } from "@legion/contracts";
 import { answerCommand } from "./answer";
 import { apiCommand } from "./api";
+import { architectureSourceCommand } from "./architecture-source";
 import { askCommand, editAskCommand, openAsksCommand, resolveAskCommand } from "./asks";
 import type {
   CommandContext,
@@ -177,6 +178,7 @@ export const dispatchCommands: Record<DispatchToolName, DispatchCommand> = {
   dispatch_project_update: acting(projectUpdateCommand),
   dispatch_priorities: acting(prioritiesCommand),
   dispatch_architecture_sync: acting(architectureSyncCommand),
+  dispatch_architecture_source: acting(architectureSourceCommand),
   dispatch_spec_source: acting(specSourceCommand),
   dispatch_ask: acting(askCommand),
   dispatch_edit_ask: acting(editAskCommand),

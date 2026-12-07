@@ -108,7 +108,7 @@ const ghUsage = "usage: legion gh [gh args…]  (the gh first on a Legion pane's
 // directory of its parent's or else its source's owner (forkUpstreamDir), and never with
 // GH_CONFIG_DIR's token merely because it is the default; when PATH's first gh
 // is no such wrapper it refuses. That git reads no configuration file but the repository's own
-// (ghChildForced), takes of the caller's GIT_CONFIG pairs only the runtime's own
+// (ghChildForced), takes of the caller's GIT_CONFIG pairs only the runtime's own and a reviewer's
 // (ghChildGitConfig), and gets http.sslVerify on; a repository whose own configuration names a
 // proxy, a certificate setting or another credential helper is refused (ghRepoGitConfigRefusal).
 // Each of the three variables is runtime-set and required; an unset one is refused, exit 2,

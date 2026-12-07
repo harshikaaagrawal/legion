@@ -10,8 +10,11 @@ import type {
 } from "@legion/contracts";
 import {
   AGENT_STREAM_LIMITS,
+  AGENT_STREAM_PROTOCOL,
   AGENT_STREAM_TRUNCATION_SUFFIX,
+  compareAgentStreamHistoryPosition,
   completedShellOutput,
+  isAgentStreamHistoryTie,
   isAgentStreamTurnFrame,
   isTypableCommandName,
 } from "@legion/contracts/agent-stream";
@@ -27,6 +30,12 @@ import { dispatchMetadata, type KeyedMessage } from "./dispatch-marks";
  *  left to the viewer (`contextShare` in `components/ContextRing.tsx`). */
 export type AgentStreamContextFrame = Extract<AgentStreamFrame, { kind: "context" }>;
 
+type TranscriptFrame = Extract<AgentStreamFrame, { kind: "message" | "tool-result" }>;
+
+export function transcriptKey(frame: TranscriptFrame): string {
+  return frame.kind === "message" ? `m:${frame.message.id}` : `t:${frame.result.toolCallId}`;
+}
+
 type SequencedStreamMessage = AgentStreamMessage & { readonly firstSequence: number };
 
 /**
@@ -40,6 +49,8 @@ type SequencedStreamMessage = AgentStreamMessage & { readonly firstSequence: num
  */
 export interface AgentConversation {
   readonly messages: readonly SequencedStreamMessage[];
+  /** Messages first seen in an earlier transcript page, not in the live stream. */
+  readonly historyMessages?: ReadonlySet<string>;
   /** Tool results keyed by tool call id, which is how they find their call. */
   readonly results: Readonly<Record<string, AgentStreamToolResult>>;
   /** The slash commands the session takes from Dispatch, as its newest `commands` frame lists
@@ -66,6 +77,24 @@ export const EMPTY_CONVERSATION: AgentConversation = {
   messages: [],
   results: {},
 };
+
+/** A new chain replaces older turns but keeps frames that arrived after its boundary. */
+export function resetStreamedTurns(state: AgentConversation, boundary: number): AgentConversation {
+  const { historyMessages: _earlier, ...header } = state;
+  const applied = Object.fromEntries(
+    Object.entries(state.applied).filter(
+      ([key, seq]) => seq > boundary || (!key.startsWith("m:") && !key.startsWith("t:"))
+    )
+  );
+  return {
+    ...header,
+    applied,
+    messages: state.messages.filter(({ id }) => Object.hasOwn(applied, `m:${id}`)),
+    results: Object.fromEntries(
+      Object.entries(state.results).filter(([id]) => Object.hasOwn(applied, `t:${id}`))
+    ),
+  };
+}
 
 /** Where a command's `source` may come from, as the contract lists them. */
 const COMMAND_SOURCES: Record<AgentStreamCommand["source"], true> = {
@@ -143,11 +172,13 @@ function isSettings(frame: Record<string, unknown>): boolean {
  * throw takes the whole page to the route's error screen — on every load, because the session's
  * ring serves the same frame again. A frame that does not check out is dropped instead.
  */
-export function isRenderableFrame(value: unknown): value is AgentStreamFrame {
+export function isRenderableFrame(
+  value: unknown
+): value is Exclude<AgentStreamFrame, { kind: "conversation" }> {
   if (typeof value !== "object" || value === null) return false;
   // Read as the frame it claims to be; every field below is checked before anything trusts it.
   const frame = value as AgentStreamFrame;
-  if (frame.v !== 1 || typeof frame.seq !== "number") return false;
+  if (frame.v !== AGENT_STREAM_PROTOCOL || typeof frame.seq !== "number") return false;
   if (frame.kind === "turn") return isAgentStreamTurnFrame(frame);
   if (frame.kind === "tool-result") {
     const { result } = frame;
@@ -191,7 +222,7 @@ export function isRenderableFrame(value: unknown): value is AgentStreamFrame {
   if (frame.kind !== "message") return false;
   const { message } = frame;
   if (message === undefined || message === null) return false;
-  if (typeof message.id !== "string" || typeof message.at !== "number") return false;
+  if (typeof message.id !== "string" || !Number.isFinite(message.at)) return false;
   if (message.role !== "user" && message.role !== "assistant") return false;
   if (message.model !== undefined && typeof message.model !== "string") return false;
   if (!Array.isArray(message.parts)) return false;
@@ -215,10 +246,41 @@ export function isRenderableFrame(value: unknown): value is AgentStreamFrame {
   });
 }
 
+function readableHistoryTie({ historyTie }: AgentStreamMessage): string | undefined {
+  // A publisher can send a tie this build does not understand. It is not part of the turn's
+  // identity or a reason to discard the frame.
+  return isAgentStreamHistoryTie(historyTie) ? historyTie : undefined;
+}
+
+export function compareMessages(left: AgentStreamMessage, right: AgentStreamMessage): number {
+  const position = compareAgentStreamHistoryPosition(left, right, readableHistoryTie);
+  if (position !== 0) return position;
+  return (
+    left.id.localeCompare(right.id) || (left.id < right.id ? -1 : left.id === right.id ? 0 : 1)
+  );
+}
+
+/** The frame the view applies once its active chain began at `afterSeq`: one that checks out, and
+ *  not a message or tool result queued from the chain it replaced, which has a lower sequence. */
+export function liveFrame(
+  frame: unknown,
+  afterSeq = 0
+): Exclude<AgentStreamFrame, { kind: "conversation" }> | undefined {
+  if (!isRenderableFrame(frame)) return undefined;
+  if ((frame.kind === "message" || frame.kind === "tool-result") && frame.seq <= afterSeq) {
+    return undefined;
+  }
+  return frame;
+}
+
+export function applyFrame(state: AgentConversation, frame: unknown): AgentConversation {
+  return isRenderableFrame(frame) ? applyRenderableFrame(state, frame) : state;
+}
+
 /** Applies a frame that already passed `isRenderableFrame` at the input boundary. */
 export function applyRenderableFrame(
   state: AgentConversation,
-  frame: AgentStreamFrame
+  frame: Exclude<AgentStreamFrame, { kind: "conversation" }>
 ): AgentConversation {
   if (frame.kind === "tool-result") {
     const key = `t:${frame.result.toolCallId}`;
@@ -276,9 +338,7 @@ export function applyRenderableFrame(
   const others = state.messages.filter((message) => message.id !== frame.message.id);
   // A later snapshot of the same turn must not move it across a Send in the same millisecond.
   const message = { ...frame.message, firstSequence: before?.firstSequence ?? frame.seq };
-  const messages = [...others, message].sort((left, right) =>
-    left.at === right.at ? left.id.localeCompare(right.id) : left.at - right.at
-  );
+  const messages = [...others, message].sort(compareMessages);
   return {
     ...state,
     applied: { ...state.applied, [key]: frame.seq },
@@ -298,11 +358,119 @@ export function applyFrames(
   return conversation;
 }
 
+/** Replays add turns but do not take back a newer live frame. Sequence numbers belong
+ * to the session, including when its host process restarts. */
+export function mergeReplay(
+  state: AgentConversation,
+  frames: readonly unknown[]
+): AgentConversation {
+  const replay = applyFrames(EMPTY_CONVERSATION, frames);
+  let applied: Record<string, number> | undefined;
+  const accept = (key: string): boolean => {
+    const seq = replay.applied[key];
+    if (seq === undefined || seq <= (state.applied[key] ?? 0)) return false;
+    applied ??= { ...state.applied };
+    applied[key] = seq;
+    return true;
+  };
+  let byID: Map<string, SequencedStreamMessage> | undefined;
+  let messagesChanged = false;
+  for (const message of replay.messages) {
+    if (!accept(`m:${message.id}`)) continue;
+    byID ??= new Map(state.messages.map((known) => [known.id, known]));
+    const previous = byID.get(message.id);
+    if (previous === undefined || previous.streaming || !message.streaming) {
+      // A held turn keeps the sequence it was first seen at, as a live snapshot does in
+      // `applyFrame`, so a replayed snapshot does not move it across a Send in the same millisecond.
+      byID.set(
+        message.id,
+        previous === undefined ? message : { ...message, firstSequence: previous.firstSequence }
+      );
+      messagesChanged = true;
+    }
+  }
+  const incomingResults = Object.entries(replay.results).filter(([id]) => accept(`t:${id}`));
+  const context = accept("context") ? replay.context : state.context;
+  const commands = accept("commands") ? replay.commands : state.commands;
+  const settings = accept("settings") ? replay.settings : state.settings;
+  const turn =
+    replay.turn !== undefined && (state.turn === undefined || replay.turn.seq > state.turn.seq)
+      ? replay.turn
+      : state.turn;
+  if (applied === undefined) {
+    return turn === undefined || turn === state.turn ? state : { ...state, turn };
+  }
+  const { context: _context, ...previous } = state;
+  return {
+    ...previous,
+    applied,
+    commands,
+    messages:
+      messagesChanged && byID !== undefined
+        ? [...byID.values()].sort(compareMessages)
+        : state.messages,
+    results:
+      incomingResults.length === 0
+        ? previous.results
+        : { ...previous.results, ...Object.fromEntries(incomingResults) },
+    ...(context === undefined ? {} : { context }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(turn === undefined ? {} : { turn }),
+  };
+}
+
+/** History can fill missing messages and results, but cannot update a live snapshot or set
+ * live metadata. Its sequence numbers may come from the transcript rather than the stream. A
+ * fetched turn is first seen at its page frame's sequence; a transcript-only copy's sequence
+ * (`AGENT_STREAM_TRANSCRIPT_SEQ`) is below the stream's, so in a tie of milliseconds that no host
+ * tie settles (`StreamPosition`) the turn stays above a Send, and a later live or replayed
+ * snapshot keeps that first sequence. */
+export function mergeHistory(
+  state: AgentConversation,
+  frames: readonly unknown[]
+): AgentConversation {
+  const known = new Set(state.messages.map((message) => message.id));
+  let older = EMPTY_CONVERSATION;
+  for (const frame of frames) {
+    if (
+      isRenderableFrame(frame) &&
+      ((frame.kind === "message" && !known.has(frame.message.id)) ||
+        (frame.kind === "tool-result" && !Object.hasOwn(state.results, frame.result.toolCallId)))
+    ) {
+      older = applyRenderableFrame(older, frame);
+    }
+  }
+  if (older === EMPTY_CONVERSATION) return state;
+  let historyMessages = state.historyMessages;
+  if (older.messages.length !== 0) {
+    const ids = new Set(historyMessages);
+    for (const message of older.messages) ids.add(message.id);
+    historyMessages = ids;
+  }
+  return {
+    ...state,
+    ...(historyMessages === undefined ? {} : { historyMessages }),
+    messages:
+      older.messages.length === 0
+        ? state.messages
+        : [...older.messages, ...state.messages].sort(compareMessages),
+    results:
+      Object.keys(older.results).length === 0
+        ? state.results
+        : { ...state.results, ...older.results },
+  };
+}
+
 /** One content part of a message assistant-ui renders. */
 type ThreadPart = Exclude<ThreadMessageLike["content"], string>[number];
 
+/** Where the host put a turn, as the view orders its rows and compares them with a Send's echo:
+ *  the host's time, then its readable tie (`readableHistoryTie`), the order its ring holds turns
+ *  of one time in, then the sequence the view first saw the turn at. A turn keeps its tie and its
+ *  first sequence through every snapshot. */
 export interface StreamPosition {
   readonly at: number;
+  readonly historyTie?: string;
   readonly id: string;
   readonly sequence: number;
 }
@@ -342,7 +510,12 @@ export function toThreadMessages(
     createdAt: new Date(message.at),
     id: message.id,
     role: message.role,
-    stream: { at: message.at, id: message.id, sequence: message.firstSequence },
+    stream: {
+      at: message.at,
+      historyTie: readableHistoryTie(message),
+      id: message.id,
+      sequence: message.firstSequence,
+    },
     // A status belongs to an assistant message alone: assistant-ui refuses one on a user
     // message, and a whole page would fail to render rather than one turn.
     ...(message.role === "assistant"
@@ -362,8 +535,9 @@ export function toThreadMessages(
 
 /**
  * The model the session is currently running, for the live view's header: the most recent
- * assistant turn's own report, whatever it is. A session whose client never reports one shows
- * nothing here rather than a guess. `state.messages` is kept sorted ascending by `at`
+ * assistant turn's own live report. A fetched turn says nothing about the current model.
+ * A session whose client never reports a model shows nothing rather than a guess.
+ * `state.messages` is kept sorted ascending by `at`
  * (`applyRenderableFrame`), so walking from the end finds the newest assistant entry first;
  * `Array.prototype.findLast` would read the same way but needs ES2023, past this package's ES2022
  * `lib`.
@@ -371,7 +545,9 @@ export function toThreadMessages(
 export function currentModel(state: AgentConversation): string | undefined {
   for (let index = state.messages.length - 1; index >= 0; index -= 1) {
     const message = state.messages[index];
-    if (message?.role === "assistant") return message.model;
+    if (message?.role === "assistant" && !state.historyMessages?.has(message.id)) {
+      return message.model;
+    }
   }
   return undefined;
 }

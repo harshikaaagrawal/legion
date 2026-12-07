@@ -116,12 +116,10 @@ func TestAReplayIsAnsweredUnderTheSessionsOwnGrant(t *testing.T) {
 	}
 }
 
-// Replay's two answers that are not a history, on its own reply subject: nobody on the control
-// subject is ErrNoResponder, the server's no-responders status, and not the deadline's empty
-// answer, and a session that keeps silent is no history and no error once the deadline passes,
-// as before.
-func TestAReplayNobodyAnswersIsNoResponderOrNothing(t *testing.T) {
-	uri, dispatch, seeds := agentstreamtest.Hub(t, "ses_silent")
+// No subscriber, a subscriber that stays silent, and a subscriber that sends an empty reply
+// have distinct answers. The relay retries the first two and accepts the last as empty history.
+func TestAReplayDistinguishesNoResponderTimeoutAndEmptyReply(t *testing.T) {
+	uri, dispatch, seeds := agentstreamtest.Hub(t, "ses_silent", "ses_empty")
 	silent, err := testnats.ConnectSeed(t, uri, seeds["ses_silent"])
 	if err != nil {
 		t.Fatalf("connect the silent session: %v", err)
@@ -133,6 +131,7 @@ func TestAReplayNobodyAnswersIsNoResponderOrNothing(t *testing.T) {
 	if err := silent.Flush(); err != nil {
 		t.Fatalf("flush the silent session: %v", err)
 	}
+	startControlResponder(t, uri, seeds["ses_empty"], "ses_empty", nil)
 	source := agentstream.NewNATS(dispatch)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -143,8 +142,12 @@ func TestAReplayNobodyAnswersIsNoResponderOrNothing(t *testing.T) {
 
 	silentCtx, silentCancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer silentCancel()
-	if replay, err := source.Replay(silentCtx, "ses_silent"); err != nil || replay != nil {
-		t.Fatalf("a replay a silent session holds answered %q, %v; want no history and no error", replay, err)
+	if replay, err := source.Replay(silentCtx, "ses_silent"); !errors.Is(err, context.DeadlineExceeded) || len(replay) != 0 {
+		t.Fatalf("a replay a silent session holds answered %q, %v; want the deadline error", replay, err)
+	}
+
+	if replay, err := source.Replay(ctx, "ses_empty"); err != nil || len(replay) != 0 {
+		t.Fatalf("an explicitly empty replay answered %q, %v; want empty history and no error", replay, err)
 	}
 }
 

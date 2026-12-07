@@ -135,6 +135,7 @@ var (
 	// AdvancesRevision refuses an `advances` write the revision rule does not let through: the
 	// one refusal of that field that is not a 400.
 	AdvancesRevision                   = both("ADVANCES_REVISION", http.StatusConflict)
+	AgentHistoryNoAnswer               = both("AGENT_HISTORY_NO_ANSWER", http.StatusConflict)
 	AgentNoAnswer                      = both("AGENT_NO_ANSWER", http.StatusConflict)
 	AgentSecretsAccountTokenUnreadable = both("AGENT_SECRETS_ACCOUNT_TOKEN_UNREADABLE", http.StatusInternalServerError)
 	AgentSecretsUnavailable            = both("AGENT_SECRETS_UNAVAILABLE", http.StatusServiceUnavailable)

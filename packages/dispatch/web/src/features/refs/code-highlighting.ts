@@ -97,6 +97,51 @@ function colorCode(code: HTMLElement, tokens: readonly CodeToken[]): void {
   }
 }
 
+/** Counts `block`'s text before a point; a clone's text is the same, so the count fits it too. */
+function textOffset(block: HTMLElement, node: Node, offset: number): number {
+  const range = block.ownerDocument.createRange();
+  range.setStart(block, 0);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+/** Finds where `textOffset`'s count falls in a clone's text; a node's end stays in that node. */
+function textPoint(block: HTMLElement, offset: number): [Node, number] {
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  let node = walker.nextNode() as Text | null;
+  while (node !== null) {
+    if (left <= node.length) return [node, left];
+    left -= node.length;
+    node = walker.nextNode() as Text | null;
+  }
+  return [block, block.childNodes.length];
+}
+
+/** Holds a selection touching `source`, inner points as text offsets, for its clone to take. */
+function keepSelection(source: HTMLElement): ((colored: HTMLElement) => void) | undefined {
+  const selection = source.ownerDocument.getSelection();
+  if (selection === null) return undefined;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (anchorNode === null || focusNode === null) return undefined;
+  const anchorText = source.contains(anchorNode)
+    ? textOffset(source, anchorNode, anchorOffset)
+    : undefined;
+  const focusText = source.contains(focusNode)
+    ? textOffset(source, focusNode, focusOffset)
+    : undefined;
+  if (anchorText === undefined && focusText === undefined) return undefined;
+  return (colored) => {
+    // A point outside the block keeps its node and offset: `replaceWith` leaves both valid.
+    const anchor: [Node, number] =
+      anchorText === undefined ? [anchorNode, anchorOffset] : textPoint(colored, anchorText);
+    const focus: [Node, number] =
+      focusText === undefined ? [focusNode, focusOffset] : textPoint(colored, focusText);
+    // Anchor first, then focus: a selection made backwards stays backwards.
+    selection.setBaseAndExtent(...anchor, ...focus);
+  };
+}
+
 /** Never use this on editable DOM. ProseMirror receives the same tokens as decorations. */
 export function drawCodeHighlights(root: HTMLElement): () => void {
   const cancels: (() => void)[] = [];
@@ -120,7 +165,15 @@ export function drawCodeHighlights(root: HTMLElement): () => void {
         // Proof's block serializer draws pre with one code child; previews draw code alone.
         colorCode(source === code ? colored : (colored.firstElementChild as HTMLElement), tokens);
         drawnSources.set(colored, source);
+        // The clone starts unscrolled and unselected; the reader's sideways scroll and selection carry over.
+        const { scrollLeft } = source;
+        const putSelectionOn = keepSelection(source);
+        // A wide block is a Tab stop: a reader on it stays there once its colours arrive.
+        const heldFocus = source.contains(source.ownerDocument.activeElement);
         source.replaceWith(colored);
+        if (heldFocus) colored.focus({ preventScroll: true });
+        putSelectionOn?.(colored);
+        if (scrollLeft !== 0) colored.scrollLeft = scrollLeft;
       })
     );
   }

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -49,15 +50,16 @@ import (
 // `agent-secrets renew --pod-token-file` from before the outage to the end, once a third of its
 // lease has passed, which two of its renewals before the outage show. Once the second broker
 // listens its first fetch through the CLI is served, its renewer, which never exited, renews its
-// lease to a whole one, and the second broker logs that it gave back the time no broker was
-// serving. The revoked pod, ended by its launcher, and the lapsed pod, whose
+// lease to a whole one, and the second broker's first committed beat has given back the time no
+// broker was serving. The revoked pod, ended by its launcher, and the lapsed pod, whose
 // lease the first broker's sweeper ended while that broker served, prove the time given back
 // revives nothing that had ended: each is refused a fetch, PROOF_INVALID not live, and a renewal,
 // ENROLLMENT_NOT_LIVE. The mismatch pod, whose lease ran out in the outage as the survivor's did,
 // proves a lease given back renews for no one else: a renewal carrying another pod's token, or
 // another service account's, is refused POD_IDENTITY_MISMATCH and renews its lease not at all. The
-// broker's log line is read last, so that against a broker without the fix the test fails on the
-// refusal the pods met rather than on a missing line.
+// give-back is read last, so that against a broker without the fix the test fails on the refusal
+// the pods met rather than on a missing give-back, and it is read from the database rather than
+// from the broker's log (row 5).
 //
 // A renewal is read from the database's record of each update of a lease (recordLeaseWrites),
 // never from a lease moving: the serving clock's give-back moves every live lease too, and not
@@ -306,8 +308,17 @@ func TestABrokerOutageLongerThanALease(t *testing.T) {
 	if expires, now := leaseOf(survivorID); !expires.Before(now) {
 		t.Fatalf("the survivor's lease (%s) did not run out during the %s outage (Postgres now = %s)", expires, outage, now)
 	}
-	if expires, now := leaseOf(mismatch.enrollmentID); !expires.Before(now) {
-		t.Fatalf("the mismatch pod's lease (%s) did not run out during the %s outage (Postgres now = %s)", expires, outage, now)
+	mismatchLease, now := leaseOf(mismatch.enrollmentID)
+	if !mismatchLease.Before(now) {
+		t.Fatalf("the mismatch pod's lease (%s) did not run out during the %s outage (Postgres now = %s)", mismatchLease, outage, now)
+	}
+	// lastServed is the first broker's last record that it served, the instant the outage runs
+	// from: what broker_outage_since answers until a beat closes the gap (migration 0024). No
+	// broker serves until the second one listens and nothing renews the mismatch pod's lease, so
+	// mismatchLease is the lease the second broker's give-back moves (row 5).
+	var lastServed time.Time
+	if err := db.QueryRow(ctx, `select max(last_serving_at) from broker_serving`).Scan(&lastServed); err != nil {
+		t.Fatalf("read the first broker's last record that it served: %v", err)
 	}
 
 	t.Log("--- a second broker serves the same database at the same address")
@@ -370,13 +381,35 @@ func TestABrokerOutageLongerThanALease(t *testing.T) {
 		}
 	}
 
-	t.Log("--- (5) the second broker logged that it gave back the time no broker was serving")
-	const gaveBack = "gave back the time no broker was serving"
-	for _, line := range strings.Split(restarted.Await(t, gaveBack), "\n") {
-		if strings.Contains(line, gaveBack) {
-			t.Logf("(5) %s", line)
-		}
+	t.Log("--- (5) the second broker's first committed beat gave back the time no broker was serving")
+	// Read from the database, not from the broker's log: Beat logs that it gave the time back only
+	// once its commit has answered, so a beat whose commit landed after its context ran out gave
+	// the time back and wrote no line. The first beat committed past lastServed is the give-back
+	// (enroll.ServingClock.Beat): in that transaction it moves the mismatch pod's lease, which
+	// nothing renews, on by the gap since lastServed, to no more than a lease past the beat. The
+	// wait takes no bound of its own (testwait): on a loaded machine a broker's beats can fail for
+	// seconds on end.
+	var beat servingBeat
+	testwait.Until(t, fmt.Sprintf("the second broker to commit a beat past the first broker's last record that it served (%s), reading the second broker's log", lastServed), func() (string, bool) {
+		var committed bool
+		beat, committed = firstBeatAfter(t, db, mismatch.enrollmentID, lastServed)
+		return restarted.Log(), committed
+	})
+	givenBack := beat.at.Sub(lastServed)
+	if beat.expires == nil {
+		t.Fatalf("(5) the second broker's first committed beat past the outage (process %s at %s, %s after the first broker's last record at %s) wrote no lease of the mismatch pod, whose lease ran out in the outage at %s: it gave nothing back",
+			beat.process, beat.at, givenBack, lastServed, mismatchLease)
 	}
+	want := mismatchLease.Add(givenBack)
+	if bound := beat.at.Add(lease); bound.Before(want) {
+		want = bound
+	}
+	if !beat.expires.Equal(want) {
+		t.Fatalf("(5) the second broker's first committed beat past the outage (process %s at %s, %s after the first broker's last record at %s) moved the mismatch pod's lease from %s to %s; want it moved on by that gap, to no more than a lease (%s) past the beat: %s",
+			beat.process, beat.at, givenBack, lastServed, mismatchLease, *beat.expires, lease, want)
+	}
+	t.Logf("(5) the second broker's first committed beat (process %s) gave back %s, moving the mismatch pod's lease from %s to %s",
+		beat.process, givenBack.Round(time.Millisecond), mismatchLease, *beat.expires)
 	assertNotServingAfter("after the restart")
 	renewerRunning("at the end")
 }
@@ -386,7 +419,9 @@ func TestABrokerOutageLongerThanALease(t *testing.T) {
 type leaseWrite struct{ expires, at time.Time }
 
 // recordLeaseWrites has the database db is connected to record each update of an enrollment's
-// lease, and each transaction that writes a broker_serving row, for renewalsOf. The enrollment's
+// lease, and each transaction that writes a broker_serving row with the process and
+// last_serving_at it wrote there, for renewalsOf and firstBeatAfter. A beat writes one row, its
+// own process's, at the beat's instant (or keeps a later one already there). The enrollment's
 // insert writes its first lease, which no update trigger sees; two of the broker's statements
 // update one: a renewal (enroll.Service.Renew) and the serving clock's give-back
 // (enroll.ServingClock.Beat), and the give-back is written in a beat, the one transaction that
@@ -397,13 +432,13 @@ func recordLeaseWrites(t *testing.T, db *pgx.Conn) {
 	for _, statement := range []string{
 		`create table outage_test_lease_writes (enrollment_id uuid not null, lease_expires_at timestamptz not null,
 			xact xid8 not null default pg_current_xact_id(), written_at timestamptz not null default clock_timestamp())`,
-		`create table outage_test_beats (xact xid8 primary key)`,
+		`create table outage_test_beats (xact xid8 primary key, process text not null, last_serving_at timestamptz not null)`,
 		`create function outage_test_lease_write() returns trigger language plpgsql as $$
 			begin insert into outage_test_lease_writes (enrollment_id, lease_expires_at) values (new.id, new.lease_expires_at); return null; end $$`,
 		`create trigger outage_test_lease_write after update of lease_expires_at on enrollments
 			for each row execute function outage_test_lease_write()`,
 		`create function outage_test_beat() returns trigger language plpgsql as $$
-			begin insert into outage_test_beats values (pg_current_xact_id()) on conflict do nothing; return null; end $$`,
+			begin insert into outage_test_beats values (pg_current_xact_id(), new.process, new.last_serving_at) on conflict do nothing; return null; end $$`,
 		`create trigger outage_test_beat after insert or update on broker_serving
 			for each row execute function outage_test_beat()`,
 	} {
@@ -433,6 +468,33 @@ func renewalsOf(t *testing.T, db *pgx.Conn, enrollmentID string) []leaseWrite {
 		t.Fatalf("read the renewals of enrollment %s: %v", enrollmentID, err)
 	}
 	return renewals
+}
+
+// servingBeat is a beat that recordLeaseWrites recorded: the broker_serving row it wrote, its
+// process and its last_serving_at (the beat's instant), and the lease_expires_at it wrote for one
+// enrollment in the same transaction, nil when it wrote none.
+type servingBeat struct {
+	process string
+	at      time.Time
+	expires *time.Time
+}
+
+// firstBeatAfter answers the first beat that recordLeaseWrites recorded at an instant after since,
+// with the lease it wrote for enrollmentID, and false while no such beat has committed.
+func firstBeatAfter(t *testing.T, db *pgx.Conn, enrollmentID string, since time.Time) (servingBeat, bool) {
+	t.Helper()
+	var beat servingBeat
+	err := db.QueryRow(context.Background(), `select b.process, b.last_serving_at, w.lease_expires_at from outage_test_beats b
+		left join outage_test_lease_writes w on w.xact = b.xact and w.enrollment_id = $1
+		where b.last_serving_at > $2 order by b.last_serving_at, b.xact limit 1`, enrollmentID, since).
+		Scan(&beat.process, &beat.at, &beat.expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return servingBeat{}, false
+	}
+	if err != nil {
+		t.Fatalf("read the first beat after %s: %v", since, err)
+	}
+	return beat, true
 }
 
 // buildAgentSecrets builds cmd/cipher into a temporary directory and returns its path, as

@@ -1,0 +1,5 @@
+kind: Added
+body: An Oh My Pi session can send earlier live-view turns from its own transcript, including turns from before a compaction. It notifies an open view if it wrote turns before streaming resumed. A follow-up sorts where the session wrote it, after the turns of the run it waited for, so a view that reconnects still reads it.
+time: 2026-12-03T23:55:28.345334362Z
+custom:
+    Issue: pr6992

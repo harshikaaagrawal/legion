@@ -1,5 +1,6 @@
-# The S3 bucket behind Legion CI's Bazel remote cache, the roles that GitHub Actions jobs and
-# Legion's check pods assume to reach it, and the four Actions secrets that name them.
+# The S3 bucket behind Legion CI's Bazel remote cache, its access-log bucket, the cost allocation
+# tag that names both on the bill, the roles that GitHub Actions jobs and Legion's check pods
+# assume to reach them, and the four Actions secrets that name them.
 # README.md in this directory says how to run it.
 name: legion-ci-cache
 runtime: yaml
@@ -13,6 +14,7 @@ config:
   #   awsAccount: the AWS account that holds the cache; the provider refuses to run against any
   #     other.
   #   bucket: the cache bucket's name.
+  #   logsBucket: the name of the bucket that receives the cache bucket's server access logs.
   #   writerRole, readerRole, checkRole: the three roles' names.
   #   checkRoleGoogleSubject: the unique id of the Google service account that Legion's check pods
   #     read AWS with; the check role trusts Google ID tokens of that account alone.
@@ -62,9 +64,124 @@ resources:
     type: aws:s3:Bucket
     properties:
       bucket: ${unpublished.bucket}
+      # The cost allocation tag by which Legion's check pods, through the check role, read the
+      # cache's charges from the bill (cost-tag).
+      tags:
+        legion-ci-cache: cache
     options:
       provider: ${aws}
       protect: true
+
+  # S3 writes the cache bucket's server access logs here, one object per batch of requests, under
+  # the cache bucket's name and the day of each request. A log destination must be in the same
+  # account and region, must use SSE-S3, and with BucketOwnerEnforced takes the logging service's
+  # writes through its bucket policy alone.
+  logs:
+    type: aws:s3:Bucket
+    properties:
+      bucket: ${unpublished.logsBucket}
+      tags:
+        legion-ci-cache: cache
+    options:
+      provider: ${aws}
+      protect: true
+
+  logs-public-access:
+    type: aws:s3:BucketPublicAccessBlock
+    properties:
+      bucket: ${logs.id}
+      blockPublicAcls: true
+      ignorePublicAcls: true
+      blockPublicPolicy: true
+      restrictPublicBuckets: true
+    options:
+      provider: ${aws}
+
+  logs-ownership:
+    type: aws:s3:BucketOwnershipControls
+    properties:
+      bucket: ${logs.id}
+      rule:
+        objectOwnership: BucketOwnerEnforced
+    options:
+      provider: ${aws}
+
+  logs-encryption:
+    type: aws:s3:BucketServerSideEncryptionConfiguration
+    properties:
+      bucket: ${logs.id}
+      rules:
+        - applyServerSideEncryptionByDefault:
+            sseAlgorithm: AES256
+    options:
+      provider: ${aws}
+
+  logs-lifecycle:
+    type: aws:s3:BucketLifecycleConfiguration
+    properties:
+      bucket: ${logs.id}
+      rules:
+        - id: expire-logs
+          status: Enabled
+          filter:
+            prefix: ""
+          expiration:
+            days: 45
+    options:
+      provider: ${aws}
+
+  # The logging service may write here for the cache bucket of this account alone.
+  logs-policy:
+    type: aws:s3:BucketPolicy
+    properties:
+      bucket: ${logs.id}
+      policy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Sid: S3ServerAccessLogsPolicy
+              Effect: Allow
+              Principal:
+                Service: logging.s3.amazonaws.com
+              Action:
+                - s3:PutObject
+              Resource: ${logs.arn}/*
+              Condition:
+                ArnLike:
+                  "aws:SourceArn": ${cache.arn}
+                StringEquals:
+                  "aws:SourceAccount": ${unpublished.awsAccount}
+    options:
+      provider: ${aws}
+      dependsOn:
+        - ${logs-public-access}
+
+  cache-logging:
+    type: aws:s3:BucketLogging
+    properties:
+      bucket: ${cache.id}
+      targetBucket: ${logs.id}
+      targetPrefix: ${cache.bucket}/
+      targetObjectKeyFormat:
+        partitionedPrefix:
+          partitionDateSource: EventTime
+    options:
+      provider: ${aws}
+      dependsOn:
+        - ${logs-policy}
+        - ${logs-encryption}
+        - ${logs-ownership}
+
+  # Turns the tag both buckets carry into a column of the bill and a filter of Cost Explorer. AWS
+  # refuses a key its billing data has not shown yet, up to 24 hours after a resource first carries
+  # it.
+  cost-tag:
+    type: aws:costexplorer:CostAllocationTag
+    properties:
+      tagKey: legion-ci-cache
+      status: Active
+    options:
+      provider: ${aws}
 
   cache-public-access:
     type: aws:s3:BucketPublicAccessBlock
@@ -207,9 +324,10 @@ resources:
       provider: ${aws}
 
   # The jobs of ci.yaml, and of the ci-job-*.yaml workflows it calls, read on this repository's pull
-  # requests, merge groups, main and scratch/ branches. A job inside a called workflow carries the
-  # called file's job_workflow_ref, and ci.yaml keeps its shards in called files to stay under
-  # GitHub's size limit for a workflow file. A fork's run gets no OIDC token.
+  # requests, merge groups, main, scratch/ branches and the merge bot's automation/merge-bot/
+  # staging branches. A job inside a called workflow carries the called file's job_workflow_ref,
+  # and ci.yaml keeps its shards in called files to stay under GitHub's size limit for a workflow
+  # file. A fork's run gets no OIDC token.
   reader:
     type: aws:iam:Role
     properties:
@@ -234,6 +352,7 @@ resources:
                     - ${subjectPrefix}:ref:refs/heads/gh-readonly-queue/main/*
                     - ${subjectPrefix}:ref:refs/heads/main
                     - ${subjectPrefix}:ref:refs/heads/scratch/*
+                    - ${subjectPrefix}:ref:refs/heads/automation/merge-bot/*
                   "token.actions.githubusercontent.com:job_workflow_ref":
                     - cybermonklabs/legion/.github/workflows/ci.yaml@*
                     - cybermonklabs/legion/.github/workflows/ci-job-*.yaml@*
@@ -285,8 +404,8 @@ resources:
     options:
       provider: ${aws}
 
-  # Reads the bucket, its settings, the three roles and the OIDC provider, and may delete objects
-  # until checkDeleteUntil.
+  # Reads the bucket, its settings, the three roles and the OIDC provider, may delete objects until
+  # checkDeleteUntil, and reads the access logs and the bill.
   check-policy:
     type: aws:iam:RolePolicy
     properties:
@@ -330,6 +449,26 @@ resources:
             - Effect: Allow
               Action: iam:GetOpenIDConnectProvider
               Resource: ${github-actions-oidc.arn}
+            - Effect: Allow
+              Action:
+                - s3:GetBucketLogging
+                - s3:GetBucketTagging
+              Resource: ${cache.arn}
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+                - s3:GetBucketPolicy
+                - s3:GetLifecycleConfiguration
+                - s3:GetBucketPublicAccessBlock
+                - s3:GetBucketOwnershipControls
+                - s3:GetEncryptionConfiguration
+              Resource: ${logs.arn}
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: ${logs.arn}/*
+            - Effect: Allow
+              Action: ce:GetCostAndUsage
+              Resource: "*"
     options:
       provider: ${aws}
 
@@ -378,3 +517,4 @@ outputs:
   writerRoleArn: ${writer.arn}
   readerRoleArn: ${reader.arn}
   checkRoleArn: ${check.arn}
+  logsBucket: ${logs.bucket}

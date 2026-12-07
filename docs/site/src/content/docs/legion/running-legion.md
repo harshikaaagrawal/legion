@@ -1845,6 +1845,9 @@ Closing the terminal leaves the project without one, and the daemon logs
   Dispatch orders new starts within the band.
   The daemon passes over an issue that still waits on another issue.
   The daemon starts no issue from the line without a current decision.
+  The one exception is a Dispatch with no delivery-rank route, a release before the reader release.
+  There the `rank:` line gives `Dispatch has no delivery-rank route: it runs a release before the reader release`, and the daemon starts the line in the order it used before the reader release, priority first.
+  Each such read logs `delivery rank fallback` with the project, and each issue's reason says that Dispatch serves no delivery-rank route, so the line takes the order before the reader release.
   Each line gives the issue's key, place in the list, part and reason.
   The block names ten issues at most and then `and <N> more`, because a busy deployment
   queues hundreds of them; `--json` carries the sentence of every waiting issue. It reads

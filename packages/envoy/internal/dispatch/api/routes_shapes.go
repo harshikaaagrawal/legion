@@ -711,8 +711,10 @@ type credentialApproverQuery struct {
 // /api/v2/_test/agents/{session_id}/stream/publish's.
 type publishFrameQuery struct {
 	// As says what the posted bytes are: `replay` a transcript frame, `drop` an ended view,
-	// `responder` the {"responding"} body; absent, one ordinary frame.
+	// `history` an earlier page, `responder` the {"responding"} body; absent, one ordinary frame.
 	As string `query:"as"`
+	// Before selects the cursor under `as=history`. An empty body removes the answer for it.
+	Before string `query:"before"`
 }
 
 // liveWritePauseQuery is the query of GET /api/v1/artifacts/{id}/_test/live-write-pauses/{point}

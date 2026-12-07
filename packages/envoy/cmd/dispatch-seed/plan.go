@@ -424,12 +424,18 @@ func (p *seedPlan) planAsks() {
 			ask.Document = index % len(p.documents)
 		case 2:
 			ask.Issue = index % len(p.issues)
-			// A block ask names one of the documents after the specs, so no answered one is the
-			// decisions step's restore work (graphcensus.ReadRestoreWork). asks_block_id_unique
-			// holds one ask to a block, so each block ask takes a document of its own among them
-			// and, once they run out, the next paragraph of it. A scale small enough to round the
-			// documents down to one for each issue (newSizes) leaves none, and there a block ask
-			// is an ask of its issue with no block.
+			// Block asks are every tenth ask, so where briefsAndNotes is a multiple of 10, as at
+			// the tests' pairScale (0.0025) and at --scale 1, they fall on a tenth of the briefs
+			// and notes and take successive paragraphs of each: the 20 block asks of pairScale
+			// take 4 paragraphs of each of 5 of its 50, and the 8,000 of --scale 1 take 4 of each
+			// of 2,000 of its 20,000. asks_block_id_unique, which holds one ask to a block, holds
+			// all the same: two block asks on one document differ in index by a multiple of
+			// briefsAndNotes, so their quotients by it differ, and newSizes makes the asks fewer
+			// than paragraphsPerVersion times the briefs and notes at every scale (four times at
+			// --scale 1), so every quotient is below paragraphsPerVersion and the two take
+			// different paragraphs among the paragraphsPerVersion paragraphs b2 to b18. A scale
+			// small enough to round the documents down to one for each issue (newSizes) leaves
+			// none, and there a block ask is an ask of its issue with no block.
 			if briefsAndNotes > 0 {
 				ask.BlockDoc = len(p.issues) + index%briefsAndNotes
 				ask.BlockID = fmt.Sprintf("b%d", 2+(index/briefsAndNotes)%paragraphsPerVersion)

@@ -1,0 +1,7 @@
+kind: Fixed
+body: |-
+    No git that runs in the reviewer's own clone starts git's automatic maintenance any more. The reviewer's git, in a pod and on tmux, now reads `gc.auto=0` and `maintenance.auto=false` after every configuration file, beside `core.fsmonitor=false` and `core.hooksPath=/dev/null` (`workspace.ReviewGitConfig`), so a pod's reviewer is told `GIT_CONFIG_COUNT=13` where it was told 11; and `legion gh` hands the git gh runs a caller's pair that is one of those four, as it hands on the runtime's own, so a reviewer's `gh pr checkout` fetches under them too. The review clone is a repository of its own, so neither the shared clone's configuration nor the pins of the provision's git reached the reviewer's git, and in a pod a reviewer's lazy fetches of blobs started `git maintenance run --auto` and then `git gc --auto`, whose repack of the clone's 2.16 GB pack had reached 2.3 GB and was still growing when it was stopped; a detached `git gc --auto` also takes the clone's ref locks while jj exports refs in the same clone. The provision's own git already read both keys.
+    The daemon API contract gains the entry `reviewer-no-auto-maintenance`, and `runtime.kubernetes.pod.env` now refuses `GIT_CONFIG_KEY_11`, `GIT_CONFIG_VALUE_11`, `GIT_CONFIG_KEY_12` and `GIT_CONFIG_VALUE_12`, the names of a pod reviewer's two new pairs, as it refuses every name the runtime sets.
+time: 2026-12-07T13:47:19Z
+custom:
+    Issue: LINUX-2822

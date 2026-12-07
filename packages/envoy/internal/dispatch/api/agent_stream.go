@@ -120,24 +120,26 @@ func (q *agentStreamQueue) release(size int) {
 	q.size -= size
 }
 
-// replayAgentStream asks the session for its history, reporting separately whether anyone
-// answered at all. Only ErrNoResponder means nobody did: a timeout leaves the question open
-// (somebody may be there and slow), and the viewer is not told a live session cannot stream on
-// the strength of one slow answer. The wait for the answer is agentStreamReplayTimeout on the
-// server's clock, so a test that holds a replay decides when that wait ends.
+type agentStreamReplay struct {
+	frame      agentstream.Frame
+	responding bool
+	answered   bool
+}
+
+// replayAgentStream asks for the session's history within the replay deadline. A session that
+// answers with no bytes has empty history; a timeout leaves the history unknown but does not
+// prove that nobody is listening.
 func (s *server) replayAgentStream(
 	ctx context.Context, source agentstream.Source, sessionID string,
-) (agentstream.Frame, bool) {
+) agentStreamReplay {
 	replayCtx, cancel := s.clock().WithTimeout(ctx, agentStreamReplayTimeout)
 	defer cancel()
 	replay, err := source.Replay(replayCtx, sessionID)
-	if errors.Is(err, agentstream.ErrNoResponder) {
-		return nil, false
+	return agentStreamReplay{
+		frame:      replay,
+		responding: !errors.Is(err, agentstream.ErrNoResponder),
+		answered:   err == nil,
 	}
-	if err != nil {
-		return nil, true
-	}
-	return replay, true
 }
 
 // responderEvent is the stream's `responder` payload; see AgentStreamResponder in
@@ -187,9 +189,17 @@ func (s *server) publishAgentStreamFrame(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	call := testHookCall{Hook: hookPublishFrame, Session: sessionID}
-	switch as := r.URL.Query().Get("as"); as {
+	query := r.URL.Query()
+	switch as := query.Get("as"); as {
 	case "replay":
 		call.As, call.Frame = as, string(frame)
+	case "history":
+		before := soleValue(query["before"])
+		if !agentstream.ValidHistoryCursor(before) {
+			writeInvalidHistoryCursor(w, r)
+			return
+		}
+		call.As, call.Before, call.Frame = as, before, string(frame)
 	case "drop":
 		// Ends every agent view of this session as dropped, as a lost connection does. The page
 		// subscribes again, which asks the session for its replay again and rebuilds the whole

@@ -1928,14 +1928,12 @@ func (s *server) gateRouteScopes(scopes []string, handler http.HandlerFunc) http
 // (model.Credential.Cut) is answered 403 AS_OF_TOKEN_NOT_SERVED, naming the cut and the row, on
 // GET /ws/live and on every read of kind asOfNoHistory: every read but GET /api/v1/whoami and GET
 // /api/v2/me (asOfCaller) and the rows of kind answers (asOfAnswers), and next does not run: such
-// a row holds no answer at a past time, and it must not answer the token with the present. The
-// socket is refused for its cut first, since a socket delivers the present as it changes. Every
-// other caller whose credential is read-only is answered 403 READ_ONLY_TOKEN on every row that is
-// not a read (readWritesNothing), every write among them, and on GET /ws/live, and next does not
-// run. Every other request runs next as it always did: whoami and GET /api/v2/me name the token's
-// cut, and a row of kind answers answers as of it (asOfGate). The broker's verifier marks a
-// credential one of the three ways or none, never two (ciphertoken.shapeOf), so a credential is
-// held to one of the three rules.
+// a row holds no answer at a past time, and it must not answer the token with the present.
+// Every other read-only credential is refused with 403 READ_ONLY_TOKEN on every row that is
+// not a read (readWritesNothing), every live conversation read, and GET /ws/live.
+// In each case next does not run. Other requests run next: whoami and GET /api/v2/me name the
+// token's cut, and a row of kind answers answers as of it (asOfGate). The broker's verifier
+// marks a credential as at most one of these three kinds (ciphertoken.shapeOf).
 //
 // No refusal carries a WWW-Authenticate challenge, unlike a missing scope's
 // (refuseMissingScope): RFC 6750 Section 3.1 has the challenge name the scope a request needs,
@@ -1976,7 +1974,7 @@ func (s *server) refuseLimitedToken(route apiRoute, next http.HandlerFunc) http.
 			writeError(w, r, apicode.AsOfTokenNotServed, "this token reads Dispatch as of "+cutText(credential.Cut)+noPastAnswer)
 			return
 		}
-		if !read {
+		if !read || route.Read.RefuseReadOnly {
 			writeError(w, r, apicode.ReadOnlyToken, readOnlyRefusal)
 			return
 		}

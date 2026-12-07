@@ -232,6 +232,8 @@ func readOnlyAnswer(route apiRoute, token readOnlyWalkToken) string {
 		return contracts.DispatchReadOnlyToken
 	case token.cut != "" && read.AsOf != asOfAnswers && name != asOfCallerRow && name != asOfCallerV2Row:
 		return contracts.DispatchAsOfTokenNotServed
+	case read.RefuseReadOnly:
+		return contracts.DispatchReadOnlyToken
 	}
 	for _, scope := range route.OAuthScopes {
 		if !token.credential.Holds(scope) {

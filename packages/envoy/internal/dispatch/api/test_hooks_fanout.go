@@ -73,9 +73,9 @@ const (
 	testHookPartBytes = 7900
 	// testHookMaxCallBytes bounds a call's encoding. Only a published frame is long, and it is at
 	// most maxJSONRequestBytes (publishAgentStreamFrame); json.Marshal writes at most six bytes
-	// for each byte of it (a control character's \u00XX), and the call's other fields - a hook
-	// name, a session uuid, an `as` form - fit in the kilobyte beside it.
-	testHookMaxCallBytes = 6*maxJSONRequestBytes + 1024
+	// for each byte of it (a control character's \u00XX). The cursor can expand by the same
+	// factor. The rest of the call's fields fit in the kilobyte beside them.
+	testHookMaxCallBytes = 6*(maxJSONRequestBytes+contracts.AgentStreamHistoryCursorBytes) + 1024
 	// testHookMaxParts is the most parts a call can be split into: every part but the last
 	// carries at least testHookPartBytes-3 bytes, since splitTestHookCall moves a cut back to a
 	// character boundary, at most three bytes. A notification naming more is no call any
@@ -91,13 +91,13 @@ const (
 	hookPublishFrame      = "agents.publish"
 )
 
-// testHookCall is one hook and its own arguments: for hookPublishFrame the session, the `as` form
-// ("replay", "drop", "responder", or empty for a live frame) and the frame, or for the responder
-// form whether the session answers.
+// testHookCall is one hook and its arguments. The publish hook carries a session, an `as`
+// form and the frame. History takes a `before` cursor. Responder takes a boolean.
 type testHookCall struct {
 	Hook       string `json:"hook"`
 	Session    string `json:"session,omitempty"`
 	As         string `json:"as,omitempty"`
+	Before     string `json:"before,omitempty"`
 	Frame      string `json:"frame,omitempty"`
 	Responding bool   `json:"responding,omitempty"`
 }
@@ -492,6 +492,10 @@ func (s *server) runTestHook(ctx context.Context, call testHookCall) (int, []byt
 			s.writeHandlerError(answer, nil, err)
 			return answer.status, answer.body.Bytes()
 		}
+		// Every browser reset waits for this hook before clearing the test database.
+		if memory, ok := s.deps.AgentStream.(*agentstream.Memory); ok {
+			memory.ResetHistory()
+		}
 	case hookPublishFrame:
 		memory, ok := s.deps.AgentStream.(*agentstream.Memory)
 		if !ok {
@@ -501,6 +505,8 @@ func (s *server) runTestHook(ctx context.Context, call testHookCall) (int, []byt
 		switch call.As {
 		case "replay":
 			memory.SetReplay(call.Session, agentstream.Frame(call.Frame))
+		case "history":
+			memory.SetHistory(call.Session, call.Before, agentstream.Frame(call.Frame))
 		case "drop":
 			memory.Drop(call.Session)
 		case "responder":

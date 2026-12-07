@@ -19,9 +19,9 @@ import {
   createIssue,
   createProject,
   disconnectLiveSockets,
-  dropAgentStreamViewers,
   listAgentMessages,
   publishAgentStreamFrame,
+  rebuildThroughResubscribe,
   replyToMessageDelivery,
   setAgentStreamResponder,
 } from "./api";
@@ -362,19 +362,6 @@ async function expectNewestTurnAboveComposer(page: Page): Promise<void> {
       return layout.newestBottom <= layout.composerTop && layout.newestBottom > layout.threadTop;
     })
     .toBe(true);
-}
-
-/** A rebuild of the whole transcript, the way a reader meets one. The agent subscription carries
- * no cursor, so its dropped relay viewer ends as `dropped`; the page resubscribes that view on the
- * same live socket and asks the session for its replay again. `publishAgentStreamFrame` sets what
- * that next subscription is answered with rather than pushing into the open one, so `next` is in
- * place before the viewer is dropped. */
-async function rebuildThroughResubscribe(
-  sessionID: string,
-  next: Record<string, unknown>
-): Promise<void> {
-  await publishAgentStreamFrame(sessionID, next, "replay");
-  await dropAgentStreamViewers(sessionID);
 }
 
 /** What a phone's keyboard leaves of the `iphone` project's 664 px page: about half of it. */
@@ -1110,7 +1097,7 @@ const NOT_ANSWERING =
  *  `web/src/features/agent-view/AgentConversationPage.tsx`. A transcript with no turn says
  *  `NOT_ANSWERING` in its empty slot instead. */
 const NOT_ANSWERING_ABOVE_TURNS =
-  "This session is not answering the live view: its plugin does not stream its conversation, or the session is no longer running. Only the messages Dispatch keeps show here until it answers.";
+  "This session is not answering the live view: its plugin does not stream its conversation, or the session is no longer running. No new turns arrive until it answers.";
 
 /** What the live view says, in the empty transcript or above its turns alike, of a session the
  *  registry holds as unresponsive, word for word: alone while the relay still hears it, or after
@@ -2323,11 +2310,8 @@ test("a transcript shorter than the viewport shows no Jump to latest, and the co
   }
 });
 
-// The live stream carries no cursor, so a reconnect rebuilds the whole transcript from the
-// session's replay, and the session answers newest-first inside a budget: the rebuild routinely
-// drops the oldest turns, the ones a reader reading history is sitting on. What the reader keeps
-// is the turn they were reading, where it was on their screen - holding the scroll offset would
-// hold a number that means another turn entirely once the turns above it are gone.
+// A reconnect may bring a replay that no longer includes the oldest turns. The view keeps those
+// turns and leaves the reader on the same turn and pixel as new turns arrive.
 test("a rebuilt transcript keeps a scrolled-back reader on the turn they were reading", async ({
   browser,
 }) => {
@@ -2362,14 +2346,10 @@ test("a rebuilt transcript keeps a scrolled-back reader on the turn they were re
     );
     await expect(page.getByText("Written while they were away.")).toBeVisible();
 
-    // It really is a shorter transcript: the eight oldest turns are not in the page at all, so
-    // the reader's old offset now lands eight turns further down the conversation.
-    await expect(page.getByText("Turn 7:")).toHaveCount(0);
-    expect((await liveViewLayout(page)).threadScrollHeight).toBeLessThan(reach);
+    await expect(page.getByText("Turn 7:")).toBeVisible();
+    expect((await liveViewLayout(page)).threadScrollHeight).toBeGreaterThan(reach);
 
-    // The reader is left on the turn they were reading, at the pixel it sat at, still scrolled
-    // back. The count is what the rebuilt list says: two turns it carries that they have not
-    // seen, and nothing for the dropped ones, which they had seen and which are simply absent.
+    // The reader stays where they were. Only the two new turns count as unread.
     const after = await topmostTurn(page);
     expect(after.id).toBe(before.id);
     expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
@@ -2379,10 +2359,8 @@ test("a rebuilt transcript keeps a scrolled-back reader on the turn they were re
   }
 });
 
-// The same rebuild, with the reader's own turn gone from it: there is nowhere to put them back,
-// and the offset they were at belongs to text they never asked for. They land at the newest text
-// instead, following again, with nothing left to catch up on.
-test("a rebuilt transcript that dropped the reader's turn lands them at the newest text", async ({
+// Even when the latest replay does not include the reader's own turn, the mounted view keeps it.
+test("a smaller replay keeps the reader's turn when the session no longer replays it", async ({
   browser,
 }) => {
   const dropped: FakeSession = { ...planner, session_id: "01a0e0c1-0000-7000-8000-00000000a008" };
@@ -2397,24 +2375,25 @@ test("a rebuilt transcript that dropped the reader's turn lands them at the newe
       .getByText("Turn 12:")
       .evaluate((element) => element.scrollIntoView({ block: "start" }));
     await expect(page.getByTestId("jump-to-latest")).toHaveText("Jump to latest");
+    const before = await topmostTurn(page);
 
-    // This reconnect is answered with an entirely later window - Turn 20 on - which still
-    // scrolls, so landing at its end is a place the view had to go to, not the only place there
-    // was.
-    await rebuildThroughResubscribe(dropped.session_id, rebuiltReplay(dropped.session_id, 20));
-    await expect(page.getByText("Turn 12:")).toHaveCount(0);
-    await expectNewestTurnAboveComposer(page);
-    await expect(page.getByTestId("jump-to-latest")).toHaveCount(0);
+    await rebuildThroughResubscribe(
+      dropped.session_id,
+      rebuiltReplay(dropped.session_id, 20, [liveTurn(1, 41, "New after the drop.", false)])
+    );
+    await expect(page.getByText("New after the drop.")).toBeVisible();
+    await expect(page.getByText("Turn 12:")).toBeVisible();
+    const after = await topmostTurn(page);
+    expect(after.id).toBe(before.id);
+    expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId("jump-to-latest")).toHaveText("Jump to latest · 1 new");
   } finally {
     await context.close();
   }
 });
 
-// The other half of a rebuild: the reader was at the live end when it landed. The replay drops
-// the oldest turns and carries two written while the connection was down, so a view that held
-// its `scrollTop` would sit short of the end with the newest text below the fold. Then the half
-// that matters as much: what the rebuild did is over, and the reader's next scroll back is
-// theirs alone - no compensation, the hook's or the browser's, may be read into it.
+// A reader at the live end follows new turns that arrive in a replay. After that, the reader
+// must still be able to scroll back without the view pulling them to the end.
 test("a rebuilt transcript leaves a reader who was at the live end at the live end, and still sees their next scroll back", async ({
   browser,
 }) => {
@@ -2439,9 +2418,7 @@ test("a rebuilt transcript leaves a reader who was at the live end at the live e
     );
     await expect(page.getByText("And the one after it.")).toBeVisible();
 
-    // Eight turns shorter at the top and two longer at the foot: the offset the reader had is a
-    // place well short of the end of what came back.
-    await expect(page.getByText("Turn 7:")).toHaveCount(0);
+    await expect(page.getByText("Turn 7:")).toBeVisible();
     await expectNewestTurnAboveComposer(page);
     await expect(jump).toHaveCount(0);
 

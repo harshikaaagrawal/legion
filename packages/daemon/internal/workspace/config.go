@@ -233,7 +233,15 @@ type Workspace struct {
 // is older. So no process provisioning starts holds a lock of the clone once it has returned. git
 // would read GIT_CONFIG_PARAMETERS (its `-c`) after the pins, so no process provisioning starts
 // inherits it.
-var pinnedGitConfig = [][2]string{{"core.hooksPath", "/dev/null"}, {"gc.auto", "0"}, {"maintenance.auto", "false"}}
+var pinnedGitConfig = slices.Concat([][2]string{{"core.hooksPath", "/dev/null"}}, noAutoMaintenance)
+
+// noAutoMaintenance is the git configuration under which a git starts none of git's automatic
+// maintenance, no `git maintenance run --auto` and no `git gc --auto`, whatever the repository's own
+// gc.auto, gc.autoPackLimit or maintenance.auto say, when git reads it after every file. Every
+// process provisioning starts reads it among the pins (pinnedGitConfig), a reviewer's git reads it
+// in its own clone (ReviewGitConfig), and an issue pod's clone holds it in its own configuration
+// (configureIssueCloneMaintenance).
+var noAutoMaintenance = [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}
 
 // transportEnvironment is set on every process provisioning starts before the command's own
 // environment: git reaches a remote over https alone, so a url.<base>.insteadOf the tree wrote
@@ -1081,7 +1089,7 @@ func configureCloneReads(ctx context.Context, run Runner, cloneDir string) error
 // Jujutsu command from starting automatic maintenance in its issue pod. The tmux shared clone is
 // intentionally unchanged.
 func configureIssueCloneMaintenance(ctx context.Context, run Runner, cloneDir string) error {
-	return replaceCloneConfig(ctx, run, cloneDir, [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}}, nil)
+	return replaceCloneConfig(ctx, run, cloneDir, noAutoMaintenance, nil)
 }
 
 // replaceCloneConfig sets each of pairs in cloneDir's own configuration, in order, with env and

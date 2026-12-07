@@ -1,0 +1,15 @@
+kind: Changed
+body: |-
+  A daemon whose Dispatch serves no delivery-rank route (a Dispatch release before the reader
+  release, which answers the route 404) starts its waiting line again, in the order it used before
+  the reader release: priority first (the priority Dispatch resolves, else the issue's own, else
+  its tree root's, then no priority), and within each priority the work that came back, oldest
+  first, then the new starts by the board rank of their tree root and then their own. Each such
+  read logs `delivery rank fallback` with the project, the read stays recorded unread with its
+  reason, and the daemon goes on asking, so a decision orders the line once Dispatch serves the
+  route. Each waiting issue's reason in `legion state` says that Dispatch serves no delivery-rank
+  route, so the line takes the order before the reader release. Every other read that gives no
+  current decision still starts nothing from the line.
+time: 2026-12-07T14:00:00Z
+custom:
+    Issue: LINUX-2310

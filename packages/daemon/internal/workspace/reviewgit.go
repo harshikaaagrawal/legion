@@ -153,9 +153,15 @@ exec "$real" "$@"
 }
 
 // ReviewGitConfig is the configuration a reviewer's git reads after every file: the fsmonitor
-// off, and the hooks at /dev/null.
+// off, the hooks at /dev/null, and no automatic maintenance (noAutoMaintenance). The review clone
+// is a repository of its own, so neither the shared clone's configuration nor the pins of
+// provisioning's runner (pinnedGitConfig) reach the reviewer's git, and each fetch it runs, a lazy
+// fetch of a tree or blob it first reads among them, would otherwise start `git maintenance run
+// --auto`, whose `git gc --auto` repacks the clone and takes its ref locks while jj exports refs.
+// `legion gh` keeps a caller's GIT_CONFIG pair that is one of these, whatever the caller's role
+// (cmd/legion's ghChildGitConfig), so an entry added here reaches the git gh runs.
 func ReviewGitConfig() [][2]string {
-	return [][2]string{{"core.fsmonitor", "false"}, {"core.hooksPath", "/dev/null"}}
+	return slices.Concat([][2]string{{"core.fsmonitor", "false"}, {"core.hooksPath", "/dev/null"}}, noAutoMaintenance)
 }
 
 // ReviewGitEnv is a reviewer's git environment, as NAME=value entries: no global and no system

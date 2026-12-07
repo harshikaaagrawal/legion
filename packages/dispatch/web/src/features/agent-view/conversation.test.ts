@@ -15,12 +15,15 @@ import stop from "../../../../../contracts/fixtures/agent-stream-stop.json";
 
 import {
   type AgentStreamContextFrame,
+  applyFrame,
   applyFrames,
   applyRenderableFrame,
   currentModel,
   dispatchTurns,
   EMPTY_CONVERSATION,
   isRenderableFrame,
+  mergeHistory,
+  mergeReplay,
   sessionCommands,
   sessionSettingsView,
   toThreadMessages,
@@ -34,7 +37,7 @@ function message(
   text: string,
   streaming: boolean,
   model?: string
-): AgentStreamFrame {
+): Extract<AgentStreamFrame, { kind: "message" }> {
   return {
     kind: "message",
     message: {
@@ -97,6 +100,60 @@ describe("the live conversation", () => {
     expect(state.messages).toHaveLength(1);
     expect(toThreadMessages(state)[0]?.content).toEqual([{ text: "Hello there", type: "text" }]);
     expect(state.messages[0]?.streaming).toBe(false);
+  });
+
+  test("a replay keeps the last live snapshot and its sequence bound", () => {
+    const live = applyFrame(EMPTY_CONVERSATION, message(10, "a50", 50, "Last live text", false));
+    const replayed = mergeReplay(live, [
+      message(9, "a50", 50, "Stale replay", false),
+      message(11, "a60", 60, "Unseen turn", false),
+    ]);
+    const after = applyFrame(replayed, message(9, "a50", 50, "Late frame", false));
+    expect(toThreadMessages(after).map((item) => item.content)).toEqual([
+      [{ text: "Last live text", type: "text" }],
+      [{ text: "Unseen turn", type: "text" }],
+    ]);
+  });
+
+  test("a duplicate replay reuses the conversation but a rejected snapshot advances its sequence", () => {
+    const final = message(10, "a50", 50, "Final", false);
+    const live = applyFrame(EMPTY_CONVERSATION, final);
+    expect(mergeReplay(live, [final])).toBe(live);
+    const later = mergeReplay(live, [message(12, "a50", 50, "Stale tokens", true)]);
+    expect(later.applied["m:a50"]).toBe(12);
+    expect(later.messages).toBe(live.messages);
+    expect(applyFrame(later, message(11, "a50", 50, "Lower seq", false))).toBe(later);
+  });
+
+  test("equal-time pages follow the history tie above their boundary and sort legacy ties separately", () => {
+    const newest = message(10, "a", 50, "replayed", false);
+    const older = message(1, "z", 50, "paged", false);
+    const legacy = [message(5, "r", 50, "legacy r", false), message(4, "b", 50, "legacy b", false)];
+    const tail = { ...newest, message: { ...newest.message, historyTie: `${"a".repeat(42)}A` } };
+    const head = { ...older, message: { ...older.message, historyTie: `${"Z".repeat(42)}A` } };
+    for (const order of [
+      [tail, ...legacy],
+      [...legacy, tail],
+    ]) {
+      const state = mergeHistory(mergeReplay(EMPTY_CONVERSATION, order), [head]);
+      expect(toThreadMessages(state).map(({ id }) => id)).toEqual(["z", "a", "b", "r"]);
+    }
+  });
+
+  test("an unreadable history tie does not hide a turn or change its sequence and ID fallback", () => {
+    const wrongType = message(10, "b", 50, "Latest text", false);
+    const wrongPadding = message(4, "z", 50, "Different turn", false);
+    const state = mergeReplay(EMPTY_CONVERSATION, [
+      { ...wrongType, message: { ...wrongType.message, historyTie: 42 } },
+      message(9, "b", 50, "Old text", false),
+      { ...wrongPadding, message: { ...wrongPadding.message, historyTie: `${"a".repeat(42)}B` } },
+      message(5, "c", 50, "No tie", false),
+    ]);
+    expect(toThreadMessages(state).map(({ id, content }) => ({ content, id }))).toEqual([
+      { content: [{ text: "Latest text", type: "text" }], id: "b" },
+      { content: [{ text: "No tie", type: "text" }], id: "c" },
+      { content: [{ text: "Different turn", type: "text" }], id: "z" },
+    ]);
   });
 
   test("messages are ordered by the session's own clock, not by arrival", () => {
@@ -468,6 +525,14 @@ describe("the model that produced an assistant turn", () => {
     const state = applyFrames(EMPTY_CONVERSATION, [message(1, "a10", 10, "first", false)]);
     expect(currentModel(state)).toBeUndefined();
   });
+
+  test("a fetched turn keeps its model without setting the live header's model", () => {
+    const state = mergeHistory(EMPTY_CONVERSATION, [
+      message(1, "a10", 10, "from the transcript", false, "anthropic/claude-opus-5"),
+    ]);
+    expect(state.messages[0]?.model).toBe("anthropic/claude-opus-5");
+    expect(currentModel(state)).toBeUndefined();
+  });
 });
 
 function commandsFrame(seq: number, commands: readonly AgentStreamCommand[]): AgentStreamFrame {
@@ -695,7 +760,7 @@ function contextFrame(seq: number, fields: Record<string, unknown> = {}): AgentS
 }
 
 /** A `context-cleared` frame (INFRA-4325): the session reports no window now. */
-function clearedFrame(seq: number): AgentStreamFrame {
+function clearedFrame(seq: number): Extract<AgentStreamFrame, { kind: "context-cleared" }> {
   return { kind: "context-cleared", seq, v: 1 };
 }
 

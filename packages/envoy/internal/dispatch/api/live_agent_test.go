@@ -284,13 +284,11 @@ func TestAgentStreamRearmsTheSessionAndDeliversItsReplayOnItsFirstAnswer(t *test
 	if data := client.agentFrame(t, "agent", "replay"); data != `{"v":1,"kind":"late-replay"}` {
 		t.Fatalf("the frame after the responder has data %s, want the session's replay", data)
 	}
-	// A re-arm after the session answered asks for no second replay. The view re-arms and relays
-	// the session's frames on its one goroutine, a re-arm's replay sent before the goroutine takes
-	// anything else, and the socket writes its frames in the order the view queued them. Once the
-	// view has watched the session twice more, a frame the session publishes reaches the page only
-	// behind whatever those two re-arms sent, so the page reads it next only if they sent nothing.
+	// Once the session has answered, a re-arm should only watch. Wait for both ticks to finish
+	// before publishing so any replay either tick sent would come before the live frame.
 	rearm()
 	rearm()
+	fake.AwaitArmedAt(t, "the re-arm after both watches", fake.Now().Add(agentStreamWatchInterval))
 	source.Publish(plannerSessionID, agentstream.Frame(`{"v":1,"kind":"message","seq":1}`))
 	if data := client.agentFrame(t, "agent", "frame"); data != `{"v":1,"kind":"message","seq":1}` {
 		t.Fatalf("the frame after two re-arms has data %s, want the frame the session published: a re-arm after the session answered sent the page more", data)
@@ -723,6 +721,50 @@ func (r *heldReplay) endedWith() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ended
+}
+
+func TestAgentStreamRetriesTimedOutReplayWithoutInterruptingLiveFrames(t *testing.T) {
+	t.Parallel()
+	const replayFrame = `{"v":1,"kind":"late-replay"}`
+	memory := agentstream.NewMemory()
+	memory.SetReplay(plannerSessionID, agentstream.Frame(replayFrame))
+	source := &heldReplaySource{Memory: memory, held: plannerSessionID, asked: make(chan *heldReplay, 4), release: make(chan struct{})}
+	fake := clocktest.New(time.Now())
+	rig := newLiveSocketRig(t, testServerOptions{agentStream: source, clock: fake}, nil)
+
+	client := rig.dial(t, asUser("alice"))
+	client.subscribeAgent(t, "agent", plannerSessionID)
+	initial := testwait.Receive(t, "the first replay request", source.asked)
+	fake.Set(fake.Now().Add(agentStreamReplayTimeout))
+	if data := client.agentFrame(t, "agent", "responder"); data != `{"v":1,"responding":true}` {
+		t.Fatalf("the timed-out replay sent responder data %s, want responding:true", data)
+	}
+	if err := initial.endedWith(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the first replay ended with %v, want its deadline", err)
+	}
+
+	retryAt := fake.Now().Add(agentStreamWatchInterval)
+	fake.AwaitArmedAt(t, "the first watch after the timeout", retryAt)
+	fake.Set(retryAt)
+	retry := testwait.Receive(t, "the replay retry on that watch", source.asked)
+	const liveFrame = `{"v":1,"kind":"message","seq":7}`
+	memory.Publish(plannerSessionID, agentstream.Frame(liveFrame))
+	if data := client.agentFrame(t, "agent", "frame"); data != liveFrame {
+		t.Fatalf("while the retry waited, the live frame was %s, want %s", data, liveFrame)
+	}
+
+	fake.Set(retryAt.Add(agentStreamReplayTimeout))
+	nextWatch := retryAt.Add(agentStreamWatchInterval)
+	fake.AwaitArmedAt(t, "the next watch after the retry timed out", nextWatch)
+	if err := retry.endedWith(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the retry ended with %v, want its deadline", err)
+	}
+	fake.Set(nextWatch)
+	testwait.Receive(t, "another replay retry on the next watch", source.asked)
+	close(source.release)
+	if data := client.agentFrame(t, "agent", "replay"); data != replayFrame {
+		t.Fatalf("the same subscription received replay %s, want %s", data, replayFrame)
+	}
 }
 
 // A session's replay can take up to two seconds to answer, and it is asked on the subscription's

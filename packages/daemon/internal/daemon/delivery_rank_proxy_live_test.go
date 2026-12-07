@@ -426,6 +426,9 @@ func (p *deliveryRankProof) holdAfterFree(a *rankProject, proxy *rankProxy, hold
 	return held
 }
 
+// oldDispatch runs the daemon against a Dispatch before the reader release, which answers the
+// rank route 404: the daemon records the read unread, and its line takes the order before that
+// release (record.RankReasonNoRoute), so it starts the one root waiting for the one slot.
 func (p *deliveryRankProof) oldDispatch() {
 	board := p.oldBoard()
 	a := board.project("A", rankPriority, 1)
@@ -437,12 +440,9 @@ func (p *deliveryRankProof) oldDispatch() {
 	if status != http.StatusNotFound {
 		p.t.Fatalf("base Dispatch has a delivery-rank route: HTTP %d", status)
 	}
-	a.wait("missing decision route, one ungranted slot", func(s api.State) bool {
-		return len(holders(s)) == 0 && slices.Contains(s.Admission.Waiting, newRoot.Key) && s.Admission.Rank != nil && s.Admission.Rank.Unread != nil && strings.Contains(s.Admission.Rank.Unread.Reason, "no delivery-rank route")
+	a.wait("missing decision route, the root started in the order before the reader release", func(s api.State) bool {
+		return slices.Equal(holders(s), []string{newRoot.Key}) && s.Admission.Rank != nil && s.Admission.Rank.Unread != nil && strings.Contains(s.Admission.Rank.Unread.Reason, "no delivery-rank route")
 	})
-	if got := a.issue(newRoot.Key).Status; got != "todo" {
-		p.t.Fatalf("old Dispatch sees %s as %s, not todo", newRoot.Key, got)
-	}
 }
 
 func rankRequestBody(issues ...string) map[string][]string {

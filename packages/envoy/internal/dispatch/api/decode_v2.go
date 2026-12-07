@@ -459,6 +459,8 @@ type queryField struct {
 	key   string
 	index []int
 	kind  queryFieldKind
+	// required documents presence in OpenAPI; the handler validates the cursor or value.
+	required bool
 	// scalar is the type each value is read into: the field's own, its element's, or a filter's
 	// Value's.
 	scalar reflect.Type
@@ -563,7 +565,7 @@ func (schema *v2QuerySchema) collect(typ reflect.Type, index []int) error {
 // compileQueryField reads one field's tags against its type.
 func compileQueryField(field reflect.StructField, tag string) (queryField, error) {
 	key, option, _ := strings.Cut(tag, ",")
-	compiled := queryField{key: key, comma: option == "comma"}
+	compiled := queryField{key: key, comma: option == "comma", required: field.Tag.Get("required") == "true"}
 	switch {
 	case key == "" || key == "-":
 		return queryField{}, errors.New("its query tag names no key")

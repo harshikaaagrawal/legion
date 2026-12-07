@@ -163,3 +163,43 @@ test("an empty ready press uses its echo before falling back to the empty anchor
   );
   expect(withEcho.messages.map(messageKey)).toEqual([older.id, message.id]);
 });
+
+test("turns of one host time keep the host's tie order, and a Send's echo takes its place in it", () => {
+  // The turns of the branch case in e2e/agent-view-history.e2e.ts: their ties order them neither
+  // by id nor by the sequence the view first saw each at.
+  const at = start + 50;
+  const tied = (id: string, sequence: number, tie: string): TranscriptMessage => ({
+    content: id,
+    createdAt: new Date(at),
+    id,
+    role: "assistant",
+    stream: { at, historyTie: `${tie.repeat(42)}A`, id, sequence },
+  });
+  const turns = [
+    tied("turn-20", 110, "B"),
+    tied("turn-21", 111, "b"),
+    tied("turn-22", 112, "a"),
+    tied("turn-24", 114, "A"),
+  ];
+  const message: KeyedMessage = { content: "Send", id: sendRowId("press"), role: "user" };
+  const echo = { at, historyTie: `${"M".repeat(42)}A`, id: "echo of the Send", sequence: 113 };
+  const local = new Map([[message.id, { message, stream: echo }]]);
+  for (const order of permutations(turns)) {
+    const context = order.map(({ id }) => id).join(", ");
+    const placed = placeSendRows(null, order, new Map(), new Set(), true);
+    expect(placed.messages.map(messageKey), context).toEqual([
+      "turn-24",
+      "turn-20",
+      "turn-22",
+      "turn-21",
+    ]);
+    const sent = placeSendRows(null, order, local, new Set(), true);
+    expect(sent.messages.map(messageKey), context).toEqual([
+      "turn-24",
+      "turn-20",
+      message.id,
+      "turn-22",
+      "turn-21",
+    ]);
+  }
+});

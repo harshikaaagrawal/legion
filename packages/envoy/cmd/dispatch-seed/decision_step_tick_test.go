@@ -14,21 +14,20 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/docs/docstest"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
-	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
 )
 
-// TestTheFirstDecisionsStepTickLeavesEverySeededAskAsTheSeedWroteIt holds the seeded asks to the
-// first tick of the decisions step, which a server with no test hook runs as it starts to listen
-// (cmd/dispatch's go decisionStep.Run, docs.DecisionStep.Tick). The step is given a document
-// service over the test database (UseDocuments), as the server gives it its own, so the tick runs
-// the third phase, the restore and the conversion (RestoreAndConvert), wherever the count its
+// assertTheFirstDecisionsStepTickLeavesEverySeededAskAsTheSeedWroteIt holds the asks seeded in
+// database to the first tick of the decisions step, which a server with no test hook runs as it
+// starts to listen (cmd/dispatch's go decisionStep.Run, docs.DecisionStep.Tick). The step is given
+// a document service over database (UseDocuments), as the server gives it its own, so the tick
+// runs the third phase, the restore and the conversion (RestoreAndConvert), wherever the count its
 // probe takes finds work for them. No process is registered, so that tick is also the step's final
 // catch-up pass (phase 2): on a seeded database its window opens at the first event
 // (catchUpWindowOpens), and it states each ask event that no tuple of the ask's node names unless
 // the node's newest answer_state names a newer event (applyCaughtUpEvent). A node whose answer
 // state the server's own writers stated (an ask's create and transitions, or
 // graphcensus.BackfillAsks over a row that named no node) names an event the catch-up reads as
-// stated or newer, so the tick leaves the ask as it is. A seeded ask must read the same. The test
+// stated or newer, so the tick leaves the ask as it is. A seeded ask must read the same. The check
 // reads the seeded asks' rows and nodes before and after the tick, not only their states: the tick
 // must append no tuple to an ask's node (followed_by among them), leave every ask's node, every
 // asks row and every ask_followers row whole as the seed wrote it, and so every ask in the state
@@ -37,19 +36,21 @@ import (
 // server rewrote under it, and the repair's interval pass reads and logs the closed issues again
 // every api.IssueAskRepairInterval.
 //
+// It reads database as the seed left it, so TestSeedAtASmallScale runs it on its second database
+// before the checks that change rows there.
+//
 // A pass also requires that count (DecisionStep.Owed) to find nothing left for the restore and the
-// conversion, in each of its parts. A restore that fails rolls its issue back, so it leaves every
-// digest the test reads equal to the one before the tick, and only the count shows the work the
-// step left, which it takes up and logs again on every tick and /healthz answers as
-// decisions_step_owed.
+// conversion, in each of its parts. A failed restore rolls its issue back and leaves every digest
+// the check reads equal to the one before the tick, so the digests do not show it. Such a restore
+// logs at level ERROR (DecisionStep.Tick), which the check refuses. The tick takes the step's count
+// before its restore runs, so the count, whose sum /healthz answers as decisions_step_owed, shows
+// the work such a restore left, which a restore that wrote nothing and logged nothing would leave
+// too.
 //
 // kept for one release: decisions-step
-func TestTheFirstDecisionsStepTickLeavesEverySeededAskAsTheSeedWroteIt(t *testing.T) {
-	t.Parallel()
+func assertTheFirstDecisionsStepTickLeavesEverySeededAskAsTheSeedWroteIt(t *testing.T, database *store.Store) {
+	t.Helper()
 	ctx := context.Background()
-	database := storetest.Open(t)
-	seedAtOnce(t, pairScale, database)
-
 	before := readSeededAskStates(t, database)
 	shapes := map[string]int{}
 	for _, shape := range before {
@@ -57,7 +58,7 @@ func TestTheFirstDecisionsStepTickLeavesEverySeededAskAsTheSeedWroteIt(t *testin
 	}
 	for _, shape := range []string{"answered", "resolved/resolved", "resolved/withdrawn"} {
 		if shapes[shape] == 0 {
-			t.Fatalf("the seed wrote no %s ask at scale %v, so this test proves nothing of it; it wrote %v", shape, pairScale, shapes)
+			t.Fatalf("the seed wrote no %s ask at scale %v, so this check proves nothing of it; it wrote %v", shape, pairScale, shapes)
 		}
 	}
 	footprint := readSeededAskFootprint(t, database)

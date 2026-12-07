@@ -143,11 +143,8 @@ const NOT_ANSWERING_WHY =
  *  the registry's sentence where its last list says the session is silent too (`silenceTexts`). */
 export const NOT_ANSWERING_EMPTY_TEXT = `${NOT_ANSWERING_WHY} Nothing appears here until it answers.`;
 
-/** The line above a transcript that holds turns while the relay hears nobody from the session:
- *  what shows is what Dispatch keeps, and nothing the session streams arrives until it answers.
- *  Alone, or before the registry's sentence where its last list says the session is silent too
- *  (`silenceTexts`). */
-export const NOT_ANSWERING_NOTICE = `${NOT_ANSWERING_WHY} Only the messages Dispatch keeps show here until it answers.`;
+/** What the transcript says while the relay hears nobody but the view still holds turns. */
+export const NOT_ANSWERING_NOTICE = `${NOT_ANSWERING_WHY} No new turns arrive until it answers.`;
 
 /** What the transcript says, in its empty slot and above its turns alike, while the registry's
  *  last list holds the session as unresponsive - alone, or after the relay's text where the relay
@@ -190,11 +187,9 @@ const LIST_FACT_TEXT: Record<ListFact, string> = {
  * view is open reads as silent once the first of them notices. Where both hold, the texts name
  * each, the relay's reason first, since it is the one that says nothing streams, and then the
  * registry's sentence: each source's words are its own, so neither is folded into the other's
- * and neither hides it. The relay's two texts differ in what they say shows until the session
- * answers: nothing, or what Dispatch keeps. `relaySilent` is the relay's last answer, not the
- * socket, which a reconnect leaves in place until the relay answers again, so a lost socket takes
- * back no text the view showed; and `listFact` is the registry's last list, so a failed read of it
- * takes back none either.
+ * and neither hides it. The relay uses different texts for an empty transcript and one with turns.
+ * The relay's last answer stands through a reconnect until the relay answers again.
+ * The registry's last list also stands through a failed read.
  */
 function silenceTexts(
   relaySilent: boolean,
@@ -277,7 +272,7 @@ export function AgentConversationPage({
   const pinned = usePinnedAgents().includes(sessionId);
   const writePin = useAgentPinWrite();
 
-  const { conversation, hasReplayOrCommands, replayedIds, replays, responding, status } =
+  const { conversation, hasReplayOrCommands, history, replayedIds, replays, responding, status } =
     useAgentStream(sessionId);
   const { turn } = conversation;
   let stopUnavailable: string | undefined;
@@ -309,9 +304,7 @@ export function AgentConversationPage({
   // ended - so the relay's texts name what may be true of the session rather than telling their
   // reader to upgrade, and the list's texts say only what the list shows. The relay keeps asking
   // and the registry is read again on its poll, so a session that answers again turns this
-  // around without a reload, and the wording stays neutral until either says it is silent. A
-  // resumed session answers with the conversation since its process started, so the empty
-  // slot's text is also what a reader sees until such a session takes its next turn.
+  // around without a reload, and the wording stays neutral until either says it is silent.
   const texts = silenceTexts(responding === false, listFact);
   // The model and thinking level the session runs now (INFRA-195), next to its title: what its
   // newest `settings` frame reports, or, for a session that reports none, the most recent
@@ -622,6 +615,7 @@ export function AgentConversationPage({
           empty={texts?.empty ?? NOTHING_YET_TEXT}
           firstScreenReady={replays > 0 || status === "not-answering" || status === "unavailable"}
           front={front}
+          history={history}
           modes={modes}
           notice={texts?.notice}
           onPickMode={setPicked}

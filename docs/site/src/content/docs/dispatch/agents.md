@@ -473,6 +473,26 @@ If a different row holds focus, it keeps focus.
   thread: **Sending…**, then, past 30 seconds, **Still sending** with **Stop trying**. A refused or
   stopped one shows the reason with **Retry** and **Discard**. Once Dispatch makes it, the stored
   message takes its place. The agent's row on the Agents page shows the same turns.
+- The live view starts with the newest turns the session can replay.
+  If the session's transcript starts earlier, choose **Load earlier turns** above the first turn.
+  Each press adds one page above the turns shown and keeps your place.
+  If a request fails, choose **Load earlier turns** again.
+  You can read turns from before a compaction if the host still has them.
+  The control goes away at the first turn.
+  While the view is open, reconnecting to the same conversation keeps the turns it showed.
+  If turns are missing between those turns and the latest replay, the view loads them from the host.
+  If the session restarts and writes turns before it can stream them, the open view requests a new replay.
+  If a live turn arrives before the first replay, **Load earlier turns** waits for the session's reply.
+  If a replay has no turns, the next live turn or page can reveal a gap.
+  If a page fails, choose **Retry missing turns** at the gap, just above the first turn after it.
+  The view removes the notice as soon as any page shows there are no more missing turns there,
+  even a page you read with **Load earlier turns** at the top.
+  If the reconnecting session cannot send those turns, the view marks the possible gap in the
+  same place without a load button.
+  If Oh My Pi clears the conversation or switches branches, the view replaces the old streamed turns.
+  Messages sent through Dispatch and any unsent text stay in the view.
+  If the session runs an older plugin, the view says it cannot send earlier turns.
+  You can still send messages and see new replies.
 - The live views you open stay open behind you. The one you are looking at is live; the one you
   left stays live for 30 seconds, in case you come straight back; the rest sleep, holding nothing
   — no connection to the session, and no conversation drawn. Each keeps the text you have not sent
@@ -564,10 +584,10 @@ Ten things it shows differently, or cannot show at all:
   It shows as `[image]`, as it does for an Oh My Pi session.
 
 - **A resumed session.**
-  The view holds the conversation since the session's process started, as an Oh My Pi session's
-  does.
-  Claude Code hands a mod no row ids for anything before that, so `claude --resume` starts the
-  view empty and it fills from the next turn on.
+  A Claude Code session that restarts with `claude --resume` replays the newest turns from its own transcript.
+  Use **Load earlier turns** to read the rest of the conversation that the host keeps.
+  Dispatch does not store either the replay or the earlier pages.
+  It still keeps messages and replies sent through Dispatch.
 
 ## How Dispatch shows an agent
 

@@ -160,8 +160,9 @@ const reviewJJConfig = "jj-config.toml"
 // reviewProvisionEnv is what the git of ProvisionReviewClone's init, fetches, head and checkout
 // reads besides the runner's pins: no global or system configuration, the four pack settings
 // (packWindowConfig), which that git reads from nowhere else, since it skips the image's
-// /etc/gitconfig and its runner removes the role environment's pairs, the fsmonitor off and no
-// hook, and the file transport alone, the shared clone being a local path.
+// /etc/gitconfig and its runner removes the role environment's pairs, the reviewer's own pairs
+// (ReviewGitConfig: the fsmonitor off, and no hook and no automatic maintenance, which the pins
+// set again), and the file transport alone, the shared clone being a local path.
 var reviewProvisionEnv = append(ReviewGitEnv(slices.Concat(packWindowConfig, ReviewGitConfig())), "GIT_ALLOW_PROTOCOL=file")
 
 // reviewInspectEnv is reviewProvisionEnv for a git that only reads what the review clone holds: it

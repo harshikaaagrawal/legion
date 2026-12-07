@@ -441,9 +441,11 @@ func startedWaits(rows map[string]Row, issues []record.Issue, started map[string
 // tellStalledTrees), which takes the words of this judgement rather than walking the project's
 // issues again. The caller's clock decides whether a root still lingers and whether a decision
 // with hidden inputs has expired. When the stored rank cannot order this line, JudgeLine keeps
-// Waiting's order and records why in the facts. A decision orders it only while it was read for
-// the line's keys in their parts, the returned keys in the line's own order, its holders and the
-// issues that wait for a slot now (SlotWaiters).
+// Waiting's order and records why in the facts, but for one unread state: where Dispatch answered
+// that it serves no delivery-rank route (record.RankReasonNoRoute), the line takes the order the
+// daemon gave it before the reader release (record.LineBeforeRank, record.LineFacts.RankFallback).
+// A decision orders it only while it was read for the line's keys in their parts, the returned
+// keys in the line's own order, its holders and the issues that wait for a slot now (SlotWaiters).
 //
 // It is the one place the line is judged: admission's own pass (admit's promoteHolds), the
 // projected state and the controller tick's read of what the project waits on all come through
@@ -479,11 +481,15 @@ func JudgeLine(ctx context.Context, tx pgx.Tx, store record.Store, project strin
 	if err != nil {
 		return rows, facts, nil, nil, err
 	}
-	facts.RankCurrent, facts.RankReason = false, ""
+	facts.RankCurrent, facts.RankFallback, facts.RankReason = false, false, ""
 	decision := facts.RankState.Decision
 	switch {
 	case facts.RankState.Unread != nil:
 		facts.RankReason = facts.RankState.Unread.Reason
+		// The one unread state whose line still moves: Dispatch serves no delivery-rank route.
+		if facts.RankReason == record.RankReasonNoRoute {
+			line, facts.RankFallback = record.LineBeforeRank(issues, line, facts), true
+		}
 	case decision == nil:
 		facts.RankReason = record.RankReasonNoDecision
 	case decision.Project != project:

@@ -1,5 +1,6 @@
-/** These rows read real code colours and clipboard text, document-room updates, indexed
- * search hits and streamed agent turns. A stub cannot prove these browser/process effects.
+/** These rows read real code colours, the keyboard focus and clipboard text, document-room
+ * updates, indexed search hits and streamed agent turns. A stub cannot prove these
+ * browser/process effects.
  * @stack real the document room's updates, the search index's hits and the agent stream's
  * turns, each drawn with its code coloured */
 import { setLiveSessions } from "./agents";
@@ -14,6 +15,7 @@ import {
 } from "./api";
 import { codeSamples as samples } from "./code-samples";
 import { documentEditor, openSpec, placeCaret } from "./editor";
+import { tabTo } from "./focus";
 import { modKey } from "./keyboard-palette";
 import { frontLiveView } from "./live-views";
 import {
@@ -22,7 +24,7 @@ import {
   referenceSession,
   SESSION_ID,
 } from "./reference-surfaces";
-import { expect, type Locator, type Page, test } from "./test";
+import { type BrowserContext, expect, type Locator, type Page, test } from "./test";
 import { asUser } from "./users";
 
 /** What `watchPlainWrites` counted on the page. */
@@ -99,6 +101,31 @@ async function checkCode(page: Page, scope: Locator): Promise<void> {
   }
 }
 
+/** Writes `body` as a comment or a message on `issueKey`, opens the issue's conversation and
+ *  returns the comment, expanded, or the message there. */
+async function openConversationBody(
+  page: Page,
+  issueKey: string,
+  surface: "comment" | "message",
+  body: string
+): Promise<Locator> {
+  if (surface === "comment") {
+    const comment = await createComment(issueKey, { body });
+    await page.goto(`/issues/${issueKey}/conversation`);
+    return expandedComment(page, comment.id);
+  }
+  const message = await createMessage(issueKey, { body });
+  await page.goto(`/issues/${issueKey}/conversation`);
+  return conversationTurn(page, "message", message.id);
+}
+
+/** Asks `question` on `issueKey`, opens the ask's page and returns the ask there. */
+async function openAsk(page: Page, issueKey: string, question: string): Promise<Locator> {
+  const ask = await createAsk(issueKey, { question });
+  await page.goto(`/issues/${issueKey}/asks/${ask.id}`);
+  return page.getByTestId("main-content").getByTestId(`ask-${ask.id}`);
+}
+
 for (const surface of ["document", "version", "comment", "ask", "message", "agent"] as const) {
   // SLOW(>=2s): draws sixteen grammars in two themes and copies each rendered block.
   test(`code keeps its text and language colours in a ${surface}`, async ({ page, context }) => {
@@ -113,18 +140,10 @@ for (const surface of ["document", "version", "comment", "ask", "message", "agen
     } else if (surface === "version") {
       await page.goto(`/issues/${issue.key}/artifact/spec?v=1`);
       scope = page.getByRole("region", { name: "Document version 1" });
-    } else if (surface === "comment") {
-      const comment = await createComment(issue.key, { body: markdown });
-      await page.goto(`/issues/${issue.key}/conversation`);
-      scope = await expandedComment(page, comment.id);
+    } else if (surface === "comment" || surface === "message") {
+      scope = await openConversationBody(page, issue.key, surface, markdown);
     } else if (surface === "ask") {
-      const ask = await createAsk(issue.key, { question: markdown });
-      await page.goto(`/issues/${issue.key}/asks/${ask.id}`);
-      scope = page.getByTestId("main-content").getByTestId(`ask-${ask.id}`);
-    } else if (surface === "message") {
-      const message = await createMessage(issue.key, { body: markdown });
-      await page.goto(`/issues/${issue.key}/conversation`);
-      scope = conversationTurn(page, "message", message.id);
+      scope = await openAsk(page, issue.key, markdown);
     } else {
       await publishAgentStreamFrame(
         SESSION_ID,
@@ -327,16 +346,23 @@ function documentSearchMarks(page: Page): Promise<string[]> {
   });
 }
 
-// SLOW(>=2s): a document opened from a search, its colours held back until the term is marked.
-test("a document opened from search keeps the term marked inside code once its colours arrive", async ({
-  page,
-  context,
-}) => {
+/** Holds each load of the highlighter's worker script until the function it returns is called,
+ *  so a page draws its code plain until then. */
+async function holdHighlighterWorker(context: BrowserContext): Promise<() => void> {
   const { promise: workerHeld, resolve: releaseWorker } = Promise.withResolvers<void>();
   await context.route("**/assets/code-highlighting.worker-*.js", async (route) => {
     await workerHeld;
     await route.continue();
   });
+  return releaseWorker;
+}
+
+// SLOW(>=2s): a document opened from a search, its colours held back until the term is marked.
+test("a document opened from search keeps the term marked inside code once its colours arrive", async ({
+  page,
+  context,
+}) => {
+  const releaseWorker = await holdHighlighterWorker(context);
   await createProject({ key: "CORE", name: "Core" });
   const issue = await createIssue({
     project: "CORE",
@@ -396,3 +422,204 @@ test("every known block is coloured when the highlighter's first load is slow", 
     releaseChunk();
   }
 });
+
+/** A Python line far wider than its box: a block that scrolls sideways is a Tab stop. */
+const wideCode = `widths = [${Array.from({ length: 120 }, (_, index) => index).join(", ")}]`;
+/** Sixty short paragraphs, enough that the conversation scrolls; then a paragraph that ends in a
+ *  link, the Tab stop before the wide block; then the block. */
+const wideMarkdown = [
+  ...Array.from({ length: 60 }, (_, index) => `Line ${index + 1}.`),
+  "Read [the guide](https://example.com/guide)",
+  `\`\`\`python\n${wideCode}\n\`\`\``,
+].join("\n\n");
+
+/** The window's scroll position and the scroll top of each ancestor of `block` that scrolls,
+ *  from the block outwards. */
+function scrollPositions(block: Locator): Promise<string[]> {
+  return block.evaluate((element) => {
+    const positions = [`window ${window.scrollY}`];
+    for (let node = element.parentElement; node !== null; node = node.parentElement) {
+      if (node.scrollHeight > node.clientHeight) {
+        positions.push(`${node.localName} ${node.scrollTop}`);
+      }
+    }
+    return positions;
+  });
+}
+
+/** Scrolls the window and each ancestor of `block` that scrolls back to their tops, then reads
+ *  the block's top and the bottom edge of the view it stands in: its nearest scrolling
+ *  ancestor's, cut at the window's, or the window's where the page itself scrolls. */
+function scrollToTops(block: Locator): Promise<{ blockTop: number; viewBottom: number }> {
+  return block.evaluate((element) => {
+    let nearest: Element | undefined;
+    for (let node = element.parentElement; node !== null; node = node.parentElement) {
+      if (node.scrollHeight > node.clientHeight) {
+        node.scrollTop = 0;
+        nearest ??= node;
+      }
+    }
+    window.scrollTo(0, 0);
+    const box =
+      nearest === undefined || nearest === document.scrollingElement
+        ? undefined
+        : nearest.getBoundingClientRect();
+    return {
+      blockTop: element.getBoundingClientRect().top,
+      viewBottom: Math.min(box?.bottom ?? window.innerHeight, window.innerHeight),
+    };
+  });
+}
+
+for (const surface of ["comment", "message", "ask"] as const) {
+  // SLOW(>=2s): opens a comment, a message or an ask, its highlighter held while a reader works in a wide block.
+  test(`a reader on a wide code block in a ${surface} keeps its focus, its sideways scroll and a selection as its colours arrive`, async ({
+    page,
+    context,
+  }) => {
+    const releaseWorker = await holdHighlighterWorker(context);
+    try {
+      await createProject({ key: "CORE", name: "Core" });
+      const issue = await createIssue({
+        project: "CORE",
+        title: "Focus on wide code",
+        spec: "Spec.",
+      });
+      const scope =
+        surface === "ask"
+          ? await openAsk(page, issue.key, wideMarkdown)
+          : await openConversationBody(page, issue.key, surface, wideMarkdown);
+      const block = scope.locator('pre[data-language="python"]');
+      await expect(block.locator("code")).toHaveText(wideCode);
+      await expect(block.locator(".proof-code-token")).toHaveCount(0);
+      await scope.getByRole("link", { name: "the guide" }).focus();
+      await tabTo(page, block, "the wide code block", 1);
+      for (let press = 0; press < 8; press += 1) await page.keyboard.press("ArrowRight");
+      const scrollLeft = await settledScrollLeft(block);
+      expect(scrollLeft, "the arrow keys scrolled the wide block sideways").toBeGreaterThan(0);
+      // Selects the code's first word with a range on its text, which leaves the focus where it is.
+      await block.locator("code").evaluate((code) => {
+        const text = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode();
+        if (text === null) throw new Error("the code block has no text");
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, "widths".length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      });
+      expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("widths");
+      await expect(block).toBeFocused();
+      // With the block out of view, a focus that scrolled to it would change the positions below.
+      const { blockTop, viewBottom } = await scrollToTops(block);
+      expect(blockTop, "the wide code block is below the view").toBeGreaterThanOrEqual(viewBottom);
+      const scrolled = await scrollPositions(block);
+      releaseWorker();
+      await expect(block.locator(".proof-code-token").first()).toBeAttached();
+      await expect(block).toBeFocused();
+      expect(await scrollPositions(block)).toEqual(scrolled);
+      expect(await settledScrollLeft(block), "the block's sideways scroll once coloured").toBe(
+        scrollLeft
+      );
+      expect(
+        await page.evaluate(() => window.getSelection()?.toString() ?? ""),
+        "the reader's selection once the block is coloured"
+      ).toBe("widths");
+    } finally {
+      releaseWorker();
+    }
+  });
+}
+
+/** The block's sideways scroll once it has stopped moving: a key's scroll can animate, so this
+ *  reads it each frame until three frames in a row give the same value. */
+function settledScrollLeft(block: Locator): Promise<number> {
+  return block.evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        let last = -1;
+        let same = 0;
+        const read = () => {
+          const now = element.scrollLeft;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 3) resolve(now);
+          else requestAnimationFrame(read);
+        };
+        requestAnimationFrame(read);
+      })
+  );
+}
+
+for (const surface of ["comment", "message"] as const) {
+  // SLOW(>=2s): opens a comment or a message, its highlighter held while the reader scrolls a wide block.
+  test(`a wide code block keeps the reader's sideways scroll in a ${surface} as its colours arrive`, async ({
+    page,
+    context,
+  }) => {
+    const releaseWorker = await holdHighlighterWorker(context);
+    try {
+      await createProject({ key: "CORE", name: "Core" });
+      const issue = await createIssue({
+        project: "CORE",
+        title: "Scroll wide code",
+        spec: "Spec.",
+      });
+      const scope = await openConversationBody(page, issue.key, surface, wideMarkdown);
+      const block = scope.locator('pre[data-language="python"]');
+      await expect(block.locator("code")).toHaveText(wideCode);
+      await expect(block.locator(".proof-code-token")).toHaveCount(0);
+      await scope.getByRole("link", { name: "the guide" }).focus();
+      await tabTo(page, block, "the wide code block", 1);
+      for (let press = 0; press < 8; press += 1) await page.keyboard.press("ArrowRight");
+      const scrolled = await settledScrollLeft(block);
+      expect(scrolled, "the arrow keys scrolled the wide block sideways").toBeGreaterThan(0);
+      releaseWorker();
+      await expect(block.locator(".proof-code-token").first()).toBeAttached();
+      expect(await settledScrollLeft(block), "the block's sideways scroll once coloured").toBe(
+        scrolled
+      );
+    } finally {
+      releaseWorker();
+    }
+  });
+}
+
+for (const surface of ["comment", "message"] as const) {
+  // SLOW(>=2s): opens a comment or a message, its highlighter held while the reader selects code.
+  test(`a reader's selection inside a code block in a ${surface} stays as its colours arrive`, async ({
+    page,
+    context,
+  }) => {
+    const releaseWorker = await holdHighlighterWorker(context);
+    try {
+      await createProject({ key: "CORE", name: "Core" });
+      const issue = await createIssue({ project: "CORE", title: "Select code", spec: "Spec." });
+      const scope = await openConversationBody(page, issue.key, surface, wideMarkdown);
+      const code = scope.locator('pre[data-language="python"] code');
+      await expect(code).toHaveText(wideCode);
+      await expect(code.locator(".proof-code-token")).toHaveCount(0);
+      await code.scrollIntoViewIfNeeded();
+      // The code is attached, visible and scrolled into view above, so its box reads once.
+      const box = await code.boundingBox();
+      if (box === null) throw new Error("the code block has no box");
+      await page.mouse.move(box.x + 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 5 });
+      await page.mouse.up();
+      const selected = await page.evaluate(() => window.getSelection()?.toString() ?? "");
+      expect(
+        wideCode.startsWith(selected) && selected.length > 0,
+        `"${selected}" starts the code`
+      ).toBe(true);
+      releaseWorker();
+      await expect(code.locator(".proof-code-token").first()).toBeAttached();
+      expect(
+        await page.evaluate(() => window.getSelection()?.toString() ?? ""),
+        "the reader's selection once the block is coloured"
+      ).toBe(selected);
+    } finally {
+      releaseWorker();
+    }
+  });
+}

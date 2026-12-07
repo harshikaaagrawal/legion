@@ -17,7 +17,11 @@ import {
 } from "../dispatch-command";
 import { executeDispatchTool } from "../dispatch-execute";
 import { NotUtf8Error } from "../dispatch-file-text";
-import { projectBody, specSourceBody } from "./dispatch-command-surface-responses";
+import {
+  architectureSource,
+  projectBody,
+  specSourceBody,
+} from "./dispatch-command-surface-responses";
 
 const noFiles = {
   readText: (path: string): string => {
@@ -85,8 +89,8 @@ describe("the dispatch command surface", () => {
     }
   });
 
-  test("names map both ways for all 60 tools, and no two flags of one command collide", () => {
-    expect(dispatchToolSpecs).toHaveLength(60);
+  test("names map both ways for all 61 tools, and no two flags of one command collide", () => {
+    expect(dispatchToolSpecs).toHaveLength(61);
     for (const spec of dispatchToolSpecs) {
       expect(toolForCommand(commandName(spec.name))).toBe(spec.name);
       const flags = commandFlags(spec.name);
@@ -1290,37 +1294,36 @@ describe("a file flag whose bytes are not UTF-8", () => {
   });
 });
 
+const config = {
+  enabled: true,
+  url: "http://dispatch.test",
+  credential: bearerCredential("secret"),
+  error: null,
+};
+
+/** `tool` with `args` over a fake Dispatch that answers every request with `answer()`. */
+function run(tool: string, args: Record<string, unknown>, answer: () => Response) {
+  const dispatch = fakeDispatchFetch({ handler: answer });
+  const result = executeDispatchTool({
+    tool,
+    args,
+    cwd: "/workspace",
+    host: "omp",
+    sessionId: "session-1",
+    config,
+    env: {},
+    exec: async (file, argv) => {
+      throw new Error(`unexpected command: ${file} ${argv.join(" ")}`);
+    },
+    fetchImpl: dispatch.fetchImpl,
+  });
+  return { result, requests: dispatch.calls };
+}
+
 // `dispatch project-update` turns a project's proven-sessions setting on with a PUT and off with a
 // DELETE of `/api/v1/projects/{key}/proven-sessions`, and prints the setting as Dispatch answered
-// it; `dispatch projects` marks each project that has it on. Each case drives `executeDispatchTool`
-// over the shared fake Dispatch (`test/fake-dispatch.ts`) as a fetch.
+// it; `dispatch projects` marks each project that has it on.
 describe("dispatch project-update and the proven-sessions line of dispatch projects", () => {
-  const config = {
-    enabled: true,
-    url: "http://dispatch.test",
-    credential: bearerCredential("secret"),
-    error: null,
-  };
-
-  /** `tool` with `args` over a fake Dispatch that answers every request with `answer()`. */
-  function run(tool: string, args: Record<string, unknown>, answer: () => Response) {
-    const dispatch = fakeDispatchFetch({ handler: answer });
-    const result = executeDispatchTool({
-      tool,
-      args,
-      cwd: "/workspace",
-      host: "omp",
-      sessionId: "session-1",
-      config,
-      env: {},
-      exec: async (file, argv) => {
-        throw new Error(`unexpected command: ${file} ${argv.join(" ")}`);
-      },
-      fetchImpl: dispatch.fetchImpl,
-    });
-    return { result, requests: dispatch.calls };
-  }
-
   test("on sends PUT /api/v1/projects/CORE/proven-sessions as the session, and prints the answered setting", async () => {
     const { result, requests } = run(
       "dispatch_project_update",
@@ -1390,38 +1393,14 @@ describe("dispatch project-update and the proven-sessions line of dispatch proje
 
 // `dispatch spec-source --action list` reads `GET /api/v1/projects/{key}/spec-sources` and prints
 // each source as `repo@branch`, and `--action remove` sends `DELETE` of the source's path with no
-// body, since that route acts as the person the credential names. Each case drives
-// `executeDispatchTool` over the shared fake Dispatch (`test/fake-dispatch.ts`) as a fetch.
+// body, since that route acts as the person the credential names.
 describe("dispatch spec-source list and remove", () => {
-  const config = {
-    enabled: true,
-    url: "http://dispatch.test",
-    credential: bearerCredential("secret"),
-    error: null,
-  };
-
-  /** `dispatch_spec_source` with `args` over a fake Dispatch that answers every request with
-   *  `answer()`. */
-  function run(args: Record<string, unknown>, answer: () => Response) {
-    const dispatch = fakeDispatchFetch({ handler: answer });
-    const result = executeDispatchTool({
-      tool: "dispatch_spec_source",
-      args,
-      cwd: "/workspace",
-      host: "omp",
-      sessionId: "session-1",
-      config,
-      env: {},
-      exec: async (file, argv) => {
-        throw new Error(`unexpected command: ${file} ${argv.join(" ")}`);
-      },
-      fetchImpl: dispatch.fetchImpl,
-    });
-    return { result, requests: dispatch.calls };
-  }
-
   test("list of a project that names none sends GET and says so", async () => {
-    const { result, requests } = run({ action: "list", project: "CORE" }, () => Response.json([]));
+    const { result, requests } = run(
+      "dispatch_spec_source",
+      { action: "list", project: "CORE" },
+      () => Response.json([])
+    );
 
     const answered = await result;
 
@@ -1433,7 +1412,7 @@ describe("dispatch spec-source list and remove", () => {
   });
 
   test("list prints each source as repo@branch, in the order Dispatch answered", async () => {
-    const { result } = run({ action: "list", project: "CORE" }, () =>
+    const { result } = run("dispatch_spec_source", { action: "list", project: "CORE" }, () =>
       Response.json([
         specSourceBody("CORE", "acme/app", "release"),
         specSourceBody("CORE", "acme/lib", "main"),
@@ -1454,6 +1433,7 @@ describe("dispatch spec-source list and remove", () => {
 
   test("remove sends DELETE of the source's path with no body, and says what it removed", async () => {
     const { result, requests } = run(
+      "dispatch_spec_source",
       { action: "remove", project: "CORE", repo: "acme/app" },
       () => new Response(null, { status: 204 })
     );
@@ -1466,5 +1446,174 @@ describe("dispatch spec-source list and remove", () => {
     expect(requests[0]?.body).toBe("");
     expect(answered.text).toBe("Removed acme/app from the spec sources of CORE.");
     expect(answered.details).toEqual({ project: "CORE", repo: "acme/app", removed: true });
+  });
+});
+
+// `dispatch architecture-source --action remove` sends the actor alone, which the DELETE route
+// requires.
+describe("dispatch architecture-source add, list and remove", () => {
+  /** The one refusal of a call whose fields do not fit its action: the message of the
+   *  contract's shared `sourceActionValidation`. */
+  const MISFIT =
+    "add names repo as owner/name and a branch; remove names repo alone; list names neither.";
+
+  test("add sends PUT of the source's path with the branch as the session, and prints the saved source with how it is imported", async () => {
+    const { result, requests } = run(
+      "dispatch_architecture_source",
+      { action: "add", project: "CORE", repo: "acme/infra", branch: "main" },
+      () =>
+        Response.json(architectureSource({ last_sync_at: null, last_commit: null, components: 0 }))
+    );
+
+    const answered = await result;
+
+    expect(requests.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "PUT /api/v1/projects/CORE/architecture-sources/acme/infra",
+    ]);
+    expect(JSON.parse(requests[0]?.body ?? "")).toMatchObject({
+      branch: "main",
+      actor: { kind: "session", id: "session-1" },
+    });
+    expect(answered.text).toBe(
+      "CORE takes acme/infra@main as an architecture source. Dispatch imports it on its five-minute schedule; dispatch architecture-sync --project CORE --repo acme/infra imports it now."
+    );
+    expect(answered.details).toEqual({
+      project: "CORE",
+      repo: "acme/infra",
+      branch: "main",
+      enabled: true,
+    });
+  });
+
+  test("list of a project that has none sends GET and says so", async () => {
+    const { result, requests } = run(
+      "dispatch_architecture_source",
+      { action: "list", project: "CORE" },
+      () => Response.json([])
+    );
+
+    const answered = await result;
+
+    expect(requests.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "GET /api/v1/projects/CORE/architecture-sources",
+    ]);
+    expect(answered.text).toBe("CORE has no architecture source.");
+    expect(answered.details).toEqual({ project: "CORE", sources: [] });
+  });
+
+  // An imported source, one whose last import failed after an earlier one, and one never
+  // imported: each line names the commit or its absence, the components and the error alone.
+  test("list prints each source's commit, components and last error, in the order Dispatch answered", async () => {
+    const { result } = run(
+      "dispatch_architecture_source",
+      { action: "list", project: "CORE" },
+      () =>
+        Response.json([
+          architectureSource(),
+          architectureSource({
+            repo: "acme/app",
+            branch: "release",
+            last_commit: "c0ffee",
+            last_error: "api.md: duplicate component id",
+            components: 1,
+          }),
+          architectureSource({
+            repo: "acme/new",
+            last_sync_at: null,
+            last_commit: null,
+            components: 0,
+          }),
+        ])
+    );
+
+    const answered = await result;
+
+    expect(answered.text).toBe(
+      [
+        "Architecture sources of CORE:",
+        "- acme/infra@main: commit abc1234, 3 components",
+        "- acme/app@release: commit c0ffee, 1 component, last error: api.md: duplicate component id",
+        "- acme/new@main: no commit imported, 0 components",
+      ].join("\n")
+    );
+    expect(answered.details).toEqual({
+      project: "CORE",
+      sources: [
+        { repo: "acme/infra", branch: "main", commit: "abc1234", error: null, components: 3 },
+        {
+          repo: "acme/app",
+          branch: "release",
+          commit: "c0ffee",
+          error: "api.md: duplicate component id",
+          components: 1,
+        },
+        { repo: "acme/new", branch: "main", commit: null, error: null, components: 0 },
+      ],
+    });
+  });
+
+  test("remove sends DELETE of the source's path with the actor alone, and says what it removed", async () => {
+    const { result, requests } = run(
+      "dispatch_architecture_source",
+      { action: "remove", project: "CORE", repo: "acme/infra" },
+      () => new Response(null, { status: 204 })
+    );
+
+    const answered = await result;
+
+    expect(requests.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "DELETE /api/v1/projects/CORE/architecture-sources/acme/infra",
+    ]);
+    const sent = JSON.parse(requests[0]?.body ?? "") as Record<string, unknown>;
+    expect(Object.keys(sent)).toEqual(["actor"]);
+    expect(sent.actor).toMatchObject({ kind: "session", id: "session-1" });
+    expect(answered.text).toBe(
+      "Removed acme/infra from the architecture sources of CORE, with the components it projected."
+    );
+    expect(answered.details).toEqual({ project: "CORE", repo: "acme/infra", removed: true });
+  });
+
+  test("a call whose fields do not fit its action is refused by name before any request", async () => {
+    for (const args of [
+      { action: "add", project: "CORE", repo: "acme/infra" },
+      { action: "remove", project: "CORE", repo: "acme/infra", branch: "main" },
+      { action: "list", project: "CORE", repo: "acme/infra" },
+      { action: "add", project: "CORE", repo: "acme", branch: "main" },
+      { action: "remove", project: "CORE", repo: "acme" },
+    ]) {
+      const { result, requests } = run("dispatch_architecture_source", args, () =>
+        Response.json(architectureSource())
+      );
+
+      await expect(result, JSON.stringify(args)).rejects.toThrow(MISFIT);
+      expect(requests, JSON.stringify(args)).toEqual([]);
+    }
+  });
+
+  test("a refusal of add or remove keeps the server's code and status, and prints the code before its message", async () => {
+    for (const [args, status, code, error] of [
+      [
+        { action: "add", project: "CORE", repo: "acme/infra", branch: "main" },
+        409,
+        "SOURCE_ACCESS",
+        "the GitHub App cannot read acme/infra",
+      ],
+      [
+        { action: "remove", project: "CORE", repo: "acme/infra" },
+        404,
+        "SOURCE_NOT_FOUND",
+        "no architecture source acme/infra configured for CORE",
+      ],
+    ] as const) {
+      const { result } = run("dispatch_architecture_source", args, () =>
+        Response.json({ code, error }, { status })
+      );
+
+      await expect(result, code).rejects.toMatchObject({
+        code,
+        status,
+        message: `${code}: ${error}`,
+      });
+    }
   });
 });

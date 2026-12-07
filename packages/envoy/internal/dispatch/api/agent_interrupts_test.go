@@ -403,8 +403,8 @@ func TestStopAndReplayReturnAtTheirDeadlinesWhileNATSIsLocked(t *testing.T) {
 		t.Fatalf("Replay's context expired before the test moved the clock: %v", err)
 	}
 	fake.Set(start.Add(agentStreamReplayTimeout))
-	if got := testwait.Receive(t, "Replay to return without the NATS lock", replayReturned); got.frame != nil || got.err != nil {
-		t.Fatalf("Replay = %q, %v, want no history and no error", got.frame, got.err)
+	if got := testwait.Receive(t, "Replay to return without the NATS lock", replayReturned); got.frame != nil || !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Fatalf("Replay = %q, %v, want no history and the replay deadline error", got.frame, got.err)
 	}
 	testnats.RequireLockHeld(t, conn)
 

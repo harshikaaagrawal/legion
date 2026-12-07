@@ -1,8 +1,10 @@
 import {
   type AgentStreamControlMessage,
+  type AgentStreamHistoryRequest,
   type AgentStreamInterrupt,
   type AgentStreamInterruptAnswer,
   agentStreamControlSubject,
+  parseAgentStreamHistoryRequest,
   parseAgentStreamInterrupt,
 } from "@legion/contracts"
 import { messageFor } from "@legion/envoy-client/errors"
@@ -42,7 +44,11 @@ export interface ControlSubscriptionOptions {
     request: AgentStreamControlMessage,
     replying: boolean,
     forSession: string,
-  ) => string | undefined
+  ) => string | undefined | Promise<string | undefined>
+  readonly history?: (
+    request: AgentStreamHistoryRequest,
+    forSession: string,
+  ) => Promise<string | undefined>
   /** Handles a validated interrupt with a reply subject without arming a viewer. */
   readonly interrupt?: (request: AgentStreamInterrupt) => Promise<AgentStreamInterruptAnswer>
 }
@@ -76,17 +82,21 @@ export function controlSubscription(options: ControlSubscriptionOptions): Contro
     options.warn(`a live view control message failed — ${messageFor(error)}`)
   }
 
-  const pump = async (taken: ChannelTopicSubscription, forSession: string): Promise<void> => {
+  const pump = async (
+    taken: ChannelTopicSubscription,
+    forSession: string,
+    on: ChannelConnection,
+  ): Promise<void> => {
+    const current = (): boolean =>
+      !stopped && subscription === taken && connection === on && options.session() === forSession
+    const send = (reply: string, answer: string | undefined): void => {
+      if (answer !== undefined && current() && !on.isClosed()) {
+        on.publish(reply, encoder.encode(answer))
+      }
+    }
     try {
       for await (const message of taken) {
-        if (
-          stopped ||
-          subscription !== taken ||
-          options.session() !== forSession ||
-          connection.isClosed()
-        ) {
-          break
-        }
+        if (!current() || on.isClosed()) break
         // Malformed JSON or a failed publish must not end the iterator.
         try {
           const parsed: unknown = JSON.parse(decoder.decode(message.data))
@@ -107,10 +117,21 @@ export function controlSubscription(options: ControlSubscriptionOptions): Contro
               .catch(warnControl)
             continue
           }
+          if (options.history !== undefined && reply !== undefined && reply !== "") {
+            const history = parseAgentStreamHistoryRequest(parsed)
+            if (history !== null) {
+              void options
+                .history(history, forSession)
+                .then((answer) => send(reply, answer))
+                .catch(warnControl)
+              continue
+            }
+          }
           if (request.type !== "replay" && request.type !== "watch") continue
           const answer = options.answer(request, reply !== undefined, forSession)
-          if (answer === undefined || reply === undefined) continue
-          publish(reply, answer)
+          if (reply === undefined || answer === undefined) continue
+          if (typeof answer === "string") send(reply, answer)
+          else void answer.then((value) => send(reply, value)).catch(warnControl)
         } catch (error) {
           warnControl(error)
         }
@@ -135,7 +156,7 @@ export function controlSubscription(options: ControlSubscriptionOptions): Contro
     const forSession = options.session()
     const taken = connection.subscribe(agentStreamControlSubject(forSession))
     subscription = taken
-    void pump(taken, forSession)
+    void pump(taken, forSession, connection)
   }
 
   /** Takes `forSession`'s control subject once the connection may take it (`admitted`), unless the

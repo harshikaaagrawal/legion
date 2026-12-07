@@ -1,0 +1,10 @@
+kind: Added
+body: |-
+  The tool `dispatch_architecture_source`: it adds, lists and removes the architecture sources of
+  a project through the routes that already exist (`GET /api/v1/projects/{key}/architecture-sources`,
+  and `PUT` and `DELETE` of `/api/v1/projects/{key}/architecture-sources/{owner}/{repo}`). Its
+  check of the arguments is `dispatch_spec_source`'s, now one shared rule. The description of
+  `dispatch_architecture_sync` names the new command where it says how a source is saved.
+time: 2026-12-07T14:02:30Z
+custom:
+  Issue: pr7756

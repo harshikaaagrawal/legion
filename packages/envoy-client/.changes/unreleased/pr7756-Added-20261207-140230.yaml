@@ -1,0 +1,11 @@
+kind: Added
+body: |-
+  `dispatch architecture-source --action add|list|remove` adds, lists and removes the architecture
+  sources of a project. `add` saves a repository and its branch as a source, `list` prints each
+  source as `owner/repo@branch` with its last imported commit, its component count and its last
+  error, and `remove` takes a source off with the components it projected. Both writes send the
+  session as their actor. Under AskGate, `dispatch api --method PUT` or `DELETE` of a source's
+  route now names `dispatch architecture-source` as the command that makes the write.
+time: 2026-12-07T14:02:30Z
+custom:
+  Issue: pr7756

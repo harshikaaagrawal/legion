@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+  The going catalogue (`GET /api/v1/going/catalogue` and `GET /api/v2/going-actions`) leaves out
+  the new tool `dispatch_architecture_source` on purpose, as it leaves out `dispatch_spec_source`:
+  the tool names which repositories' architecture model a project holds. Each route's description
+  names it. No route changes.
+time: 2026-12-07T14:02:30Z
+custom:
+  Issue: pr7756

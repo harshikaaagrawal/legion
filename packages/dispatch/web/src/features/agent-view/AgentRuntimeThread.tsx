@@ -59,7 +59,7 @@ import {
   type TranscriptSend,
   useSendRows,
 } from "./use-send-rows";
-import type { AgentStreamStatus } from "./useAgentStream";
+import type { AgentHistoryView, AgentStreamStatus, GapControl } from "./useAgentStream";
 
 /** Who wrote a stored message, when it was not the viewer: its author as Dispatch recorded it
  *  (a session's stamped title with it, for `AgentName` to name it by), and its issue if any. */
@@ -243,7 +243,12 @@ function borrowStreamIds(
 }
 
 /** Match stored user messages with the streamed turns that reproduce their text or report
- *  their shell output. A tag alone is not enough: any bus client can publish one. */
+ *  their shell output. A tag alone is not enough: any bus client can publish one.
+ *
+ *  `holders` names the row each frame is drawn in, by the frame's raw id: the frame's own row,
+ *  or the row that shows it in its stead - the Send row that holds it back or took its message,
+ *  or the stored command whose report it repeats. History names turns by raw id, so a gap's line
+ *  and a fetched turn's mark find their row here, whichever row that is (R1). */
 function mergeTranscript(
   stream: readonly StreamMessage[],
   turns: ReadonlyMap<string, DispatchTurn>,
@@ -260,6 +265,7 @@ function mergeTranscript(
   const deferredPlaces = new Map<string, StreamPosition | null>();
   const shellEchoes = new Map<string, ShellEcho>();
   const priorRows = indexDrawnRows(previous);
+  const holders = new Map<string, string>();
 
   let streamIds: Set<string> | undefined;
   function hasStreamRow(id: string): boolean {
@@ -268,6 +274,13 @@ function mergeTranscript(
       for (const frame of stream) streamIds.add(frame.id);
     }
     return streamIds.has(id);
+  }
+
+  /** The key of the row a person's stored message is drawn in: its Send row, else its Dispatch
+   *  key, which a streamed row that takes the message over keeps as its `turn` mark. */
+  function storedRowKey(source: Message): string {
+    const slot = byMessage.get(source.id);
+    return slot === undefined ? dispatchId(source.id) : sendRowId(slot.rowKey);
   }
 
   function addUser(message: TranscriptMessage, marks: DispatchMarks, source: Message): void {
@@ -371,11 +384,14 @@ function mergeTranscript(
         // The current holder and a single matching tag can suggest a position, not an identity.
         deferredPlaces.set(slot.rowKey, deferredPlaces.has(slot.rowKey) ? null : frame.stream);
       }
+      holders.set(frame.id, sendRowId(slot.rowKey));
       continue;
     }
     const turn = turns.get(frame.id);
     const id = streamId(frame.id);
     const message = id === frame.id ? frame : { ...frame, id };
+    // Its own row, unless a branch below shows it in another.
+    holders.set(frame.id, id);
     if (turn === undefined) {
       timeline.push(message);
       continue;
@@ -418,19 +434,25 @@ function mergeTranscript(
         drawn: first,
         output: echo?.output ?? report,
       });
+      holders.set(frame.id, storedRowKey(source));
       continue;
     }
     if (outputs !== undefined) {
       // A matching local echo is placement evidence; report text comes from the stored read.
       if (report !== undefined && !outputs.has(report)) {
         timeline.push(message);
-      } else if (slot !== undefined && !taken.has(source.id)) {
-        taken.add(source.id);
-        addStored(source, message.stream);
+      } else {
+        holders.set(frame.id, storedRowKey(source));
+        if (slot !== undefined && !taken.has(source.id)) {
+          taken.add(source.id);
+          addStored(source, message.stream);
+        }
       }
       continue;
     }
     const first = !taken.has(source.id);
+    // A Send's row shows every turn of its message; another message's row shows its first.
+    if (first || slot !== undefined) holders.set(frame.id, storedRowKey(source));
     if (first) taken.add(source.id);
     else if (slot !== undefined) continue;
     const content =
@@ -473,7 +495,7 @@ function mergeTranscript(
     }
     if (row !== undefined) sends.set(row.message.id, row);
   }
-  return { sends, timeline };
+  return { holders, sends, timeline };
 }
 
 /**
@@ -491,6 +513,7 @@ export function AgentRuntimeThread({
   empty,
   firstScreenReady,
   front,
+  history,
   modes,
   notice,
   onPickMode,
@@ -518,6 +541,7 @@ export function AgentRuntimeThread({
   /** Whether this is the view the person is looking at; the transcript's own scrolling reads
    *  it (`AgentThread`). */
   front: boolean;
+  history: AgentHistoryView;
   /** The delivery modes this session takes, which the `/` list offers beside its commands. */
   modes: readonly MessageDeliveryMode[];
   /** The line above a transcript that holds turns while the session is silent, by the relay's
@@ -534,8 +558,7 @@ export function AgentRuntimeThread({
    *  acts on them. */
   sends: SessionSends;
   placeholder: string;
-  /** Bumped once per rebuild of the whole transcript from the session's replay
-   *  (`useAgentStream`'s `replays`). */
+  /** Bumped once per replay merged into the transcript (`useAgentStream`'s `replays`). */
   replayCount: number;
   replayedIds: ReadonlySet<string>;
   resetKey: string;
@@ -686,16 +709,42 @@ export function AgentRuntimeThread({
   // What `useLiveFollow` reads the transcript from, in render order; `AgentThread` renders the
   // same key into each turn's `data-message-id`, so the hook can find the turn a reader was on.
   const contentIds = useMemo(() => messages.map(messageKey), [messages]);
+  // History speaks in raw stream IDs; each frame shows in the row `mergeTranscript` names for it,
+  // its own or one standing in for it, at that row's transcript key.
+  const { holders } = merged;
+  const historyMessages = conversation.historyMessages;
+  const earlierIds = useMemo(() => {
+    if (historyMessages === undefined || historyMessages.size === 0) return undefined;
+    const ids = new Set<string>();
+    for (const rawId of historyMessages) {
+      const key = holders.get(rawId);
+      if (key !== undefined) ids.add(key);
+    }
+    return ids;
+  }, [historyMessages, holders]);
+  const gapControls = useMemo(() => {
+    if (history.gaps.length === 0) return undefined;
+    const byTurn = new Map<string, GapControl>();
+    for (const gap of history.gaps) {
+      const key = holders.get(gap.beforeMessageId);
+      if (key !== undefined) byTurn.set(key, gap);
+    }
+    return byTurn;
+  }, [history.gaps, holders]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <AgentThread
         commands={commands}
         contentIds={contentIds}
+        earlierIds={earlierIds}
+        earlierTurns={history.control}
         empty={empty}
         firstScreenReady={firstScreenReady}
         front={front}
+        gapControls={gapControls}
         held={sendDisabled}
+        historyPages={history.pages}
         initialPlace={initialPlace}
         modes={modes}
         notice={notice}

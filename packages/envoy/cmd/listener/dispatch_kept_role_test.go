@@ -465,6 +465,13 @@ func TestTheOutboxHandsACopyOverPastTheCursorTheListenersDrainWrote(t *testing.T
 	lane.register(t, holder)
 	lane.claim(t, holder, role)
 	lane.await(t, 1)
+	// The drain's write past the first copy is not the end of that claim's handover: its walk
+	// reads the role's claim again before it reads on, and a handover that found the claim
+	// released walks the lane again for the holder it then resolves (handOverKeptRole,
+	// roleKeepHolderMoved), which can be the session the claim under the second keep names, and
+	// forwards the second copy itself, moving the cursor on from the one read here. So the
+	// cursor is read, and the claim released, once that handover is over.
+	awaitKeptHandoversIdle(t, lane.deps.delivery, role)
 	var drained bus.StoredKeptRoleCursor
 	testwait.Eventually(t, "the listener's drain to write role "+role+"'s cursor", func() bool {
 		var err error
@@ -490,11 +497,11 @@ func TestTheOutboxHandsACopyOverPastTheCursorTheListenersDrainWrote(t *testing.T
 	secondKey := fmt.Sprintf("dispatch-%d", second.ID)
 	// The holder's agent subject carries the drain's forward of the first copy as well as the
 	// handover's of this one: the lane's stand-in publishes what it records, as the real
-	// forwardRole does (newKeptLaneUnderClaim), and a drain's forward reached that subject here
-	// before the handover's did. Taking the first frame was an artifact of a stub that published
-	// nothing, not part of what this test holds, so the handover's copy is selected by the event
-	// it carries and every assertion below is made of that frame. The harness prints the
-	// listener's log, which says what the handover read, for a test that failed.
+	// forwardRole does (newKeptLaneUnderClaim), and the drain published its forward there before
+	// the claim was released. So the first frame there is the drain's, and the handover's copy is
+	// selected by the event it carries and every assertion below is made of that frame. The
+	// harness prints the listener's log, which says what the handover read, for a test that
+	// failed.
 	var handed contracts.Envelope
 	for handed.EventID != secondKey {
 		handed = testwait.Receive(t, "a forward of "+secondKey+" to reach the holder on its agent subject", taken)

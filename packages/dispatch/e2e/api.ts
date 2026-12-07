@@ -1,5 +1,7 @@
 import {
   AGENT_STREAM_LIMITS,
+  AGENT_STREAM_PROTOCOL,
+  type AgentStreamFrame,
   DISPATCH_ASKS_HEADER,
   type DispatchEvent,
   type InboxThreadKind,
@@ -1528,11 +1530,7 @@ export function setAgentStreamResponder(
   responding: boolean,
   options: ApiOptions = {}
 ) {
-  return post(
-    "/api/v1/agents/{session_id}/stream/_test/publish",
-    { body: { responding }, params: { session_id: sessionID }, query: { as: "responder" } },
-    options
-  );
+  return publishAgentStream(sessionID, { responding }, { as: "responder" }, options);
 }
 
 export function publishAgentStreamFrame(
@@ -1541,9 +1539,33 @@ export function publishAgentStreamFrame(
   as: "frame" | "replay" | "drop" = "frame",
   options: ApiOptions = {}
 ) {
+  return publishAgentStream(sessionID, frame, as === "frame" ? {} : { as }, options);
+}
+
+export function publishAgentStreamHistory(
+  sessionID: string,
+  before: string,
+  frames: readonly AgentStreamFrame[],
+  earlier?: string,
+  options: ApiOptions = {}
+) {
+  return publishAgentStream(
+    sessionID,
+    { earlier, frames, kind: "history", session_id: sessionID, v: AGENT_STREAM_PROTOCOL },
+    { as: "history", before },
+    options
+  );
+}
+
+function publishAgentStream(
+  sessionID: string,
+  body: Record<string, unknown>,
+  query: { as?: "drop" | "history" | "replay" | "responder"; before?: string },
+  options: ApiOptions
+) {
   return post(
     "/api/v1/agents/{session_id}/stream/_test/publish",
-    { body: frame, params: { session_id: sessionID }, query: as === "frame" ? {} : { as } },
+    { body, params: { session_id: sessionID }, query },
     options
   );
 }
@@ -1554,6 +1576,15 @@ export function publishAgentStreamFrame(
  * cannot do. */
 export function dropAgentStreamViewers(sessionID: string, options: ApiOptions = {}) {
   return publishAgentStreamFrame(sessionID, {}, "drop", options);
+}
+
+/** Change what the next subscription replays, then force the open viewers to resubscribe. */
+export async function rebuildThroughResubscribe(
+  sessionID: string,
+  next: Record<string, unknown>
+): Promise<void> {
+  await publishAgentStreamFrame(sessionID, next, "replay");
+  await dropAgentStreamViewers(sessionID);
 }
 
 /** A frame's own JSON beside its prose: the kind, the sequence, the version, and the message's

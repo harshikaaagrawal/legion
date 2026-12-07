@@ -24,13 +24,13 @@ import (
 // sure of the issue's workspace and then of the reviewer's own clone (ensureReviewClone) at the
 // head of the issue's pull request the daemon records (reviewHead), and is told its git
 // (workspace/reviewgit.go): the shim InstallReviewGit writes first on its PATH, no global or
-// system configuration, and the pod's own git pairs followed by the fsmonitor off and the hooks at
-// /dev/null, after the role's git identity. Another role's launch is told none of it, makes no
-// review clone and reads no head; a launch whose head cannot be read or whose review clone cannot
-// be made is refused, naming the claim; and under a runtime that provisions its own (a Sandbox
-// pod), which refuses PATH and the GIT_CONFIG names in a spec, nothing of it is asked of the host
-// or told the spec but the head, which the spec carries to the pod's reviewer
-// (runtime.SpawnSpec.ReviewHead).
+// system configuration, and the pod's own git pairs followed by the fsmonitor off, the hooks at
+// /dev/null, gc.auto=0 and maintenance.auto=false (workspace.ReviewGitConfig), after the role's git
+// identity. Another role's launch is told none of it, makes no review clone and reads no head; a
+// launch whose head cannot be read or whose review clone cannot be made is refused, naming the
+// claim; and under a runtime that provisions its own (a Sandbox pod), which refuses PATH and the
+// GIT_CONFIG names in a spec, nothing of it is asked of the host or told the spec but the head,
+// which the spec carries to the pod's reviewer (runtime.SpawnSpec.ReviewHead).
 func TestAHostReviewerWorksInACloneOfItsOwnWithItsOwnGit(t *testing.T) {
 	t.Parallel()
 	composer, err := prompts.New(t.TempDir())
@@ -89,7 +89,7 @@ func TestAHostReviewerWorksInACloneOfItsOwnWithItsOwnGit(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(bin, "git")); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Errorf("the reviewer's git shim at %s is no executable file: %v", filepath.Join(bin, "git"), err)
 	}
-	pairs := slices.Concat(sandbox.GitConfigPairs(), [][2]string{{"core.fsmonitor", "false"}, {"core.hooksPath", "/dev/null"}})
+	pairs := slices.Concat(sandbox.GitConfigPairs(), workspace.ReviewGitConfig())
 	want := map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": strconv.Itoa(len(pairs))}
 	for i, pair := range pairs {
 		want["GIT_CONFIG_KEY_"+strconv.Itoa(i)], want["GIT_CONFIG_VALUE_"+strconv.Itoa(i)] = pair[0], pair[1]

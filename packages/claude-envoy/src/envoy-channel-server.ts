@@ -1,5 +1,7 @@
 import { type Stats, unwatchFile, watchFile } from "node:fs"
 import { rm } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import {
   DELIVERY_CAPABILITIES,
@@ -3798,13 +3800,17 @@ export async function runEnvoyChannelServer(): Promise<void> {
       const live = session
       void linked.promise.then((link) => {
         if (stopping || connection === undefined) return
+        const followsSessionId = configuredValue(overrideSessionId) === undefined
+        const nativeSessionId = followsSessionId
+          ? identity.id
+          : (link.sessionId() ?? configuredValue(process.env["CLAUDE_CODE_SESSION_ID"]))
         agentStream = startAgentStream({
           connection,
           liveView: dialled.liveView,
           // Through the server's tell gate: a read the link's close at the stop ends says nothing.
           warn: (text) => serverStderr(`envoy-channel: ${text}\n`),
           // Only a Claude-minted id follows `/clear`; the override names a fixed identity.
-          followsSessionId: configuredValue(overrideSessionId) === undefined,
+          followsSessionId,
           ...(admission === undefined ? {} : { admitted: (id: string) => admission.admitted(id) }),
           // A pane is the session whose person messages go to the bridge's inbox, which is the
           // same signal the router reads (`inPane`): a pane holds a daemon claim only where a
@@ -3812,6 +3818,15 @@ export async function runEnvoyChannelServer(): Promise<void> {
           isPane: inbox !== undefined,
           link,
           sessionId: identity.id,
+          ...(nativeSessionId === undefined
+            ? {}
+            : {
+                transcript: {
+                  configDir:
+                    configuredValue(process.env["CLAUDE_CONFIG_DIR"]) ?? join(homedir(), ".claude"),
+                  sessionId: nativeSessionId,
+                },
+              }),
           ...(live.turnStop === undefined ? {} : { turnStop: live.turnStop }),
           // The link's events have one consumer, and two things behind it need them: the
           // session's own turn tracking, which must not ride on a router this id may have none

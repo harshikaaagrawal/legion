@@ -2592,6 +2592,39 @@ export class DispatchClient {
     );
   }
 
+  /** `PUT /api/v1/projects/{key}/architecture-sources/{owner}/{repo}`: name `repo`
+   *  (`owner/name`) an architecture source of the project, read from `branch`, or move it to that
+   *  branch. 409 SOURCE_ACCESS when the GitHub App cannot read `repo` or `branch` is not one of
+   *  its branches, and nothing is written. The write imports nothing: the server's five-minute
+   *  schedule, or `syncArchitectureSource`, does, and a source saved again keeps its components
+   *  until then. */
+  async putArchitectureSource(
+    project: string,
+    repo: string,
+    branch: string,
+    actor: Actor
+  ): Promise<ArchitectureSource> {
+    const [owner, name] = ownerAndName(repo);
+    return this.#json(
+      "PUT",
+      ["api", "v1", "projects", project, "architecture-sources", owner, name],
+      { branch, actor }
+    );
+  }
+
+  /** `DELETE /api/v1/projects/{key}/architecture-sources/{owner}/{repo}`: remove `repo` from the
+   *  project's architecture sources, with the components it projected; every other source's
+   *  components stay. 404 SOURCE_NOT_FOUND when it is none. The route requires the actor, so the
+   *  body carries it alone. */
+  async deleteArchitectureSource(project: string, repo: string, actor: Actor): Promise<void> {
+    const [owner, name] = ownerAndName(repo);
+    await this.#json(
+      "DELETE",
+      ["api", "v1", "projects", project, "architecture-sources", owner, name],
+      { actor }
+    );
+  }
+
   /** `GET /api/v1/projects/{key}/spec-sources`: the repositories whose approved spec the project
    *  holds, by repository; [] when it names none. */
   async listSpecSources(project: string): Promise<SpecSource[]> {

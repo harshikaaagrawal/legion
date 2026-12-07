@@ -393,6 +393,10 @@ Under board rank alone, the line has one band.
 Within each band, the issues whose work came back stand first, oldest first.
 Dispatch orders the new starts in that band by delivery rank, not by the board rank of their tree roots.
 If the decision is not current, the daemon lists the waiting issues but starts none of them from the line.
+The one exception is a Dispatch that serves no delivery-rank route, a release before the reader release: the daemon then starts the line in the order it used before that release.
+That order puts priority first: the priority Dispatch resolves, else the issue's own, else its tree root's, then no priority.
+Within each priority, the issues whose work came back stand first, oldest first, then the new starts by the board rank of their tree root and then their own.
+The daemon goes on asking Dispatch for a decision, and once Dispatch serves the route, its decision orders the line again.
 A P0 start needs no free regular slot.
 Delivery rank takes no slot back from work that runs.
 The daemon passes over an issue while it waits on another issue.

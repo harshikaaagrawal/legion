@@ -1,0 +1,63 @@
+# The index of the writes of the graph store: one write to a line, with the row of
+# write-path-map.md that covers it. write-path-map.md, "The index", gives the six tab-separated
+# fields (kind, file, function, write, row, quote) and the rules each field follows. It holds the
+# writes of packages graphstore, refs, docs and store, with the store's migrations.
+call	docs/approval_carry.go	answerApprovalAsk	graphstore.QueueCaused#1	W131	`answerApprovalAsk` (`docs/approval_carry.go:866-940`)
+call	docs/ask_blocks.go	createAskBlock	graphstore.QueueNodes#1	W5	`createAskBlock` (`docs/ask_blocks.go:1541-1548`)
+call	docs/ask_blocks.go	settlementReconciliation.claimCopies	graphstore.WriteArms#1	W130	`settlementReconciliation.claimCopies` (`docs/ask_blocks.go:257-343`)
+call	docs/ask_blocks.go	settlementReconciliation.planRemovalRetractions	graphstore.QueueWrite#1	W63	planRemovalRetractions retracts removed_by on asks whose blocks are readable again (`docs/ask_blocks.go:353-391`)
+call	docs/block_index.go	Service.indexOwedDocument	graphstore.QueueCaused#1	W39	also reached by `indexOwedDocument` (`docs/block_index.go:1126`)
+call	docs/decision_restore.go	issueRestore.writeFacts	graphstore.WriteArms#1	W59	event `artifact.version` (`docs/decision_restore.go:742`); `refs.Stamp` (`:749`); the block-index facts, caused under that event (`:752`). Also `graph_nodes`/`graph_tuples` for `moved_to`, `removed_by` of declined asks, ask claims and converted Keeps (`writeFacts :809`, `graphstore.WriteArms :893`)
+call	docs/decision_restore.go	issueRestore.writeVersion	graphstore.Caused#1	W59	a rollback edit settled first at `docs/decision_restore.go:566-571`; `writeVersion :727-756`
+call	docs/new_document.go	QueueNewArtifact	graphstore.QueueNodes#1	W1	New artifact node and row through `docs.QueueNewArtifact` (`docs/new_document.go:113-185`)
+call	docs/removed_by.go	queueRemovals	graphstore.QueueNodes#1	W63	or `queueRemovals` does for an unrendered version (`docs/removed_by.go:206-218`
+call	docs/retire.go	retireDocument	graphstore.Caused#1	W60	`docs.RetireDocument` (`docs/retire.go:123`) → `retireDocument` (`:129`)
+call	docs/retire.go	writeRetiredNode	graphstore.QueueNodes#1	W60	`writeRetiredNode` (`docs/retire.go:161,321-346`)
+call	docs/settlement.go	settlement.appendEvents	graphstore.QueueCaused#1	W5	`appendEvents`, `docs/settlement.go:724-741`
+sql	graphstore/append.go	queueAppendStatement	insert into graph_tuples#1	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
+sql	graphstore/append.go	queueAppendStatement	insert into graph_tuples#2	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
+sql	graphstore/append.go	queueAppendStatement	update graph_nodes#1	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
+sql	graphstore/append.go	queueChangedByRun	insert into graph_tuples#1	W132	`queueChangedByRun` (`graphstore/append.go:288-332`)
+sql	graphstore/arms.go	claimArms	insert into graph_tuples#1	W133	`claimArms` (`graphstore/arms.go:221-345`)
+sql	graphstore/arms.go	nodeArm	insert into graph_nodes#1	W133	`nodeArm` (`graphstore/arms.go:174-219`)
+sql	graphstore/arms.go	nodeArm	insert into graph_tuples#1	W133	`nodeArm` (`graphstore/arms.go:174-219`)
+sql	graphstore/arms.go	tupleInsert	insert into graph_tuples#1	W133	`tupleInsert` (`graphstore/arms.go:385-394`)
+sql	graphstore/graphseedtest/graphseedtest.go	SeedAuthorOnly	insert into graph_nodes#1	W125	`graphseedtest.SeedAuthorOnly` / `SeedSupertags` (`graphstore/graphseedtest/graphseedtest.go:36-80,142-151`)
+sql	graphstore/graphseedtest/graphseedtest.go	SeedAuthorOnly	insert into graph_tuples#1	W125	`graphseedtest.SeedAuthorOnly` / `SeedSupertags` (`graphstore/graphseedtest/graphseedtest.go:36-80,142-151`)
+sql	graphstore/graphseedtest/graphseedtest.go	SeedAuthorOnly	update graph_nodes#1	W125	`graphseedtest.SeedAuthorOnly` / `SeedSupertags` (`graphstore/graphseedtest/graphseedtest.go:36-80,142-151`)
+sql	graphstore/graphseedtest/graphseedtest.go	SeedSupertags	insert into graph_nodes#1	W125	`graphseedtest.SeedAuthorOnly` / `SeedSupertags` (`graphstore/graphseedtest/graphseedtest.go:36-80,142-151`)
+call	graphstore/interaction.go	WriteRun	Write#1	W117	through `WriteRun` (`api/going.go:358-375`; `graphstore/interaction.go:305-346`)
+call	graphstore/lens_catalogue.go	AddLensKind	Write#1	W123	`graphstore.AddLensKind` (`graphstore/lens_catalogue.go:80-116`) via `graphstore.Write` (`:112`)
+sql	graphstore/lens_row.go	lensArtifactIDsStatement	insert into graph_tuples#1	W132	`lensArtifactIDsStatement` (`graphstore/lens_row.go:97-159`)
+sql	graphstore/lens_row.go	lensArtifactIDsStatement	update graph_nodes#1	W132	`lensArtifactIDsStatement` (`graphstore/lens_row.go:97-159`)
+call	graphstore/people.go	QueueAuthored	WriteArms#1	W133	`QueueAuthored` (`graphstore/people.go:209-234`)
+call	graphstore/people.go	QueueReached	QueueSessionRecorded#1	W133	`QueueReached` (`graphstore/people.go:236-264`)
+call	graphstore/people.go	QueueSessionRecorded	WriteArms#1	W133	`QueueSessionRecorded` (`graphstore/people.go:266-295`)
+call	graphstore/reasoning.go	Retarget	Write#1	W112	`graphstore.Write` / `Retarget` (`graphstore/reasoning.go:483-520`)
+sql	graphstore/scope.go	FillScopes	insert into graph_tuples#1	W50	`graphstore.FillScopes` (`graphstore/scope.go:38-91`)
+sql	graphstore/scope.go	FillScopes	update graph_nodes#1	W50	`graphstore.FillScopes` (`graphstore/scope.go:38-91`)
+call	graphstore/write.go	Caused	QueueCaused#1	W132	`Caused` (`graphstore/write.go:302-310`)
+call	graphstore/write.go	Write	QueueWrite#1	W132	`Write` (`graphstore/write.go:64-74`)
+call	graphstore/write.go	WriteState	Write#1	W132	`WriteState` (`graphstore/write.go:76-110`)
+sql	graphstore/write.go	nodeMove, keptCauseNodeMove	insert into graph_tuples#1	W132	`nodeMove, keptCauseNodeMove` (`graphstore/write.go:721-794`)
+sql	graphstore/write.go	nodeMove, keptCauseNodeMove	update graph_nodes#1	W132	`nodeMove, keptCauseNodeMove` (`graphstore/write.go:721-794`)
+sql	graphstore/write.go	queueNodes	insert into graph_nodes#1	W132	`queueNodes` (`graphstore/write.go:580-719`)
+call	refs/blocks.go	BlockIndexing.Queue	graphstore.QueueNodes#1	W128	`BlockIndexing.Queue` (`refs/blocks.go:806-877`)
+call	refs/blocks.go	BlockIndexing.Queue	graphstore.QueueNodes#2	W128	`BlockIndexing.Queue` (`refs/blocks.go:806-877`)
+call	refs/comment_nodes.go	CommentWrite.Queue	graphstore.QueueWrite#1	W129	`CommentWrite.Queue` (`refs/comment_nodes.go:162-173`)
+call	refs/decision_nodes.go	DecisionIndexing.Queue	graphstore.QueueNodes#1	W62	`refs.PlanDecisionNodes` (`refs/decision_nodes.go:485`) → `DecisionIndexing.Queue` (`:593`
+migration	store/migrations/20261109051232_graph_supertags.up.sql	-	-	W53	`store/migrations/20261109051232_graph_supertags.up.sql:239-299`
+migration	store/migrations/20261113230000_graph_supertags_check_ci_check.up.sql	-	-	W53	`store/migrations/20261113230000_graph_supertags_check_ci_check.up.sql:38-113`
+migration	store/migrations/20261115130000_graph_supertags_element_versions.up.sql	-	-	W53	`store/migrations/20261115130000_graph_supertags_element_versions.up.sql:41-57`
+migration	store/migrations/20261122230406_interaction_source.up.sql	-	-	W121	Migration `20261122230406_interaction_source.up.sql` (`store/migrations/20261122230406_interaction_source.up.sql:33-49`)
+migration	store/migrations/20261123080000_graph_supertags_plan_task_steps.up.sql	-	-	W53	`store/migrations/20261123080000_graph_supertags_plan_task_steps.up.sql:63-118`
+migration	store/migrations/20261123174710_lens_catalogue.up.sql	-	-	W122	`store/migrations/20261123174710_lens_catalogue.up.sql:67-304`
+migration	store/migrations/20261123174720_lens_catalogue_further_kinds.up.sql	-	-	W122	`store/migrations/20261123174720_lens_catalogue_further_kinds.up.sql:40-166`
+migration	store/migrations/20261125125701_graph_supertags_check_subject.up.sql	-	-	W53	`store/migrations/20261125125701_graph_supertags_check_subject.up.sql:60-130`
+migration	store/migrations/20261127114415_graph_supertags_plan_task_parent.up.sql	-	-	W53	`store/migrations/20261127114415_graph_supertags_plan_task_parent.up.sql:66-123`
+migration	store/migrations/20261128205540_graph_supertags_plan_task_owner.up.sql	-	-	W82	`store/migrations/20261128205540_graph_supertags_plan_task_owner.up.sql:65-122`
+migration	store/migrations/20261129030553_graph_supertags_plan_task_merges.up.sql	-	-	W82	`store/migrations/20261129030553_graph_supertags_plan_task_merges.up.sql:20-64`
+migration	store/migrations/20261129151022_graph_supertags_decision_reading.up.sql	-	-	W82	`store/migrations/20261129151022_graph_supertags_decision_reading.up.sql:98-313`
+migration	store/migrations/20261201075933_graph_supertags_plan_role.up.sql	-	-	W82	`store/migrations/20261201075933_graph_supertags_plan_role.up.sql:76-216`
+migration	store/migrations/20261201081635_graph_supertags_check_ci_repo.up.sql	-	-	W82	`store/migrations/20261201081635_graph_supertags_check_ci_repo.up.sql:88-201`
+migration	store/migrations/20261201193844_graph_supertags_version_15.up.sql	-	-	W82	`store/migrations/20261201193844_graph_supertags_version_15.up.sql:105-162`

@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+  TestTheOutboxHandsACopyOverPastTheCursorTheListenersDrainWrote waits for the listener's
+  handover before it reads the role's kept-lane drain cursor and releases the claim.
+  This prevents that handover from advancing the cursor after the test saves it.
+time: 2026-12-06T18:34:58Z
+custom:
+  Issue: pr7602

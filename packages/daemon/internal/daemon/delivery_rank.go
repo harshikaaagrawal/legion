@@ -141,14 +141,19 @@ func waitForRank(ctx context.Context, wake <-chan struct{}, deadlines ...time.Ti
 }
 
 // fetchDeliveryRank reads the ask's decision from Dispatch. The client's own request timeout
-// bounds the call.
+// bounds the call. A Dispatch with no delivery-rank route is the one unread answer whose line
+// still moves, in the order before the reader release (record.RankReasonNoRoute,
+// record.LineBeforeRank), and each such read logs that once.
 func (w *workflowRuntime) fetchDeliveryRank(ctx context.Context, ask intake.RankAsk) intake.RankDecisionRead {
 	requestedAt := time.Now()
 	answer, err := w.dispatch.DeliveryRank(ctx, ask.Project, ask.Returned, ask.Starting, ask.Holding, ask.Waiting)
 	fact := intake.RankDecisionRead{Ask: ask}
 	switch {
 	case errors.Is(err, dispatch.ErrNoDeliveryRankRoute):
-		fact.Unread = "Dispatch has no delivery-rank route: it runs a release before the reader release"
+		fact.Unread = record.RankReasonNoRoute
+		w.log.Warn("delivery rank fallback: Dispatch serves no delivery-rank route, so the waiting line takes the order before the reader release",
+			"project", ask.Project)
+		return fact
 	case err != nil:
 		fact.Unread = fmt.Sprintf("Dispatch did not answer the read: %v", err)
 	case answer.Unread != nil:

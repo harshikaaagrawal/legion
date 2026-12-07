@@ -80,6 +80,9 @@ export const CALLS: Record<ClientMethod, (client: DispatchClient) => Promise<unk
   listArchitectureSources: (client) => client.listArchitectureSources("DSP"),
   syncArchitectureSources: (client) => client.syncArchitectureSources("DSP"),
   syncArchitectureSource: (client) => client.syncArchitectureSource("DSP", "acme/infra"),
+  putArchitectureSource: (client) =>
+    client.putArchitectureSource("DSP", "acme/infra", "main", actor),
+  deleteArchitectureSource: (client) => client.deleteArchitectureSource("DSP", "acme/infra", actor),
   listSpecSources: (client) => client.listSpecSources("DSP"),
   putSpecSource: (client) => client.putSpecSource("DSP", "acme/app", "main", actor),
   deleteSpecSource: (client) => client.deleteSpecSource("DSP", "acme/app"),

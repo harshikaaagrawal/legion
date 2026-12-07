@@ -461,10 +461,11 @@ And where the machine's trust store does hold the airlock's roots, a read with a
 still leaves the airlock out, which would read that token, rather than take the route that works.
 The git gh runs reads no global
 or system configuration file (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), takes of
-the caller's `GIT_CONFIG_*` pairs only those the runtime sets, and gets `http.sslVerify=true` and
-submodule recursion off (`submodule.recurse=false`, `fetch.recurseSubmodules=false`,
-`push.recurseSubmodules=no`): git's default fetch recurses on demand into a submodule whose
-gitlink the fetched commits move, with that submodule's own configuration, which no check reads.
+the caller's `GIT_CONFIG_*` pairs only those the runtime sets for every role or for a reviewer,
+and gets `http.sslVerify=true` and submodule recursion off (`submodule.recurse=false`,
+`fetch.recurseSubmodules=false`, `push.recurseSubmodules=no`): git's default fetch recurses on
+demand into a submodule whose gitlink the fetched commits move, with that submodule's own
+configuration, which no check reads.
 With the global and system files out, a clone of a Git LFS repository through `legion gh` gets no
 `filter.lfs` (git-lfs registers it there) and leaves pointer files; no Legion caller clones one.
 The saved help its tests read is the image's gh's,
@@ -1565,11 +1566,17 @@ the clone lacks goes to GitHub, and none needs a network or a credential. Where 
 daemon records no pull request, the head is the issue's branch as the shared clone last fetched it,
 or else the default branch. The launch is refused, naming both commits, where `git rev-parse HEAD`
 in the clone is not that head. Every git command the reviewer runs reads no global or system
-configuration, runs with `core.fsmonitor` off and `core.hooksPath=/dev/null`, and a diff, log,
-show, format-patch, whatchanged, blame, annotate or `reflog show` runs with `--no-ext-diff
---no-textconv`; a command that names `--ext-diff` or `--textconv`, a `range-diff` and a
-`format-patch --range-diff` are refused (`workspace/reviewgit.go`, the shim at
-`<state_dir>/review-git/bin/git`). The clone goes with the issue's workspace when that is removed.
+configuration, runs with `core.fsmonitor` off, `core.hooksPath=/dev/null`, `gc.auto=0` and
+`maintenance.auto=false`, and a diff, log, show, format-patch, whatchanged, blame, annotate or
+`reflog show` runs with `--no-ext-diff --no-textconv`; a command that names `--ext-diff` or
+`--textconv`, a `range-diff` and a `format-patch --range-diff` are refused
+(`workspace/reviewgit.go`, the shim at `<state_dir>/review-git/bin/git`). `gc.auto=0` and
+`maintenance.auto=false` hold whatever the clone's own configuration says: the clone is a
+repository of its own, which neither the shared clone's configuration nor the provision's settings
+reach, and each fetch the reviewer's git runs, a first read of a tree or blob among them, would
+otherwise start `git maintenance run --auto`, whose `git gc --auto` repacks the whole clone and
+takes its ref locks while jj exports refs. The clone goes with the issue's workspace when that is
+removed.
 
 A reviewer's pane outlives its round, and nothing moves its clone while the pane runs. So before
 the daemon sends a reviewer a task, or publishes it a merge forward's hold or landed message, it

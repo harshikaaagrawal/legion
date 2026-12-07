@@ -1,0 +1,11 @@
+kind: Changed
+body: |-
+  `dispatch-seed`'s keyword fill step runs the keyword fill's batches with no rest between them,
+  so it takes about half as long. A server's fill rests after each batch for as long as the batch
+  ran, so it takes at most half of one backend's time on a database the server serves; no server
+  serves the seed's database, so there the rest only cost time. The step runs the same batches,
+  with the same bounds and rules, and writes the same rows, through the new
+  `textversions.FillToHorizonUnpaced`.
+time: 2026-12-07T08:06:05Z
+custom:
+    Issue: seed-keyword-fill-without-rest

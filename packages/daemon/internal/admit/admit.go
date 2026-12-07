@@ -2951,7 +2951,9 @@ func (a *Admission) logOnCommit(ctx context.Context, msg string, args ...any) {
 // promote gives each issue of the waiting line what its promotion needs — a slot, a tree opened,
 // a first phase started, an architect resumed — in the line's own order, until the cap is full
 // or the line empties, and reports how many candidates it promoted and the slots it released.
-// It grants nothing from the line until a current Dispatch decision orders it.
+// It grants nothing from the line until a current Dispatch decision orders it, but where Dispatch
+// serves no delivery-rank route: that line takes the order before the reader release
+// (record.LineFacts.RankFallback), and the pass promotes from it and still asks for a decision.
 // Before it promotes any, every admitted root that now waits only on a person enters that wait
 // (workflow's ReconcileAwaiting), every issue that no longer needs its slot gives it back
 // (releaseSlots), and every root left in the workflow that nothing will ever start leaves it
@@ -3200,7 +3202,9 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 		if err := a.needRank(ctx, tx, judgement); err != nil {
 			return 0, released, err
 		}
-		line = nil
+		if !facts.RankFallback {
+			line = nil
+		}
 	}
 	if a.cap <= 0 {
 		return 0, released, nil
@@ -3208,7 +3212,7 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 	// What the loop below reads of each candidate's wait is logged once the pass commits, a wait
 	// once until its issues change and its end once (logWaits, waitsLogged).
 	waits := a.readWaits()
-	if !facts.RankCurrent {
+	if !facts.RankCurrent && !facts.RankFallback {
 		// The rank read holds this line; it has not ended the candidates' waits.
 		waits.stop(judgement.line)
 	}
@@ -3540,7 +3544,9 @@ func (a *Admission) promoteHolds(ctx context.Context, tx pgx.Tx, respectHolds bo
 			if err := a.needRank(ctx, tx, judgement); err != nil {
 				return admitted, released, err
 			}
-			break
+			if !facts.RankFallback {
+				break
+			}
 		}
 	}
 	a.logWaits(ctx, waits)

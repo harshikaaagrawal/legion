@@ -392,12 +392,12 @@ func (s specs) workerSpawnSpec(ctx context.Context, c supervise.Claim) (runtime.
 // PATH that is otherwise the daemon's own — the PATH every pane inherits, which the runtime then
 // puts its launcher directory in front of, so the launcher's git wrapper hands each command on to
 // the shim — no global or system configuration, and the GIT_CONFIG pairs every pod's role carries
-// (sandbox.GitConfigPairs), then the fsmonitor off and the hooks at /dev/null
-// (workspace.ReviewGitConfig), which git reads last and so takes. The pod's pairs are there for
-// `legion gh`, which hands the git gh runs only a caller's pairs that are one of those
-// (cmd/legion's ghChildGitConfig): they hold that git's fsmonitor off and its hooks at /dev/null
-// too. A pod's reviewer is told its own by the Sandbox runtime (mainEnvironment), which refuses
-// these names in a spec.
+// (sandbox.GitConfigPairs), then the fsmonitor off, the hooks at /dev/null and no automatic
+// maintenance (workspace.ReviewGitConfig), which git reads last and so takes. The pod's pairs are
+// there for `legion gh`, which hands the git gh runs only a caller's pairs that are one of those or
+// of workspace.ReviewGitConfig (cmd/legion's ghChildGitConfig): that git, which runs in the
+// reviewer's clone, reads the reviewer's pairs too. A pod's reviewer is told its own by the Sandbox
+// runtime (mainEnvironment), which refuses these names in a spec.
 func (s specs) reviewerGit(ctx context.Context, c supervise.Claim, repo ghrepo.Repository, defaultBranch, head string) (map[string]string, error) {
 	if s.ensureReviewClone != nil {
 		if err := s.ensureReviewClone(ctx, c.Issue, repo, defaultBranch, head); err != nil {

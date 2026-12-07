@@ -728,6 +728,11 @@ type LineFacts struct {
 	RankCurrent bool
 	// RankReason is why this line has no current decision.
 	RankReason string
+	// RankFallback says that the line has no current decision because Dispatch serves no
+	// delivery-rank route (RankReasonNoRoute), so JudgeLine ordered it as the daemon did before the
+	// reader release (LineBeforeRank): admission promotes from it while it goes on asking for a
+	// decision, as it does from a line a current decision orders.
+	RankFallback bool
 	// Held is the unfinished blockers of each issue a Dispatch blocker holds where it stands, by
 	// key: the issues whose first phase the line must not offer a slot to, however long they
 	// have waited, and what each of them waits on, which the held list names beside the word

@@ -15,6 +15,7 @@ import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { until } from "@legion/test-fixtures/wait";
 import { ErrorCode, NatsError } from "nats";
 import { z } from "zod";
+import { replayAnswer } from "../test/agent-stream-harness";
 import type { EnvoyModule } from "../test/envoy-module";
 import {
   configDirectory,
@@ -821,23 +822,8 @@ describe("envoy OMP extension", () => {
     })
   );
 
-  /** The frames a viewer that attaches to `session` is replayed, in the order the answer gives
-   *  them. */
-  const replayFrames = async (session: string, inbox: string) => {
-    const control = natsState.controls.get(`agentstream.${session}.control`);
-    expect(control?.active()).toBe(true);
-    control?.push(JSON.stringify({ type: "watch", v: 1 }));
-    control?.push(JSON.stringify({ type: "replay", v: 1 }), inbox);
-    const answered = () => natsState.published.filter((each) => each.subject === inbox);
-    await until(
-      `the replay answer on ${inbox}`,
-      rowProbe(() => answered().length > 0)
-    );
-    const answer = answered().at(-1);
-    return z
-      .object({ frames: z.array(z.record(z.string(), z.unknown())) })
-      .parse(JSON.parse(new TextDecoder().decode(answer?.data))).frames;
-  };
+  const replayFrames = async (session: string, inbox: string) =>
+    (await replayAnswer(session, inbox)).frames;
 
   /** What a viewer that attaches to `session` is replayed of its conversation: each message's id,
    *  role and Dispatch message, and each tool result's call, in the order the answer gives them. */

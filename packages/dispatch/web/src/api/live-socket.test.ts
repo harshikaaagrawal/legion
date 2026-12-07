@@ -814,6 +814,9 @@ function agentView() {
     onFrame: (data) => {
       seen.push(["frame", data]);
     },
+    onEnded: (reason) => {
+      seen.push(["ended", reason]);
+    },
     onUnavailable: (code, message) => {
       seen.push(["unavailable", { code, message }]);
     },
@@ -1159,6 +1162,41 @@ test("an ended frame resubscribes only its subscription", async () => {
   } finally {
     stopAgent();
     stopFeed();
+    unsubscribe();
+  }
+});
+
+// An end is an end of the view's connection to the session: the view hears it before its
+// subscription is sent again, so it drops what it proved on the connection that ended before the
+// new subscription's replay can arrive.
+test("an agent view's ended frame calls onEnded before its subscribe is sent again", async () => {
+  const { unsubscribe } = observe();
+  // What the view was told, each with the agent subscribes the socket had sent by then.
+  const told: [string, number][] = [];
+  const stopAgent = live.subscribeAgent(SESSION_A, {
+    ...agentView().handlers,
+    onEnded: (reason) => {
+      const sent = sockets.latest().subscribes();
+      told.push([reason, sent.filter((frame) => frame.view.kind === "agent").length]);
+    },
+  });
+  try {
+    const { socket } = await opened();
+    const agentSub = agentSubscription(socket, SESSION_A).sub;
+    socket.receive({ type: "ended", sub: agentSub, reason: "behind" });
+    socket.receive({ type: "ended", sub: agentSub, reason: "dropped" });
+    // Each end reached the view before the subscribe it led to, and each was then sent again.
+    expect(told).toEqual([
+      ["behind", 1],
+      ["dropped", 2],
+    ]);
+    expect(socket.subscribes().filter((frame) => frame.view.kind === "agent")).toEqual([
+      { type: "subscribe", sub: agentSub, view: { kind: "agent", session_id: SESSION_A } },
+      { type: "subscribe", sub: agentSub, view: { kind: "agent", session_id: SESSION_A } },
+      { type: "subscribe", sub: agentSub, view: { kind: "agent", session_id: SESSION_A } },
+    ]);
+  } finally {
+    stopAgent();
     unsubscribe();
   }
 });

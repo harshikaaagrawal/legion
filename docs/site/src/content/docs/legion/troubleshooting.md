@@ -418,6 +418,8 @@ Check, in order:
    Under board rank alone, there is only one band and `waitingLine.priority` is absent.
    Check `admission.rank.unread` or the `rank:` line if the daemon starts nothing from the line.
    The daemon waits for a current decision from Dispatch before it starts an issue from the line.
+   It does not wait where `admission.rank.unread` says `Dispatch has no delivery-rank route: it runs a release before the reader release`.
+   It then starts the line in the order it used before that release, priority first, and logs `delivery rank fallback` at each read.
 
 5. **GitHub refuses its branch.** Before the architect starts, the daemon creates the issue's
    branch, `legion/<KEY>`, on GitHub in the issue's recorded repository at its recorded default
@@ -481,6 +483,8 @@ its slot already, and its `why.state` is `waiting`.
 `waitingLine.priority` gives the decision's band only under priority first.
 If the decision is not current, the daemon lists the waiting issues but starts none of them from the line, this resume included,
 and the root's `reason` says that the daemon starts no issue from the line until it reads Dispatch's delivery rank decision.
+Where Dispatch serves no delivery-rank route, the daemon resumes the root in the order it used before the reader release,
+and the `reason` says that Dispatch serves no delivery-rank route, so the line takes the order before the reader release.
 Nothing is sent to its architect about
 the wait, and the daemon resumes the root by itself on that pass, so neither the
 place nor the wait is anything to act on.

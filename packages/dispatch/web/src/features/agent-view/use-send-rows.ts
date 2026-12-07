@@ -1,4 +1,5 @@
 import type { AgentConversationMessage, MessageWithTrees } from "@legion/contracts";
+import { compareAgentStreamHistoryPosition } from "@legion/contracts/agent-stream";
 import { type RefObject, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { compareTimestamps } from "../../lib/timestamps";
@@ -306,8 +307,10 @@ interface PlacedTranscript {
 
 const messageTime = (message: KeyedMessage): number => message.createdAt?.getTime() ?? 0;
 
+/** Time, then the host's tie, then first sequence (`StreamPosition`): rows the host tied keep the
+ *  order the conversation sorts them in (`compareMessages`), and a Send's echo takes its place. */
 function compareStream(left: StreamPosition, right: StreamPosition): number {
-  return left.at - right.at || left.sequence - right.sequence;
+  return compareAgentStreamHistoryPosition(left, right) || left.sequence - right.sequence;
 }
 
 function anchorOf(message: KeyedMessage | undefined): TranscriptTail | null {
@@ -344,7 +347,7 @@ function isAfterSend(
 /** A surviving transcript row never changes sides of a surviving local Send. A press follows
  *  all history already drawn and precedes its own answer. For a newly drawn stored row, compare
  *  exact Dispatch times; a stored row goes above a Send with no stored time. For a streamed row,
- *  the echo's host time and first sequence take precedence over the press anchor. Without an
+ *  the echo's host position (`compareStream`) takes precedence over the press anchor. Without an
  *  echo, a ready press uses its visible anchor (or goes first if none); before readiness, replay
  *  and the stream position seen at the press distinguish history from new frames. */
 export function placeSendRows(

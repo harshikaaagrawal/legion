@@ -1,0 +1,5 @@
+kind: Added
+body: Claude Code sessions can send earlier live-view turns from their own transcripts. A resumed session replays its newest turns and notifies an open view if it wrote turns before streaming resumed. A prompt written after turns stamped later sorts where the session wrote it, in live frames, replays and pages alike.
+time: 2026-12-03T23:55:28.358905249Z
+custom:
+    Issue: pr6992

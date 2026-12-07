@@ -196,6 +196,10 @@ export interface AgentHandlers {
   onReplay(data: unknown): void;
   /** One frame the session published, unread by Dispatch as a replay is. */
   onFrame(data: unknown, receivedAt: number, roundTrip: SocketRoundTrip): void;
+  /** Dispatch ended this subscription (`LiveEnded`): the relay fell behind or dropped the view.
+   *  Told before the page sends the subscription again, which it does at once; the view's
+   *  connection to the session has ended, and it rebuilds from the new subscription's replay. */
+  onEnded(reason: LiveEnded["reason"]): void;
   /** An error frame for this subscription. Terminal: the page drops the subscription and never
    *  sends it again. */
   onUnavailable(code: string, message: string): void;
@@ -459,6 +463,7 @@ export function createLiveSocket(queryClient: QueryClient): LiveSocket {
       // after it is sent - waits out the backoff a refusal does rather than going again at once.
       if (!sub.started) return resendLater(sub);
     }
+    if (sub.kind === "agent") sub.handlers.onEnded(frame.reason);
     sendSubscribe(sub);
   };
 

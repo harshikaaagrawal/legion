@@ -14,3 +14,5 @@ config:
       secure: v1:Q9ACjKwMPEY2jR9B:tpK1KJzSRmAmQBirDNPnTG/bcr19j1HqQKwHPfoPc0yWjQKWXos=
     checkRole:
       secure: v1:S8vV/pLr5HNZ2HXW:+3be9gl1eNuY5mS6ytfOM938MVkVHlr7HWjsSJzFMPmSQERASQ==
+    logsBucket:
+      secure: v1:DRNW9udBAh8JV41h:8X+k2Il3CIeF7mmthf8rY/so+9GhDvIblw12Pt5V4eF6+GY0/IrWzlsVNcLGfgRJY0Q2

@@ -16,18 +16,22 @@ import (
 
 // assertKeywordFillCaughtUp holds the keyword fill the seed ran (settleKeywordFill) to the rows and
 // the cursor a server's own fill leaves, and the seed's settle step (settleOwedWork) to refusing a
-// fill left behind. On run's database as the seed left it, where the step passes, the fill's cursor
-// (search_text_versions_fill) stands at the newest seeded event. The check then reads every row of
-// the keyword table (search_text_versions) whole, empties the table and the cursor as the
-// migrations leave them, runs the fill once to its horizon (textversions.FillToHorizon), and must
-// read the same rows, more than none, and the cursor at the newest event again: so the seed's
-// table is what a server's fill writes of the seeded log, and a server started on the seeded
-// database, whose fill reads the events above its cursor (textversions.Run), finds none and writes
-// no row. Last it moves the cursor back one event, runs the step and puts the cursor back, and the
-// step must have refused, naming the table its check reads (checkKeywordFillCaughtUp). It leaves
-// the table refilled and the cursor where the seed left it, so a check after it reads a settled
-// data set. The database is run's own, which the seed's own run of the step settled, as
-// assertSettleRefusesAnUnmarkedAsk's is.
+// fill left behind. The database is run's own, which the seed's own run of the step settled, as
+// assertSettleRefusesAnUnmarkedAsk's is: the seed fails where the step refuses. So of the data set
+// the seed left, the check reads only what the step's refusal below rests on, the fill's cursor
+// (search_text_versions_fill) at the newest seeded event. It then reads every row of the keyword
+// table (search_text_versions) whole, empties the table and the cursor as the migrations leave
+// them, runs the fill once to its horizon with no rest between its batches
+// (textversions.FillToHorizonUnpaced), and must read the same rows, more than none, and the cursor
+// at the newest event again. That refill runs the same batches as a server's fill, so the rows it
+// writes are a server's fill's rows, and the seed's table, which holds the same rows, is what a
+// server's fill writes of the seeded log; and a server started on the seeded database, whose fill
+// reads the events above its cursor (textversions.Run), finds none and writes no row. Last it
+// moves the cursor back one event, runs the step and puts the cursor back, and the step must have
+// refused, naming the table its last check reads (checkKeywordFillCaughtUp). The step returns at
+// the first check that refuses, so that refusal says each check before the last passed, and that
+// the last refused the cursor moved back. It leaves the table refilled and the cursor where the
+// seed left it, so a check after it reads a settled data set.
 //
 // Negative control: with the keyword fill's step taken out of the seed's steps (seedRun.do), the
 // seed fails at its own settle step, which refuses naming search_text_versions_fill.
@@ -35,9 +39,6 @@ func assertKeywordFillCaughtUp(t *testing.T, run *seedRun) {
 	t.Helper()
 	ctx := context.Background()
 	database := run.database
-	if err := run.settleOwedWork(ctx); err != nil {
-		t.Fatalf("the settle step refuses the data set the seed left: %v", err)
-	}
 	var newest int64
 	if err := database.Pool.QueryRow(ctx, `select coalesce(max(id), 0) from events`).Scan(&newest); err != nil {
 		t.Fatalf("read the newest event: %v", err)
@@ -53,7 +54,7 @@ func assertKeywordFillCaughtUp(t *testing.T, run *seedRun) {
 	if _, err := database.Pool.Exec(ctx, `delete from search_text_versions; delete from search_text_versions_fill`); err != nil {
 		t.Fatalf("empty the keyword table and its cursor: %v", err)
 	}
-	if err := textversions.FillToHorizon(ctx, database, events.NewHorizon(database.Pool)); err != nil {
+	if err := textversions.FillToHorizonUnpaced(ctx, database, events.NewHorizon(database.Pool)); err != nil {
 		t.Fatalf("the keyword fill refused the seeded log: %v", err)
 	}
 	if cursor := textversionstest.Cursor(t, database); cursor != newest {

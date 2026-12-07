@@ -16,6 +16,24 @@ import (
 // waitingForRank is the reason for a member without a current decision.
 const waitingForRank = "The daemon starts no issue from the line until it reads Dispatch's delivery rank decision."
 
+// waitingWithNoRankRoute is the reason for a member of a line whose Dispatch serves no
+// delivery-rank route (record.LineFacts.RankFallback), which takes the order before the reader
+// release (record.LineBeforeRank) and starts from it.
+const waitingWithNoRankRoute = "Dispatch serves no delivery-rank route, so the line takes the order before the reader release: priority first, then the work that came back, then new starts by board rank."
+
+// fallbackLineReason is the reason of a member of such a line, with the clause that tells a
+// member holding its slot, or one the promotion passes over while its wait lasts, what it waits
+// for, as waitingLineReason tells it.
+func fallbackLineReason(entry record.LineEntry) string {
+	switch {
+	case entry.Holds:
+		return waitingWithNoRankRoute + holdsItsSlot
+	case entry.Kind == record.LineWaitingOnIssue && len(entry.Waits) > 0:
+		return waitingWithNoRankRoute + waitsItsTurn
+	}
+	return waitingWithNoRankRoute
+}
+
 // waitingLineReason describes the member's wait and its place within the part. partLength counts
 // the members of its own band and part, and returnedLength the returned part of its own band.
 func waitingLineReason(entry record.LineEntry, partLength, returnedLength int) string {

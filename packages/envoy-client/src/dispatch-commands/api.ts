@@ -171,6 +171,17 @@ export const WRITE_ROUTES: readonly WriteRoute[] = [
     pattern: "/api/v1/projects/{key}/architecture-sources/{owner}/{repo}/sync",
     commands: ["architecture-sync"],
   },
+  // `dispatch architecture-source --action add` saves a source and `--action remove` takes it off.
+  {
+    method: "PUT",
+    pattern: "/api/v1/projects/{key}/architecture-sources/{owner}/{repo}",
+    commands: ["architecture-source"],
+  },
+  {
+    method: "DELETE",
+    pattern: "/api/v1/projects/{key}/architecture-sources/{owner}/{repo}",
+    commands: ["architecture-source"],
+  },
   // `dispatch spec-source --action add` names a spec source and `--action remove` takes it off.
   {
     method: "PUT",
