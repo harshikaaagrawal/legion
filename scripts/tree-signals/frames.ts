@@ -10,6 +10,20 @@ export function passFits(spent: number, cost: number, limit: number, fullCost: n
   return spent + cost + (msToFull < 120_000 ? fullCost : 0) <= limit;
 }
 
+/** Takes one relay frame: an unreadable one is acknowledged and dropped; a readable one is taken,
+ *  and a `take` that throws (a store write that failed) leaves it unacknowledged, so it comes again. */
+export function handleFrame<T>(frame: { data: string; done(): void }, parse: (data: string) => T, take: (envelope: T) => void, log: (line: string) => void) {
+  let envelope: T;
+  try {
+    envelope = parse(frame.data);
+  } catch (error) {
+    log(`envoy: unreadable frame: ${error}`);
+    return frame.done();
+  }
+  take(envelope);
+  frame.done();
+}
+
 export class Inbox {
   /** Items to read, each with the time of its first frame. */
   readonly prs = new Map<string, string>();

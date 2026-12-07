@@ -42,6 +42,8 @@ export interface PrView {
   queueExitAt: string | null;
   /** The last queue entry an event or a read saw, which may have ended before the next read. */
   queueEnteredAt?: string | null;
+  /** The last close an event saw, which a reopen before the next read may have undone. */
+  closedAt?: string | null;
   /** When the conflict with the base began, false with none. */
   conflictAt: At | false | null;
   crCount: number | null;
@@ -130,36 +132,38 @@ export function evaluate(input: EvalInput): EvalOutput {
   const approvedByTree = new Map<string, string[]>();
 
   for (const p of input.prs) {
-    const gone = p.open === false;
+    // Closed now, or closed since `t` though reopened before the next read: the item moved.
+    const after = (x: string | null | undefined, t: string | undefined) => !!x && t !== undefined && Date.parse(x) > Date.parse(t);
+    const gone = (t?: string) => p.open === false || after(p.closedAt, t);
     const approved = typeof p.approvedAt === "string" ? p.approvedAt : null;
     if (p.open) want("S8", p.tree, p.key, latest(plus(p.createdAt, 72)), `open ${hours(p.createdAt, now)}h, limit 72h`);
-    end("S8", p.key, () => gone);
+    end("S8", p.key, (a) => gone(a.startedAt));
     if (p.open && p.crCount !== null && p.crCount >= 3) {
       want("S4", p.tree, p.key, latest(p.crThirdAt), `${p.crCount} change requests, limit 3`);
     }
-    end("S4", p.key, () => gone);
+    end("S4", p.key, (a) => gone(a.startedAt));
     if (p.open && approved !== null && p.checksAt && p.inQueue === false) {
       const since = latest(approved, p.checksAt, p.queueExitAt);
       want("S1", p.tree, p.key, { ...since, at: plus(since.at, 6) }, `approved, checks passed, not queued for ${hours(since.at, now)}h, limit 6h`);
     }
-    const queuedSince = (t: string | undefined) => p.inQueue === true || (!!p.queueEnteredAt && t !== undefined && Date.parse(p.queueEnteredAt) > Date.parse(t));
-    end("S1", p.key, (a) => gone || queuedSince(a.startedAt));
+    const queuedSince = (t: string | undefined) => p.inQueue === true || after(p.queueEnteredAt, t);
+    end("S1", p.key, (a) => gone(a.startedAt) || queuedSince(a.startedAt));
     if (p.open && approved !== null && p.conflictAt) {
       const since = latest(approved, p.conflictAt);
       want("S3", p.tree, p.key, { ...since, at: plus(since.at, 6) }, `approved and conflicting for ${hours(since.at, now)}h, limit 6h`);
     }
-    end("S3", p.key, () => gone || (p.conflictAt === false && approved !== null));
+    end("S3", p.key, (a) => gone(a.startedAt) || (p.conflictAt === false && approved !== null));
     const issue = p.issue === null ? undefined : issues.get(p.issue);
     if (p.open && approved !== null && issue?.status === "done") {
       want("S6", p.tree, p.key, latest(approved, issue.closedAt), `${issue.key} is done, its pull request approved and open`);
     }
-    end("S6", p.key, () => gone);
+    end("S6", p.key, (a) => gone(a.startedAt));
     if (p.open && approved !== null) approvedByTree.set(p.tree, [...(approvedByTree.get(p.tree) ?? []), approved]);
 
     const members = s2.get(p.tree) ?? new Map<string, string>();
     s2.set(p.tree, members);
     if (members.has(p.key)) {
-      if (gone || queuedSince(members.get(p.key))) members.delete(p.key);
+      if (gone(members.get(p.key)) || queuedSince(members.get(p.key))) members.delete(p.key);
     } else if (p.open && approved !== null && p.inQueue === false && plus(approved, 6) <= now) {
       members.set(p.key, latest(plus(approved, 6), p.queueExitAt).at);
     }

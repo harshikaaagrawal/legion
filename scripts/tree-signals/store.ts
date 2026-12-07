@@ -22,6 +22,7 @@ interface Mem {
   conflictLeast?: boolean;
   queueEnteredAt?: string;
   queueExitAt?: string;
+  closedAt?: string;
 }
 /** The later of two times, in any ISO form. */
 const latest = (a: string | undefined, b: string) => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
@@ -113,7 +114,9 @@ export class Store {
     const prev = this.item(key);
     const parent = issue?.parent ? this.item(issue.parent) : null;
     const asChild = parent?.tree && parent.role !== "blocker" ? { tree: parent.tree, role: "member" as const } : undefined;
-    const place = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role } : (role ?? asChild);
+    // A blocker whose parent is a tree issue is a child as well: both.
+    const known = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role === "blocker" && asChild ? ("both" as const) : prev.role } : undefined;
+    const place = known ?? role ?? asChild;
     if (place === undefined) return out;
     this.putIssue(key, place, issue, at);
     // A pull request this issue names and the store does not link to it is read again, so its
@@ -134,8 +137,11 @@ export class Store {
     for (const [k, r] of [...issue.children.map((k) => [k, "member"] as const), ...issue.blockedBy.map((k) => [k, "blocker"] as const)]) {
       const there = this.item(k);
       if (r === "blocker" && there?.tree && there.role === "member") this.db.run("UPDATE items SET role = 'both' WHERE key = ?", [k]);
-      if (there?.tree) continue;
-      out.joined.push(k);
+      // A blocker that becomes a child is both, and its children join with it.
+      const promoted = r === "member" && there?.tree && there.role === "blocker";
+      if (promoted) this.db.run("UPDATE items SET role = 'both' WHERE key = ?", [k]);
+      if (there?.tree && !promoted) continue;
+      if (!promoted) out.joined.push(k);
       const below = await this.applyIssue(k, await read(k), at, read, { tree: place.tree, role: r });
       out.joined.push(...below.joined);
       out.prs.push(...below.prs);
@@ -210,8 +216,9 @@ export class Store {
   event(at: string, item: string, kind: string, detail = "") {
     this.transition(at, item, kind, detail);
     const row = this.item(item);
-    const field = ["frame:pr.enqueued", "frame:merge_group.checks_requested"].includes(kind) ? "queueEnteredAt" : kind === "frame:pr.dequeued" ? "queueExitAt" : null;
-    if (row === null || field === null) return;
+    const fields: Record<string, "queueEnteredAt" | "queueExitAt" | "closedAt"> = { "frame:pr.enqueued": "queueEnteredAt", "frame:merge_group.checks_requested": "queueEnteredAt", "frame:pr.dequeued": "queueExitAt", "frame:pr.closed": "closedAt" };
+    const field = fields[kind];
+    if (row === null || field === undefined) return;
     const mem: Mem = JSON.parse(row.mem);
     mem[field] = latest(mem[field], at);
     this.db.run("UPDATE items SET mem = ? WHERE key = ?", [JSON.stringify(mem), item]);
@@ -246,7 +253,7 @@ export class Store {
         key: row.key, tree: row.tree ?? "", issue: row.link, open: f && f.state === "OPEN", createdAt: f?.createdAt ?? "",
         approvedAt: f ? f.approvedAt : null,
         checksAt: !f ? null : f.rollup === "SUCCESS" && m.checksHead === f.head && m.checksAt ? { at: m.checksAt, least: m.checksLeast === true } : false,
-        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null, queueEnteredAt: m.queueEnteredAt ?? null,
+        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null, queueEnteredAt: m.queueEnteredAt ?? null, closedAt: m.closedAt ?? null,
         conflictAt: !f || f.mergeable === "UNKNOWN" ? null : f.mergeable === "CONFLICTING" && m.conflictAt ? { at: m.conflictAt, least: m.conflictLeast === true } : false,
         crCount: f ? f.crCount : null, crThirdAt: f?.crThirdAt ?? null,
       };

@@ -36,7 +36,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   const differ = (item: string, what: string, storeRead: string | null | undefined, freshSeen: string, changedAt: string | null | undefined, allow: number) => {
     if (ms(storeRead) > ms(freshSeen)) return unknowable("store newer");
     const age = (ms(freshSeen) - ms(changedAt)) / 60_000;
-    if (ms(changedAt) > ms(storeRead) && age <= allow) {
+    if (ms(changedAt) > ms(storeRead) && age >= 0 && age <= allow) {
       lags++;
       lines.push(`LAG ${item}: ${what}, changed ${Math.round(age)} min before the fresh read`);
     } else bad(item, what);
@@ -124,7 +124,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       const seen = pr.seenAt ?? fresh.at;
       same(key, "approval on the head", s.approvedAt, pr.approvedAt, { read, seen, changed: typeof pr.approvedAt === "string" ? pr.approvedAt : pr.headAt, allow: SHORT });
       same(key, "in the merge queue", s.inQueue, pr.inQueue, { read, seen, changed: pr.inQueue ? pr.enqueuedAt : null, allow: SHORT });
-      same(key, "check rollup", s.rollup, pr.rollup, { read, seen, changed: pr.lastWorkAt, allow: LONG });
+      same(key, "check rollup", s.rollup, pr.rollup, { read, seen, changed: pr.suitesAt, allow: LONG });
       if (s.mergeable !== "UNKNOWN" && pr.mergeable !== "UNKNOWN") same(key, "conflict", s.mergeable, pr.mergeable);
       const due = plus(pr.createdAt, 72);
       same(key, "S8 active", active.get(key)?.has("S8") ?? false, due <= now, { read, seen, changed: due, allow: SHORT });
@@ -146,15 +146,17 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
     sampled++;
     const read = store.item(key)?.read_at;
     const seen = issue.seenAt ?? fresh.at;
-    same(key, "status", s.status, issue.status, { read, seen, changed: issue.updatedAt, allow: SHORT });
-    same(key, "blockers", [...s.blockedBy].sort(), [...issue.blockedBy].sort(), { read, seen, changed: issue.updatedAt, allow: SHORT });
-    // The fresh read sees only open pull requests; the store also keeps closed ones' work, so its
-    // last work may be later than the source's, never earlier.
+    // A status's own change time is known only for done; blockers have none, so they never lag.
+    same(key, "status", s.status, issue.status, { read, seen, changed: issue.status === "done" ? issue.closedAt : null, allow: SHORT });
+    same(key, "blockers", [...s.blockedBy].sort(), [...issue.blockedBy].sort());
+    // The store keeps closed PRs' work, which the fresh read cannot see: its last work may be later.
     const work = lastWork(issue, fresh.prs.filter((p) => p.issue === key && p.state === "OPEN").map((p) => p.lastWorkAt ?? ""));
     const stored = views.get(key)?.lastWorkAt ?? null;
     compared++;
     if (work === null || stored === null) unknowable("last work unknown");
-    else if (Date.parse(stored) < Date.parse(work)) differ(key, `last work is ${stored} in the store, ${work} at the source`, read, seen, work, LONG);
+    // Last work is as fresh as the oldest read behind it: the issue's and each of its PRs'.
+    const behind = [read, ...[...storedPrs.values()].filter((r) => r.link === key).map((r) => r.read_at)].sort((a, b) => ms(a) - ms(b))[0];
+    if (work !== null && stored !== null && Date.parse(stored) < Date.parse(work)) differ(key, `last work is ${stored} in the store, ${work} at the source`, behind, seen, work, LONG);
     const watched = (role.role !== "member" && issue.status !== "done") || (role.role !== "blocker" && AT_WORK.includes(issue.status));
     const since = later(work, stored);
     mustBeActive(key, "S7", watched && since !== null ? plus(since, 24) : null);

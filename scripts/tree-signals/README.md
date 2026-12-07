@@ -1,22 +1,16 @@
 # tree-signals (INFRA-602 step 1)
 
 A listener on the dev box keeps the facts of the eight roster trees (`config.json`) and prints each
-tree's active signals. Design: dispatch://INFRA-602/artifact/alerts-design-md. Plan:
-dispatch://INFRA-602/artifact/plan-md. It sends no message and writes only under
-`~/.local/state/tree-signals/`.
-
-## Read a tree's signals
+tree's active signals (dispatch://INFRA-602/artifact/alerts-design-md, plan-md). It sends no
+message and writes only under `~/.local/state/tree-signals/`. Run everything on the dev box host.
 
 ```sh
-bun scripts/tree-signals/cli.ts INFRA-1098   # one root
-bun scripts/tree-signals/cli.ts --all        # every root
+bun scripts/tree-signals/cli.ts INFRA-1098   # one root; --all for every root
 ```
 
-It prints the last full read's time and the count of unknown facts, then each active signal, newest
-first: the rule, the item's link, the numbers that crossed the limit, when it started, and the row
-of the advice ledger. `(since at least)` marks a start the source does not date. It exits 1 when the
-last full read is over 2 hours old. Run it on the dev box host: the store is the host's
-`~/.local/state/tree-signals/tree-signals.db`.
+It prints the last full read's time and the unknown-fact count, then each active signal, newest
+first: rule, link, the numbers that crossed the limit, start (`since at least` when the source does
+not date it) and the advice ledger's row. It exits 1 when the last full read is over 2 hours old.
 
 | Rule | Fires when | Clears when |
 | --- | --- | --- |
@@ -29,7 +23,7 @@ last full read is over 2 hours old. Run it on the dev box host: the store is the
 | S7 idle-blocker | a blocker not done, or a child at work, with no work for 24h | it shows work or is done |
 | S8 old-pr | open 72h | it merges or closes |
 
-## Run it
+## The listener
 
 ```sh
 bun install
@@ -39,24 +33,20 @@ systemd-run --user --unit=tree-signals --working-directory=$PWD --property=Resta
   $HOME/.mise/installs/bun/1.4.4/bin/bun scripts/tree-signals/listen.ts
 ```
 
-`AGENT_SHIM_AGENT` makes the `gh` shim route each read to the GitHub App (`sjawhar-agent[bot]`).
-The listener's journal (`journalctl --user -u tree-signals`) has one line per read: points, unknown
-facts, frames per repository, and any repository with no frame for 24 hours. `hourly.log` holds the
-output of `cli.ts --all` after each full read. `bun test scripts/tree-signals` runs the rule tests.
+`AGENT_SHIM_AGENT` routes `gh` to the GitHub App (`sjawhar-agent[bot]`). Each minute an event pass
+reads what frames named, and after a push to a default branch its approved pull requests' conflicts;
+each hour a full read reads every tree, and `hourly.log` gets `cli.ts --all`. GitHub reads stay
+within 300 points an hour. `journalctl --user -u tree-signals` has one line per read.
 
 ## The daily check
 
-`check.ts` reads the trees afresh and compares them with the store: membership with each item's
-tree, role and link, both ways, then the facts and signal states of a random sample. It exits 1 on
-any mismatch, naming it, and 2 (UNKNOWN, never a pass) when it compared no sampled item; it appends
-one line to `checks.log`. A difference is `unknown: store newer` when the store read the item after
-the fresh read, and a `lag` when the source dates the change after the store's last read and at most
-10 minutes (70 for check rollup and last work) before the fresh read; the line counts both. Unknown
-starts are reported as unknown, never as a pass. Its fresh read spends
-from its own 150 points a run (`checkPoints`), never from the listener's 300 an hour.
-`--db <copy>` checks a copy and logs nothing, `--plant <item>` adds an item to the sample, and
-`--reuse-fresh` takes the last fresh read (`fresh.json`); the controls use all three. The timer
-runs it with `--daily` at 12:00Z, and the seventh daily line stops the timer:
+`check.ts` reads the trees afresh (150 points of its own) and compares them with the store:
+membership with tree, role and link both ways, then a random sample's facts and signals. A
+difference is `store newer` when every read behind the stored fact is later than the fresh one, a
+`lag` when the fact's own change time falls after the store's read and at most 10 minutes (70 for
+checks and work) before the fresh read, and otherwise a mismatch. It exits 1 on a mismatch, 2 when
+it compared nothing, and appends a line to `checks.log`. `--db <copy> --reuse-fresh --plant <item>`
+runs the controls. The timer runs it with `--daily`, and the seventh daily line stops the timer:
 
 ```sh
 systemd-run --user --on-calendar='*-*-* 12:00:00 UTC' --unit=tree-signals-check --working-directory=$PWD \

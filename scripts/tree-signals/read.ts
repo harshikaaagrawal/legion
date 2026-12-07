@@ -41,6 +41,8 @@ export interface PrRaw {
   headRef: string;
   /** When the head commit was made: the date an approval on the old head ended. */
   headAt?: string | null;
+  /** When the head's check suites last changed: the date the rollup last moved. */
+  suitesAt?: string | null;
   title: string;
   body?: string;
   createdAt: string;
@@ -142,6 +144,7 @@ export function toPr(repo: string, n: Node): PrRaw {
     rollup: commit?.statusCheckRollup?.state ?? "NONE", mergeable: n.mergeable, inQueue: n.isInMergeQueue,
     crCount: n.changesRequested.totalCount, crThirdAt: n.changesRequested.nodes[2]?.submittedAt ?? null,
     lastWorkAt: work.filter((w): w is string => typeof w === "string").sort().at(-1) ?? null, headAt: commit?.committedDate ?? null,
+    suitesAt: (commit?.checkSuites.nodes ?? []).map((s: Node) => s.updatedAt as string).sort().at(-1) ?? null,
   };
 }
 
@@ -165,6 +168,12 @@ export function linkPr(pr: Pick<PrRaw, "key" | "headRef" | "title" | "body">, by
 export function lastWork(issue: Issue, prWork: (string | null)[]): string | null {
   if (prWork.includes(null)) return null;
   return [issue.createdAt, issue.lastStepAt ?? "", ...(prWork as string[])].sort().at(-1) ?? null;
+}
+
+/** The pull requests a full read hands the store: those of a tree, and every tracked one, linked
+ *  or not, so the store updates its facts and unlinks it only on a certain read. */
+export function kept(prs: PrRaw[], tracked: Set<string>) {
+  return prs.filter((pr) => pr.tree !== null || tracked.has(pr.key));
 }
 
 /** Pull requests of `repo` by number, in batches; a batch that fails is returned in `unknown`. A
@@ -276,6 +285,7 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
   let merges: Merge[] | null = [];
   let points = 0;
   let pages = 0;
+  const tracked = new Set(deps.tracked);
   for (const repo of cfg.repos) {
     const [owner = "", name = ""] = repo.split("/");
     const seen = new Set<string>();
@@ -290,11 +300,9 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
         pages++;
         const page = data.repository.pullRequests;
         const seenAt = new Date().toISOString();
-        for (const node of page.nodes) {
-          const pr = { ...link(toPr(repo, node)), seenAt };
-          seen.add(pr.key);
-          if (pr.tree !== null) prs.push(pr);
-        }
+        const read = page.nodes.map((node: Node) => ({ ...link(toPr(repo, node)), seenAt }));
+        for (const pr of read) seen.add(pr.key);
+        prs.push(...kept(read, tracked));
         after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
       } while (after !== undefined);
     } catch (error) {

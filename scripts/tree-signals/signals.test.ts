@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compare } from "./check";
-import { Inbox, passFits } from "./frames";
-import { type Issue, linkPr, type PrRaw, type Role, readIssues, type Snapshot, toPr } from "./read";
+import { handleFrame, Inbox, passFits } from "./frames";
+import { type Issue, kept, linkPr, type PrRaw, type Role, readIssues, type Snapshot, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
 
@@ -279,7 +279,7 @@ test("a fact the store has not read yet is a lag inside its allowance and a mism
     const seen = at(80 / 60);
     const fresh = freshOf({
       at: seen, issues: new Map([["INFRA-7", issueOf("INFRA-7", { seenAt: seen })]]), roles: new Map([["INFRA-7", member("T-1")]]),
-      prs: [{ ...raw({ rollup: "SUCCESS", lastWorkAt: at((80 - minutes) / 60), seenAt: seen }), tree: "T-1", issue: "INFRA-7" }],
+      prs: [{ ...raw({ rollup: "SUCCESS", lastWorkAt: at((80 - minutes) / 60), suitesAt: at((80 - minutes) / 60), seenAt: seen }), tree: "T-1", issue: "INFRA-7" }],
     });
     const out = compare(fresh, store, seen, ["o/r#1"], ["T-1"]);
     expect([minutes, out.status, out.lags]).toEqual([minutes, status, status === "PASS" ? 2 : 0]);
@@ -339,5 +339,67 @@ test("an older read does not overwrite a newer one, so event reads can run durin
   store.applyPrs([raw({ seenAt: at(1) })], [], at(1));
   store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done", seenAt: at(-1) })]]), new Map([["INFRA-7", member("T-1")]]), new Set(), at(-1));
   expect([store.views().prs[0]?.inQueue, store.views().issues[0]?.status]).toEqual([true, "todo"]);
+  done();
+});
+
+/** One sampled PR and its issue checked against a fresh read 80 minutes after the store's read;
+ *  answers the facts the check calls mismatched. */
+function mismatched(stored: Partial<PrRaw>, fresh: Partial<PrRaw>, freshIssue: Partial<Issue> = {}, plant = (_: Store) => {}) {
+  const { store, done } = scratch({ createdAt: at(-10) });
+  store.applyPrs([raw({ seenAt: at(0), ...stored })], [], at(0));
+  plant(store);
+  const seen = at(80 / 60);
+  const issues = new Map([["INFRA-7", issueOf("INFRA-7", { createdAt: at(-10), seenAt: seen, ...freshIssue })]]);
+  const prs = [{ ...raw({ seenAt: seen, ...fresh }), tree: "T-1", issue: "INFRA-7" }];
+  const out = compare(freshOf({ at: seen, issues, roles: new Map([["INFRA-7", member("T-1")]]), prs }), store, seen, ["o/r#1"], ["T-1"]);
+  done();
+  return out.lines.filter((l) => l.startsWith("MISMATCH")).map((l) => l.replace(/^MISMATCH [^:]+: /, "").split(" is ")[0]);
+}
+test("a lag needs the fact's own change time: an unrelated review or issue edit excuses nothing", () => {
+  expect(mismatched({ rollup: "PENDING", lastWorkAt: at(-2) }, { rollup: "SUCCESS", lastWorkAt: at(1.2), suitesAt: at(-5) })).toEqual(["check rollup"]);
+  expect(mismatched({}, {}, { status: "in_progress", updatedAt: at(1.2) })).toEqual(["status"]);
+});
+test("store newer needs every contributing read to be newer, and a lag needs a change already made", () => {
+  const issueReadLate = (s: Store) => s.db.run("UPDATE items SET read_at = ? WHERE key = 'INFRA-7'", [at(2)]);
+  expect(mismatched({ lastWorkAt: at(-2) }, { lastWorkAt: at(-1) }, {}, issueReadLate)).toEqual(["last work"]);
+  const earlyS8 = (s: Store) => s.db.run("INSERT INTO signals (tree, rule, item, numbers, started_at, least) VALUES ('T-1', 'S8', 'o/r#1', '', ?, 0)", [at(2)]);
+  expect(mismatched({ createdAt: at(-70) }, { createdAt: at(-70) }, {}, earlyS8)).toEqual(["S8 active"]);
+});
+
+test("a close and a reopen an event saw before the next read clear the PR's signals", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({ crCount: 3, crThirdAt: at(1) })], [], at(1));
+  store.signals(at(2), ["T-1"]);
+  expect(active(store)).toEqual(["S4 o/r#1"]);
+  store.event(at(3), "o/r#1", "frame:pr.closed");
+  store.event(at(3.1), "o/r#1", "frame:pr.reopened");
+  store.applyPrs([raw({})], [], at(4));
+  store.signals(at(4), ["T-1"]);
+  expect(active(store)).toEqual([]);
+  done();
+});
+
+test("a frame whose pending state cannot be written is not acknowledged; an unreadable one is", () => {
+  let acknowledged = 0;
+  const frame = { data: "{}", done: () => void acknowledged++ };
+  const fail = () => {
+    throw new Error("disk full");
+  };
+  expect(() => handleFrame(frame, JSON.parse, fail, () => {})).toThrow("disk full");
+  handleFrame({ ...frame, data: "not json" }, JSON.parse, () => {}, () => {});
+  expect(acknowledged).toBe(1);
+});
+
+test("a full read keeps every tracked PR it read, linked or not, so the store updates or unlinks it", () => {
+  const prs = [{ ...raw({}), tree: null }, { ...raw({ key: "o/r#2" }), tree: null }, { ...raw({ key: "o/r#3" }), tree: "T-1" }];
+  expect(kept(prs, new Set(["o/r#1"])).map((p) => p.key)).toEqual(["o/r#1", "o/r#3"]);
+});
+
+test("an event that makes a blocker a child makes it both and takes in its children", async () => {
+  const { store, done } = scratch();
+  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { blockedBy: ["X-1"] })], ["X-1", issueOf("X-1")]]), new Map<string, Role>([["INFRA-7", member("T-1")], ["X-1", { tree: "T-1", role: "blocker" }]]), new Set(), at(0));
+  const read = async (key: string) => (key === "X-1" ? issueOf("X-1", { children: ["X-2"] }) : issueOf(key));
+  await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["X-1"], blockedBy: ["X-1"] }), at(1), read);
+  expect([store.item("X-1")?.role, store.item("X-2")?.role]).toEqual(["both", "member"]);
   done();
 });
