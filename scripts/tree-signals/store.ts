@@ -104,6 +104,11 @@ export class Store {
       for (const row of this.rows("issue")) if (!roles.has(row.key) && Date.parse(row.read_at ?? at) <= Date.parse(at)) this.db.run(unreached, failed.size === 0 ? [row.key] : [at, row.key]);
     })();
   }
+  /** Reads an issue and applies it dated at the attempt's start, failed (null) or not. */
+  async observe(key: string, read: (key: string) => Promise<Issue | null>, role?: Role) {
+    const at = new Date().toISOString();
+    return this.applyIssue(key, await read(key), at, read, role);
+  }
   /** One issue an event named (null: its read failed). One the store lacks joins as `role`, or as a
    *  member under a tree issue; a tree issue's new children and blockers are read and join, at every
    *  level. Answers those that joined and the untracked pull requests they name. */
@@ -139,7 +144,7 @@ export class Store {
       if (promoted) this.db.run("UPDATE items SET role = 'both' WHERE key = ?", [k]);
       if (there?.tree && !promoted) continue;
       if (!promoted) out.joined.push(k);
-      const below = await this.applyIssue(k, await read(k), at, read, { tree: place.tree, role: r });
+      const below = await this.observe(k, read, { tree: place.tree, role: r });
       out.joined.push(...below.joined);
       out.prs.push(...below.prs);
     }
@@ -209,8 +214,8 @@ export class Store {
     })();
   }
 
-  /** A frame's transition, at its time. Queue entries and exits are kept, so a visit ends S1 and S2
-   *  before the next read; a close clears the PR's signals once and marks it closed, a reopen open. */
+  /** A frame's transition at its time. Queue visits are kept for S1 and S2; a close clears the PR's
+   *  signals once. A lifecycle event moves the PR's read time to its own: no older read then applies. */
   event(at: string, item: string, kind: string, detail = "") {
     this.transition(at, item, kind, detail);
     const row = this.item(item);
@@ -219,12 +224,14 @@ export class Store {
     const mem: Mem = JSON.parse(row.mem);
     if (field) mem[field] = latest(mem[field], at);
     const facts = row.facts ? JSON.parse(row.facts) : null;
+    const lifecycle = field !== undefined || kind === "frame:pr.closed" || kind === "frame:pr.reopened";
     if (facts && (kind === "frame:pr.closed" || kind === "frame:pr.reopened")) facts.state = kind === "frame:pr.closed" ? "CLOSED" : "OPEN";
     if (kind === "frame:pr.closed") {
       this.db.run("UPDATE signals SET cleared_at = ? WHERE item = ? AND cleared_at IS NULL", [at, item]);
       this.db.run("DELETE FROM s2 WHERE item = ?", [item]);
     }
-    this.db.run("UPDATE items SET mem = ?, facts = ? WHERE key = ?", [JSON.stringify(mem), facts && JSON.stringify(facts), item]);
+    const readAt = lifecycle ? latest(row.read_at ?? undefined, at) : row.read_at;
+    this.db.run("UPDATE items SET mem = ?, facts = ?, read_at = ? WHERE key = ?", [JSON.stringify(mem), facts && JSON.stringify(facts), readAt ?? null, item]);
   }
 
   /** Pull requests the full read reads by number when its lists lack them: open or unknown. */

@@ -38,8 +38,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       lines.push(`LAG ${item}: ${what}, changed ${Math.round(age)} min before the fresh read`);
     } else bad(item, what);
   };
-  type When = { read: string | null | undefined; seen: string; changed: string | null | undefined; allow: number };
-  const same = (item: string, fact: string, stored: unknown, source: unknown, when?: When) => {
+  const same = (item: string, fact: string, stored: unknown, source: unknown, when?: { read: string | null | undefined; seen: string; changed: string | null | undefined; allow: number }) => {
     compared++;
     if (JSON.stringify(stored) === JSON.stringify(source)) return;
     const what = `${fact} is ${JSON.stringify(stored)} in the store, ${JSON.stringify(source)} at the source`;
@@ -97,12 +96,13 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
     summary.push(all.length === 0 ? `UNKNOWN sample of ${name}: none exist` : `sample of ${name}: ${got.length} of ${all.length}`);
   }
 
-  // A rule met at the source must show as active once the listener has had time to see it.
+  // A rule met at the source must show as active once the listener has had time to see it; one the
+  // source cannot decide is a history, out of both the compared count and the unknown limit.
   const settled = new Date(Date.parse(now) - 10 * 60_000).toISOString();
   const mustBeActive = (item: string, rule: string, since: string | null) => {
+    if (since === null || since > settled) return unknowable(`${rule}: history not in the source`);
     compared++;
-    if (since !== null && since <= settled && !active.get(item)?.has(rule)) bad(item, `${rule} is met at the source since ${since} but not active in the store`);
-    else if (since === null || since > settled) unknowable(`${rule}: history not in the source`);
+    if (!active.get(item)?.has(rule)) bad(item, `${rule} is met at the source since ${since} but not active in the store`);
   };
   const views = new Map(store.views().issues.map((v) => [v.key, v]));
   const lastMerge = new Map<string, string>();
@@ -195,10 +195,7 @@ if (import.meta.main) {
       spent += need;
       return need;
     };
-    const spend = (ticket: number, points: number, kind: string) => {
-      spent += points - ticket;
-      most.set(kind, Math.max(points, most.get(kind) ?? 0));
-    };
+    const spend = (ticket: number, points: number, kind: string) => { spent += points - ticket; most.set(kind, Math.max(points, most.get(kind) ?? 0)); };
     fresh = await readAll(config, { dispatch: (await settings()).dispatch, budget: { take, spend }, tracked: [], mergedSince: `${new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 19)}Z` });
     writeFileSync(freshFile, JSON.stringify(fresh, (k, v) => (k === "body" ? undefined : v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v)));
   }

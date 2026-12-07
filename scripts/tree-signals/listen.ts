@@ -46,11 +46,7 @@ function onFrame(envelope: Envelope) {
   keepPending();
 }
 
-const readOrNull = (key: string) =>
-  readIssue(dispatch, key).catch((error) => {
-    log(`read ${key} failed: ${error}`);
-    return null;
-  });
+const readOrNull = (key: string) => readIssue(dispatch, key).catch((error) => { log(`read ${key} failed: ${error}`); return null; });
 
 /** One event pass: the issues frames named, then the oldest pending pull requests whose reads
  *  fit the points left in the hour; the rest stay pending. Every write is dated at the pass start. */
@@ -62,7 +58,7 @@ async function eventRead() {
   for (const [key, at] of issues) {
     // New children and blockers of a tree issue join its tree once read, at every level, and the
     // pull requests they name are read too.
-    const out = await store.applyIssue(key, await readOrNull(key), at, readOrNull);
+    const out = await store.observe(key, readOrNull);
     joined += out.joined.length;
     for (const pr of out.prs) prs.set(pr, prs.get(pr) ?? at);
   }
@@ -195,8 +191,7 @@ await register();
 log(`envoy: registered ${sessionID} for ${topics.length} topics`);
 setInterval(heartbeat, 4 * MINUTE);
 
-// Reads, all through the one serial queue: the frames' items every 90 s, every tree each hour, and
-// the rules every 5 minutes. An event pass is queued only when none waits in the queue.
+// Reads, all through the one serial queue: the frames' items every 90 s, every tree each hour, and the rules every 5 minutes.
 const last = store.lastRead("all");
 const since = last ? Date.now() - Date.parse(last.at) : Infinity;
 if (last && since > HOUR + 5 * MINUTE) {
@@ -208,15 +203,8 @@ setTimeout(() => {
   hourly();
   setInterval(hourly, HOUR);
 }, Math.max(0, HOUR - since));
+// An event pass is queued only when none waits; one that fails puts what it took back in the queue.
 let passQueued = false;
-// A pass that fails puts what it took back in the queue.
-const pass = () => eventRead().catch((error) => { inbox.end(true); throw error; });
-setInterval(() => {
-  if (passQueued) return;
-  passQueued = true;
-  serial("event read", () => {
-    passQueued = false;
-    return pass();
-  });
-}, 90_000);
+const pass = () => { passQueued = false; return eventRead().catch((error) => { inbox.end(true); throw error; }); };
+setInterval(() => { if (!passQueued) { passQueued = true; serial("event read", pass); } }, 90_000);
 setInterval(() => serial("rules", async () => void store.signals(new Date().toISOString(), config.roots)), 5 * MINUTE);

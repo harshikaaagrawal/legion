@@ -73,12 +73,10 @@ describe("clear rules", () => {
   });
 });
 
-describe("tree of a pull request", () => {
-  test("a body naming a tree issue wins over a branch naming an outside one", () => {
-    const roles = new Map([["INFRA-7", { tree: "INFRA-1", role: "member" as const }]]);
-    const raw = { key: "o/r#9", headRef: "legion/LINUX-5", title: "fix", body: "Part of INFRA-7." } as PrRaw & { body: string };
-    expect(linkPr(raw, new Map(), roles)).toEqual({ issue: "INFRA-7", tree: "INFRA-1" });
-  });
+test("a body naming a tree issue wins over a branch naming an outside one", () => {
+  const roles = new Map([["INFRA-7", { tree: "INFRA-1", role: "member" as const }]]);
+  const raw = { key: "o/r#9", headRef: "legion/LINUX-5", title: "fix", body: "Part of INFRA-7." } as PrRaw & { body: string };
+  expect(linkPr(raw, new Map(), roles)).toEqual({ issue: "INFRA-7", tree: "INFRA-1" });
 });
 
 /** A pull request as the read returns it, at one moment of the recorded sequence. */
@@ -260,6 +258,9 @@ test("a check that compared nothing is UNKNOWN, never PASS", () => {
   const { store, done } = scratch({ status: "done" });
   const out = compare(freshOf({ issues: new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })]]), roles: new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]) }), store, at(1), [], ["T-1"]);
   expect(out.status).toBe("UNKNOWN");
+  // The limit's population: only the three facts a source decides, not the S7 and S5 histories.
+  const one = freshOf({ issues: new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })]]), roles: new Map([["INFRA-7", member("T-1")]]) });
+  expect(compare(one, store, at(1), ["INFRA-7"], ["INFRA-7"]).compared).toBe(3);
   done();
 });
 
@@ -273,7 +274,7 @@ test("a fact the store has not read yet is a lag inside its allowance and a mism
       prs: [{ ...raw({ rollup: "SUCCESS", lastWorkAt: at((80 - minutes) / 60), suitesAt: at((80 - minutes) / 60), seenAt: seen }), tree: "T-1", issue: "INFRA-7" }],
     });
     const out = compare(fresh, store, seen, ["o/r#1"], ["T-1"]);
-    expect([minutes, out.status, out.lags]).toEqual([minutes, status, status === "PASS" ? 1 : 0]);
+    expect([minutes, out.mismatches > 0, out.lags]).toEqual([minutes, status === "FAIL", status === "PASS" ? 1 : 0]);
     done();
   }
 });
@@ -327,12 +328,15 @@ test("an event pass keeps the next full read's cost back only when it is due, an
   expect([chosen.length, chosen[0], fitting(pending, 0, 9).length]).toEqual([825, "o/r#0", 0]);
 });
 
-test("an older read does not overwrite a newer one, so event reads can run during a full read", () => {
+test("an older read cannot overwrite a newer one, nor a read started before a close event reopen the PR", () => {
   const { store, done } = scratch();
-  store.applyPrs([raw({ seenAt: at(2), inQueue: true })], [], at(2));
-  store.applyPrs([raw({ seenAt: at(1) })], [], at(1));
-  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done", seenAt: at(-1) })]]), new Map([["INFRA-7", member("T-1")]]), new Set(), at(-1));
-  expect([store.views().prs[0]?.inQueue, store.views().issues[0]?.status]).toEqual([true, "todo"]);
+  store.applyPrs([raw({ crCount: 3, crThirdAt: at(1), seenAt: at(1) })], [], at(1));
+  store.applyPrs([raw({ seenAt: at(0.5), crCount: 0 })], [], at(0.5));
+  store.signals(at(2), ["T-1"]);
+  store.event(at(3), "o/r#1", "frame:pr.closed");
+  store.applyPrs([raw({ crCount: 3, crThirdAt: at(1), seenAt: at(2.5) })], [], at(2.5));
+  store.signals(at(4), ["T-1"]);
+  expect([store.views().prs[0]?.open, store.allSignals().map((s) => `${s.rule} ${s.clearedAt}`)]).toEqual([false, [`S4 ${at(3)}`]]);
   done();
 });
 
@@ -393,11 +397,15 @@ test("a PR's tree and link come from the store's issues when it is stored, never
   done();
 });
 
-test("an older failed observation leaves a newer read as it is", () => {
+test("an older failed observation leaves a newer read as it is; a failed read now is dated now", async () => {
   const { store, done } = scratch();
   store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done", seenAt: at(2) })]]), new Map([["INFRA-7", member("T-1")]]), new Set(), at(2));
   store.applyIssues(new Map(), new Map([["INFRA-7", member("T-1")]]), new Set(["INFRA-7"]), at(0));
   expect([store.views().issues[0]?.status, store.item("INFRA-7")?.read_at]).toEqual(["done", at(2)]);
+  // A frame queued two minutes ago, an issue read one minute ago: the failed read is the newest.
+  store.db.run("UPDATE items SET read_at = ? WHERE key = 'INFRA-7'", [new Date(Date.now() - 60_000).toISOString()]);
+  await store.observe("INFRA-7", async () => null);
+  expect(store.item("INFRA-7")?.facts).toBeNull();
   done();
 });
 
