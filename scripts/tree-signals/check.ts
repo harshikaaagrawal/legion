@@ -126,7 +126,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       same(key, "approval on the head", s.approvedAt, pr.approvedAt, { read, seen, changed: typeof pr.approvedAt === "string" ? pr.approvedAt : pr.headAt, allow: SHORT });
       same(key, "in the merge queue", s.inQueue, pr.inQueue, { read, seen, changed: pr.inQueue ? pr.enqueuedAt : null, allow: SHORT });
       same(key, "check rollup", s.rollup, pr.rollup, { read, seen, changed: pr.suitesAt, allow: LONG });
-      if (s.mergeable !== "UNKNOWN" && pr.mergeable !== "UNKNOWN") same(key, "conflict", s.mergeable, pr.mergeable);
+      if (typeof pr.approvedAt !== "string") unknowable("conflict: no approval on the head, so a base move is not read"); else if (s.mergeable !== "UNKNOWN" && pr.mergeable !== "UNKNOWN") same(key, "conflict", s.mergeable, pr.mergeable);
       const due = plus(pr.createdAt, 72);
       same(key, "S8 active", active.get(key)?.has("S8") ?? false, due <= now, { read, seen, changed: due, allow: SHORT });
       if (s8.has(key)) same(key, "S8 start", s8.get(key), due);

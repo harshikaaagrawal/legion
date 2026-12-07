@@ -358,6 +358,7 @@ function mismatched(stored: Partial<PrRaw>, fresh: Partial<PrRaw>, freshIssue: P
 test("a lag needs the fact's own change time: an unrelated review or issue edit excuses nothing", () => {
   expect(mismatched({ rollup: "PENDING", lastWorkAt: at(-2) }, { rollup: "SUCCESS", lastWorkAt: at(1.2), suitesAt: at(-5) })).toEqual(["check rollup"]);
   expect(mismatched({}, {}, { status: "in_progress", updatedAt: at(1.2) })).toEqual(["status"]);
+  expect([mismatched({ approvedAt: false }, { approvedAt: false, mergeable: "CONFLICTING" }), mismatched({}, { mergeable: "CONFLICTING" })]).toEqual([[], ["conflict"]]);
 });
 test("store newer needs every contributing read to be newer, and a lag needs a change already made", () => {
   const issueReadLate = (s: Store) => s.db.run("UPDATE items SET read_at = ? WHERE key = 'INFRA-7'", [at(2)]);
