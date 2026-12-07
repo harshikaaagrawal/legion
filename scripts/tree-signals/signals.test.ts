@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { compare } from "./check";
 import { Inbox } from "./frames";
-import { type Issue, linkPr, type PrRaw, toPr } from "./read";
+import { type Issue, linkPr, type PrRaw, readIssues, type Snapshot, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
+
+const member = (tree: string) => ({ tree, role: "member" as const });
 
 const T0 = Date.parse("2026-12-01T00:00:00Z");
 const at = (hours: number) => new Date(T0 + hours * 3_600_000).toISOString();
@@ -100,7 +103,7 @@ function replay(restartAfter: number | null) {
   const roles = new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]);
   store.applyIssues(new Map(), roles, new Set(), at(0));
   SEQUENCE.forEach(([hour, prs], n) => {
-    store.applyPrs(prs.map(raw), [], () => at(hour));
+    store.applyPrs(prs.map(raw), [], at(hour));
     store.signals(at(hour), ["T-1"]);
     if (n === restartAfter) { store.close(); store = new Store(path); }
   });
@@ -120,9 +123,9 @@ test("a restart of the store gives the same S1 and S2 starts and clears", () => 
 test("a half-failed read makes the unreached facts unknown and clears nothing", () => {
   const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
   store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
-  store.applyPrs([raw({ createdAt: at(-100) })], [], () => at(1));
+  store.applyPrs([raw({ createdAt: at(-100) })], [], at(1));
   store.signals(at(1), ["T-1"]);
-  store.applyPrs([], ["o/r#1"], () => at(2));
+  store.applyPrs([], ["o/r#1"], at(2));
   store.signals(at(2), ["T-1"]);
   expect(store.views().prs[0]).toMatchObject({ open: null, approvedAt: null, inQueue: null });
   expect(store.allSignals().map((s) => [s.rule, s.clearedAt])).toEqual([["S8", null]]);
@@ -133,14 +136,15 @@ test("a half-failed read makes the unreached facts unknown and clears nothing", 
 const issueOf = (key: string, over: Partial<Issue> = {}): Issue => ({
   key, status: "todo", parent: null, children: [], blockedBy: [], pr: null, createdAt: at(0), closedAt: null, lastStepAt: null, ...over,
 });
-test("an event's issue takes in new children and blockers at every level, and an issue created under a tree issue", async () => {
+test("an event's issue takes in new children and blockers at every level, their PRs, and an issue created under a tree issue", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
   store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
   const source: Record<string, Issue> = {
-    "INFRA-8": issueOf("INFRA-8", { children: ["INFRA-10"] }), "INFRA-10": issueOf("INFRA-10"), "X-1": issueOf("X-1", { children: ["X-2"] }),
+    "INFRA-8": issueOf("INFRA-8", { children: ["INFRA-10"], pr: "o/r#9" }), "INFRA-10": issueOf("INFRA-10"), "X-1": issueOf("X-1", { children: ["X-2"] }),
   };
   const read = async (key: string) => source[key] ?? null;
-  expect(await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["X-1"] }), at(1), read)).toBe(3);
+  const joined = await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["X-1"] }), at(1), read);
+  expect(joined).toEqual({ joined: ["INFRA-8", "INFRA-10", "X-1"], prs: ["o/r#9"] });
   await store.applyIssue("INFRA-9", issueOf("INFRA-9", { parent: "INFRA-7" }), at(2), read);
   await store.applyIssue("OTHER-1", issueOf("OTHER-1", { parent: "OTHER-0" }), at(2), read);
   expect(store.views().issues.map((i) => `${i.key} ${i.tree} ${i.member ? "member" : "blocker"}`).sort()).toEqual([
@@ -163,4 +167,107 @@ test("a frame that arrives during a full read is read once the snapshot is store
   inbox.release();
   inbox.take(frame("notifications.dispatch.issue.INFRA.INFRA-9.created", {}));
   expect([[...inbox.prs], [...inbox.issues]]).toEqual([[["o/r#5", at(0)]], [["INFRA-4", at(0)], ["INFRA-9", at(0)]]]);
+});
+
+/** A store holding member INFRA-7 of tree T-1, and its cleanup. */
+function scratch(issue: Partial<Issue> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "tree-signals-"));
+  const store = new Store(join(dir, "s.db"));
+  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", issue)]]), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
+  const done = () => {
+    store.close();
+    rmSync(dir, { recursive: true });
+  };
+  return { store, done };
+}
+const active = (store: Store) => store.allSignals().filter((s) => s.clearedAt === null).map((s) => `${s.rule} ${s.item}`);
+
+test("a queue visit an event saw before the next read still clears S1 and S2", () => {
+  const { store, done } = scratch();
+  const both = [raw({ rollup: "SUCCESS" }), raw({ key: "o/r#2", number: 2, rollup: "SUCCESS" })];
+  store.applyPrs(both, [], at(0.5));
+  store.signals(at(8), ["T-1"]);
+  expect(active(store)).toEqual(["S1 o/r#1", "S1 o/r#2", "S2 T-1"]);
+  store.event(at(9), "o/r#1", "frame:pr.enqueued");
+  store.event(at(9.5), "o/r#1", "frame:pr.dequeued");
+  store.applyPrs(both, [], at(10));
+  store.signals(at(10), ["T-1"]);
+  expect(active(store)).toEqual(["S1 o/r#2"]);
+  done();
+});
+
+test("pending reads survive a restart of the listener", () => {
+  const inbox = new Inbox(["o/r"], () => true);
+  inbox.take({ topic: "notifications.github.o.r.pr.5", issued_at: T0, payload: JSON.stringify({ kind: "pr", action: "synchronize" }) });
+  const again = new Inbox(["o/r"], () => true);
+  again.restore(JSON.parse(JSON.stringify(inbox.snapshot())));
+  expect([...again.prs]).toEqual([["o/r#5", at(0)]]);
+});
+
+test("a failed walk makes the issues behind it unknown, and a PR linked through a failed issue keeps its tree", () => {
+  const { store, done } = scratch();
+  const both = new Map([["INFRA-7", issueOf("INFRA-7", { pr: "o/r#1" })], ["INFRA-8", issueOf("INFRA-8", { status: "in_progress" })]]);
+  store.applyIssues(both, new Map([["INFRA-7", member("T-1")], ["INFRA-8", member("T-1")]]), new Set(), at(0));
+  store.applyPrs([raw({ headRef: "branch", createdAt: at(-100) })], [], at(1));
+  store.signals(at(1), ["T-1"]);
+  store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(["INFRA-7"]), at(2));
+  expect(store.views().issues.map((i) => `${i.key} ${i.tree} ${i.status}`)).toEqual(["INFRA-7 T-1 null", "INFRA-8 T-1 null"]);
+  store.applyPrs([raw({ headRef: "branch", createdAt: at(-100) })], [], at(3));
+  store.signals(at(3), ["T-1"]);
+  expect(active(store)).toEqual(["S8 o/r#1"]);
+  done();
+});
+
+test("a PR whose read failed stays in the by-number reconcile set", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({})], [], at(1));
+  store.applyPrs([], ["o/r#1"], at(2));
+  expect(store.reconcilePrs()).toEqual(["o/r#1"]);
+  done();
+});
+
+test("a child also named in blocked_by is a member and a blocker, so S7 fires when it idles", async () => {
+  const source: Record<string, Issue> = { "INFRA-1": issueOf("INFRA-1", { children: ["INFRA-2"], blockedBy: ["INFRA-2"] }), "INFRA-2": issueOf("INFRA-2") };
+  const { issues, roles, failed } = await readIssues(["INFRA-1"], async (key) => source[key] as Issue);
+  const { store, done } = scratch();
+  store.applyIssues(issues, roles, failed, at(0));
+  store.signals(at(50), ["INFRA-1"]);
+  expect(active(store)).toEqual(["S7 INFRA-2"]);
+  done();
+});
+
+test("an issue keeps its PR's work after the PR closes", () => {
+  const { store, done } = scratch({ status: "in_progress" });
+  store.applyPrs([raw({ lastWorkAt: at(49) })], [], at(49));
+  store.applyPrs([raw({ lastWorkAt: at(49), state: "MERGED", mergedAt: at(52) })], [], at(52));
+  expect(store.views().issues[0]?.lastWorkAt).toBe(at(49));
+  done();
+});
+
+test("checks first seen passing at a read start S1 six hours after that read", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({})], [], at(0));
+  store.applyPrs([raw({ rollup: "SUCCESS", seenAt: at(7) })], [], at(1));
+  store.signals(at(8), ["T-1"]);
+  expect([store.views().prs[0]?.checksAt, active(store)]).toEqual([{ at: at(7), least: false }, []]);
+  done();
+});
+
+const freshOf = (over: Partial<Snapshot>): Snapshot => ({
+  at: at(0), issues: new Map(), roles: new Map(), failed: new Set(), prs: [], unknownPrs: [], failedRepos: [], merges: [], points: 0, pages: 0, ...over,
+});
+test("the check names an issue stored in the wrong tree", () => {
+  const { store, done } = scratch({ status: "done" });
+  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })], ["INFRA-8", issueOf("INFRA-8")]]), new Map([["INFRA-7", member("T-1")], ["INFRA-8", member("T-9")]]), new Set(), at(0));
+  const issues = new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })], ["INFRA-8", issueOf("INFRA-8")]]);
+  const roles = new Map([["INFRA-7", { tree: "T-1", role: "member" as const }], ["INFRA-8", { tree: "T-1", role: "member" as const }]]);
+  const out = compare(freshOf({ issues, roles }), store, at(1), [], ["T-1"]);
+  expect([out.status, out.lines.filter((l) => l.includes("INFRA-8"))]).toEqual(["FAIL", ["MISMATCH INFRA-8: tree is T-9 member in the store, T-1 member at the source"]]);
+  done();
+});
+test("a check that compared nothing is UNKNOWN, never PASS", () => {
+  const { store, done } = scratch({ status: "done" });
+  const out = compare(freshOf({ issues: new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })]]), roles: new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]) }), store, at(1), [], ["T-1"]);
+  expect(out.status).toBe("UNKNOWN");
+  done();
 });

@@ -40,6 +40,8 @@ export interface PrView {
   checksAt: At | false | null;
   inQueue: boolean | null;
   queueExitAt: string | null;
+  /** The last queue entry an event or a read saw, which may have ended before the next read. */
+  queueEnteredAt?: string | null;
   /** When the conflict with the base began, false with none. */
   conflictAt: At | false | null;
   crCount: number | null;
@@ -140,7 +142,8 @@ export function evaluate(input: EvalInput): EvalOutput {
       const since = latest(approved, p.checksAt, p.queueExitAt);
       want("S1", p.tree, p.key, { ...since, at: plus(since.at, 6) }, `approved, checks passed, not queued for ${hours(since.at, now)}h, limit 6h`);
     }
-    end("S1", p.key, () => gone || p.inQueue === true);
+    const queuedSince = (t: string | undefined) => p.inQueue === true || (!!p.queueEnteredAt && t !== undefined && Date.parse(p.queueEnteredAt) > Date.parse(t));
+    end("S1", p.key, (a) => gone || queuedSince(a.startedAt));
     if (p.open && approved !== null && p.conflictAt) {
       const since = latest(approved, p.conflictAt);
       want("S3", p.tree, p.key, { ...since, at: plus(since.at, 6) }, `approved and conflicting for ${hours(since.at, now)}h, limit 6h`);
@@ -156,7 +159,7 @@ export function evaluate(input: EvalInput): EvalOutput {
     const members = s2.get(p.tree) ?? new Map<string, string>();
     s2.set(p.tree, members);
     if (members.has(p.key)) {
-      if (gone || p.inQueue === true) members.delete(p.key);
+      if (gone || queuedSince(members.get(p.key))) members.delete(p.key);
     } else if (p.open && approved !== null && p.inQueue === false && plus(approved, 6) <= now) {
       members.set(p.key, latest(plus(approved, 6), p.queueExitAt).at);
     }

@@ -23,9 +23,10 @@ export interface Issue {
   closedAt: string | null;
   lastStepAt: string | null;
 }
+/** An issue's place: a tree issue, a blocker of one, or both (a child also named in `blocked_by`). */
 export interface Role {
   tree: string;
-  role: "member" | "blocker";
+  role: "member" | "blocker" | "both";
 }
 export interface PrRaw {
   key: string;
@@ -48,6 +49,8 @@ export interface PrRaw {
   lastWorkAt: string | null;
   issue?: string | null;
   tree?: string | null;
+  /** When this pull request's facts were read. */
+  seenAt?: string;
 }
 export interface Merge {
   key: string;
@@ -143,7 +146,7 @@ export function linkPr(pr: Pick<PrRaw, "key" | "headRef" | "title" | "body">, by
   if (named !== undefined && role !== undefined) return { issue: named, tree: role.tree };
   for (const [issue] of `${pr.headRef}\n${pr.title}\n${pr.body ?? ""}`.matchAll(KEY)) {
     const r = roles.get(issue);
-    if (r?.role === "member") return { issue, tree: r.tree };
+    if (r !== undefined && r.role !== "blocker") return { issue, tree: r.tree };
   }
   return null;
 }
@@ -155,7 +158,8 @@ export function lastWork(issue: Issue, prWork: (string | null)[]): string | null
   return [issue.createdAt, issue.lastStepAt ?? "", ...(prWork as string[])].sort().at(-1) ?? null;
 }
 
-/** Pull requests of `repo` by number, in batches; a batch that fails is returned in `unknown`. */
+/** Pull requests of `repo` by number, in batches; a batch that fails is returned in `unknown`. A
+ *  batch's reservation is an upper bound of its cost: 25 pull requests measured at most 7 points. */
 export async function readPrs(repo: string, numbers: number[], budget: Budget) {
   const [owner, name] = repo.split("/");
   const prs: PrRaw[] = [];
@@ -165,9 +169,10 @@ export async function readPrs(repo: string, numbers: number[], budget: Budget) {
     const batch = numbers.slice(i, i + 25);
     const fields = batch.map((n) => `p${n}: pullRequest(number: ${n}) { ...F }`).join(" ");
     try {
-      const { data, cost } = await gql(repo, `query { rateLimit { cost } repository(owner: "${owner}", name: "${name}") { ${fields} } } ${PR_FIELDS}`, {}, budget, 2);
+      const { data, cost } = await gql(repo, `query { rateLimit { cost } repository(owner: "${owner}", name: "${name}") { ${fields} } } ${PR_FIELDS}`, {}, budget, 2 + Math.ceil(batch.length / 4));
       points += cost;
-      for (const n of batch) prs.push(toPr(repo, data.repository[`p${n}`]));
+      const seenAt = new Date().toISOString();
+      for (const n of batch) prs.push({ ...toPr(repo, data.repository[`p${n}`]), seenAt });
     } catch (error) {
       console.error(`read: ${error}`);
       unknown.push(...batch.map((n) => `${repo}#${n}`));
@@ -209,14 +214,14 @@ async function pool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R
 }
 
 /** Walks `children` from each root, every status included, and reads each issue a tree issue's
- *  `blocked_by` names, inside the tree or not. */
-export async function readIssues(roots: string[], dispatch: Dispatch) {
+ *  `blocked_by` names, inside the tree or not. A child also named as a blocker is both. */
+export async function readIssues(roots: string[], read: (key: string) => Promise<Issue>) {
   const issues = new Map<string, Issue>();
   const roles = new Map<string, Role>(roots.map((r) => [r, { tree: r, role: "member" }]));
   const failed = new Set<string>();
   let wave = [...roots];
   while (wave.length > 0) {
-    const got = await pool(wave, ISSUE_CONCURRENCY, (key) => readIssue(dispatch, key));
+    const got = await pool(wave, ISSUE_CONCURRENCY, read);
     const next: string[] = [];
     wave.forEach((key, n) => {
       const result = got[n];
@@ -228,14 +233,17 @@ export async function readIssues(roots: string[], dispatch: Dispatch) {
       issues.set(key, result.value);
       failed.delete(key);
       const role = roles.get(key);
-      if (role?.role !== "member") return;
+      if (role === undefined || role.role === "blocker") return;
       for (const child of result.value.children) {
-        if (roles.get(child)?.role === "member") continue;
-        roles.set(child, { tree: role.tree, role: "member" });
+        const was = roles.get(child)?.role;
+        if (was === "member" || was === "both") continue;
+        roles.set(child, { tree: role.tree, role: was === "blocker" ? "both" : "member" });
         next.push(child);
       }
       for (const blocker of result.value.blockedBy) {
-        if (roles.has(blocker)) continue;
+        const was = roles.get(blocker)?.role;
+        if (was === "member") roles.set(blocker, { tree: roles.get(blocker)?.tree ?? role.tree, role: "both" });
+        if (was !== undefined) continue;
         roles.set(blocker, { tree: role.tree, role: "blocker" });
         next.push(blocker);
       }
@@ -248,9 +256,9 @@ export async function readIssues(roots: string[], dispatch: Dispatch) {
 /** Every open pull request and every tracked one, and the merges since `mergedSince`, of the trees. */
 export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: Budget; tracked: string[]; mergedSince: string }): Promise<Snapshot> {
   const at = new Date().toISOString();
-  const { issues, roles, failed } = await readIssues(cfg.roots, deps.dispatch);
+  const { issues, roles, failed } = await readIssues(cfg.roots, (key) => readIssue(deps.dispatch, key));
   const byPr = new Map<string, string>();
-  for (const i of issues.values()) if (i.pr !== null && (!byPr.has(i.pr) || roles.get(i.key)?.role === "member")) byPr.set(i.pr, i.key);
+  for (const i of issues.values()) if (i.pr !== null && (!byPr.has(i.pr) || roles.get(i.key)?.role !== "blocker")) byPr.set(i.pr, i.key);
   const link = (pr: PrRaw) => ({ ...pr, ...(linkPr(pr, byPr, roles) ?? { issue: null, tree: null }) });
   const prs: PrRaw[] = [];
   const unknownPrs: string[] = [];
@@ -267,12 +275,13 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
         const vars: Record<string, string> = { owner, name, ...(after ? { after } : {}) };
         const { data, cost } = await gql(repo, `query($owner: String!, $name: String!, $after: String) { rateLimit { cost }
           repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 50, after: $after) {
-          pageInfo { hasNextPage endCursor } nodes { ...F } } } } ${PR_FIELDS}`, vars, deps.budget, 3);
+          pageInfo { hasNextPage endCursor } nodes { ...F } } } } ${PR_FIELDS}`, vars, deps.budget, 5);
         points += cost;
         pages++;
         const page = data.repository.pullRequests;
+        const seenAt = new Date().toISOString();
         for (const node of page.nodes) {
-          const pr = link(toPr(repo, node));
+          const pr = { ...link(toPr(repo, node)), seenAt };
           seen.add(pr.key);
           if (pr.tree !== null) prs.push(pr);
         }
@@ -293,7 +302,7 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
         const vars: Record<string, string> = { q: `repo:${repo} is:pr is:merged merged:>=${deps.mergedSince}`, ...(cursor ? { cursor } : {}) };
         const { data, cost } = await gql(repo, `query($q: String!, $cursor: String) { rateLimit { cost }
           search(query: $q, type: ISSUE, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor }
-          nodes { ... on PullRequest { number mergedAt headRefName title body } } } }`, vars, deps.budget, 1);
+          nodes { ... on PullRequest { number mergedAt headRefName title body } } } }`, vars, deps.budget, 2);
         points += cost;
         pages++;
         for (const n of data.search.nodes) {

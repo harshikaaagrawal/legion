@@ -37,15 +37,19 @@ const serial = (name: string, job: () => Promise<void>) => {
 };
 
 const inbox = new Inbox(config.repos, (key) => Boolean(store.item(key)?.tree));
+inbox.restore(JSON.parse(store.kv("pending") ?? "[]"));
+const keepPending = () => store.setKv("pending", JSON.stringify(inbox.snapshot()));
 const frames = new Map<string, number>();
 const lastFrame = new Map<string, number>(Object.entries(JSON.parse(store.kv("last_frame") ?? "{}")));
 
-/** Counts a frame, records the transition it names and queues the read of its item. */
+/** Counts a frame, records the transition it names and keeps the read it asks for, all before
+ *  the frame is acknowledged. */
 function onFrame(envelope: Envelope) {
   const { source, transition } = inbox.take(envelope);
   frames.set(source, (frames.get(source) ?? 0) + 1);
   lastFrame.set(source, Date.now());
-  if (transition) store.transition(transition.at, transition.item, transition.kind, transition.detail);
+  if (transition) store.event(transition.at, transition.item, transition.kind, transition.detail);
+  keepPending();
 }
 
 const readOrNull = (key: string) =>
@@ -56,37 +60,38 @@ const readOrNull = (key: string) =>
 
 async function eventRead() {
   if (inbox.prs.size === 0 && inbox.issues.size === 0) return;
-  const issues = new Map(inbox.issues);
-  inbox.issues.clear();
+  const { prs, issues } = inbox.begin();
   let joined = 0;
   for (const [key, at] of issues) {
-    const issue = await readOrNull(key);
-    // New children and blockers of a tree issue join its tree once read, at every level.
-    joined += await store.applyIssue(key, issue, at, readOrNull);
-    // An issue whose `pull_request` now names an untracked pull request: read it too.
-    if (issue?.pr && !store.item(issue.pr)?.tree) inbox.prs.set(issue.pr, at);
+    // New children and blockers of a tree issue join its tree once read, at every level, and the
+    // pull requests they name are read too.
+    const out = await store.applyIssue(key, await readOrNull(key), at, readOrNull);
+    joined += out.joined.length;
+    for (const pr of out.prs) prs.set(pr, prs.get(pr) ?? at);
   }
-  const deferred = inbox.prs.size > 0 && store.spent() + 3 > EVENT_POINTS;
-  const prs = new Map(deferred ? [] : inbox.prs);
-  if (!deferred) inbox.prs.clear();
-  else if (issues.size === 0) return;
+  const deferred = prs.size > 0 && store.spent() + 3 > EVENT_POINTS;
+  if (deferred) for (const [key, at] of prs) inbox.queue(key, at);
   const now = new Date().toISOString();
   let points = 0;
-  for (const repo of config.repos) {
+  for (const repo of deferred ? [] : config.repos) {
     const numbers = [...prs.keys()].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.split("#")[1]));
     if (numbers.length === 0) continue;
     const got = await readPrs(repo, numbers, budget);
     points += got.points;
-    store.applyPrs(got.prs, got.unknown, (key) => prs.get(key) ?? now);
+    store.applyPrs(got.prs, got.unknown, new Date().toISOString());
   }
+  inbox.end();
+  keepPending();
+  if (deferred && issues.size === 0) return;
   const out = store.signals(new Date().toISOString(), config.roots);
-  const unknowns = store.logRead(now, "one", points, `${prs.size} pull requests, ${issues.size} issues, ${joined} joined`);
+  const read = deferred ? 0 : prs.size;
+  const unknowns = store.logRead(now, "one", points, `${read} pull requests, ${issues.size} issues, ${joined} joined`);
   const waiting = deferred ? ` (${inbox.prs.size} pull requests wait: event share of the hour spent)` : "";
-  log(`read events: ${prs.size} pull requests, ${issues.size} issues, ${joined} issues joined a tree, ${points} points, ${unknowns} unknown${waiting}; signals +${out.start.length} -${out.clear.length}`);
+  log(`read events: ${read} pull requests, ${issues.size} issues, ${joined} issues joined a tree, ${points} points, ${unknowns} unknown${waiting}; signals +${out.start.length} -${out.clear.length}`);
 }
 
 async function fullRead() {
-  const tracked = store.rows("pr").filter((r) => r.facts && JSON.parse(r.facts).state === "OPEN").map((r) => r.key);
+  const tracked = store.reconcilePrs();
   const mergesAt = store.kv("merges_ok") === "1" ? store.kv("merges_read_at") : null;
   const mergedSince = `${new Date(mergesAt ? Date.parse(mergesAt) - HOUR : Date.now() - 14 * 24 * HOUR).toISOString().slice(0, 19)}Z`;
   // Frames that arrive during the read are held, and read once its snapshot is stored.
@@ -94,7 +99,7 @@ async function fullRead() {
   try {
     const snap = await readAll(config, { dispatch, budget, tracked, mergedSince });
     store.applyIssues(snap.issues, snap.roles, snap.failed, snap.at);
-    store.applyPrs(snap.prs, snap.unknownPrs, () => snap.at);
+    store.applyPrs(snap.prs, snap.unknownPrs, snap.at, snap.failed.size > 0);
     store.applyMerges(snap.merges, config.roots, snap.at);
     const out = store.signals(new Date().toISOString(), config.roots);
     const quiet = [...config.repos, "dispatch"].filter((s) => (lastFrame.get(s) ?? startedAt) < Date.now() - 24 * HOUR);

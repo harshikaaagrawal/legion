@@ -20,8 +20,11 @@ interface Mem {
   checksLeast?: boolean;
   conflictAt?: string;
   conflictLeast?: boolean;
+  queueEnteredAt?: string;
   queueExitAt?: string;
 }
+/** The later of two times, in any ISO form. */
+const latest = (a: string | undefined, b: string) => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
 interface Row {
   key: string;
   kind: "pr" | "issue";
@@ -87,54 +90,68 @@ export class Store {
     if (issue !== null && was !== issue.status) this.transition(at, key, "status", issue.status);
     this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, at);
   }
-  /** A full walk: every issue it reached; with no failed read, issues it no longer reaches leave the trees. */
+  /** A full walk: every issue it reached. Issues it did not reach leave the trees when no read
+   *  failed, and otherwise lose their facts: they may sit behind the issue whose read failed. */
   applyIssues(issues: Map<string, Issue>, roles: Map<string, Role>, failed: Set<string>, at: string) {
     this.db.transaction(() => {
       for (const [key, role] of roles) this.putIssue(key, role, issues.get(key) ?? null, at);
-      if (failed.size === 0) for (const row of this.rows("issue")) if (!roles.has(row.key)) this.db.run("UPDATE items SET tree = NULL WHERE key = ?", [row.key]);
+      const unreached = failed.size === 0 ? "UPDATE items SET tree = NULL WHERE key = ?" : "UPDATE items SET facts = NULL WHERE key = ?";
+      for (const row of this.rows("issue")) if (!roles.has(row.key)) this.db.run(unreached, [row.key]);
     })();
   }
   /** One issue an event named, null when its read failed. It keeps its place; one the store lacks
    *  joins as `role`, or as a member when its parent is a tree issue. Each child or blocker of a
    *  tree issue that the store lacks is read with `read` and joins too, at every level. Answers
-   *  how many joined below it. */
-  async applyIssue(key: string, issue: Issue | null, at: string, read: (key: string) => Promise<Issue | null>, role?: Role): Promise<number> {
+   *  the issues that joined and the pull requests they name that the store does not track. */
+  async applyIssue(key: string, issue: Issue | null, at: string, read: (key: string) => Promise<Issue | null>, role?: Role) {
+    const out = { joined: [] as string[], prs: [] as string[] };
     const prev = this.item(key);
     const parent = issue?.parent ? this.item(issue.parent) : null;
-    const asChild = parent?.tree && parent.role === "member" ? { tree: parent.tree, role: "member" as const } : undefined;
+    const asChild = parent?.tree && parent.role !== "blocker" ? { tree: parent.tree, role: "member" as const } : undefined;
     const place = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role } : (role ?? asChild);
-    if (place === undefined) return 0;
+    if (place === undefined) return out;
     this.putIssue(key, place, issue, at);
-    if (issue === null || place.role !== "member") return 0;
-    let joined = 0;
+    if (issue?.pr && !this.item(issue.pr)?.tree) out.prs.push(issue.pr);
+    if (issue === null || place.role === "blocker") return out;
     for (const [k, r] of [...issue.children.map((k) => [k, "member"] as const), ...issue.blockedBy.map((k) => [k, "blocker"] as const)]) {
-      if (!this.item(k)?.tree) joined += 1 + (await this.applyIssue(k, await read(k), at, read, { tree: place.tree, role: r }));
+      const there = this.item(k);
+      if (r === "blocker" && there?.tree && there.role === "member") this.db.run("UPDATE items SET role = 'both' WHERE key = ?", [k]);
+      if (there?.tree) continue;
+      out.joined.push(k);
+      const below = await this.applyIssue(k, await read(k), at, read, { tree: place.tree, role: r });
+      out.joined.push(...below.joined);
+      out.prs.push(...below.prs);
     }
-    return joined;
+    return out;
   }
 
-  /** Links a pull request to its tree with the issues the store holds. */
+  /** Links a pull request to its tree with the issues the store holds; `certain` is false while
+   *  an issue's facts, and so its `pull_request` field, are unknown. */
   linker() {
     const roles = new Map<string, Role>();
     const byPr = new Map<string, string>();
+    let certain = true;
     for (const row of this.rows("issue")) {
       if (row.tree === null || row.role === null) continue;
       roles.set(row.key, { tree: row.tree, role: row.role });
+      if (row.facts === null) certain = false;
       const pr = row.facts ? (JSON.parse(row.facts) as Issue).pr : null;
-      if (pr !== null && (!byPr.has(pr) || row.role === "member")) byPr.set(pr, row.key);
+      if (pr !== null && (!byPr.has(pr) || row.role !== "blocker")) byPr.set(pr, row.key);
     }
-    return (pr: PrRaw) => linkPr(pr, byPr, roles);
+    return { link: (pr: PrRaw) => linkPr(pr, byPr, roles), certain };
   }
 
-  /** Pull requests read at `at(key)`, linked already or linked here; `unknown` lost their facts. */
-  applyPrs(prs: PrRaw[], unknown: string[], at: (key: string) => string) {
-    const link = this.linker();
+  /** Pull requests read at their `seenAt` (else `now`), linked already or linked here; `unknown`
+   *  lost their facts. A tracked one leaves its tree only on a read that is `certain` of it. */
+  applyPrs(prs: PrRaw[], unknown: string[], now: string, uncertain = false) {
+    const { link, certain } = this.linker();
     this.db.transaction(() => {
       for (const pr of prs) {
-        const where = pr.tree === undefined ? link(pr) : pr.tree === null ? null : { tree: pr.tree, issue: pr.issue ?? null };
         const prev = this.item(pr.key);
+        let where = pr.tree === undefined ? link(pr) : pr.tree === null ? null : { tree: pr.tree, issue: pr.issue ?? null };
+        if (where === null && prev?.tree && (uncertain || !certain)) where = { tree: prev.tree, issue: prev.link };
         if (where === null && prev === null) continue;
-        const t = at(pr.key);
+        const t = pr.seenAt ?? now;
         const was: PrRaw | null = prev?.facts ? JSON.parse(prev.facts) : null;
         const mem: Mem = prev ? JSON.parse(prev.mem) : {};
         const first = prev === null;
@@ -149,12 +166,12 @@ export class Store {
           mem.conflictAt = undefined;
           this.transition(t, pr.key, "conflict_end");
         }
-        if (was && was.inQueue !== pr.inQueue) {
-          if (pr.inQueue) this.transition(pr.enqueuedAt ?? t, pr.key, "queue_enter");
-          else if (pr.state === "OPEN") {
-            mem.queueExitAt = t;
-            this.transition(t, pr.key, "queue_exit");
-          }
+        if (pr.inQueue && !was?.inQueue) {
+          mem.queueEnteredAt = latest(mem.queueEnteredAt, pr.enqueuedAt ?? t);
+          this.transition(pr.enqueuedAt ?? t, pr.key, "queue_enter");
+        } else if (was?.inQueue && !pr.inQueue && pr.state === "OPEN") {
+          mem.queueExitAt = latest(mem.queueExitAt, t);
+          this.transition(t, pr.key, "queue_exit");
         }
         if (typeof pr.approvedAt === "string" && was?.approvedAt !== pr.approvedAt) this.transition(pr.approvedAt, pr.key, "approval", pr.head);
         if (was && was.state !== pr.state) this.transition(pr.mergedAt ?? t, pr.key, pr.state.toLowerCase());
@@ -162,11 +179,29 @@ export class Store {
         if (pr.state === "MERGED" && pr.mergedAt !== null && tree !== null && pr.mergedAt > (this.kv(`merge:${tree}`) ?? "")) {
           this.setKv(`merge:${tree}`, pr.mergedAt);
         }
-        const { body: _body, issue: _issue, tree: _tree, ...facts } = pr;
+        const { body: _body, issue: _issue, tree: _tree, seenAt: _seen, ...facts } = pr;
         this.put({ key: pr.key, kind: "pr", tree, role: null, link: where?.issue ?? null, facts: JSON.stringify(facts), mem: JSON.stringify(mem) }, t);
       }
-      for (const key of unknown) this.db.run("UPDATE items SET facts = NULL, read_at = ? WHERE key = ?", [at(key), key]);
+      for (const key of unknown) this.db.run("UPDATE items SET facts = NULL, read_at = ? WHERE key = ?", [now, key]);
     })();
+  }
+
+  /** Records the transition a frame names at the frame's time; a queue entry or exit is also kept
+   *  for the rules, so a queue visit that ends before the next read still clears S1 and S2. */
+  event(at: string, item: string, kind: string, detail = "") {
+    this.transition(at, item, kind, detail);
+    const row = this.item(item);
+    const field = ["frame:pr.enqueued", "frame:merge_group.checks_requested"].includes(kind) ? "queueEnteredAt" : kind === "frame:pr.dequeued" ? "queueExitAt" : null;
+    if (row === null || field === null) return;
+    const mem: Mem = JSON.parse(row.mem);
+    mem[field] = latest(mem[field], at);
+    this.db.run("UPDATE items SET mem = ? WHERE key = ?", [JSON.stringify(mem), item]);
+  }
+
+  /** The pull requests the full read reads by number when its open list lacks them: those open, and
+   *  those whose facts are unknown, until a read settles their state. */
+  reconcilePrs() {
+    return this.rows("pr").filter((r) => r.facts === null || JSON.parse(r.facts).state === "OPEN").map((r) => r.key);
   }
 
   /** The merged lists of a full read; null when one failed, which makes every last merge unknown. */
@@ -187,7 +222,7 @@ export class Store {
         key: row.key, tree: row.tree ?? "", issue: row.link, open: f && f.state === "OPEN", createdAt: f?.createdAt ?? "",
         approvedAt: f ? f.approvedAt : null,
         checksAt: !f ? null : f.rollup === "SUCCESS" && m.checksHead === f.head && m.checksAt ? { at: m.checksAt, least: m.checksLeast === true } : false,
-        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null,
+        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null, queueEnteredAt: m.queueEnteredAt ?? null,
         conflictAt: !f || f.mergeable === "UNKNOWN" ? null : f.mergeable === "CONFLICTING" && m.conflictAt ? { at: m.conflictAt, least: m.conflictLeast === true } : false,
         crCount: f ? f.crCount : null, crThirdAt: f?.crThirdAt ?? null,
       };
@@ -195,12 +230,13 @@ export class Store {
     const work = new Map<string, (string | null)[]>();
     for (const row of prRows) {
       const f: PrRaw | null = row.facts ? JSON.parse(row.facts) : null;
-      if (row.link !== null && (f === null || f.state === "OPEN")) work.set(row.link, [...(work.get(row.link) ?? []), f ? (f.lastWorkAt ?? "") : null]);
+      // A closed pull request's work still counts: a close does not undo a commit or a review.
+      if (row.link !== null) work.set(row.link, [...(work.get(row.link) ?? []), f ? (f.lastWorkAt ?? "") : null]);
     }
     const issues = this.rows("issue").map((row): IssueView => {
       const f: Issue | null = row.facts ? JSON.parse(row.facts) : null;
       const lastWorkAt = f && lastWork(f, work.get(row.key) ?? []);
-      return { key: row.key, tree: row.tree ?? "", status: f?.status ?? null, member: row.role === "member", blocker: row.role === "blocker", closedAt: f?.closedAt ?? null, lastWorkAt };
+      return { key: row.key, tree: row.tree ?? "", status: f?.status ?? null, member: row.role !== "blocker", blocker: row.role !== "member", closedAt: f?.closedAt ?? null, lastWorkAt };
     });
     return { prs, issues };
   }

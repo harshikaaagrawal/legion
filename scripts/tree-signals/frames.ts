@@ -9,6 +9,7 @@ export class Inbox {
   readonly prs = new Map<string, string>();
   readonly issues = new Map<string, string>();
   private held: Map<string, string> | null = null;
+  private inflight: [string, string][] = [];
   private readonly repoOfTopic: Map<string, string>;
 
   constructor(repos: string[], private readonly tracked: (key: string) => boolean) {
@@ -58,7 +59,26 @@ export class Inbox {
     for (const [key, at] of this.held ?? []) if (this.tracked(key)) this.queue(key, at);
     this.held = null;
   }
-  private queue(key: string, at: string) {
+  /** An event read takes the pending items; they stay in flight, and in the snapshot, until it
+   *  ends, so a restart in the middle reads them again. */
+  begin() {
+    this.inflight = [...this.prs, ...this.issues];
+    const taken = { prs: new Map(this.prs), issues: new Map(this.issues) };
+    this.prs.clear();
+    this.issues.clear();
+    return taken;
+  }
+  end() {
+    this.inflight = [];
+  }
+  /** What a restart must read: pending, in flight and held items. */
+  snapshot(): [string, string][] {
+    return [...this.prs, ...this.issues, ...this.inflight, ...(this.held ?? [])];
+  }
+  restore(items: [string, string][]) {
+    for (const [key, at] of items) this.queue(key, at);
+  }
+  queue(key: string, at: string) {
     const pending = key.includes("#") ? this.prs : this.issues;
     pending.set(key, pending.get(key) ?? at);
   }
