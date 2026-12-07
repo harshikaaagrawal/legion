@@ -1,8 +1,5 @@
-/**
- * Routes Envoy frames to the reads they ask for: the pull request or issue each names. Frames that
- * arrive while a full read runs are held, and those whose item the stored snapshot tracks are
- * queued once it is stored, so a change made during the read is not lost.
- */
+/** Routes Envoy frames to the reads they ask for. Frames that arrive during a full read are held,
+ *  and queued once its snapshot is stored, so a change made during the read is not lost. */
 import type { Envelope } from "../../packages/contracts/src/envelope";
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;

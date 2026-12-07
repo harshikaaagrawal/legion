@@ -96,7 +96,7 @@ export interface EvalOutput {
 }
 
 const HOUR = 3_600_000;
-const plus = (at: string, hours: number) => new Date(Date.parse(at) + hours * HOUR).toISOString();
+export const plus = (at: string, hours: number) => new Date(Date.parse(at) + hours * HOUR).toISOString();
 const hours = (from: string, to: string) => Math.floor((Date.parse(to) - Date.parse(from)) / HOUR);
 /** The latest of several times, as one ISO form (GitHub writes seconds, Dispatch microseconds); a
  *  since-at-least time makes the result one too. */

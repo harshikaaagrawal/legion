@@ -61,11 +61,8 @@ async function eventRead() {
   let joined = 0;
   for (const [key, at] of issues) {
     const issue = await readOrNull(key);
-    // A new child or blocker of a tree issue joins its tree once read.
-    for (const { key: other, role } of store.applyIssue(key, issue, at)) {
-      store.applyIssue(other, await readOrNull(other), at, role);
-      joined++;
-    }
+    // New children and blockers of a tree issue join its tree once read, at every level.
+    joined += await store.applyIssue(key, issue, at, readOrNull);
     // An issue whose `pull_request` now names an untracked pull request: read it too.
     if (issue?.pr && !store.item(issue.pr)?.tree) inbox.prs.set(issue.pr, at);
   }

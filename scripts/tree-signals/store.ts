@@ -95,21 +95,22 @@ export class Store {
     })();
   }
   /** One issue an event named, null when its read failed. It keeps its place; one the store lacks
-   *  joins as `role`, or as a member when its parent is a tree issue. Answers the children and
-   *  blockers a tree issue names that the store lacks: each joins its tree once read. */
-  applyIssue(key: string, issue: Issue | null, at: string, role?: Role): { key: string; role: Role }[] {
+   *  joins as `role`, or as a member when its parent is a tree issue. Each child or blocker of a
+   *  tree issue that the store lacks is read with `read` and joins too, at every level. Answers
+   *  how many joined below it. */
+  async applyIssue(key: string, issue: Issue | null, at: string, read: (key: string) => Promise<Issue | null>, role?: Role): Promise<number> {
     const prev = this.item(key);
     const parent = issue?.parent ? this.item(issue.parent) : null;
     const asChild = parent?.tree && parent.role === "member" ? { tree: parent.tree, role: "member" as const } : undefined;
     const place = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role } : (role ?? asChild);
-    if (place === undefined) return [];
+    if (place === undefined) return 0;
     this.putIssue(key, place, issue, at);
-    if (issue === null || place.role !== "member") return [];
-    const lacking = (k: string) => !this.item(k)?.tree;
-    return [
-      ...issue.children.filter(lacking).map((k) => ({ key: k, role: { tree: place.tree, role: "member" as const } })),
-      ...issue.blockedBy.filter(lacking).map((k) => ({ key: k, role: { tree: place.tree, role: "blocker" as const } })),
-    ];
+    if (issue === null || place.role !== "member") return 0;
+    let joined = 0;
+    for (const [k, r] of [...issue.children.map((k) => [k, "member"] as const), ...issue.blockedBy.map((k) => [k, "blocker"] as const)]) {
+      if (!this.item(k)?.tree) joined += 1 + (await this.applyIssue(k, await read(k), at, read, { tree: place.tree, role: r }));
+    }
+    return joined;
   }
 
   /** Links a pull request to its tree with the issues the store holds. */

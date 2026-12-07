@@ -9,5 +9,6 @@
     "theorem-labs/machcsl-riscv-vlx"
   ],
   "pointsPerHour": 300,
+  "checkPoints": 150,
   "dispatchWeb": "https://dispatch.tail12ec1c.ts.net/issues"
 }

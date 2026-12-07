@@ -1,14 +1,11 @@
-/**
- * The daily check: a fresh enumeration of the trees, made by the read without the store, compared
- * with the store: membership both ways, then a random sample of items' facts and signal states.
- * `--db <copy>` checks a copy and writes no log line; `--plant <item>` adds an item to the sample;
- * `--reuse-fresh` takes the last fresh enumeration (fresh.json) instead of reading again.
- * Exits 1 on any mismatch, naming it.
- */
+/** The daily check: a fresh read of the trees, without the store, compared with the store:
+ *  membership both ways, then a random sample of facts and signal states. Exits 1 on any
+ *  mismatch, naming it. Its flags are in README.md. */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { config, type Issue, lastWork, type PrRaw, readAll, type Snapshot, settings } from "./read";
+import { plus } from "./signals";
 import { DB_PATH, STATE_DIR, Store } from "./store";
 
 const flags = { db: { type: "string" }, plant: { type: "string", multiple: true }, "reuse-fresh": { type: "boolean" }, daily: { type: "boolean" } } as const;
@@ -17,12 +14,20 @@ const store = new Store(values.db ?? DB_PATH);
 const now = new Date().toISOString();
 const freshFile = join(STATE_DIR, "fresh.json");
 let fresh: Snapshot;
+let spent = 0; // The check's own allowance, apart from the listener's: past it a read fails, a mismatch.
 if (values["reuse-fresh"]) {
   const revive = (_k: string, v: { map?: []; set?: [] } | null) => (v?.map && !Array.isArray(v) ? new Map(v.map) : v?.set && !Array.isArray(v) ? new Set(v.set) : v);
   fresh = JSON.parse(readFileSync(freshFile, "utf8"), revive);
 } else {
-  const budget = (values.db ? new Store(DB_PATH) : store).budget(config.pointsPerHour);
-  fresh = await readAll(config, { dispatch: (await settings()).dispatch, budget, tracked: [], mergedSince: `${new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 19)}Z` });
+  const take = async (points: number) => {
+    if (spent + points > config.checkPoints) throw new Error(`the check's ${config.checkPoints} points are spent`);
+    spent += points;
+    return points;
+  };
+  const spend = (ticket: number, points: number) => {
+    spent += points - ticket;
+  };
+  fresh = await readAll(config, { dispatch: (await settings()).dispatch, budget: { take, spend }, tracked: [], mergedSince: `${new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 19)}Z` });
   writeFileSync(freshFile, JSON.stringify(fresh, (k, v) => (k === "body" ? undefined : v instanceof Map ? { map: [...v] } : v instanceof Set ? { set: [...v] } : v)));
 }
 
@@ -76,8 +81,6 @@ for (const [name, all, n] of groups) {
   summary.push(all.length === 0 ? `UNKNOWN sample of ${name}: none exist` : `sample of ${name}: ${got.length} of ${all.length}`);
 }
 
-const HOUR = 3_600_000;
-const plus = (at: string, h: number) => new Date(Date.parse(at) + h * HOUR).toISOString();
 // A rule met at the source must show as active once the listener has had time to see it.
 const settled = new Date(Date.now() - 10 * 60_000).toISOString();
 const mustBeActive = (item: string, rule: string, since: string | null) => {
@@ -85,8 +88,6 @@ const mustBeActive = (item: string, rule: string, since: string | null) => {
   if (since !== null && since <= settled && !active.get(item)?.has(rule)) bad(item, `${rule} is met at the source since ${since} but not active in the store`);
   else if (since === null || since > settled) unknowable(`${rule}: history not in the source`);
 };
-const storedPr = (key: string): PrRaw | null => JSON.parse(store.item(key)?.facts ?? "null");
-const storedIssue = (key: string): Issue | null => JSON.parse(store.item(key)?.facts ?? "null");
 const views = new Map(store.views().issues.map((v) => [v.key, v]));
 const lastMerge = new Map<string, string>();
 for (const m of fresh.merges ?? []) if (m.mergedAt > (lastMerge.get(m.tree) ?? "")) lastMerge.set(m.tree, m.mergedAt);
@@ -94,7 +95,7 @@ for (const m of fresh.merges ?? []) if (m.mergedAt > (lastMerge.get(m.tree) ?? "
 for (const key of sample) {
   const pr = freshOpen.get(key);
   if (pr !== undefined) {
-    const s = storedPr(key);
+    const s: PrRaw | null = JSON.parse(store.item(key)?.facts ?? "null");
     if (s === null) {
       unknowable("sampled facts unknown in the store");
       continue;
@@ -115,7 +116,7 @@ for (const key of sample) {
   const issue = fresh.issues.get(key);
   const role = fresh.roles.get(key);
   if (issue === undefined || role === undefined) continue;
-  const s = storedIssue(key);
+  const s: Issue | null = JSON.parse(store.item(key)?.facts ?? "null");
   if (s === null) {
     unknowable("sampled facts unknown in the store");
     continue;
@@ -135,7 +136,7 @@ for (const key of sample) {
 }
 
 const unknownText = [...unknown].map(([why, n]) => `${n} ${why}`).join("; ");
-const result = `${now} ${values.daily ? "daily " : ""}${mismatches === 0 ? "PASS" : "FAIL"}: ${mismatches} mismatches, ${compared} comparisons; ${summary.join("; ")}; unknown: ${unknownText || "none"}`;
+const result = `${now} ${values.daily ? "daily " : ""}${mismatches === 0 ? "PASS" : "FAIL"}: ${mismatches} mismatches, ${compared} comparisons, ${spent} points; ${summary.join("; ")}; unknown: ${unknownText || "none"}`;
 console.log([...summary, ...lines, `UNKNOWN (not a pass): ${unknownText || "none"}`, result].join("\n"));
 if (values.db === undefined) {
   appendFileSync(join(STATE_DIR, "checks.log"), `${result}\n`);

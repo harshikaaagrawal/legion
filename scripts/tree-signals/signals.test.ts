@@ -133,16 +133,18 @@ test("a half-failed read makes the unreached facts unknown and clears nothing", 
 const issueOf = (key: string, over: Partial<Issue> = {}): Issue => ({
   key, status: "todo", parent: null, children: [], blockedBy: [], pr: null, createdAt: at(0), closedAt: null, lastStepAt: null, ...over,
 });
-test("an event's issue takes in a new child, a new blocker and an issue created under a tree issue", () => {
+test("an event's issue takes in new children and blockers at every level, and an issue created under a tree issue", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
   store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
-  const lacking = store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["X-1"] }), at(1));
-  expect(lacking).toEqual([{ key: "INFRA-8", role: { tree: "T-1", role: "member" } }, { key: "X-1", role: { tree: "T-1", role: "blocker" } }]);
-  for (const { key, role } of lacking) store.applyIssue(key, issueOf(key), at(1), role);
-  store.applyIssue("INFRA-9", issueOf("INFRA-9", { parent: "INFRA-7" }), at(2));
-  store.applyIssue("OTHER-1", issueOf("OTHER-1", { parent: "OTHER-0" }), at(2));
+  const source: Record<string, Issue> = {
+    "INFRA-8": issueOf("INFRA-8", { children: ["INFRA-10"] }), "INFRA-10": issueOf("INFRA-10"), "X-1": issueOf("X-1", { children: ["X-2"] }),
+  };
+  const read = async (key: string) => source[key] ?? null;
+  expect(await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["X-1"] }), at(1), read)).toBe(3);
+  await store.applyIssue("INFRA-9", issueOf("INFRA-9", { parent: "INFRA-7" }), at(2), read);
+  await store.applyIssue("OTHER-1", issueOf("OTHER-1", { parent: "OTHER-0" }), at(2), read);
   expect(store.views().issues.map((i) => `${i.key} ${i.tree} ${i.member ? "member" : "blocker"}`).sort()).toEqual([
-    "INFRA-7 T-1 member", "INFRA-8 T-1 member", "INFRA-9 T-1 member", "X-1 T-1 blocker",
+    "INFRA-10 T-1 member", "INFRA-7 T-1 member", "INFRA-8 T-1 member", "INFRA-9 T-1 member", "X-1 T-1 blocker",
   ]);
   store.close();
   rmSync(dir, { recursive: true });
