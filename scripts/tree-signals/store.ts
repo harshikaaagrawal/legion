@@ -113,7 +113,10 @@ export class Store {
     const place = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role } : (role ?? asChild);
     if (place === undefined) return out;
     this.putIssue(key, place, issue, at);
-    if (issue?.pr && !this.item(issue.pr)?.tree) out.prs.push(issue.pr);
+    // A pull request this issue names and the store does not link to it is read again, so its
+    // tree and link follow the `pull_request` field.
+    const named = issue?.pr ? this.item(issue.pr) : null;
+    if (issue?.pr && (!named?.tree || (named.link !== key && place.role !== "blocker"))) out.prs.push(issue.pr);
     if (issue === null || place.role === "blocker") return out;
     for (const [k, r] of [...issue.children.map((k) => [k, "member"] as const), ...issue.blockedBy.map((k) => [k, "blocker"] as const)]) {
       const there = this.item(k);
