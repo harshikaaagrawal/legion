@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { linkPr, type PrRaw, toPr } from "./read";
+import { Inbox } from "./frames";
+import { type Issue, linkPr, type PrRaw, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
 
@@ -127,4 +128,37 @@ test("a half-failed read makes the unreached facts unknown and clears nothing", 
   expect(store.allSignals().map((s) => [s.rule, s.clearedAt])).toEqual([["S8", null]]);
   store.close();
   rmSync(dir, { recursive: true });
+});
+
+const issueOf = (key: string, over: Partial<Issue> = {}): Issue => ({
+  key, status: "todo", parent: null, children: [], blockedBy: [], pr: null, createdAt: at(0), closedAt: null, lastStepAt: null, ...over,
+});
+test("an event's issue takes in a new child, a new blocker and an issue created under a tree issue", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
+  store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
+  const lacking = store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["X-1"] }), at(1));
+  expect(lacking).toEqual([{ key: "INFRA-8", role: { tree: "T-1", role: "member" } }, { key: "X-1", role: { tree: "T-1", role: "blocker" } }]);
+  for (const { key, role } of lacking) store.applyIssue(key, issueOf(key), at(1), role);
+  store.applyIssue("INFRA-9", issueOf("INFRA-9", { parent: "INFRA-7" }), at(2));
+  store.applyIssue("OTHER-1", issueOf("OTHER-1", { parent: "OTHER-0" }), at(2));
+  expect(store.views().issues.map((i) => `${i.key} ${i.tree} ${i.member ? "member" : "blocker"}`).sort()).toEqual([
+    "INFRA-7 T-1 member", "INFRA-8 T-1 member", "INFRA-9 T-1 member", "X-1 T-1 blocker",
+  ]);
+  store.close();
+  rmSync(dir, { recursive: true });
+});
+
+test("a frame that arrives during a full read is read once the snapshot is stored", () => {
+  const tracked = new Set<string>();
+  const inbox = new Inbox(["o/r"], (key) => tracked.has(key));
+  const frame = (topic: string, payload: object) => ({ topic, issued_at: T0, payload: JSON.stringify(payload) });
+  inbox.hold();
+  inbox.take(frame("notifications.github.o.r.pr.5", { kind: "pr", action: "closed" }));
+  inbox.take(frame("notifications.dispatch.issue.INFRA.INFRA-4.status", {}));
+  inbox.take(frame("notifications.dispatch.issue.INFRA.INFRA-6.comment.created", {}));
+  expect([inbox.prs.size, inbox.issues.size]).toEqual([0, 0]);
+  tracked.add("o/r#5").add("INFRA-4");
+  inbox.release();
+  inbox.take(frame("notifications.dispatch.issue.INFRA.INFRA-9.created", {}));
+  expect([[...inbox.prs], [...inbox.issues]]).toEqual([[["o/r#5", at(0)]], [["INFRA-4", at(0)], ["INFRA-9", at(0)]]]);
 });

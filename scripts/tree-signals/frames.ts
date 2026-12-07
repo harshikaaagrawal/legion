@@ -1,0 +1,68 @@
+/**
+ * Routes Envoy frames to the reads they ask for: the pull request or issue each names. Frames that
+ * arrive while a full read runs are held, and those whose item the stored snapshot tracks are
+ * queued once it is stored, so a change made during the read is not lost.
+ */
+import type { Envelope } from "../../packages/contracts/src/envelope";
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
+
+export class Inbox {
+  /** Items to read, each with the time of its first frame. */
+  readonly prs = new Map<string, string>();
+  readonly issues = new Map<string, string>();
+  private held: Map<string, string> | null = null;
+  private readonly repoOfTopic: Map<string, string>;
+
+  constructor(repos: string[], private readonly tracked: (key: string) => boolean) {
+    this.repoOfTopic = new Map(repos.map((r) => [r.replaceAll(".", "_").replace("/", "."), r]));
+  }
+
+  /** Queues the read a frame asks for. Answers the frame's source (a repository or `dispatch`)
+   *  and, for a tracked item, the transition it names. */
+  take(envelope: Pick<Envelope, "topic" | "issued_at" | "payload">) {
+    const at = new Date(envelope.issued_at).toISOString();
+    const tokens = envelope.topic.split(".");
+    let payload: Record<string, string> = {};
+    try {
+      payload = JSON.parse(envelope.payload ?? "{}");
+    } catch {}
+    const repo = tokens[1] === "github" ? this.repoOfTopic.get(`${tokens[2]}.${tokens[3]}`) : undefined;
+    const source = repo ?? tokens[1] ?? "other";
+    let item: string | undefined;
+    let kind = payload.kind ?? tokens[6] ?? "pr";
+    // An untracked item can join a tree only by a new head branch, title or body, or by its creation.
+    let joins = ["opened", "reopened", "edited"].includes(payload.action ?? "");
+    if (repo !== undefined && tokens[4] === "pr" && tokens[5]) item = `${repo}#${tokens[5]}`;
+    else if (repo !== undefined && tokens[4] === "merge_group") {
+      const number = /pr-(\d+)-/.exec(payload.head_ref ?? "")?.[1];
+      if (number) item = `${repo}#${number}`;
+    } else if (tokens[1] === "dispatch") {
+      const index = tokens.findIndex((t, n) => n > 2 && ISSUE_KEY.test(t));
+      item = index < 0 ? undefined : tokens[index];
+      kind = `dispatch.${tokens.slice(index + 1).join(".")}`;
+      joins = kind === "dispatch.created";
+    }
+    // A comment or a mention changes no fact the rules read.
+    const talk = kind === "comment" || kind === "mention" || tokens[6] === "mention" || kind.startsWith("dispatch.comment.");
+    if (item === undefined || talk) return { source };
+    const tracked = this.tracked(item);
+    if (this.held !== null) this.held.set(item, this.held.get(item) ?? at);
+    if (tracked || joins) this.queue(item, at);
+    return { source, transition: tracked ? { at, item, kind: `frame:${kind}.${payload.action ?? ""}`, detail: payload.state ?? payload.merged ?? "" } : undefined };
+  }
+
+  /** A full read begins: every frame's item is held until its snapshot is stored. */
+  hold() {
+    this.held = new Map();
+  }
+  /** The snapshot is stored: each held item it tracks is queued for a read. */
+  release() {
+    for (const [key, at] of this.held ?? []) if (this.tracked(key)) this.queue(key, at);
+    this.held = null;
+  }
+  private queue(key: string, at: string) {
+    const pending = key.includes("#") ? this.prs : this.issues;
+    pending.set(key, pending.get(key) ?? at);
+  }
+}

@@ -14,6 +14,7 @@ export { config };
 export interface Issue {
   key: string;
   status: string;
+  parent: string | null;
   children: string[];
   blockedBy: string[];
   /** The pull request the issue's `pull_request` field names, as `owner/repo#n`. */
@@ -185,7 +186,7 @@ export async function readIssue(dispatch: Dispatch, key: string): Promise<Issue>
   }
   const pr = raw.pull_request;
   return {
-    key, status: raw.status, children: (raw.children ?? []).map((c: Node) => c.key), blockedBy: raw.blocked_by ?? [],
+    key, status: raw.status, parent: raw.parent ?? null, children: (raw.children ?? []).map((c: Node) => c.key), blockedBy: raw.blocked_by ?? [],
     pr: pr ? `${pr.repo}#${pr.number}` : null, createdAt: raw.created_at, closedAt: raw.closed_at ?? null, lastStepAt,
   };
 }

@@ -94,10 +94,22 @@ export class Store {
       if (failed.size === 0) for (const row of this.rows("issue")) if (!roles.has(row.key)) this.db.run("UPDATE items SET tree = NULL WHERE key = ?", [row.key]);
     })();
   }
-  /** One issue an event named; null when its read failed. */
-  applyIssue(key: string, issue: Issue | null, at: string) {
+  /** One issue an event named, null when its read failed. It keeps its place; one the store lacks
+   *  joins as `role`, or as a member when its parent is a tree issue. Answers the children and
+   *  blockers a tree issue names that the store lacks: each joins its tree once read. */
+  applyIssue(key: string, issue: Issue | null, at: string, role?: Role): { key: string; role: Role }[] {
     const prev = this.item(key);
-    if (prev?.tree && prev.role) this.putIssue(key, { tree: prev.tree, role: prev.role }, issue, at);
+    const parent = issue?.parent ? this.item(issue.parent) : null;
+    const asChild = parent?.tree && parent.role === "member" ? { tree: parent.tree, role: "member" as const } : undefined;
+    const place = prev?.tree && prev.role ? { tree: prev.tree, role: prev.role } : (role ?? asChild);
+    if (place === undefined) return [];
+    this.putIssue(key, place, issue, at);
+    if (issue === null || place.role !== "member") return [];
+    const lacking = (k: string) => !this.item(k)?.tree;
+    return [
+      ...issue.children.filter(lacking).map((k) => ({ key: k, role: { tree: place.tree, role: "member" as const } })),
+      ...issue.blockedBy.filter(lacking).map((k) => ({ key: k, role: { tree: place.tree, role: "blocker" as const } })),
+    ];
   }
 
   /** Links a pull request to its tree with the issues the store holds. */
