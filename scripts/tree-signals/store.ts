@@ -231,6 +231,11 @@ export class Store {
     return this.db.query<{ at: string; points: number; unknowns: number; note: string }, [string]>("SELECT * FROM reads WHERE kind = ? ORDER BY at DESC LIMIT 1").get(kind);
   }
 
+  /** GraphQL points taken by every process in the last hour. */
+  spent() {
+    return this.db.query<{ n: number }, [number]>("SELECT coalesce(sum(points), 0) n FROM spend WHERE at > ?").get(Date.now() - 3_600_000)?.n ?? 0;
+  }
+
   /** The hourly allowance shared by every process that reads GitHub for the trees: a read takes
    *  its estimate before it is sent and is charged its measured cost after. */
   budget(pointsPerHour: number): Budget {

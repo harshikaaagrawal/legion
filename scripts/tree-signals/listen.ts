@@ -24,6 +24,9 @@ const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)
 const store = new Store();
 const { dispatch, envoy } = await settings();
 const budget = store.budget(config.pointsPerHour);
+// Event reads stop 120 points short of the hourly allowance and never wait for it, so they never
+// starve the full read: past their share, their pull requests wait for a later pass.
+const EVENT_POINTS = config.pointsPerHour - 120;
 const startedAt = Date.now();
 
 // One read at a time, so the hourly read and the event reads never interleave their writes.
@@ -59,9 +62,12 @@ function onFrame(envelope: Envelope) {
   }
   if (item !== undefined) {
     const tracked = store.item(item)?.tree;
-    // An untracked pull request can join a tree only by a new head branch, title or body.
-    if (tracked || ["opened", "reopened", "edited"].includes(payload.action ?? "")) pendingPrs.set(item, pendingPrs.get(item) ?? at);
-    if (tracked) store.transition(at, item, `frame:${payload.kind ?? tokens[6] ?? "pr"}.${payload.action ?? ""}`, payload.state ?? payload.merged ?? "");
+    // A comment or a mention changes no fact the rules read; an untracked pull request can join
+    // a tree only by a new head branch, title or body.
+    const kind = payload.kind ?? tokens[6] ?? "pr";
+    const moves = kind !== "comment" && kind !== "mention" && tokens[6] !== "mention";
+    if (moves && (tracked || ["opened", "reopened", "edited"].includes(payload.action ?? ""))) pendingPrs.set(item, pendingPrs.get(item) ?? at);
+    if (tracked) store.transition(at, item, `frame:${kind}.${payload.action ?? ""}`, payload.state ?? payload.merged ?? "");
     return;
   }
   const key = tokens[1] === "dispatch" ? tokens.slice(3).find((t) => ISSUE_KEY.test(t)) : undefined;
@@ -86,8 +92,10 @@ async function eventRead() {
     // An issue whose `pull_request` now names an untracked pull request: read it too.
     if (issue?.pr && !store.item(issue.pr)?.tree) pendingPrs.set(issue.pr, at);
   }
-  const prs = new Map(pendingPrs);
-  pendingPrs.clear();
+  const deferred = pendingPrs.size > 0 && store.spent() + 3 > EVENT_POINTS;
+  const prs = new Map(deferred ? [] : pendingPrs);
+  if (!deferred) pendingPrs.clear();
+  else if (issues.size === 0) return;
   const now = new Date().toISOString();
   let points = 0;
   for (const repo of config.repos) {
@@ -99,7 +107,8 @@ async function eventRead() {
   }
   const out = store.signals(new Date().toISOString(), config.roots);
   const unknowns = store.logRead(now, "one", points, `${prs.size} pull requests, ${issues.size} issues`);
-  log(`read events: ${prs.size} pull requests, ${issues.size} issues, ${points} points, ${unknowns} unknown; signals +${out.start.length} -${out.clear.length}`);
+  const waiting = deferred ? ` (${pendingPrs.size} pull requests wait: event share of the hour spent)` : "";
+  log(`read events: ${prs.size} pull requests, ${issues.size} issues, ${points} points, ${unknowns} unknown${waiting}; signals +${out.start.length} -${out.clear.length}`);
 }
 
 async function fullRead() {
