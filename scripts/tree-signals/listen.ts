@@ -15,7 +15,7 @@ import { createDeliveryLedger } from "../../packages/envoy-client/src/delivery-l
 import { natsConnectionOptions } from "../../packages/envoy-client/src/nats-connection";
 import { createEnvoyClient, expandSubscriptionTopics } from "../../packages/envoy-client/src/transport";
 import { render } from "./cli";
-import { Inbox, passFits } from "./frames";
+import { handleFrame, Inbox, passFits } from "./frames";
 import { config, readAll, readIssue, readPrs, settings } from "./read";
 import { STATE_DIR, Store } from "./store";
 
@@ -159,13 +159,10 @@ const delivery = createConsumerDelivery({
   sessionID,
   ledger,
   host: {
+    // A frame is acknowledged only once its read and transition are stored; a failed write throws,
+    // and the consumer offers the frame again.
     deliver: (frame) => {
-      try {
-        onFrame(EnvelopeSchema.parse(JSON.parse(frame.data)));
-      } catch (error) {
-        log(`envoy: unreadable frame ${frame.streamSeq}: ${error}`);
-      }
-      frame.done();
+      handleFrame(frame, (data) => EnvelopeSchema.parse(JSON.parse(data)), onFrame, log);
       delivery.persist();
     },
     gap: (notice) => log(`envoy: ${notice.message}`),
