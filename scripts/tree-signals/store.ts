@@ -175,7 +175,7 @@ export class Store {
           this.transition(t, pr.key, "checks_pass", pr.head);
         } else if (pr.rollup !== "SUCCESS") mem.checksHead = undefined;
         if (pr.mergeable === "CONFLICTING" && mem.conflictAt === undefined) {
-          Object.assign(mem, { conflictAt: t, conflictLeast: first });
+          Object.assign(mem, { conflictAt: pr.basePushAt ?? t, conflictLeast: first && pr.basePushAt === undefined });
           this.transition(t, pr.key, "conflict_start");
         } else if (pr.mergeable === "MERGEABLE" && mem.conflictAt !== undefined) {
           mem.conflictAt = undefined;
@@ -194,7 +194,7 @@ export class Store {
         if (pr.state === "MERGED" && pr.mergedAt !== null && tree !== null && pr.mergedAt > (this.kv(`merge:${tree}`) ?? "")) {
           this.setKv(`merge:${tree}`, pr.mergedAt);
         }
-        const { body: _body, issue: _issue, tree: _tree, seenAt: _seen, ...facts } = pr;
+        const { body: _body, issue: _issue, tree: _tree, seenAt: _seen, basePushAt: _push, ...facts } = pr;
         this.put({ key: pr.key, kind: "pr", tree, role: null, link: where?.issue ?? null, facts: JSON.stringify(facts), mem: JSON.stringify(mem) }, t);
       }
       for (const key of unknown) this.db.run("UPDATE items SET facts = NULL, read_at = ? WHERE key = ?", [now, key]);
@@ -217,6 +217,11 @@ export class Store {
    *  those whose facts are unknown, until a read settles their state. */
   reconcilePrs() {
     return this.rows("pr").filter((r) => r.facts === null || JSON.parse(r.facts).state === "OPEN").map((r) => r.key);
+  }
+  /** A repository's open tree pull requests with an approval on their head: what a push to its
+   *  default branch can make conflict, so they are read for `mergeable`. */
+  basePrs(repo: string) {
+    return this.rows("pr").filter((r) => r.key.startsWith(`${repo}#`) && r.facts && JSON.parse(r.facts).state === "OPEN" && typeof JSON.parse(r.facts).approvedAt === "string").map((r) => r.key);
   }
 
   /** The merged lists of a full read; null when one failed, which makes every last merge unknown. */

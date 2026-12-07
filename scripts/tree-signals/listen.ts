@@ -15,7 +15,7 @@ import { createDeliveryLedger } from "../../packages/envoy-client/src/delivery-l
 import { natsConnectionOptions } from "../../packages/envoy-client/src/nats-connection";
 import { createEnvoyClient, expandSubscriptionTopics } from "../../packages/envoy-client/src/transport";
 import { render } from "./cli";
-import { Inbox } from "./frames";
+import { Inbox, passFits } from "./frames";
 import { config, readAll, readIssue, readPrs, settings } from "./read";
 import { STATE_DIR, Store } from "./store";
 
@@ -25,9 +25,6 @@ const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`)
 const store = new Store();
 const { dispatch, envoy } = await settings();
 const budget = store.budget(config.pointsPerHour);
-// Event reads stop 120 points short of the hourly allowance and never wait for it, so they never
-// starve the full read: past their share, their pull requests wait for a later pass.
-const EVENT_POINTS = config.pointsPerHour - 120;
 const startedAt = Date.now();
 
 // One read at a time, so the hourly read and the event reads never interleave their writes.
@@ -36,7 +33,7 @@ const serial = (name: string, job: () => Promise<void>) => {
   chain = chain.then(job).catch((error) => log(`${name} failed: ${error instanceof Error ? error.stack : error}`));
 };
 
-const inbox = new Inbox(config.repos, (key) => Boolean(store.item(key)?.tree));
+const inbox = new Inbox(config.repos, (key) => Boolean(store.item(key)?.tree), config.defaultBranches);
 inbox.restore(JSON.parse(store.kv("pending") ?? "[]"));
 const keepPending = () => store.setKv("pending", JSON.stringify(inbox.snapshot()));
 const frames = new Map<string, number>();
@@ -58,9 +55,18 @@ const readOrNull = (key: string) =>
     return null;
   });
 
+/** What an event pass reserves for `prs`: each batch's estimate, or the most a batch has cost. */
+function passCost(prs: Iterable<string>) {
+  const counts = new Map<string, number>();
+  for (const k of prs) counts.set(k.split("#")[0] ?? "", (counts.get(k.split("#")[0] ?? "") ?? 0) + 1);
+  let cost = 0;
+  for (const n of counts.values()) for (let i = 0; i < n; i += 25) cost += Math.max(2 + Math.ceil(Math.min(25, n - i) / 4), Number(store.kv("cost:batch") ?? 0));
+  return cost;
+}
+
 async function eventRead() {
-  if (inbox.prs.size === 0 && inbox.issues.size === 0) return;
-  const { prs, issues } = inbox.begin();
+  if (inbox.prs.size + inbox.issues.size + inbox.pushes.size + inbox.based.size === 0) return;
+  const { prs, issues, pushes, based } = inbox.begin();
   let joined = 0;
   for (const [key, at] of issues) {
     // New children and blockers of a tree issue join its tree once read, at every level, and the
@@ -69,16 +75,30 @@ async function eventRead() {
     joined += out.joined.length;
     for (const pr of out.prs) prs.set(pr, prs.get(pr) ?? at);
   }
-  const deferred = prs.size > 0 && store.spent() + 3 > EVENT_POINTS;
-  if (deferred) for (const [key, at] of prs) inbox.queue(key, at);
+  // A push to a default branch can make an approved pull request conflict: read each for `mergeable`.
+  for (const [repo, at] of pushes) for (const key of store.basePrs(repo)) based.set(key, based.get(key) ?? at);
+  for (const [key, at] of based) prs.set(key, prs.get(key) ?? at);
+  // A pass runs whenever the hour holds its cost; the next full read's cost is kept back only
+  // when that read is due within the pass.
+  const last = store.lastRead("all");
+  const fullCost = Number(store.kv("cost:full") ?? 110);
+  const deferred = prs.size > 0 && !passFits(store.spent(), passCost(prs.keys()), config.pointsPerHour, fullCost, (last ? Date.parse(last.at) + HOUR : 0) - Date.now());
+  if (deferred) {
+    for (const [key, at] of prs) inbox.queue(key, at);
+    for (const [key, at] of based) inbox.queue(`base:${key}`, at);
+  }
   const now = new Date().toISOString();
+  const oldest = Math.round((Date.now() - Math.min(Date.now(), ...[...prs.values()].map((t) => Date.parse(t)))) / 1000);
   let points = 0;
   for (const repo of deferred ? [] : config.repos) {
     const numbers = [...prs.keys()].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.split("#")[1]));
     if (numbers.length === 0) continue;
     const got = await readPrs(repo, numbers, budget);
     points += got.points;
-    store.applyPrs(got.prs, got.unknown, new Date().toISOString());
+    const read = got.prs.map((pr) => (based.has(pr.key) ? { ...pr, basePushAt: based.get(pr.key) } : pr));
+    store.applyPrs(read, got.unknown, new Date().toISOString());
+    // GitHub computes `mergeable` after it is asked: an UNKNOWN is asked again for ten minutes.
+    for (const pr of read) if (pr.basePushAt && pr.mergeable === "UNKNOWN" && Date.now() - Date.parse(pr.basePushAt) < 10 * MINUTE) inbox.queue(`base:${pr.key}`, pr.basePushAt);
   }
   inbox.end();
   keepPending();
@@ -86,8 +106,9 @@ async function eventRead() {
   const out = store.signals(new Date().toISOString(), config.roots);
   const read = deferred ? 0 : prs.size;
   const unknowns = store.logRead(now, "one", points, `${read} pull requests, ${issues.size} issues, ${joined} joined`);
-  const waiting = deferred ? ` (${inbox.prs.size} pull requests wait: event share of the hour spent)` : "";
-  log(`read events: ${read} pull requests, ${issues.size} issues, ${joined} issues joined a tree, ${points} points, ${unknowns} unknown${waiting}; signals +${out.start.length} -${out.clear.length}`);
+  const waits = deferred ? ` (${inbox.prs.size} pull requests wait: the hour holds too few points; oldest frame ${oldest} s)` : ` (oldest frame ${oldest} s)`;
+  const base = pushes.size > 0 ? `, ${based.size} read for a push to ${[...pushes.keys()].join(" ")}` : "";
+  log(`read events: ${read} pull requests${base}, ${issues.size} issues, ${joined} issues joined a tree, ${points} points, ${unknowns} unknown${waits}; signals +${out.start.length} -${out.clear.length}`);
 }
 
 async function fullRead() {
@@ -98,6 +119,7 @@ async function fullRead() {
   inbox.hold();
   try {
     const snap = await readAll(config, { dispatch, budget, tracked, mergedSince });
+    store.setKv("cost:full", String(Math.max(snap.points, Number(store.kv("cost:full") ?? 0))));
     store.applyIssues(snap.issues, snap.roles, snap.failed, snap.at);
     store.applyPrs(snap.prs, snap.unknownPrs, snap.at, snap.failed.size > 0);
     store.applyMerges(snap.merges, config.roots, snap.at);
@@ -161,7 +183,8 @@ if (saved !== null) delivery.restore(ConsumerDeliverySnapshotSchema.parse(JSON.p
 const topics = expandSubscriptionTopics([
   ...config.repos.flatMap((r) => {
     const base = `notifications.github.${r.replaceAll(".", "_").replace("/", ".")}`;
-    return [`${base}.pr.>`, `${base}.merge_group`];
+    const main = (config.defaultBranches as Record<string, string>)[r] ?? "main";
+    return [`${base}.pr.>`, `${base}.merge_group`, `${base}.push.branch.${main.replaceAll(".", "_")}`];
   }),
   "notifications.dispatch.issue.>",
 ]);

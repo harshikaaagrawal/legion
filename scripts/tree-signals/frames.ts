@@ -4,15 +4,24 @@ import type { Envelope } from "../../packages/contracts/src/envelope";
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
+/** Whether an event pass that reserves `cost` fits the hour's `limit` beside `spent`, keeping the
+ *  next full read's `fullCost` back only when that read is due within two minutes. */
+export function passFits(spent: number, cost: number, limit: number, fullCost: number, msToFull: number) {
+  return spent + cost + (msToFull < 120_000 ? fullCost : 0) <= limit;
+}
+
 export class Inbox {
   /** Items to read, each with the time of its first frame. */
   readonly prs = new Map<string, string>();
   readonly issues = new Map<string, string>();
+  /** Pushes to a repository's default branch, and the pull requests they make read for `mergeable`. */
+  readonly pushes = new Map<string, string>();
+  readonly based = new Map<string, string>();
   private held: Map<string, string> | null = null;
   private inflight: [string, string][] = [];
   private readonly repoOfTopic: Map<string, string>;
 
-  constructor(repos: string[], private readonly tracked: (key: string) => boolean) {
+  constructor(repos: string[], private readonly tracked: (key: string) => boolean, private readonly defaults: Record<string, string> = {}) {
     this.repoOfTopic = new Map(repos.map((r) => [r.replaceAll(".", "_").replace("/", "."), r]));
   }
 
@@ -31,6 +40,10 @@ export class Inbox {
     let kind = payload.kind ?? tokens[6] ?? "pr";
     // An untracked item can join a tree only by a new head branch, title or body, or by its creation.
     let joins = ["opened", "reopened", "edited"].includes(payload.action ?? "");
+    if (repo !== undefined && tokens[4] === "push") {
+      if (tokens[5] === "branch" && tokens.slice(6).join(".") === this.defaults[repo]?.replaceAll(".", "_")) this.queue(`push:${repo}`, at);
+      return { source };
+    }
     if (repo !== undefined && tokens[4] === "pr" && tokens[5]) item = `${repo}#${tokens[5]}`;
     else if (repo !== undefined && tokens[4] === "merge_group") {
       const number = /pr-(\d+)-/.exec(payload.head_ref ?? "")?.[1];
@@ -62,24 +75,27 @@ export class Inbox {
   /** An event read takes the pending items; they stay in flight, and in the snapshot, until it
    *  ends, so a restart in the middle reads them again. */
   begin() {
-    this.inflight = [...this.prs, ...this.issues];
-    const taken = { prs: new Map(this.prs), issues: new Map(this.issues) };
-    this.prs.clear();
-    this.issues.clear();
+    this.inflight = this.pending();
+    const taken = { prs: new Map(this.prs), issues: new Map(this.issues), pushes: new Map(this.pushes), based: new Map(this.based) };
+    for (const m of [this.prs, this.issues, this.pushes, this.based]) m.clear();
     return taken;
   }
   end() {
     this.inflight = [];
   }
+  private pending(): [string, string][] {
+    const prefixed = (prefix: string, m: Map<string, string>) => [...m].map(([k, at]): [string, string] => [`${prefix}${k}`, at]);
+    return [...this.prs, ...this.issues, ...prefixed("push:", this.pushes), ...prefixed("base:", this.based)];
+  }
   /** What a restart must read: pending, in flight and held items. */
   snapshot(): [string, string][] {
-    return [...this.prs, ...this.issues, ...this.inflight, ...(this.held ?? [])];
+    return [...this.pending(), ...this.inflight, ...(this.held ?? [])];
   }
   restore(items: [string, string][]) {
     for (const [key, at] of items) this.queue(key, at);
   }
   queue(key: string, at: string) {
-    const pending = key.includes("#") ? this.prs : this.issues;
-    pending.set(key, pending.get(key) ?? at);
+    const [pending, k] = key.startsWith("push:") ? [this.pushes, key.slice(5)] : key.startsWith("base:") ? [this.based, key.slice(5)] : [key.includes("#") ? this.prs : this.issues, key];
+    pending.set(k, pending.get(k) ?? at);
   }
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compare } from "./check";
-import { Inbox } from "./frames";
+import { Inbox, passFits } from "./frames";
 import { type Issue, linkPr, type PrRaw, type Role, readIssues, type Snapshot, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
@@ -314,4 +314,21 @@ test("an issue that drops a blocker takes the blocker's role back", async () => 
   await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"] }), at(1), async () => null);
   expect([store.item("INFRA-8")?.role, store.item("X-1")?.tree]).toEqual(["member", null]);
   done();
+});
+
+test("a push to the default branch re-reads an approved clean PR, and a conflict it shows is dated at the push", () => {
+  const inbox = new Inbox(["o/r"], () => true, { "o/r": "main" });
+  inbox.take({ topic: "notifications.github.o.r.push.branch.main", issued_at: T0 + 3_600_000, payload: "{}" });
+  inbox.take({ topic: "notifications.github.o.r.push.branch.feature", issued_at: T0, payload: "{}" });
+  expect([...inbox.pushes]).toEqual([["o/r", at(1)]]);
+  const { store, done } = scratch();
+  store.applyPrs([raw({ mergeable: "MERGEABLE" })], [], at(0.5));
+  expect(store.basePrs("o/r")).toEqual(["o/r#1"]);
+  store.applyPrs([{ ...raw({ mergeable: "CONFLICTING", seenAt: at(1.2) }), basePushAt: at(1) }], [], at(1.2));
+  expect(store.views().prs[0]?.conflictAt).toEqual({ at: at(1), least: false });
+  done();
+});
+
+test("an event pass runs whenever the hour holds its cost, keeping the full read's cost only when it is due", () => {
+  expect([passFits(200, 9, 300, 110, 30_000), passFits(200, 9, 300, 110, 600_000), passFits(295, 9, 300, 110, 600_000)]).toEqual([false, true, false]);
 });

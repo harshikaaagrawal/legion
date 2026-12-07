@@ -57,6 +57,8 @@ export interface PrRaw {
   tree?: string | null;
   /** When this pull request's facts were read. */
   seenAt?: string;
+  /** The push to the base that made this read: a conflict it shows began at that push. */
+  basePushAt?: string;
 }
 export interface Merge {
   key: string;
