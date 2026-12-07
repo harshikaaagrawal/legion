@@ -1,0 +1,13 @@
+{
+  "roots": ["LINUX-1301", "LINUX-1863", "INFRA-6469", "INFRA-6722", "INFRA-6727", "INFRA-3570", "INFRA-1098", "INFRA-6534"],
+  "repos": [
+    "cybermonklabs/legion",
+    "theorem-labs/agent-infra",
+    "theorem-labs/machcsl-riscv",
+    "theorem-labs/agent-orchestration",
+    "theorem-labs/machcsl-riscv-experimental",
+    "theorem-labs/machcsl-riscv-vlx"
+  ],
+  "pointsPerHour": 300,
+  "dispatchWeb": "https://dispatch.tail12ec1c.ts.net/issues"
+}
