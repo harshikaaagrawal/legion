@@ -118,6 +118,16 @@ export class Store {
     const named = issue?.pr ? this.item(issue.pr) : null;
     if (issue?.pr && (!named?.tree || (named.link !== key && place.role !== "blocker"))) out.prs.push(issue.pr);
     if (issue === null || place.role === "blocker") return out;
+    // A blocker this issue no longer names, and no other tree issue names, is a blocker no more:
+    // `both` becomes a member, and a blocker alone leaves the tree. Unknown facts keep it as it is.
+    const was: string[] = prev?.facts ? (JSON.parse(prev.facts) as Issue).blockedBy : [];
+    const sure = !this.db.query("SELECT 1 FROM items WHERE kind = 'issue' AND tree IS NOT NULL AND facts IS NULL").get();
+    const namedBy = this.db.query("SELECT 1 FROM items, json_each(json_extract(items.facts, '$.blockedBy')) j WHERE items.kind = 'issue' AND items.tree IS NOT NULL AND items.role != 'blocker' AND j.value = ?");
+    for (const k of was) {
+      if (!sure || issue.blockedBy.includes(k) || namedBy.get(k)) continue;
+      this.db.run("UPDATE items SET role = 'member' WHERE key = ? AND role = 'both'", [k]);
+      this.db.run("UPDATE items SET tree = NULL WHERE key = ? AND role = 'blocker'", [k]);
+    }
     for (const [k, r] of [...issue.children.map((k) => [k, "member"] as const), ...issue.blockedBy.map((k) => [k, "blocker"] as const)]) {
       const there = this.item(k);
       if (r === "blocker" && there?.tree && there.role === "member") this.db.run("UPDATE items SET role = 'both' WHERE key = ?", [k]);

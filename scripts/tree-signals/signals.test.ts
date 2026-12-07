@@ -305,3 +305,13 @@ test("an issue that comes to name a tracked PR has that PR read again, so its li
   expect([out.prs, store.item("o/r#1")?.link]).toEqual([["o/r#1"], "INFRA-7"]);
   done();
 });
+
+test("an issue that drops a blocker takes the blocker's role back", async () => {
+  const { store, done } = scratch();
+  const both = { tree: "T-1", role: "both" as const };
+  const issues = new Map([["INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["INFRA-8", "X-1"] })], ["INFRA-8", issueOf("INFRA-8")], ["X-1", issueOf("X-1")]]);
+  store.applyIssues(issues, new Map([["INFRA-7", member("T-1")], ["INFRA-8", both], ["X-1", { tree: "T-1", role: "blocker" as const }]]), new Set(), at(0));
+  await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"] }), at(1), async () => null);
+  expect([store.item("INFRA-8")?.role, store.item("X-1")?.tree]).toEqual(["member", null]);
+  done();
+});
