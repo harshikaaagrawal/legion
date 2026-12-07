@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compare } from "./check";
 import { Inbox } from "./frames";
-import { type Issue, linkPr, type PrRaw, readIssues, type Snapshot, toPr } from "./read";
+import { type Issue, linkPr, type PrRaw, type Role, readIssues, type Snapshot, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
 
@@ -310,7 +310,7 @@ test("an issue that drops a blocker takes the blocker's role back", async () => 
   const { store, done } = scratch();
   const both = { tree: "T-1", role: "both" as const };
   const issues = new Map([["INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"], blockedBy: ["INFRA-8", "X-1"] })], ["INFRA-8", issueOf("INFRA-8")], ["X-1", issueOf("X-1")]]);
-  store.applyIssues(issues, new Map([["INFRA-7", member("T-1")], ["INFRA-8", both], ["X-1", { tree: "T-1", role: "blocker" as const }]]), new Set(), at(0));
+  store.applyIssues(issues, new Map<string, Role>([["INFRA-7", member("T-1")], ["INFRA-8", both], ["X-1", { tree: "T-1", role: "blocker" }]]), new Set(), at(0));
   await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["INFRA-8"] }), at(1), async () => null);
   expect([store.item("INFRA-8")?.role, store.item("X-1")?.tree]).toEqual(["member", null]);
   done();
