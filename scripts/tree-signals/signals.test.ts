@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compare } from "./check";
-import { handleFrame, Inbox, passFits } from "./frames";
+import { fitting, handleFrame, Inbox, room } from "./frames";
 import { type Issue, kept, linkPr, type PrRaw, type Role, readIssues, type Snapshot, toPr } from "./read";
 import { type Active, type EvalInput, type EvalOutput, evaluate, type IssueView, type PrView } from "./signals";
 import { Store } from "./store";
@@ -121,24 +121,21 @@ test("a restart of the store gives the same S1 and S2 starts and clears", () => 
 });
 
 test("a half-failed read makes the unreached facts unknown and clears nothing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
-  store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
+  const { store, done } = scratch();
   store.applyPrs([raw({ createdAt: at(-100) })], [], at(1));
   store.signals(at(1), ["T-1"]);
   store.applyPrs([], ["o/r#1"], at(2));
   store.signals(at(2), ["T-1"]);
   expect(store.views().prs[0]).toMatchObject({ open: null, approvedAt: null, inQueue: null });
   expect(store.allSignals().map((s) => [s.rule, s.clearedAt])).toEqual([["S8", null]]);
-  store.close();
-  rmSync(dir, { recursive: true });
+  done();
 });
 
 const issueOf = (key: string, over: Partial<Issue> = {}): Issue => ({
   key, status: "todo", parent: null, children: [], blockedBy: [], pr: null, createdAt: at(0), closedAt: null, lastStepAt: null, ...over,
 });
 test("an event's issue takes in new children and blockers at every level, their PRs, and an issue created under a tree issue", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tree-signals-")), store = new Store(join(dir, "s.db"));
-  store.applyIssues(new Map(), new Map([["INFRA-7", { tree: "T-1", role: "member" as const }]]), new Set(), at(0));
+  const { store, done } = scratch();
   const source: Record<string, Issue> = {
     "INFRA-8": issueOf("INFRA-8", { children: ["INFRA-10"], pr: "o/r#9" }), "INFRA-10": issueOf("INFRA-10"), "X-1": issueOf("X-1", { children: ["X-2"] }),
   };
@@ -150,8 +147,7 @@ test("an event's issue takes in new children and blockers at every level, their 
   expect(store.views().issues.map((i) => `${i.key} ${i.tree} ${i.member ? "member" : "blocker"}`).sort()).toEqual([
     "INFRA-10 T-1 member", "INFRA-7 T-1 member", "INFRA-8 T-1 member", "INFRA-9 T-1 member", "X-1 T-1 blocker",
   ]);
-  store.close();
-  rmSync(dir, { recursive: true });
+  done();
 });
 
 test("a frame that arrives during a full read is read once the snapshot is stored", () => {
@@ -167,6 +163,9 @@ test("a frame that arrives during a full read is read once the snapshot is store
   inbox.release();
   inbox.take(frame("notifications.dispatch.issue.INFRA.INFRA-9.created", {}));
   expect([[...inbox.prs], [...inbox.issues]]).toEqual([[["o/r#5", at(0)]], [["INFRA-4", at(0)], ["INFRA-9", at(0)]]]);
+  const again = new Inbox(["o/r"], () => true);
+  again.restore(JSON.parse(JSON.stringify(inbox.snapshot())));
+  expect(again.snapshot().length).toBe(3); // pending reads survive a restart of the listener
 });
 
 /** A store holding member INFRA-7 of tree T-1, and its cleanup. */
@@ -194,14 +193,6 @@ test("a queue visit an event saw before the next read still clears S1 and S2", (
   store.signals(at(10), ["T-1"]);
   expect(active(store)).toEqual(["S1 o/r#2"]);
   done();
-});
-
-test("pending reads survive a restart of the listener", () => {
-  const inbox = new Inbox(["o/r"], () => true);
-  inbox.take({ topic: "notifications.github.o.r.pr.5", issued_at: T0, payload: JSON.stringify({ kind: "pr", action: "synchronize" }) });
-  const again = new Inbox(["o/r"], () => true);
-  again.restore(JSON.parse(JSON.stringify(inbox.snapshot())));
-  expect([...again.prs]).toEqual([["o/r#5", at(0)]]);
 });
 
 test("a failed walk makes the issues behind it unknown, and a PR linked through a failed issue keeps its tree", () => {
@@ -282,7 +273,7 @@ test("a fact the store has not read yet is a lag inside its allowance and a mism
       prs: [{ ...raw({ rollup: "SUCCESS", lastWorkAt: at((80 - minutes) / 60), suitesAt: at((80 - minutes) / 60), seenAt: seen }), tree: "T-1", issue: "INFRA-7" }],
     });
     const out = compare(fresh, store, seen, ["o/r#1"], ["T-1"]);
-    expect([minutes, out.status, out.lags]).toEqual([minutes, status, status === "PASS" ? 2 : 0]);
+    expect([minutes, out.status, out.lags]).toEqual([minutes, status, status === "PASS" ? 1 : 0]);
     done();
   }
 });
@@ -329,8 +320,11 @@ test("a push to the default branch re-reads an approved clean PR, and a conflict
   done();
 });
 
-test("an event pass runs whenever the hour holds its cost, keeping the full read's cost only when it is due", () => {
-  expect([passFits(200, 9, 300, 110, 30_000), passFits(200, 9, 300, 110, 600_000), passFits(295, 9, 300, 110, 600_000)]).toEqual([false, true, false]);
+test("an event pass keeps the next full read's cost back only when it is due, and reads the oldest PRs that fit", () => {
+  expect([room(200, 300, 110, 30_000), room(200, 300, 110, 600_000)]).toEqual([-10, 100]);
+  const pending = Array.from({ length: 900 }, (_, n): [string, string] => [`o/r#${n}`, new Date(T0 + n).toISOString()]);
+  const chosen = fitting([...pending].reverse(), 300, 9);
+  expect([chosen.length, chosen[0], fitting(pending, 0, 9).length]).toEqual([825, "o/r#0", 0]);
 });
 
 test("an older read does not overwrite a newer one, so event reads can run during a full read", () => {
@@ -367,19 +361,6 @@ test("store newer needs every contributing read to be newer, and a lag needs a c
   expect(mismatched({ createdAt: at(-70) }, { createdAt: at(-70) }, {}, earlyS8)).toEqual(["S8 active"]);
 });
 
-test("a close and a reopen an event saw before the next read clear the PR's signals", () => {
-  const { store, done } = scratch();
-  store.applyPrs([raw({ crCount: 3, crThirdAt: at(1) })], [], at(1));
-  store.signals(at(2), ["T-1"]);
-  expect(active(store)).toEqual(["S4 o/r#1"]);
-  store.event(at(3), "o/r#1", "frame:pr.closed");
-  store.event(at(3.1), "o/r#1", "frame:pr.reopened");
-  store.applyPrs([raw({})], [], at(4));
-  store.signals(at(4), ["T-1"]);
-  expect(active(store)).toEqual([]);
-  done();
-});
-
 test("a frame whose pending state cannot be written is not acknowledged; an unreadable one is", () => {
   let acknowledged = 0;
   const frame = { data: "{}", done: () => void acknowledged++ };
@@ -402,5 +383,49 @@ test("an event that makes a blocker a child makes it both and takes in its child
   const read = async (key: string) => (key === "X-1" ? issueOf("X-1", { children: ["X-2"] }) : issueOf(key));
   await store.applyIssue("INFRA-7", issueOf("INFRA-7", { children: ["X-1"], blockedBy: ["X-1"] }), at(1), read);
   expect([store.item("X-1")?.role, store.item("X-2")?.role]).toEqual(["both", "member"]);
+  done();
+});
+
+test("a PR's tree and link come from the store's issues when it is stored, never from the read", () => {
+  const { store, done } = scratch({ pr: "o/r#1" });
+  store.applyPrs([{ ...raw({ headRef: "x" }), tree: "T-2", issue: "INFRA-9" }], [], at(1));
+  expect([store.item("o/r#1")?.tree, store.item("o/r#1")?.link]).toEqual(["T-1", "INFRA-7"]);
+  done();
+});
+
+test("an older failed observation leaves a newer read as it is", () => {
+  const { store, done } = scratch();
+  store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7", { status: "done", seenAt: at(2) })]]), new Map([["INFRA-7", member("T-1")]]), new Set(), at(2));
+  store.applyIssues(new Map(), new Map([["INFRA-7", member("T-1")]]), new Set(["INFRA-7"]), at(0));
+  expect([store.views().issues[0]?.status, store.item("INFRA-7")?.read_at]).toEqual(["done", at(2)]);
+  done();
+});
+
+test("a conflict takes a push's time only after a clean read older than the push", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({ seenAt: at(1) })], [], at(1));
+  store.applyPrs([{ ...raw({ mergeable: "CONFLICTING", seenAt: at(2.5) }), basePushAt: at(0) }], [], at(2.5));
+  expect(store.views().prs[0]?.conflictAt).toEqual({ at: at(2.5), least: false });
+  done();
+});
+
+test("a close clears a PR's signals once, and a reopen that still qualifies keeps its new signal", () => {
+  const { store, done } = scratch();
+  store.applyPrs([raw({ crCount: 3, crThirdAt: at(1) })], [], at(1));
+  store.signals(at(2), ["T-1"]);
+  store.event(at(3), "o/r#1", "frame:pr.closed");
+  store.event(at(3.1), "o/r#1", "frame:pr.reopened");
+  for (const h of [4, 5, 6, 7, 8]) store.signals(at(h), ["T-1"]);
+  expect(store.allSignals().filter((s) => s.rule === "S4").map((s) => s.clearedAt)).toEqual([at(3), null]);
+  done();
+});
+
+test("a failed listing, or more than a fifth of comparisons unknown, makes the check UNKNOWN, not FAIL", () => {
+  const { store, done } = scratch({ status: "done" });
+  const only = { issues: new Map([["INFRA-7", issueOf("INFRA-7", { status: "done" })]]), roles: new Map([["INFRA-7", member("T-1")]]) };
+  expect(compare(freshOf({ failedRepos: ["o/r"], ...only }), store, at(1), ["INFRA-7"], ["T-1"])).toMatchObject({ status: "UNKNOWN", mismatches: 0 });
+  store.applyPrs([raw({ seenAt: at(2), approvedAt: false, inQueue: true, rollup: "FAILURE" })], [], at(2));
+  const prs = [{ ...raw({ seenAt: at(1), approvedAt: false }), tree: "T-1", issue: "INFRA-7" }];
+  expect(compare(freshOf({ at: at(1), ...only, prs }), store, at(1), ["o/r#1"], ["T-1"]).status).toBe("UNKNOWN");
   done();
 });

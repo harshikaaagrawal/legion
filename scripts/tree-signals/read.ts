@@ -1,8 +1,5 @@
-/**
- * The read: the trees' facts from Dispatch (the issue walk) and GitHub GraphQL (open pull
- * requests, pull requests by number, and recent merges). It is the only code that decides state;
- * a read that fails leaves its facts unknown and never hands back an old value.
- */
+/** The read: the trees' facts from Dispatch (the issue walk) and GitHub GraphQL (open, by-number
+ *  and merged pull requests). A read that fails leaves its facts unknown, never an old value. */
 import type { ActiveDispatchConfig } from "../../packages/envoy-client/src/dispatch-config";
 import { sessionConfigFile, sessionSettings } from "../../packages/envoy-client/src/session-settings";
 import { get, ISSUE_CONCURRENCY } from "../dispatch/ask-census";
@@ -187,9 +184,9 @@ export async function readPrs(repo: string, numbers: number[], budget: Budget) {
     const batch = numbers.slice(i, i + 25);
     const fields = batch.map((n) => `p${n}: pullRequest(number: ${n}) { ...F }`).join(" ");
     try {
+      const seenAt = new Date().toISOString();
       const { data, cost } = await gql(repo, `query { rateLimit { cost } repository(owner: "${owner}", name: "${name}") { ${fields} } } ${PR_FIELDS}`, {}, budget, 2 + Math.ceil(batch.length / 4), "batch");
       points += cost;
-      const seenAt = new Date().toISOString();
       for (const n of batch) prs.push({ ...toPr(repo, data.repository[`p${n}`]), seenAt });
     } catch (error) {
       console.error(`read: ${error}`);
@@ -201,6 +198,7 @@ export async function readPrs(repo: string, numbers: number[], budget: Budget) {
 
 /** One issue, and for an issue not done the latest start of its Legion steps. */
 export async function readIssue(dispatch: Dispatch, key: string): Promise<Issue> {
+  const seenAt = new Date().toISOString();
   const raw = await get<Node>(dispatch, `/api/v1/issues/${key}`);
   let lastStepAt: string | null = null;
   if (raw.status !== "done") {
@@ -211,24 +209,14 @@ export async function readIssue(dispatch: Dispatch, key: string): Promise<Issue>
   return {
     key, status: raw.status, parent: raw.parent ?? null, children: (raw.children ?? []).map((c: Node) => c.key), blockedBy: raw.blocked_by ?? [],
     pr: pr ? `${pr.repo}#${pr.number}` : null, createdAt: raw.created_at, closedAt: raw.closed_at ?? null, lastStepAt,
-    updatedAt: raw.updated_at, seenAt: new Date().toISOString(),
+    updatedAt: raw.updated_at, seenAt,
   };
 }
 
+/** Runs `run` over `items`, `limit` at a time. */
 async function pool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>) {
   const out: PromiseSettledResult<R>[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const n = next++;
-      try {
-        out[n] = { status: "fulfilled", value: await run(items[n] as T) };
-      } catch (reason) {
-        out[n] = { status: "rejected", reason };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  for (let i = 0; i < items.length; i += limit) out.push(...(await Promise.allSettled(items.slice(i, i + limit).map(run))));
   return out;
 }
 
@@ -293,13 +281,13 @@ export async function readAll(cfg: Config, deps: { dispatch: Dispatch; budget: B
     try {
       do {
         const vars: Record<string, string> = { owner, name, ...(after ? { after } : {}) };
+        const seenAt = new Date().toISOString();
         const { data, cost } = await gql(repo, `query($owner: String!, $name: String!, $after: String) { rateLimit { cost }
           repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 50, after: $after) {
           pageInfo { hasNextPage endCursor } nodes { ...F } } } } ${PR_FIELDS}`, vars, deps.budget, 5, "page");
         points += cost;
         pages++;
         const page = data.repository.pullRequests;
-        const seenAt = new Date().toISOString();
         const read = page.nodes.map((node: Node) => ({ ...link(toPr(repo, node)), seenAt }));
         for (const pr of read) seen.add(pr.key);
         prs.push(...kept(read, tracked));

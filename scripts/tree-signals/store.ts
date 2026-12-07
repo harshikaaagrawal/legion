@@ -1,8 +1,5 @@
-/**
- * The listener's store: current facts per pull request and issue, the times the source does not
- * give (checks passing, conflict start, queue exit) kept beside them, each transition with its
- * time, the signals, S2's members, the Envoy resume state and a log of each read.
- */
+/** The listener's store: facts per pull request and issue with the times no source gives (checks
+ *  passing, conflict start, queue exit), transitions, signals, S2's members, Envoy state and reads. */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,9 +17,10 @@ interface Mem {
   checksLeast?: boolean;
   conflictAt?: string;
   conflictLeast?: boolean;
+  /** The last read that found the pull request clean: a push after it can date a conflict. */
+  cleanAt?: string;
   queueEnteredAt?: string;
   queueExitAt?: string;
-  closedAt?: string;
 }
 /** The later of two times, in any ISO form. */
 const latest = (a: string | undefined, b: string) => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
@@ -87,28 +85,28 @@ export class Store {
     );
   }
 
+  /** An issue observation, failed (null) or not, dated at its read's start: only one newer than
+   *  the stored read is applied, so an older read never overwrites a newer one. */
   private putIssue(key: string, role: Role, issue: Issue | null, at: string) {
     const prev = this.item(key);
-    // The newest read wins: an event read that ran during a full read is not overwritten by it.
-    if (issue?.seenAt && prev?.read_at && Date.parse(prev.read_at) > Date.parse(issue.seenAt)) return;
+    const seen = issue?.seenAt ?? at;
+    if (prev?.read_at && Date.parse(prev.read_at) > Date.parse(seen)) return;
     const was = prev?.facts ? (JSON.parse(prev.facts) as Issue).status : null;
-    if (issue !== null && was !== issue.status) this.transition(at, key, "status", issue.status);
-    this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, issue?.seenAt ?? at);
+    if (issue !== null && was !== issue.status) this.transition(seen, key, "status", issue.status);
+    this.put({ key, kind: "issue", tree: role.tree, role: role.role, link: null, facts: issue && JSON.stringify(issue), mem: "{}" }, seen);
   }
-  /** A full walk: every issue it reached. Issues it did not reach leave the trees when no read
-   *  failed, and otherwise lose their facts: they may sit behind the issue whose read failed. */
+  /** A full walk. Issues it did not reach leave the trees, or lose their facts when a read failed. */
   applyIssues(issues: Map<string, Issue>, roles: Map<string, Role>, failed: Set<string>, at: string) {
     this.db.transaction(() => {
       for (const [key, role] of roles) this.putIssue(key, role, issues.get(key) ?? null, at);
-      // Issues read since the walk began are the events', which the walk may not have reached.
-      const unreached = failed.size === 0 ? "UPDATE items SET tree = NULL WHERE key = ?" : "UPDATE items SET facts = NULL WHERE key = ?";
-      for (const row of this.rows("issue")) if (!roles.has(row.key) && Date.parse(row.read_at ?? at) <= Date.parse(at)) this.db.run(unreached, [row.key]);
+      // Issues read since the walk began were read later, and keep that read.
+      const unreached = failed.size === 0 ? "UPDATE items SET tree = NULL WHERE key = ?" : "UPDATE items SET facts = NULL, read_at = ? WHERE key = ?";
+      for (const row of this.rows("issue")) if (!roles.has(row.key) && Date.parse(row.read_at ?? at) <= Date.parse(at)) this.db.run(unreached, failed.size === 0 ? [row.key] : [at, row.key]);
     })();
   }
-  /** One issue an event named, null when its read failed. It keeps its place; one the store lacks
-   *  joins as `role`, or as a member when its parent is a tree issue. Each child or blocker of a
-   *  tree issue that the store lacks is read with `read` and joins too, at every level. Answers
-   *  the issues that joined and the pull requests they name that the store does not track. */
+  /** One issue an event named (null: its read failed). One the store lacks joins as `role`, or as a
+   *  member under a tree issue; a tree issue's new children and blockers are read and join, at every
+   *  level. Answers those that joined and the untracked pull requests they name. */
   async applyIssue(key: string, issue: Issue | null, at: string, read: (key: string) => Promise<Issue | null>, role?: Role) {
     const out = { joined: [] as string[], prs: [] as string[] };
     const prev = this.item(key);
@@ -119,8 +117,7 @@ export class Store {
     const place = known ?? role ?? asChild;
     if (place === undefined) return out;
     this.putIssue(key, place, issue, at);
-    // A pull request this issue names and the store does not link to it is read again, so its
-    // tree and link follow the `pull_request` field.
+    // A pull request it names that is not linked to it is read again, so its link follows.
     const named = issue?.pr ? this.item(issue.pr) : null;
     if (issue?.pr && (!named?.tree || (named.link !== key && place.role !== "blocker"))) out.prs.push(issue.pr);
     if (issue === null || place.role === "blocker") return out;
@@ -149,8 +146,7 @@ export class Store {
     return out;
   }
 
-  /** Links a pull request to its tree with the issues the store holds; `certain` is false while
-   *  an issue's facts, and so its `pull_request` field, are unknown. */
+  /** Links a pull request with the store's issues; `certain` is false while an issue's facts are unknown. */
   linker() {
     const roles = new Map<string, Role>();
     const byPr = new Map<string, string>();
@@ -165,16 +161,16 @@ export class Store {
     return { link: (pr: PrRaw) => linkPr(pr, byPr, roles), certain };
   }
 
-  /** Pull requests read at their `seenAt` (else `now`), linked already or linked here; `unknown`
-   *  lost their facts. A tracked one leaves its tree only on a read that is `certain` of it. */
-  applyPrs(prs: PrRaw[], unknown: string[], now: string, uncertain = false) {
+  /** Pull requests observed at their read's start (`seenAt`, else `now`); only one newer than the
+   *  stored read applies. The link comes from the store's issues, never the read. */
+  applyPrs(prs: PrRaw[], unknown: string[], now: string) {
     const { link, certain } = this.linker();
     this.db.transaction(() => {
       for (const pr of prs) {
         const prev = this.item(pr.key);
         if (prev?.read_at && Date.parse(prev.read_at) > Date.parse(pr.seenAt ?? now)) continue;
-        let where = pr.tree === undefined ? link(pr) : pr.tree === null ? null : { tree: pr.tree, issue: pr.issue ?? null };
-        if (where === null && prev?.tree && (uncertain || !certain)) where = { tree: prev.tree, issue: prev.link };
+        let where: { tree: string; issue: string | null } | null = link(pr);
+        if (where === null && prev?.tree && !certain) where = { tree: prev.tree, issue: prev.link };
         if (where === null && prev === null) continue;
         const t = pr.seenAt ?? now;
         const was: PrRaw | null = prev?.facts ? JSON.parse(prev.facts) : null;
@@ -184,12 +180,14 @@ export class Store {
           Object.assign(mem, { checksHead: pr.head, checksAt: t, checksLeast: first });
           this.transition(t, pr.key, "checks_pass", pr.head);
         } else if (pr.rollup !== "SUCCESS") mem.checksHead = undefined;
+        // A conflict takes a push's time only when the last clean read is older than that push.
+        const byPush = pr.basePushAt && mem.cleanAt && Date.parse(mem.cleanAt) < Date.parse(pr.basePushAt) ? pr.basePushAt : undefined;
         if (pr.mergeable === "CONFLICTING" && mem.conflictAt === undefined) {
-          Object.assign(mem, { conflictAt: pr.basePushAt ?? t, conflictLeast: first && pr.basePushAt === undefined });
+          Object.assign(mem, { conflictAt: byPush ?? t, conflictLeast: first && byPush === undefined });
           this.transition(t, pr.key, "conflict_start");
-        } else if (pr.mergeable === "MERGEABLE" && mem.conflictAt !== undefined) {
-          mem.conflictAt = undefined;
-          this.transition(t, pr.key, "conflict_end");
+        } else if (pr.mergeable === "MERGEABLE") {
+          if (mem.conflictAt !== undefined) this.transition(t, pr.key, "conflict_end");
+          Object.assign(mem, { conflictAt: undefined, cleanAt: t });
         }
         if (pr.inQueue && !was?.inQueue) {
           mem.queueEnteredAt = latest(mem.queueEnteredAt, pr.enqueuedAt ?? t);
@@ -211,26 +209,29 @@ export class Store {
     })();
   }
 
-  /** Records the transition a frame names at the frame's time; a queue entry or exit is also kept
-   *  for the rules, so a queue visit that ends before the next read still clears S1 and S2. */
+  /** A frame's transition, at its time. Queue entries and exits are kept, so a visit ends S1 and S2
+   *  before the next read; a close clears the PR's signals once and marks it closed, a reopen open. */
   event(at: string, item: string, kind: string, detail = "") {
     this.transition(at, item, kind, detail);
     const row = this.item(item);
-    const fields: Record<string, "queueEnteredAt" | "queueExitAt" | "closedAt"> = { "frame:pr.enqueued": "queueEnteredAt", "frame:merge_group.checks_requested": "queueEnteredAt", "frame:pr.dequeued": "queueExitAt", "frame:pr.closed": "closedAt" };
-    const field = fields[kind];
-    if (row === null || field === undefined) return;
+    if (row === null) return;
+    const field = ({ "frame:pr.enqueued": "queueEnteredAt", "frame:merge_group.checks_requested": "queueEnteredAt", "frame:pr.dequeued": "queueExitAt" } as const)[kind];
     const mem: Mem = JSON.parse(row.mem);
-    mem[field] = latest(mem[field], at);
-    this.db.run("UPDATE items SET mem = ? WHERE key = ?", [JSON.stringify(mem), item]);
+    if (field) mem[field] = latest(mem[field], at);
+    const facts = row.facts ? JSON.parse(row.facts) : null;
+    if (facts && (kind === "frame:pr.closed" || kind === "frame:pr.reopened")) facts.state = kind === "frame:pr.closed" ? "CLOSED" : "OPEN";
+    if (kind === "frame:pr.closed") {
+      this.db.run("UPDATE signals SET cleared_at = ? WHERE item = ? AND cleared_at IS NULL", [at, item]);
+      this.db.run("DELETE FROM s2 WHERE item = ?", [item]);
+    }
+    this.db.run("UPDATE items SET mem = ?, facts = ? WHERE key = ?", [JSON.stringify(mem), facts && JSON.stringify(facts), item]);
   }
 
-  /** The pull requests the full read reads by number when its open list lacks them: those open, and
-   *  those whose facts are unknown, until a read settles their state. */
+  /** Pull requests the full read reads by number when its lists lack them: open or unknown. */
   reconcilePrs() {
     return this.rows("pr").filter((r) => r.facts === null || JSON.parse(r.facts).state === "OPEN").map((r) => r.key);
   }
-  /** A repository's open tree pull requests with an approval on their head: what a push to its
-   *  default branch can make conflict, so they are read for `mergeable`. */
+  /** Open pull requests approved on their head, which a push to the default branch can make conflict. */
   basePrs(repo: string) {
     return this.rows("pr").filter((r) => r.key.startsWith(`${repo}#`) && r.facts && JSON.parse(r.facts).state === "OPEN" && typeof JSON.parse(r.facts).approvedAt === "string").map((r) => r.key);
   }
@@ -253,7 +254,7 @@ export class Store {
         key: row.key, tree: row.tree ?? "", issue: row.link, open: f && f.state === "OPEN", createdAt: f?.createdAt ?? "",
         approvedAt: f ? f.approvedAt : null,
         checksAt: !f ? null : f.rollup === "SUCCESS" && m.checksHead === f.head && m.checksAt ? { at: m.checksAt, least: m.checksLeast === true } : false,
-        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null, queueEnteredAt: m.queueEnteredAt ?? null, closedAt: m.closedAt ?? null,
+        inQueue: f ? f.inQueue : null, queueExitAt: m.queueExitAt ?? null, queueEnteredAt: m.queueEnteredAt ?? null,
         conflictAt: !f || f.mergeable === "UNKNOWN" ? null : f.mergeable === "CONFLICTING" && m.conflictAt ? { at: m.conflictAt, least: m.conflictLeast === true } : false,
         crCount: f ? f.crCount : null, crThirdAt: f?.crThirdAt ?? null,
       };
@@ -316,9 +317,8 @@ export class Store {
     return this.db.query<{ n: number }, [number]>("SELECT coalesce(sum(points), 0) n FROM spend WHERE at > ?").get(Date.now() - 3_600_000)?.n ?? 0;
   }
 
-  /** The listener's hourly allowance: a read reserves its estimate, or the most its kind of query
-   *  has cost, whichever is more, before it is sent, and is charged its measured cost after. So an
-   *  estimate that was once low cannot take the hour past the allowance again. */
+  /** The listener's hourly allowance: a read reserves its estimate or its kind's highest cost, then
+   *  is charged what it cost, so a low estimate cannot take the hour past the allowance. */
   budget(pointsPerHour: number): Budget & { reserve(points: number, kind: string): number | null } {
     const hour = 3_600_000;
     const reserve = (points: number, kind: string) => {

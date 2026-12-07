@@ -1,6 +1,5 @@
-/** The daily check: a fresh read of the trees, without the store, compared with the store:
- *  membership with each item's tree, role and link, both ways, then a random sample of facts and
- *  signal states. Exits 1 on a mismatch, naming it, and 2 when nothing was compared. Flags: README.md. */
+/** The daily check: a fresh read of the trees, without the store, compared with the store. Exits 1
+ *  on a mismatch, naming it, and 2 when it cannot tell (README.md). */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -9,8 +8,7 @@ import { plus } from "./signals";
 import { DB_PATH, STATE_DIR, Store } from "./store";
 
 const AT_WORK = ["in_progress", "testing", "needs_review"];
-/** How many minutes the store may trail the source: event reads run every 90 s (SHORT); a check
- *  run sends no frame until it settles, and the hourly read covers it (LONG). */
+/** Minutes the store may trail the source: event passes run every 90 s; work waits for the hourly read. */
 const SHORT = 10;
 const LONG = 70;
 const later = (a: string | null, b: string | null) => (a === null ? b : b === null || Date.parse(a) > Date.parse(b) ? a : b);
@@ -30,9 +28,8 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
   };
   const unknowable = (why: string) => unknown.set(why, (unknown.get(why) ?? 0) + 1);
   const ms = (t: string | null | undefined) => (t ? Date.parse(t) : Number.NEGATIVE_INFINITY);
-  /** A difference is no mismatch when the store read the item after the fresh read did (store
-   *  newer), or when the source dates the change after the store's last read and at most `allow`
-   *  minutes before the fresh read (lag). */
+  /** No mismatch: the store read it after the fresh read (store newer), or the source dates the
+   *  change after the store's read and at most `allow` minutes before the fresh read (lag). */
   const differ = (item: string, what: string, storeRead: string | null | undefined, freshSeen: string, changedAt: string | null | undefined, allow: number) => {
     if (ms(storeRead) > ms(freshSeen)) return unknowable("store newer");
     const age = (ms(freshSeen) - ms(changedAt)) / 60_000;
@@ -50,10 +47,9 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
     else differ(item, what, when.read, when.seen, when.changed, when.allow);
   };
 
-  // Membership: each item with its tree and role, or its tree and issue link.
-  if (fresh.failed.size > 0 || fresh.failedRepos.length > 0 || fresh.unknownPrs.length > 0 || fresh.merges === null) {
-    bad("fresh read", `incomplete: ${fresh.failed.size} issues, repos [${fresh.failedRepos.join(" ")}], merged list ${fresh.merges === null ? "failed" : "read"}`);
-  }
+  // Membership with tree, role and link. An unread source makes the check UNKNOWN, never a mismatch.
+  const incomplete = fresh.failed.size > 0 || fresh.failedRepos.length > 0 || fresh.unknownPrs.length > 0 || fresh.merges === null;
+  if (incomplete) summary.push(`UNKNOWN fresh read incomplete: ${fresh.failed.size} issues, repos [${fresh.failedRepos.join(" ")}], merged list ${fresh.merges === null ? "failed" : "read"}`);
   const freshOpen = new Map(fresh.prs.filter((p) => p.state === "OPEN").map((p) => [p.key, p]));
   const storedIssues = new Map(store.rows("issue").map((r) => [r.key, r]));
   const storedPrs = new Map(store.rows("pr").map((r) => [r.key, r]));
@@ -68,7 +64,7 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
     if (r === undefined) differ(key, `issue of ${role.tree} is not in the store`, undefined, i?.seenAt ?? fresh.at, i?.createdAt, SHORT);
     else if (r.tree !== role.tree || r.role !== role.role) bad(key, `tree is ${r.tree} ${r.role} in the store, ${role.tree} ${role.role} at the source`);
   }
-  for (const [key, r] of storedIssues) if (!fresh.roles.has(key)) differ(key, "the store holds an issue the fresh read lacks", r.read_at, fresh.at, null, SHORT);
+  for (const [key, r] of storedIssues) if (!fresh.roles.has(key)) fresh.failed.size > 0 ? unknowable("issue walk failed") : differ(key, "the store holds an issue the fresh read lacks", r.read_at, fresh.at, null, SHORT);
   for (const [key, p] of freshOpen) {
     const r = storedOpen.get(key);
     if (r === undefined) differ(key, "open pull request is not open in the store", storedPrs.get(key)?.read_at, p.seenAt ?? fresh.at, p.createdAt, SHORT);
@@ -125,7 +121,11 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       const seen = pr.seenAt ?? fresh.at;
       same(key, "approval on the head", s.approvedAt, pr.approvedAt, { read, seen, changed: typeof pr.approvedAt === "string" ? pr.approvedAt : pr.headAt, allow: SHORT });
       same(key, "in the merge queue", s.inQueue, pr.inQueue, { read, seen, changed: pr.inQueue ? pr.enqueuedAt : null, allow: SHORT });
-      same(key, "check rollup", s.rollup, pr.rollup, { read, seen, changed: pr.suitesAt, allow: LONG });
+      // A rollup difference has no source date: unknown while a check suite at the head changed
+      // after the store's read, else a mismatch; never a lag.
+      const rollupNew = ms(read) > ms(seen) || ms(pr.suitesAt) > ms(read);
+      if (s.rollup !== pr.rollup && rollupNew) { compared++; unknowable("check rollup: not yet observed"); } else same(key, "check rollup", s.rollup, pr.rollup);
+      compared += typeof pr.approvedAt === "string" ? 0 : 1;
       if (typeof pr.approvedAt !== "string") unknowable("conflict: no approval on the head, so a base move is not read"); else if (s.mergeable !== "UNKNOWN" && pr.mergeable !== "UNKNOWN") same(key, "conflict", s.mergeable, pr.mergeable);
       const due = plus(pr.createdAt, 72);
       same(key, "S8 active", active.get(key)?.has("S8") ?? false, due <= now, { read, seen, changed: due, allow: SHORT });
@@ -169,9 +169,11 @@ export function compare(fresh: Snapshot, store: Store, now: string, plant: strin
       unknowable("S2: history not in the source");
     }
   }
-  const status = mismatches > 0 ? "FAIL" : sampled === 0 ? "UNKNOWN" : "PASS";
+  // Unknown comparisons, not counting the signal histories no source gives, may be at most a fifth.
+  const unknownFacts = [...unknown].filter(([why]) => !why.endsWith("history not in the source")).reduce((n, [, k]) => n + k, 0);
+  const status = mismatches > 0 ? "FAIL" : incomplete || sampled === 0 || unknownFacts > compared / 5 ? "UNKNOWN" : "PASS";
   const unknownText = [...unknown].map(([why, n]) => `${n} ${why}`).join("; ") || "none";
-  return { status, lines, summary, mismatches, lags, compared, sampled, unknownText };
+  return { status, lines, summary, mismatches, lags, compared, sampled, unknownText, unknownFacts };
 }
 
 if (import.meta.main) {

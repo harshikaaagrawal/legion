@@ -1,9 +1,6 @@
-/**
- * The listener: registers as its own Envoy session (the recipe of `runSessionChild`,
- * packages/envoy-client/test/session-stall.ts), reads again the pull request or issue each frame
- * names, and reads every tree in full each hour. It sends no Envoy message and writes nothing to
- * Dispatch or GitHub; it writes only under ~/.local/state/tree-signals/.
- */
+/** The listener: its own Envoy session (the recipe of `runSessionChild` in
+ *  packages/envoy-client/test/session-stall.ts), reading what frames name and every tree each hour.
+ *  It sends no message, writes nothing to Dispatch or GitHub, and writes only its state directory. */
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect, Events, StringCodec } from "nats";
@@ -15,7 +12,7 @@ import { createDeliveryLedger } from "../../packages/envoy-client/src/delivery-l
 import { natsConnectionOptions } from "../../packages/envoy-client/src/nats-connection";
 import { createEnvoyClient, expandSubscriptionTopics } from "../../packages/envoy-client/src/transport";
 import { render } from "./cli";
-import { handleFrame, Inbox, passFits } from "./frames";
+import { fitting, handleFrame, Inbox, room } from "./frames";
 import { config, readAll, readIssue, readPrs, settings } from "./read";
 import { STATE_DIR, Store } from "./store";
 
@@ -55,17 +52,11 @@ const readOrNull = (key: string) =>
     return null;
   });
 
-/** What an event pass reserves for `prs`: each batch's estimate, or the most a batch has cost. */
-function passCost(prs: Iterable<string>) {
-  const counts = new Map<string, number>();
-  for (const k of prs) counts.set(k.split("#")[0] ?? "", (counts.get(k.split("#")[0] ?? "") ?? 0) + 1);
-  let cost = 0;
-  for (const n of counts.values()) for (let i = 0; i < n; i += 25) cost += Math.max(2 + Math.ceil(Math.min(25, n - i) / 4), Number(store.kv("cost:batch") ?? 0));
-  return cost;
-}
-
+/** One event pass: the issues frames named, then the oldest pending pull requests whose reads
+ *  fit the points left in the hour; the rest stay pending. Every write is dated at the pass start. */
 async function eventRead() {
   if (inbox.prs.size + inbox.issues.size + inbox.pushes.size + inbox.based.size === 0) return;
+  const start = new Date().toISOString();
   const { prs, issues, pushes, based } = inbox.begin();
   let joined = 0;
   for (const [key, at] of issues) {
@@ -78,37 +69,29 @@ async function eventRead() {
   // A push to a default branch can make an approved pull request conflict: read each for `mergeable`.
   for (const [repo, at] of pushes) for (const key of store.basePrs(repo)) based.set(key, based.get(key) ?? at);
   for (const [key, at] of based) prs.set(key, prs.get(key) ?? at);
-  // A pass runs whenever the hour holds its cost; the next full read's cost is kept back only
-  // when that read is due within the pass.
   const last = store.lastRead("all");
-  const fullCost = Number(store.kv("cost:full") ?? 110);
-  const deferred = prs.size > 0 && !passFits(store.spent(), passCost(prs.keys()), config.pointsPerHour, fullCost, (last ? Date.parse(last.at) + HOUR : 0) - Date.now());
-  if (deferred) {
-    for (const [key, at] of prs) inbox.queue(key, at);
-    for (const [key, at] of based) inbox.queue(`base:${key}`, at);
-  }
-  const now = new Date().toISOString();
-  const oldest = Math.round((Date.now() - Math.min(Date.now(), ...[...prs.values()].map((t) => Date.parse(t)))) / 1000);
-  let points = 0;
-  for (const repo of deferred ? [] : config.repos) {
-    const numbers = [...prs.keys()].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.split("#")[1]));
+  const points = room(store.spent(), config.pointsPerHour, Number(store.kv("cost:full") ?? 110), (last ? Date.parse(last.at) + HOUR : 0) - Date.now());
+  const chosen = new Set(fitting([...prs], points, Number(store.kv("cost:batch") ?? 0)));
+  for (const [key, at] of prs) if (!chosen.has(key)) inbox.queue(based.has(key) ? `base:${key}` : key, based.get(key) ?? at);
+  const oldest = Math.round((Date.now() - Math.min(Date.now(), ...[...prs].filter(([k]) => chosen.has(k)).map(([, t]) => Date.parse(t)))) / 1000);
+  let spent = 0;
+  for (const repo of config.repos) {
+    const numbers = [...chosen].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.split("#")[1]));
     if (numbers.length === 0) continue;
     const got = await readPrs(repo, numbers, budget);
-    points += got.points;
+    spent += got.points;
     const read = got.prs.map((pr) => (based.has(pr.key) ? { ...pr, basePushAt: based.get(pr.key) } : pr));
-    store.applyPrs(read, got.unknown, new Date().toISOString());
+    store.applyPrs(read, got.unknown, start);
     // GitHub computes `mergeable` after it is asked: an UNKNOWN is asked again for ten minutes.
     for (const pr of read) if (pr.basePushAt && pr.mergeable === "UNKNOWN" && Date.now() - Date.parse(pr.basePushAt) < 10 * MINUTE) inbox.queue(`base:${pr.key}`, pr.basePushAt);
   }
   inbox.end();
   keepPending();
-  if (deferred && issues.size === 0) return;
   const out = store.signals(new Date().toISOString(), config.roots);
-  const read = deferred ? 0 : prs.size;
-  const unknowns = store.logRead(now, "one", points, `${read} pull requests, ${issues.size} issues, ${joined} joined`);
-  const waits = deferred ? ` (${inbox.prs.size} pull requests wait: the hour holds too few points; oldest frame ${oldest} s)` : ` (oldest frame ${oldest} s)`;
+  const unknowns = store.logRead(start, "one", spent, `${chosen.size} pull requests, ${issues.size} issues, ${joined} joined`);
+  const waits = inbox.prs.size + inbox.based.size > 0 ? `; ${inbox.prs.size + inbox.based.size} pull requests wait for points` : "";
   const base = pushes.size > 0 ? `, ${based.size} read for a push to ${[...pushes.keys()].join(" ")}` : "";
-  log(`read events: ${read} pull requests${base}, ${issues.size} issues, ${joined} issues joined a tree, ${points} points, ${unknowns} unknown${waits}; signals +${out.start.length} -${out.clear.length}`);
+  log(`read events: ${chosen.size} pull requests${base}, ${issues.size} issues, ${joined} issues joined a tree, ${spent} points, ${unknowns} unknown (oldest frame read ${oldest} s${waits}); signals +${out.start.length} -${out.clear.length}`);
 }
 
 async function fullRead() {
@@ -121,7 +104,7 @@ async function fullRead() {
     const snap = await readAll(config, { dispatch, budget, tracked, mergedSince });
     store.setKv("cost:full", String(Math.max(snap.points, Number(store.kv("cost:full") ?? 0))));
     store.applyIssues(snap.issues, snap.roles, snap.failed, snap.at);
-    store.applyPrs(snap.prs, snap.unknownPrs, snap.at, snap.failed.size > 0);
+    store.applyPrs(snap.prs, snap.unknownPrs, snap.at);
     store.applyMerges(snap.merges, config.roots, snap.at);
     const out = store.signals(new Date().toISOString(), config.roots);
     const quiet = [...config.repos, "dispatch"].filter((s) => (lastFrame.get(s) ?? startedAt) < Date.now() - 24 * HOUR);
@@ -212,7 +195,8 @@ await register();
 log(`envoy: registered ${sessionID} for ${topics.length} topics`);
 setInterval(heartbeat, 4 * MINUTE);
 
-// Reads: the frames' items every 90 s, every tree each hour, and the rules every 5 minutes.
+// Reads, all through the one serial queue: the frames' items every 90 s, every tree each hour, and
+// the rules every 5 minutes. An event pass is queued only when none waits in the queue.
 const last = store.lastRead("all");
 const since = last ? Date.now() - Date.parse(last.at) : Infinity;
 if (last && since > HOUR + 5 * MINUTE) {
@@ -224,16 +208,15 @@ setTimeout(() => {
   hourly();
   setInterval(hourly, HOUR);
 }, Math.max(0, HOUR - since));
-// Event passes run every 90 s beside the full read, one at a time: the newest read of an item
-// wins in the store, so a full read that started earlier cannot overwrite what a pass read.
-let passing = false;
+let passQueued = false;
+// A pass that fails puts what it took back in the queue.
+const pass = () => eventRead().catch((error) => { inbox.end(true); throw error; });
 setInterval(() => {
-  if (passing) return;
-  passing = true;
-  eventRead()
-    .catch((error) => log(`event read failed: ${error instanceof Error ? error.stack : error}`))
-    .finally(() => {
-      passing = false;
-    });
+  if (passQueued) return;
+  passQueued = true;
+  serial("event read", () => {
+    passQueued = false;
+    return pass();
+  });
 }, 90_000);
 setInterval(() => serial("rules", async () => void store.signals(new Date().toISOString(), config.roots)), 5 * MINUTE);

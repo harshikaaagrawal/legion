@@ -4,10 +4,24 @@ import type { Envelope } from "../../packages/contracts/src/envelope";
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
-/** Whether an event pass that reserves `cost` fits the hour's `limit` beside `spent`, keeping the
- *  next full read's `fullCost` back only when that read is due within two minutes. */
-export function passFits(spent: number, cost: number, limit: number, fullCost: number, msToFull: number) {
-  return spent + cost + (msToFull < 120_000 ? fullCost : 0) <= limit;
+/** Points a pass may spend: the hour's rest, less the next full read's cost when it is due soon. */
+export function room(spent: number, limit: number, fullCost: number, msToFull: number) {
+  return limit - spent - (msToFull < 120_000 ? fullCost : 0);
+}
+/** The oldest pending pull requests whose batches (2 + n/4 points, at least `floor`) fit `points`. */
+export function fitting(pending: [string, string][], points: number, floor: number) {
+  const cost = (n: number) => (n === 0 ? 0 : Math.floor((n - 1) / 25) * Math.max(9, floor) + Math.max(2 + Math.ceil((((n - 1) % 25) + 1) / 4), floor));
+  const counts = new Map<string, number>();
+  let spent = 0;
+  const chosen: string[] = [];
+  for (const [key] of [...pending].sort((a, b) => Date.parse(a[1]) - Date.parse(b[1]))) {
+    const repo = key.split("#")[0] ?? "", n = counts.get(repo) ?? 0, delta = cost(n + 1) - cost(n);
+    if (spent + delta > points) continue;
+    spent += delta;
+    counts.set(repo, n + 1);
+    chosen.push(key);
+  }
+  return chosen;
 }
 
 /** Takes one relay frame: an unreadable one is acknowledged and dropped; a readable one is taken,
@@ -94,7 +108,8 @@ export class Inbox {
     for (const m of [this.prs, this.issues, this.pushes, this.based]) m.clear();
     return taken;
   }
-  end() {
+  end(failed = false) {
+    if (failed) this.restore(this.inflight);
     this.inflight = [];
   }
   private pending(): [string, string][] {
