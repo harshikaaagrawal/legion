@@ -1,6 +1,0 @@
-kind: Changed
-body: |-
-  Marked non-transactional migrations can remove one index with DROP INDEX CONCURRENTLY IF EXISTS. The migration runner retries an interrupted drop without blocking ordinary table reads and writes. Multiple statements, non-concurrent drops, drops without IF EXISTS, and CASCADE remain refused.
-time: 2026-12-08T08:38:08Z
-custom:
-    Issue: INFRA-8556

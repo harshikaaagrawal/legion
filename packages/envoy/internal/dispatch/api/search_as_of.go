@@ -929,9 +929,17 @@ func searchAsOfWindows(kind, cut, item string, scope meaningProjectScope, window
 	commentOwnerCheck := ""
 	if kind == "comment_block" {
 		// Batch the present-row lookup while keeping historical checks parameterized: the check's
-		// comment_row reads the owner row already read for the batch, not comments_pkey again.
+		// comment_row reads the owner row already read for the batch, not comments_pkey again. The
+		// check is fixed text (the comment arm's, searchAsOfMeaningQueryWalking), so its read of
+		// public.comments is found on every call or on none, and a check that no longer holds it
+		// stops here, where every search at a cut of the comment arm runs, rather than reading the
+		// row again for each window with nothing in the answer to show it.
+		const ownerRead, ownerRow = "from public.comments c\n", "from (select lookup.*) c\n"
 		commentOwnerCheck = strings.ReplaceAll(check, item, "e.owner_id")
-		commentOwnerCheck = strings.ReplaceAll(commentOwnerCheck, "from public.comments c\n", "from (select lookup.*) c\n")
+		if !strings.Contains(commentOwnerCheck, ownerRead) {
+			panic("searchAsOfWindows: the comment check no longer reads public.comments as c, so the per-owner row cannot replace that read")
+		}
+		commentOwnerCheck = strings.ReplaceAll(commentOwnerCheck, ownerRead, ownerRow)
 	}
 	if scope == meaningOneProject {
 		// Keep scoped historical reads on the project index and test items only to their final
