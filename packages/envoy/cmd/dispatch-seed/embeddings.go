@@ -118,9 +118,10 @@ func (r *seedRun) writeEmbeddings(ctx context.Context) error {
 // hnswIndexes is every HNSW index of embeddings, each as its migration builds it, without
 // CONCURRENTLY, which the seed's own transaction cannot run: embeddings_cosine (0072), which
 // holds every kind's vectors, and the float index of the issues', asks' and messages' vectors
-// alone (migrations 20261206023335 to 20261206023337), which the release before binary meaning
-// search walks and this one keeps for it; and the binary index of each kind's vectors that
-// search's five arms walk (migrations 20261208053139 to 20261208053143). A vector written while
+// alone (migrations 20261206023335 to 20261206023337), which a search at a past time walks, as
+// every meaning search of the release before does; and the binary index of each kind's vectors
+// that the five arms of a search of the present walk (migrations 20261208053139 to
+// 20261208053143). A vector written while
 // an index stands is one per-row insertion into it, so each is dropped before the writes.
 var hnswIndexes = []struct{ name, create string }{
 	{"embeddings_cosine", `create index embeddings_cosine on embeddings using hnsw (embedding vector_cosine_ops) where (embedding is not null)`},

@@ -33,31 +33,3 @@ func TestMeaningArmAccountingFollowsTransitiveCTEsOnce(t *testing.T) {
 		t.Fatal("the inclusive consumer buffer count was replaced by a provider's")
 	}
 }
-
-func TestHistoricalBufferBudgetDetectsMetadataAndBlindProbeFaults(t *testing.T) {
-	t.Parallel()
-	baseline := map[string]cutReadsArm{}
-	for _, kind := range searchIndexedKinds {
-		baseline[searchMeaningArmKinds[kind]] = cutReadsArm{blocks: 100, walk: 40, wholePosts: kind == "ask" || kind == "message"}
-	}
-	copySide := func(blocks, walk, checked float64) map[string]cutReadsArm {
-		side := map[string]cutReadsArm{}
-		for kind := range baseline {
-			side[kind] = cutReadsArm{blocks: blocks, walk: walk, checked: checked}
-		}
-		return side
-	}
-	// A whole-table read outside candidate walking must fail every arm, before any clean probe.
-	if faults := cutReadsCostProblems(t, copySide(3000, 40, 10), baseline, "planted metadata scan"); len(faults) != len(searchIndexedKinds) {
-		t.Fatalf("metadata fault checker found %d arms, want %d", len(faults), len(searchIndexedKinds))
-	}
-	if faults := cutReadsCostProblems(t, copySide(100, 0, 10), baseline, "missing walk observations"); len(faults) != len(searchIndexedKinds) {
-		t.Fatalf("blind-probe checker found %d arms, want %d", len(faults), len(searchIndexedKinds))
-	}
-	if faults := cutReadsCostProblems(t, copySide(100, 40, 0), baseline, "identical statements"); len(faults) != 0 {
-		t.Fatalf("identical-statement control failed: %v", faults)
-	}
-	if faults := cutReadsCostProblems(t, copySide(180, 120, 10), baseline, "legitimate extra candidate walking"); len(faults) != 0 {
-		t.Fatalf("the documented walk allowance failed: %v", faults)
-	}
-}

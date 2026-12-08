@@ -389,22 +389,8 @@ func TestASearchAtACutWalksEachArmThroughTheHNSWIndex(t *testing.T) {
 	statement := explaintest.Statement{SQL: bound, Args: searchMeaningQueryArguments(
 		searchParameters{text: "index test", limit: searchDefaultLimit}, queryVector(), embedder.Identity())}
 	plan := explainSearch(t, database, statement,
-		append(slices.Clone(searchMeaningScan), "set local enable_seqscan = off", "set local enable_sort = off"), "analyze", "search at the cut", 1)
+		append(slices.Clone(searchMeaningScanAtACut), "set local enable_seqscan = off", "set local enable_sort = off"), "analyze", "search at the cut", 1)
 	requireCutWalkPlan(t, database, plan, true)
-	scoped, err := asof.Bind(searchAsOfMeaningScopedQuery(store.TextVersions{Cut: cut.Time()}, true, 0), cut)
-	if err != nil {
-		t.Fatal(err)
-	}
-	statement = explaintest.Statement{SQL: scoped, Args: searchMeaningQueryArguments(
-		searchParameters{text: "index test", project: "WALK", limit: searchDefaultLimit}, queryVector(), embedder.Identity())}
-	plan = explainSearch(t, database, statement, searchMeaningScan, "analyze", "scoped search at the cut", 1)
-	requireCutWalkPlan(t, database, plan, false)
-	// The scoped arms order by exact distance, which a float HNSW index could serve while one
-	// stands. With every sort priced out, the planner takes any index that serves the order, so a
-	// plan with no float graph here shows no float graph can serve it.
-	plan = explainSearch(t, database, statement, append(slices.Clone(searchMeaningScan), "set local enable_sort = off"),
-		"analyze", "scoped search at the cut with every sort priced out", 1)
-	requireCutWalkPlan(t, database, plan, false)
 }
 
 // The corpus at this scale once let a joined test read every window again for each item. Send
@@ -432,61 +418,48 @@ func TestASearchAtACutReadsEachArmOnceAtSmallScale(t *testing.T) {
 	statements := &statementCounter{}
 	handler, _, _, _ := newRegisteredTestServer(t, testServerOptions{store: database, tracer: statements, embedder: embedder})
 	statement := cutReadsMeaningStatement(t, statements, handler, "/api/v1/search/results?q="+searchAtCutQuery, cut)
-	plan := explainSearch(t, database, statement, searchMeaningScan, "analyze", "scale-0.01 search", 1)
+	plan := explainSearch(t, database, statement, searchMeaningScanAtACut, "analyze", "scale-0.01 search", 1)
 	requireCutWalkPlan(t, database, plan, false)
 }
 
-// requireCutWalkPlan distinguishes the binary walk, bounded tuple rescoring and the gated exact
-// fallback. A short graph legitimately runs the walk and one exact fallback; a full graph may
-// fetch at most the oversampled candidate count by tuple address, never one scan per item.
+// searchCutWindowIndex is the float HNSW index the document and comment arms of a search at a
+// cut walk: every kind's vectors in one graph, which this release keeps for those statements.
+const searchCutWindowIndex = "embeddings_cosine"
+
+// requireCutWalkPlan counts physical reads rather than a bitmap scan and its index child as
+// two reads. For the large kinds, only streaming nodes may separate the ordered scan from its
+// LIMIT; a sort or join there makes the planner retrieve the whole walk instead. plan is an
+// analyzed plan: the single-read check reads how often each scan ran, which a plan explained
+// without ANALYZE gives as 0 (explaintest.Scan).
 func requireCutWalkPlan(t *testing.T, database *store.Store, plan json.RawMessage, ordered bool) {
 	t.Helper()
 	tree := newSearchPlanTree(t, plan)
-	for _, node := range tree.nodes {
-		if strings.HasPrefix(node.Index, "embeddings_cosine") {
-			t.Errorf("historical meaning still reads a float graph: %s", node.Index)
-		}
-	}
 	catalog := newPlanIndexCatalog(database)
 	arms, found := tree.meaningArms(t, catalog)
 	if !found {
 		t.Fatalf("the cut's plan holds no meaning arms:\n%s", explaintest.Outline(t, plan))
 	}
 	for _, kind := range searchIndexedKinds {
-		var walks []int
+		var scans []int
 		for _, at := range arms[searchMeaningArmKinds[kind]] {
-			if !tree.physicalScanOf(t, at, "embeddings", catalog) {
-				continue
-			}
-			scan := tree.nodes[at]
-			if scan.Type == "Tid Scan" {
-				depth := searchWindowCandidates
-				if kind == "issue" {
-					depth = contracts.SearchKindDepth
-				}
-				if scan.Loops > float64(max(depth*2, searchMeaningMinCandidates)) {
-					t.Errorf("the %s arm rescored %.0f vectors, above its oversampled budget", kind, scan.Loops)
-				}
-				continue
-			}
-			if scan.Loops > 1 {
-				t.Errorf("the %s arm repeats its %s %.0f times", kind, scan, scan.Loops)
-			}
-			if strings.HasPrefix(scan.Index, "embeddings_cosine") {
-				t.Errorf("the %s arm still reads a float HNSW index: %s", kind, scan.Index)
-			}
-			if scan.Index == searchMeaningArmIndexes[kind] {
-				walks = append(walks, at)
+			if tree.physicalScanOf(t, at, "embeddings", catalog) {
+				scans = append(scans, at)
 			}
 		}
-		if !ordered {
+		if len(scans) != 1 {
+			t.Errorf("SINGLE READ: the %s arm reads embeddings in %d scans, want one", kind, len(scans))
 			continue
 		}
-		if len(walks) != 1 {
-			t.Errorf("the %s arm has %d binary index walks, want one", kind, len(walks))
+		scan := tree.nodes[scans[0]]
+		if scan.Loops > 1 {
+			t.Errorf("SINGLE READ: the %s arm's %s runs %.0f times, want at most once", kind, scan, scan.Loops)
+		}
+		if !ordered || (kind != "comment" && kind != "document") {
 			continue
 		}
-		scan := tree.nodes[walks[0]]
+		if want := searchCutWindowIndex; scan.Type != "Index Scan" || scan.Index != want {
+			t.Errorf("ORDERED WALK: the %s arm reads embeddings by %s, want %s", kind, scan, want)
+		}
 		limited := false
 		for above := scan.Parent; above >= 0; above = tree.nodes[above].Parent {
 			node := tree.nodes[above]

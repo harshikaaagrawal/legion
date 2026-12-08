@@ -783,9 +783,7 @@ func searchAsOfMeaningBody(cut string, ranksFirst bool, scope meaningProjectScop
 	// row filter drops reads none. Two MATERIALIZED members of a WITH list inside the check hold
 	// that order in every plan: PostgreSQL evaluates such a member on its own, apart from the query
 	// that reads it (its manual's "Common Table Expression Materialization"), here once for each
-	// window the arm checks, over that window's comment alone. searchAsOfWindows makes that check
-	// once for each comment owner instead of once for each window (commentOwnerCheck); the order
-	// inside it stays the same.
+	// window the arm checks, over that window's comment alone.
 	//
 	//   - comment_row reads the comment's present row by the window's item, its state events in one
 	//     probe that answers both of the arm's tests of them (asof.CommentCreatedAndUnchanged, the
@@ -804,24 +802,15 @@ func searchAsOfMeaningBody(cut string, ranksFirst bool, scope meaningProjectScop
 	// before those filters. The version is a lateral over the row comment_owner answers, so no plan
 	// reads it first, and its body is compared with the present body.
 	//
-	// Read present issue metadata only for a status filter, or for a project test whose vector
-	// labels are not complete: the lateral present_issue is gated on the search naming a project
-	// ($2) or a status, and a search of one project (meaningOneProject) drops both its project test
-	// and that half of the gate, since its walk's completed project labels already enforce the
-	// ownership below the vector limit. The gate names no column of the arm's rows, so PostgreSQL
+	// The issue's present row is read once, for both its project, which no write changes
+	// (searchAsOfIssueProject), and its status at the cut (searchAsOfIssueStatus), and only where the
+	// project test or the status filter needs it: the lateral present_issue is gated on the search
+	// naming a project ($2) or a status. The gate names no column of the arm's rows, so PostgreSQL
 	// plans it as a one-time filter above the scan of issues_pkey; OFFSET 0 keeps the subquery from
 	// being flattened into the join, where the gate would be a join condition and no one-time
 	// filter. The answers stay the same: where the gate is false, present_issue is null, and $2 = ''
 	// passes the project test and status_filter = '' the status filter whatever present_issue holds.
 	// Owner, author and creation time never change; the page reads the shown anchor.
-	commentProject := project("coalesce(present_issue.project_key, p.key)")
-	commentIssueGate := "$2 <> '' or (select q.status_filter from q) <> ''"
-	if scope == meaningOneProject {
-		// A completed project label already enforces this ownership test in the vector scan.
-		// Do not read the same issue once per window merely to repeat that project test.
-		commentProject = ""
-		commentIssueGate = "(select q.status_filter from q) <> ''"
-	}
 	comment := searchAsOfKeptIssues("comment", cut, `w.kept->>'issue_key' as issue_key, (w.kept->>'artifact_id')::uuid as artifact_id,
          w.kept->'anchor' as anchor, w.item as id, w.window_id, w.covers, w.kept->>'owner_project' as owner_project,
          w.kept->>'owner_slug' as owner_slug, w.kept->>'owner_name' as owner_name`,
@@ -843,12 +832,12 @@ func searchAsOfMeaningBody(cut string, ranksFirst bool, scope meaningProjectScop
                       left join lateral (
                         select present_issue.key, present_issue.project_key, present_issue.status, present_issue.updated_at
                           from public.issues present_issue
-                         where present_issue.key = c.issue_key and (`+commentIssueGate+`)
+                         where present_issue.key = c.issue_key and ($2 <> '' or (select q.status_filter from q) <> '')
                         offset 0
                       ) present_issue on true
                       left join artifacts a on a.id = c.artifact_id
                       left join meaning_projects p on p.key = a.project_key, q
-                     where true`+commentProject+
+                     where true`+project("coalesce(present_issue.project_key, p.key)")+
 				searchStatusFilter(searchAsOfIssueStatus("present_issue", cut))+`
                   )
                   select * from comment_owner
@@ -886,154 +875,77 @@ func searchAsOfMeaningBody(cut string, ranksFirst bool, scope meaningProjectScop
 		searchMeaningRankedPage(searchAsOfKeywordLegs(cut, ranksFirst, kinds), searchFusedSQL, exclude, searchAsOfTexts, searchAsOfShown, seen, kinds)
 }
 
-// searchAsOfWindows supplies one meaning arm at the cut under alias w. Unscoped searches
-// oversample the binary graph and rescore by exact cosine, with an exact short-walk fallback.
-// Scoped searches keep an exact project-index read to avoid multiplying historical item checks.
-// Model, project, embedding time, visibility and historical eligibility stay below each limit.
+// searchAsOfWindows is one meaning arm's walk at the cut, under the alias w: the windows of
+// embeddings of kind embedded at or before the cut with the query's model, of every project under
+// scope meaningEveryProject and of the project $2 names under meaningOneProject, nearest to the
+// query's embedding ($9) first, each kept only when check holds of it, until limit of them are
+// kept. check is the from list and the where clause of a select over the window e: the window's
+// item, its version at the cut, its present row and the arm's filters, which the arm joined and
+// filtered before. kept is what that select answers for a window that passes, a jsonb object of
+// the columns the arm projects of the window's item, its issue and its document, and the walk
+// keeps a window only where kept is not null: an arm's jsonb_build_object answers an object, and
+// the lookup an item map passes (searchAsOfPostWindows) answers null for an item the map does not
+// hold, and for a window that fails that function's held. Each kept window carries
+// its id, its covers, its distance, item, an expression over e that gives the item's key, and
+// kept, so the arm reads no item again for the windows it keeps.
 //
-// Unscoped item checks remain scalar: joining them into the vector walk can make the planner
-// read embeddings once per item. Scoped comments materialize their ordered vector stream
-// first, then share one metadata result per comment owner. Ask and message arms share a
-// post-state map through searchAsOfPostWindows. Each kept object carries historical fields
-// to the projection; null means the item is ineligible.
-// visible tests the window alias e before that item check; windowFilter tests x before ordering.
+// Each walk has three levels. The inner one orders the windows under their cheap filters;
+// OFFSET 0 prevents outer tests from moving into it. The middle
+// level's scalar test answers kept or null. Its OFFSET 0 prevents the outer kept-is-not-null
+// filter from duplicating that test. The outer level filters and limits. Each level reads one
+// relation, so the planner passes the LIMIT down and can plan an ordered index scan for its first
+// rows. A join beside that walk would plan it for full retrieval instead.
+//
+// The test is a scalar subquery of the middle level's select list, so no plan can read the item
+// side first and the windows again for each item, whatever the planner estimates of a join: the
+// test runs once for each window the walk hands up, as the outer level asks for the next. An
+// EXISTS would not hold that: the planner turns an EXISTS of the where clause into a semi-join, a
+// join whose order is its own again, and a join above the walk, a lateral one among them, would
+// have the planner plan the walk for every row. LIMIT 1 holds the test to one row, which its keys
+// already do. On the corpus at scale 0.01, with the test joined inside the ordered, limited
+// select, the planner read the comments first, expecting 1 and getting 1,478, and read all 2,796
+// comment windows again for each of them, so every search with meaning at the corpus's newest
+// event ended at searchStatementBound and answered 503 SEARCH_TIMEOUT.
+//
+// The ask and message arms use the same walk, with a test of each post shared across its windows
+// (searchAsOfPostWindows). Their metadata joins cannot read embeddings again or change the scan's
+// order among tied distances.
+//
+// visible is a test over e alone, or true, that the middle level makes of each window the walk
+// hands up, before check: a window it refuses takes no check and no place. windowFilter is a test
+// over x, or empty, that the inner level makes before it projects the distance and sorts: a window
+// it refuses is not sorted and takes no place. searchAsOfMeaningBody says which test of the
+// window's item each arm makes in which.
 func searchAsOfWindows(kind, cut, item string, scope meaningProjectScope, windowFilter, visible, kept, check, limit string) string {
 	walk := ""
 	if scope == meaningOneProject {
+		// The window's own column, as meaningOneProject reads it at the present (migration
+		// 20261109120000). Once the fill is done every window carries the project of its item, and
+		// no route moves an item between projects (project_scope.go), so a window's present project
+		// is its item's project at the cut.
 		walk = " and x.project_key = $2"
 	}
 	if windowFilter != "" {
 		walk += " and " + windowFilter
 	}
-	windows := func(distance, order, gate string) string {
-		return `
-              select x.id, x.covers, x.ctid as embedding_row, ` + distance + ` as distance
+	windows := `
+              select x.id, x.covers, x.embedding <=> $9::vector as distance
                 from embeddings x
-               where x.kind = '` + kind + `' and x.embedding is not null and x.model = $11 and x.embedded_at <= ` + cut + walk + gate + `
-               order by ` + order + `
+               where x.kind = '` + kind + `' and x.embedding is not null and x.model = $11 and x.embedded_at <= ` + cut + walk + `
+               order by x.embedding <=> $9::vector
               offset 0`
-	}
-	tested := func(source, visibility string) string {
-		return `
-      select tested.window_id, tested.covers, tested.item, tested.distance, tested.kept, tested.embedding_row
+	return `(
+      select tested.window_id, tested.covers, tested.item, tested.distance, tested.kept
         from (
-          select e.id as window_id, e.covers, ` + item + ` as item, e.distance, e.embedding_row,
-                 case when ` + visibility + ` then (select ` + kept + check + `
+          select e.id as window_id, e.covers, ` + item + ` as item, e.distance,
+                 case when ` + visible + ` then (select ` + kept + check + `
                    limit 1) end as kept
-            from (` + source + `
+            from (` + windows + `
             ) e
           offset 0
         ) tested
-       where tested.kept is not null`
-	}
-	commentOwnerCheck := ""
-	if kind == "comment_block" {
-		// Batch the present-row lookup while keeping historical checks parameterized: the check's
-		// comment_row reads the owner row already read for the batch, not comments_pkey again. The
-		// check is fixed text (the comment arm's, searchAsOfMeaningQueryWalking), so its read of
-		// public.comments is found on every call or on none, and a check that no longer holds it
-		// stops here, where every search at a cut of the comment arm runs, rather than reading the
-		// row again for each window with nothing in the answer to show it.
-		const ownerRead, ownerRow = "from public.comments c\n", "from (select lookup.*) c\n"
-		commentOwnerCheck = strings.ReplaceAll(check, item, "e.owner_id")
-		if !strings.Contains(commentOwnerCheck, ownerRead) {
-			panic("searchAsOfWindows: the comment check no longer reads public.comments as c, so the per-owner row cannot replace that read")
-		}
-		commentOwnerCheck = strings.ReplaceAll(commentOwnerCheck, ownerRead, ownerRow)
-	}
-	if scope == meaningOneProject {
-		// Keep scoped historical reads on the project index and test items only to their final
-		// depth. On the scoped corpus the exact walk used at most 6,413 comment-walk buffers;
-		// binary oversampling used 22,958 and tested 2,000 windows instead of 1,000. The order adds
-		// zero to the distance so no float HNSW index can serve it: with one standing, the planner
-		// walks it instead, an approximate walk that passes over every other project's vectors.
-		exact := "(x.embedding <=> $9::vector) + 0"
-		if kind == "comment_block" {
-			// Several windows share one comment version and state. Read that metadata once
-			// per owner, independently of the ordered vector stream, then join it back.
-			return `(
-              with comment_exact_windows as materialized (
-                select e.*, ` + item + ` as owner_id
-                  from (` + windows("x.embedding <=> $9::vector", exact, "") + `) e
-              ), comment_owner_rows as materialized (
-                select lookup.* from public.comments lookup
-                 where lookup.id = any(array(select distinct owner_id from comment_exact_windows))
-              ), comment_owner_checks as materialized (
-                select e.owner_id, checked.kept
-                  from comment_owner_rows lookup
-                  cross join lateral (select lookup.id as owner_id) e
-                  cross join lateral (
-                    select ` + kept + ` as kept` + commentOwnerCheck + `
-                     limit 1
-                  ) checked
-                 where ` + strings.ReplaceAll(visible, item, "e.owner_id") + ` and checked.kept is not null
-              )
-              select e.id as window_id, e.covers, e.owner_id as item, e.distance, checked.kept
-                from comment_exact_windows e
-                join comment_owner_checks checked on checked.owner_id = e.owner_id
-               order by e.distance + 0
-              ` + limit + `
-            ) w`
-		}
-		return "(" + tested(windows("x.embedding <=> $9::vector", exact, ""), visible) + "\n " + limit + ") w"
-	}
-	depth := strings.TrimPrefix(limit, "limit ")
-	over := "greatest((" + depth + ") * 2, " + strconv.Itoa(searchMeaningMinCandidates) + ")"
-	binaryWalk, binaryFull := kind+"_binary_walk", kind+"_binary_full"
-	rescored, eligible, full := kind+"_rescored", kind+"_eligible", kind+"_walk_full"
-	ownerChecks := ""
-	eligibleSQL := tested("select * from "+rescored+" order by distance + 0 offset 0", "true")
-	if kind == "comment_block" {
-		// Cache historical state by owner within the bounded ANN pool, not across the
-		// entire corpus. Multiple windows must not repeat the same comment-state reads.
-		owners := kind + "_owner_checks"
-		ownerChecks = `, ` + kind + `_owner_rows as materialized (
-          select lookup.* from public.comments lookup
-           where lookup.id = any(array(select distinct ` + item + ` from ` + rescored + ` e))
-        ), ` + owners + ` as materialized (
-          select e.owner_id, checked.kept
-            from ` + kind + `_owner_rows lookup
-            cross join lateral (select lookup.id as owner_id) e
-            cross join lateral (
-              select ` + kept + ` as kept` + commentOwnerCheck + `
-               limit 1
-            ) checked
-           where checked.kept is not null
-        )`
-		eligibleSQL = `
-          select e.id as window_id, e.covers, ` + item + ` as item, e.distance, checked.kept, e.embedding_row
-            from ` + rescored + ` e join ` + owners + ` checked on checked.owner_id = ` + item + `
-           order by e.distance + 0`
-	}
-	// Discover and rescore before reading historical item state. A short graph goes straight
-	// to the exact path, without testing every item twice. A full graph tests its cosine-nearest
-	// rows only until the original depth is filled; insufficient eligible rows still fall back.
-	return `(
-      with ` + binaryWalk + ` as materialized (
-        select e.* from (` + windows("null::double precision",
-		"binary_quantize(x.embedding)::bit(1536) <~> binary_quantize($9::vector)::bit(1536)", "") + `
-        ) e where ` + visible + `
-        limit ` + over + `
-      ), ` + binaryFull + ` as materialized (
-        select count(*) = ` + over + ` as complete from ` + binaryWalk + `
-      ), ` + rescored + ` as materialized (
-        select b.id, b.covers, b.embedding_row,
-               (select v.embedding <=> $9::vector from embeddings v where v.ctid = b.embedding_row) as distance
-          from ` + binaryWalk + ` b where (select complete from ` + binaryFull + `)
-      )` + ownerChecks + `, ` + eligible + ` as materialized (` +
-		eligibleSQL + `
-        ` + limit + `
-      ), ` + full + ` as materialized (
-        select count(*) = ` + depth + ` as complete from ` + eligible + `
-      )
-     (select window_id, covers, item, distance, kept from ` + eligible + `
-       where (select complete from ` + full + `))
-      union all
-     (select exact.window_id, exact.covers, exact.item, exact.distance, exact.kept
-        from (` + tested(windows("x.embedding <=> $9::vector", "(x.embedding <=> $9::vector) + 0",
-		" and not (select complete from "+full+")"), visible) + `
-        ) exact
-       order by exact.distance + 0 ` + limit + `)
+       where tested.kept is not null
+       ` + limit + `
     ) w`
 }
 
@@ -1045,10 +957,17 @@ func searchAsOfWindows(kind, cut, item string, scope meaningProjectScope, window
 // refs.VisibleKind passes as visible. An id that is null names no item, and the arm's test drops
 // its window either way.
 //
-// Each arm tests a materialized set of hidden nodes rather than probing graph_nodes for each
-// window. Historical eligibility can reject more windows than the present-time query does,
-// so per-window visibility probes multiply that extra work. The shared set costs only the
-// hidden nodes of its kind, independent of how many windows the arm visits.
+// Each arm at the cut tests the visibility of its windows' items against such sets, each read
+// once for the search, and not by the probe of graph_nodes by its primary key for each id that
+// refs.VisibleKind makes (refs' visibleWhere): do not bind that probe in an arm at the cut. The
+// probe reads about 4 blocks for each window tested, and an arm at the cut tests more windows than
+// its walk at the present does, since it also tests each window whose item changed after the cut
+// and then drops it. With that probe in the issue, comment and document arms, the comment arm
+// reads 1.75 to 1.95 times the blocks the same arm reads at the present on the corpus
+// cutReadsCounts, and each of those arms would read more beyond its walk for each window than
+// cutReadsPerWindow allows. TestASearchAtACutReadsNoMoreBlocksPerArmThanThePresent holds each arm
+// at the cut to that bound, which counts no block of graph_nodes for each window. A set costs the
+// hidden nodes of its kind, read once, however many windows an arm tests.
 func searchAsOfVisibleItem(kind, id string, seen int) string {
 	return id + ` not in (
                    select item_node.id from graph_nodes item_node

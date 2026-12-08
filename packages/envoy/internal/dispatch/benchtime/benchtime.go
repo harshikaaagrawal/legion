@@ -159,10 +159,10 @@ type Statement struct {
 	// Setup are the statements the caller runs in the measuring transaction before the EXPLAIN,
 	// which explain rolls back at the end of the run, so nothing a setup changes outlasts it:
 	// `set local` settings, or a change of an index for the one read. The related-item check's
-	// meaning query raises hnsw.ef_search to 400 for its own transaction, and a measurement under
-	// pgvector's default 40 would be of a statement production never runs; the before side of a
-	// read whose gain needs an index of this release drops that index, or puts back the one the
-	// release before read through.
+	// meaning query runs under the meaning scan's own HNSW settings (hnsw.ef_search among them),
+	// and a measurement under pgvector's defaults would be of a statement production never runs;
+	// the before side of a read whose gain needs an index of this release drops that index, or puts
+	// back the one the release before read through.
 	Setup []string
 }
 

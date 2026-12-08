@@ -884,8 +884,10 @@ func TestEverySearchStatementRunsInsideItsBoundedTransaction(t *testing.T) {
 // the settings in at the present (asof.Bind), so it sends each of them in an Exec of its own
 // there: a scan whose settings went in one Exec would fail to begin here. Each scan is begun on a
 // context that carries a cut, and the bound and the check are read with `show` inside it, the
-// meaning scan's four index settings with them, and the server's own defaults on the pool after
-// it: every setting is local to the transaction.
+// meaning scan's index settings with them, and the server's own defaults on the pool after it:
+// every setting is local to the transaction. The meaning scan at a cut walks the float graphs
+// under searchMeaningScanAtACut: ef_search 400 and relaxed_order, and pgvector's own 20,000
+// max_scan_tuples and scan_mem_multiplier of 1, none of the present's binary-walk settings.
 func TestSearchScansAtACutApplyTheBoundAndTheConnectionCheck(t *testing.T) {
 	t.Parallel()
 	_, database, deps := newTestServer(t, testServerOptions{})
@@ -924,8 +926,8 @@ func TestSearchScansAtACutApplyTheBoundAndTheConnectionCheck(t *testing.T) {
 					Scan(&efSearch, &iterativeScan, &maxScan, &scanMemory); err != nil {
 					t.Fatalf("read the index settings of the meaning scan at a cut: %v", err)
 				}
-				if efSearch != "200" || iterativeScan != "relaxed_order" || maxScan != "200000" || scanMemory != "8" {
-					t.Fatalf("meaning index settings at a cut = %q, %q, %q, %q, want 200, relaxed_order, 200000, 8", efSearch, iterativeScan, maxScan, scanMemory)
+				if efSearch != "400" || iterativeScan != "relaxed_order" || maxScan != "20000" || scanMemory != "1" {
+					t.Fatalf("meaning index settings at a cut = %q, %q, %q, %q, want 400, relaxed_order, 20000, 1", efSearch, iterativeScan, maxScan, scanMemory)
 				}
 			}
 			if err := tx.Rollback(context.Background()); err != nil {

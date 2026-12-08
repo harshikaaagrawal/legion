@@ -1,6 +1,13 @@
-// Historical search answers are checked against the frozen oracle, while buffer costs are
-// checked against the corresponding current present-time search. Keeping these references
-// separate permits a candidate-index change without freezing its cost baseline to old SQL.
+// search_as_of_oracle_test.go holds a search at a past time to main's, the frozen oracle
+// (cutMainMeaningQuery), on newCutReadsCorpus's fixture, whose tied, positive vectors give real
+// responses: TestASearchAtACutKeepsMainsWindowsAndAnswers holds each meaning arm's walk, every
+// stage after it, every routed page and each arm's reads to main's by the rules of the walk's
+// acceptance (search_as_of_walk_rules_test.go), and
+// TestASearchAtACutReadsNoMoreThanMainWhenNearestItemsFail holds each arm's walk and its reads to
+// main's. Rule 6 holds the blocks each arm reads under the head's statement at a cut to the blocks
+// the same arm reads under main's statement of the same search at the same cut, both measured in
+// the same run (cutReadsCostProblems). It holds the fixtures each test adds, and the reads of each
+// side's statement those tests compare.
 package api
 
 import (
@@ -270,28 +277,26 @@ func cutMainMessageUnchangedAfter(message, cut string) string {
 		where e.payload->>'id' = ` + message + `.id::text and e.type in ` + cutMainMessageStateList + `), true))`
 }
 
-// TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail holds each meaning arm of a
-// search of one project at a past time, on newCutReadsCorpus's fixture without its tie group: its
-// walk to main's, the frozen oracle (cutMainMeaningQuery) of the same scope with the same
-// arguments at the same cut, by rules 1 to 4 of the walk's acceptance (cutWalksHold), so the
-// scoped historical walk keeps the oracle's reach when nearer items fail; and its reads by rule 6
-// to the current present-time statement of the same search and the historical budget
-// (cutReadsHold, cutReadsCostProblems). It runs the cases of cutReadsEachCase: no item, one in
-// twenty and one in two changed after the cut, each for every reader and for a reader who may see
-// few. With nothing changed and every reader, it plants the two controls of rule 6 that read every
-// arm (cutControlReadsPresentAsPast, cutControlReadsExtraScan), and for every reader with no item
-// or one in twenty changed the control that makes the comment arm's check once more for each
-// window (cutControlReadsDoubledCheck); with one in two changed, rule 6 cannot see that fault
-// (cutReadsDoubledCheckSeen says why).
-func TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail(t *testing.T) {
+// TestASearchAtACutReadsNoMoreThanMainWhenNearestItemsFail holds each meaning arm of a search of
+// one project at a past time, on newCutReadsCorpus's fixture without its tie group, to main's,
+// the frozen oracle (cutMainMeaningQuery) of the same scope with the same arguments, at the same
+// cut: its walk by rules 1 to 4 of the walk's acceptance (cutWalksHold), and its reads by rule 6,
+// no more blocks under the head's statement than under main's (cutReadsHold). It reads both
+// statements in the same database, in the same run and under the same scan settings
+// (cutReadsArmBlocks). Counting whole arms includes both the ordered walk and the tests of windows
+// that fail before the LIMIT. It runs the cases of cutReadsEachCase: no item, one in twenty and one
+// in two changed after the cut, each for every reader and for a reader who may see few. With
+// nothing changed and every reader, it plants the two controls of rule 6 that read every arm
+// (cutControlReadsMainAsHead, cutControlReadsExtraScan), and in each case for every reader the
+// control that makes the comment arm's check twice (cutControlReadsDoubledCheck).
+func TestASearchAtACutReadsNoMoreThanMainWhenNearestItemsFail(t *testing.T) {
 	t.Parallel()
 	built := newCutReadsCorpus(t, cutReadsCounts, false)
 	database, cut := built.database, built.cut
 	// The search of the corpus's project, the one with the most issues, as alice, whose model ($11)
 	// is the stand-in embedder's identity, under which the corpus's windows are embedded.
-	parameters := searchParameters{text: searchAtCutQuery, project: built.project, limit: searchDefaultLimit,
-		who: model.Actor{Kind: "user", ID: "alice"}}
-	args := searchMeaningQueryArguments(parameters, queryVector(), (&fakeEmbedder{}).Identity())
+	args := searchMeaningQueryArguments(searchParameters{text: searchAtCutQuery, project: built.project, limit: searchDefaultLimit,
+		who: model.Actor{Kind: "user", ID: "alice"}}, queryVector(), (&fakeEmbedder{}).Identity())
 	liveSQL, err := asof.Bind(searchAsOfMeaningScopedQuery(store.TextVersions{Cut: cut.Time()}, true, 0), cut)
 	if err != nil {
 		t.Fatal(err)
@@ -301,34 +306,32 @@ func TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail(t *testing.T
 		t.Fatal(err)
 	}
 	live, main := explaintest.Statement{SQL: liveSQL, Args: args}, explaintest.Statement{SQL: mainSQL, Args: args}
-	present := cutPresentMeaningStatement(parameters, true, queryVector(), (&fakeEmbedder{}).Identity())
 	raw := cutWalkRawCounts(t, database, cut, live)
 	cutReadsEachCase(t, database, cut, func(t *testing.T, every int, reader string) {
 		label := fmt.Sprintf("changed=1/%d reader=%s", every, reader)
 		cutWalksHold(t, database, raw, live, main, label)
-		_, presentReads := cutReadsHold(t, database, live, present, label)
+		_, mainReads := cutReadsHold(t, database, live, main, label)
 		if every == 0 && reader == "all" {
-			cutControlReadsPresentAsPast(t, database, present, presentReads, label)
-			cutControlReadsExtraScan(t, database, live, presentReads, label)
+			cutControlReadsMainAsHead(t, database, main, mainReads, label)
+			cutControlReadsExtraScan(t, database, live, mainReads, label)
 		}
-		if reader == "all" && cutReadsDoubledCheckSeen(every) {
-			cutControlReadsDoubledCheck(t, database, live, presentReads, label)
+		if reader == "all" {
+			cutControlReadsDoubledCheck(t, database, live, mainReads, label)
 		}
 	})
 }
 
 // TestASearchAtACutKeepsMainsWindowsAndAnswers holds a search at a past time to main's, the frozen
-// oracle (cutMainMeaningQuery), on the same database by rules 1 to 5 of the walk's acceptance:
-// rules 1 to 4 for each meaning arm's walk (cutWalkRules) and rule 5 for every stage after it
-// (cutStageProblems), so historical walks, projected rows and routed answers keep the oracle's
-// behavior. It holds each arm's reads by rule 6 instead to the current present-time statement of
-// the same search, within the historical budget (cutReadsCostProblems). Each rule has a control,
-// which plants the rule's fault on a copy of what the head's side gave and fails unless that
-// rule's checker finds it (cutControl, cutControlReadsExtraScan); rule 6 has a second, which runs
-// the present-time statement on both sides and fails unless its checker finds nothing
-// (cutControlReadsPresentAsPast), and a third, which makes the comment arm's check once more for
-// each window and fails unless its checker finds that arm reading past its budget
-// (cutControlReadsDoubledCheck), in the cases where rule 6 can see that fault.
+// oracle (cutMainMeaningQuery), on the same database by the six rules of the walk's acceptance:
+// rules 1 to 4 for each meaning arm's walk (cutWalkRules), rule 5 for every stage after it
+// (cutStageProblems) and rule 6 for each arm's reads, no more blocks under the head's statement
+// than under main's statement of the same search at the same cut (cutReadsCostProblems). Each
+// rule has a control, which plants the rule's fault on a copy of what the head's side gave and
+// fails unless that rule's checker finds it (cutControl, cutControlReadsExtraScan); rule 6 has a
+// second, which runs main's statement on both sides and fails unless its checker finds nothing
+// (cutControlReadsMainAsHead), and a third, which makes the comment arm's check twice for each
+// window and fails unless its checker finds that arm reading more than main's
+// (cutControlReadsDoubledCheck).
 //
 // It runs two scenarios of newCutReadsCorpus's fixture, each in a database of its own: original,
 // whose forty tied windows of each kind stand at the front of each arm's list, and
@@ -353,15 +356,15 @@ func TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail(t *testing.T
 // In that updated_since search, every case for both readers also holds the head's comment arm to
 // reading at least one version and fewer versions than the windows it checks
 // (cutReadsVersionHolds), as it holds the issue and document arms in the status search: row filters
-// must run before the version read, even where the version read before the row filters stays
-// within rule 6's budget and so would pass it.
+// must run before the version read, even under a plan of main that reads a version for every window
+// and so lets the old order pass rule 6.
 // With nothing changed and every reader, it plants the controls of rules 1, 2 and 5 in original
 // (cutControlTies, cutControlPage) and those of rules 3 and 4 in one_message_crosses_cap
 // (cutControlCrossing), and requires there that main's message arm holds the run of one owner
 // that crosses the limit, so that the scenario cannot stop testing rule 3 unseen; in each scenario
 // it requires that the ask arm keeps the ask of no issue on both sides (cutKeepsDocumentAsk) and
 // plants the two controls of rule 6 on the search of the project searched
-// (cutControlReadsPresentAsPast, cutControlReadsExtraScan); and in original it requires that each
+// (cutControlReadsMainAsHead, cutControlReadsExtraScan); and in original it requires that each
 // side keeps of the eventless issues' posts what main's test keeps (cutKeepsEventlessIssuePosts),
 // and plants the control of the ask and message arms' test that a post's issue exists at the cut
 // (cutControlEventlessIssue) and, on each of the two filtered searches, the control of those arms'
@@ -376,11 +379,9 @@ func TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail(t *testing.T
 // its edited_at at the cut (cutControlEditedComment), and the control that reads the comment's
 // version for every window before the arm's filters and fails unless the version-read checker
 // finds it (cutControlReadsVersion). The status search plants that control for the issue and
-// document arms together, on one copy of its statement. In each case with no item or one in
-// twenty changed, for every reader, each scenario plants the control of rule 6 that makes the
-// comment arm's check once more for each window on the search of the project searched
-// (cutControlReadsDoubledCheck); with one in two changed, rule 6 cannot see that fault
-// (cutReadsDoubledCheckSeen).
+// document arms together, on one copy of its statement. In each case for every reader, each
+// scenario plants the control of rule 6 that makes the comment arm's check twice on the search of
+// the project searched (cutControlReadsDoubledCheck).
 //
 // The undegraded-page assertion has its own control, once in one_message_crosses_cap with nothing
 // changed and every reader: cutControlDegradedPage holds the meaning statement behind a table
@@ -461,30 +462,19 @@ func TestASearchAtACutKeepsMainsWindowsAndAnswers(t *testing.T) {
 						cutControlPostFilters(t, database, search, cut, label+" "+search.name)
 					}
 				}
-				_, presentReads := cutReadsHold(t, database, scoped.live, scoped.present, label)
+				_, mainReads := cutReadsHold(t, database, scoped.live, scoped.main, label)
 				if controls {
 					cutKeepsDocumentAsk(t, arms["ask"], documentAsk, label)
-					cutControlReadsPresentAsPast(t, database, scoped.present, presentReads, label)
-					cutControlReadsExtraScan(t, database, scoped.live, presentReads, label)
+					cutControlReadsMainAsHead(t, database, scoped.main, mainReads, label)
+					cutControlReadsExtraScan(t, database, scoped.live, mainReads, label)
 				}
-				if reader == "all" && cutReadsDoubledCheckSeen(every) {
-					cutControlReadsDoubledCheck(t, database, scoped.live, presentReads, label)
+				if reader == "all" {
+					cutControlReadsDoubledCheck(t, database, scoped.live, mainReads, label)
 				}
 				for _, other := range others {
 					t.Run(other.name, func(t *testing.T) {
 						caseLabel := label + " " + other.name
 						arms, _ := cutSearchHolds(t, database, served, statements, handler, cut, other, caseLabel)
-						if controls && other.name == "naming_no_project" {
-							replayed := cutReplaySelectedANNWindows(t, database, other, label+" downstream control")
-							normal := cutReadResponse(t, database, replayed.main, 0)
-							broken := replayed.main
-							broken.SQL = breakReplayPage(t, broken.SQL)
-							mutated := cutReadResponse(t, database, broken, 0)
-							if slices.Equal(cutResponseRows(t, normal), cutResponseRows(t, mutated)) {
-								t.Fatal("historical independent replay did not detect its downstream page-offset mutation")
-							}
-							t.Log("historical independent replay detects a deliberately changed downstream page offset")
-						}
 						if controls && other.edited != "" {
 							cutKeepsEditedComment(t, arms["comment"], other.edited, caseLabel)
 							cutControlEditedComment(t, database, other, arms["comment"], other.edited, caseLabel)
@@ -499,7 +489,7 @@ func TestASearchAtACutKeepsMainsWindowsAndAnswers(t *testing.T) {
 						if controls && len(versionKinds) > 0 {
 							cutControlReadsVersion(t, database, other.live, cut, versionKinds, caseLabel)
 						}
-						headReads, _ := cutReadsHold(t, database, other.live, other.present, caseLabel)
+						headReads, _ := cutReadsHold(t, database, other.live, other.main, caseLabel)
 						for _, kind := range versionKinds {
 							cutReadsVersionHolds(t, headReads, kind, caseLabel)
 						}
@@ -514,28 +504,18 @@ func TestASearchAtACutKeepsMainsWindowsAndAnswers(t *testing.T) {
 // names its case where it is one of a case's further searches; query, the parameters its routed
 // request sends (cutRoutedPages); live, the head's statement the route sends for it, bound to the
 // cut, with the arguments the route binds; main, the frozen oracle's statement of the same scope
-// with those arguments (cutMainMeaningQuery), which rules 1 to 5 hold live to; present, the
-// current present-time statement of the same search (cutPresentMeaningStatement), which rule 6
-// holds live's reads to; raw, the counts of its walks' windows before any test
-// (cutWalkRawCounts); and edited, for the search narrowed by an updated_since, the id of the
-// comment cutReadsEditedComment edited, empty for any other. edited selects that search's comment
-// checks alone: cutKeepsEditedComment, cutControlEditedComment and the comment arm's version reads
-// (cutReadsVersionHolds, cutControlReadsVersion). The status search's issue and document version
-// reads are selected by its status parameter, not by edited.
+// with those arguments (cutMainMeaningQuery), which rules 1 to 6 hold live to; raw, the counts of
+// its walks' windows before any test (cutWalkRawCounts); and edited, for the search narrowed by an
+// updated_since, the id of the comment cutReadsEditedComment edited, empty for any other. edited
+// selects that search's comment checks alone: cutKeepsEditedComment, cutControlEditedComment and
+// the comment arm's version reads (cutReadsVersionHolds, cutControlReadsVersion). The status
+// search's issue and document version reads are selected by its status parameter, not by edited.
 type cutSearch struct {
-	name                string
-	query               url.Values
-	live, main, present explaintest.Statement
-	raw                 map[string]map[string]int
-	edited              string
-}
-
-// cutPresentMeaningStatement uses the same scope selector and arguments as a present-time search.
-// It is the cost baseline; the frozen historical statement remains the answer-order oracle.
-func cutPresentMeaningStatement(parameters searchParameters, filled bool, vector []float32, identity string) explaintest.Statement {
-	parameters.versions = nil
-	statement, _ := meaningStatementFor(parameters.kinds.statements(), parameters.project, filled, parameters.filtered())
-	return explaintest.Statement{SQL: statement, Args: searchMeaningQueryArguments(parameters, vector, identity)}
+	name       string
+	query      url.Values
+	live, main explaintest.Statement
+	raw        map[string]map[string]int
+	edited     string
 }
 
 // cutSearchAt is the search parameters names at cut (cutSearch), whose windows are embedded with
@@ -574,8 +554,7 @@ func cutSearchAt(t *testing.T, database *store.Store, cut asof.Cut, identity, na
 	}
 	args := searchMeaningQueryArguments(parameters, queryVector(), identity)
 	search := cutSearch{name: name, query: query,
-		live: explaintest.Statement{SQL: live, Args: args}, main: explaintest.Statement{SQL: main, Args: args},
-		present: cutPresentMeaningStatement(parameters, filled, queryVector(), identity)}
+		live: explaintest.Statement{SQL: live, Args: args}, main: explaintest.Statement{SQL: main, Args: args}}
 	walked := args
 	if scope == meaningEveryProject {
 		walked = slices.Clone(args)
@@ -595,7 +574,6 @@ func cutSearchAt(t *testing.T, database *store.Store, cut asof.Cut, identity, na
 func cutSearchHolds(t *testing.T, database *store.Store, served *server, statements *statementCounter, handler http.Handler,
 	cut asof.Cut, search cutSearch, label string) (map[string]cutWalkArm, []cutRoutedPage) {
 	t.Helper()
-	search = cutReplaySelectedANNWindows(t, database, search, label)
 	arms := cutWalksHold(t, database, search.raw, search.live, search.main, label)
 	for _, kind := range searchIndexedKinds {
 		cutStageHolds(t, fmt.Sprintf("%s representative windows of the %s arm", label, kind),
@@ -628,57 +606,6 @@ func cutSearchHolds(t *testing.T, database *store.Store, served *server, stateme
 	}
 	cutStageHolds(t, label+" full reachable sequence", cutResponseRows(t, whole), cutResponseRows(t, mainWhole))
 	return arms, pages
-}
-
-// ANN retrieval need not choose the frozen exact-sort oracle's identical nearest set.
-// When a real binary walk supplies a full eligible list, replay the independent old eligibility,
-// distance and downstream pipeline on those selected IDs. The real-vector recall test checks
-// retrieval quality separately; scoped and short-walk exact paths keep the original oracle.
-func cutReplaySelectedANNWindows(t *testing.T, database *store.Store, search cutSearch, label string) cutSearch {
-	t.Helper()
-	plan := explainSearch(t, database, search.live, searchMeaningScan, "analyze", label+" candidate path", 1)
-	nodes := explaintest.Nodes(t, plan)
-	cloned := false
-	for _, kind := range searchIndexedKinds {
-		windowKind := searchMeaningArmKinds[kind]
-		rescored, filled := false, false
-		for _, node := range nodes {
-			if node.SubplanName == "CTE "+windowKind+"_rescored" && node.Rows > 0 {
-				rescored = true
-			}
-			if node.SubplanName == "CTE "+windowKind+"_eligible" && node.Rows == float64(cutWalkLimit(kind)) {
-				filled = true
-			}
-		}
-		if !rescored || !filled {
-			continue
-		}
-		walk, column := "meaning_"+kind+"_candidates", "window_id"
-		read := search.live
-		if kind == "issue" {
-			column = "id"
-		}
-		if kind == "document" || kind == "comment" || strings.Contains(read.SQL, cutWalkOpener(kind)) {
-			read.SQL, walk = cutWalkHoisted(t, read.SQL, kind), "meaning_"+kind+"_walk"
-		}
-		ids := cutReadStrings(t, database, cutReading(t, read, "select "+column+" from "+walk))
-		if len(ids) != cutWalkLimit(kind) {
-			t.Fatalf("%s: the %s ANN pool enumerated %d windows, want %d", label, kind, len(ids), cutWalkLimit(kind))
-		}
-		predicate := cutWalkTest(kind)
-		if strings.Count(search.main.SQL, predicate) != 1 {
-			t.Fatalf("%s: the independent %s oracle has no unique window source", label, kind)
-		}
-		if !cloned {
-			search.main.Args = slices.Clone(search.main.Args)
-			cloned = true
-		}
-		search.main.Args = append(search.main.Args, ids)
-		filter := fmt.Sprintf("%s and x.id = any($%d::text[])", predicate, len(search.main.Args))
-		search.main.SQL = strings.Replace(search.main.SQL, predicate, filter, 1)
-		t.Logf("%s: %s uses binary ANN; independent eligibility and downstream checks replay %d selected windows", label, kind, len(ids))
-	}
-	return search
 }
 
 // cutReadsEachCase runs run as a subtest of t, named changed_1_in_<every>/<reader>, for each case
@@ -1035,7 +962,7 @@ func cutReading(t *testing.T, statement explaintest.Statement, final string) exp
 func cutReadStrings(t *testing.T, database *store.Store, statement explaintest.Statement) []string {
 	t.Helper()
 	read := []string{}
-	runSearchStatement(t, t.Context(), database, statement.SQL, statement.Args, searchScanSettings(searchMeaningScan, time.Minute),
+	runSearchStatement(t, t.Context(), database, statement.SQL, statement.Args, searchScanSettings(searchMeaningScanAtACut, time.Minute),
 		func(row pgx.CollectableRow) error {
 			value, err := pgx.RowTo[string](row)
 			if err != nil {
@@ -1156,11 +1083,7 @@ func cutRoutedPages(t *testing.T, database *store.Store, served *server, stateme
 		answered := decodeBody[model.SearchResponse](t, capture.last)
 		cutHitsVisible(t, database, answered.Results, routed.Args[len(routed.Args)-1], label+" "+page.stage)
 		page.head = cutReadResponse(t, database, routed, offset)
-		if len(main.Args) < len(live.Args) {
-			t.Fatalf("%s: the independent oracle lost routed arguments", label)
-		}
-		referenceArgs := append(slices.Clone(routed.Args), main.Args[len(live.Args):]...)
-		page.main = cutReadResponse(t, database, explaintest.Statement{SQL: main.SQL, Args: referenceArgs}, offset)
+		page.main = cutReadResponse(t, database, explaintest.Statement{SQL: main.SQL, Args: routed.Args}, offset)
 		page.absent = capture.last.Header().Get(contracts.DispatchAsOfAbsentHeader)
 		page.expectedAbsent = cutExpectedAbsent(t, served, cut, page.main)
 		if !slices.Equal(cutIdentities(answered), cutIdentities(page.head)) || answered.Total != page.head.Total || answered.Reachable != page.head.Reachable {
@@ -1242,7 +1165,7 @@ func cutReadResponse(t *testing.T, database *store.Store, statement explaintest.
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	for _, setting := range searchScanSettings(searchMeaningScan, time.Minute) {
+	for _, setting := range searchScanSettings(searchMeaningScanAtACut, time.Minute) {
 		if _, err := tx.Exec(ctx, setting); err != nil {
 			t.Fatal(err)
 		}
@@ -1828,73 +1751,35 @@ func cutReadsCutNow(t *testing.T, database *store.Store) asof.Cut {
 	return cut
 }
 
-// cutReadsHistoricalRatio is rule 6's budget: the existing historical-search budget, at most 1.5
-// times the present arm's blocks after subtracting only the extra candidate-walk buffers the
-// historical arm reads. cutReadsTinyPostBudget bounds the tiny ask and message tables' metadata
-// per checked window instead, where the present arm reads its posts whole.
-// https://github.com/cybermonklabs/legion/pull/6941
-// dispatch://INFRA-3786/comment/4362edbd-4927-4ede-81b6-ac754de8a048
-// dispatch://INFRA-3786/comment/aec72ecd-6185-423d-95f7-3a4c05208a0b
-const cutReadsHistoricalRatio = 1.5
-
-var cutReadsTinyPostBudget = map[string]float64{"ask": 19.5, "message": 18}
-
-// cutReadsCostProblems holds the reads of each meaning arm of kinds (every indexed kind where
-// kinds is empty) under past, the head's statement of a search at a cut, to the same arm's reads
-// under present, the current present-time statement of the same search, each measured in the same
-// run (cutReadsArmBlocks), by rule 6: no arm reads more than its historical budget
-// (cutReadsHistoricalRatio, cutReadsTinyPostBudget). The answer oracle stays separate from this
-// live cost comparison, so changing candidate indexes does not freeze the cost baseline to an
-// obsolete exact-sort statement. It answers, by the arm's kind, the text of a problem of rule 6
-// for each arm past its budget and for each arm either side measured no blocks or no walk of, so
-// a missing observation fails instead of passing, and none for an arm that holds. It logs each arm
-// both sides measured, label naming the case, and, for an arm with a problem, that arm by scan
-// under each side's statement.
-func cutReadsCostProblems(t *testing.T, past, present map[string]cutReadsArm, label string, kinds ...string) map[string]string {
+// cutReadsCostProblems holds the reads of each meaning arm under head, the head's statement of a
+// search at a cut, to the same arm's reads under main, main's statement of the same search at the
+// same cut, each measured in the same run (cutReadsArmBlocks), by rule 6 of the walk's acceptance
+// (cutWalkRules): no arm reads more blocks under the head's statement than under main's. It
+// answers, by the arm's kind, the text of a problem of rule 6 for each arm that reads more and for
+// each arm that either side measured no blocks of, each naming the arm and both numbers, and none
+// for an arm that holds. It logs each arm both sides measured, label naming the case, and, where
+// the head's arm reads more, that arm by scan under each side's statement, so a failure shows both.
+func cutReadsCostProblems(t *testing.T, head, main map[string]cutReadsArm, label string) map[string]string {
 	t.Helper()
 	problems := make(map[string]string)
-	if len(kinds) == 0 {
-		kinds = searchIndexedKinds[:]
-	}
-	for _, kind := range kinds {
-		then, now := past[searchMeaningArmKinds[kind]], present[searchMeaningArmKinds[kind]]
-		if then.blocks == 0 || now.blocks == 0 || then.walk == 0 || now.walk == 0 {
-			problems[kind] = fmt.Sprintf("rule 6: the %s arm has incomplete measured reads (present %.0f blocks / %.0f walk, historical %.0f blocks / %.0f walk)",
-				kind, now.blocks, now.walk, then.blocks, then.walk)
+	for _, kind := range searchIndexedKinds {
+		headArm, mainArm := head[searchMeaningArmKinds[kind]], main[searchMeaningArmKinds[kind]]
+		if headArm.blocks == 0 || mainArm.blocks == 0 {
+			problems[kind] = fmt.Sprintf("rule 6: the %s arm has no measured reads (main's %.0f blocks, the head's %.0f)",
+				kind, mainArm.blocks, headArm.blocks)
 			continue
 		}
-		adjusted := then.blocks - max(then.walk-now.walk, 0)
-		ratio := adjusted / now.blocks
-		t.Logf("READ COST %s arm=%s present=%.0f historical=%.0f adjusted_ratio=%.3f present_walk=%.0f historical_walk=%.0f checked=%.0f",
-			label, kind, now.blocks, then.blocks, ratio, now.walk, then.walk, then.checked)
-		budget, tiny := cutReadsTinyPostBudget[kind]
-		if tiny && now.wholePosts && then.checked > 0 {
-			if perWindow := then.perWindow(); perWindow > budget {
-				problems[kind] = fmt.Sprintf("rule 6: the %s arm reads %.2f metadata buffers per checked window, above %.2f", kind, perWindow, budget)
-			}
-		} else if ratio > cutReadsHistoricalRatio {
-			problems[kind] = fmt.Sprintf("rule 6: the %s arm reads %.0f adjusted historical buffers, %.3f times the %.0f present buffers, above %.1f",
-				kind, adjusted, ratio, now.blocks, cutReadsHistoricalRatio)
-		}
-		if _, failed := problems[kind]; failed {
-			t.Logf("%s: historical %s arm by scan:\n%s", label, kind, then.reads)
-			t.Logf("%s: present-time %s arm by scan:\n%s", label, kind, now.reads)
+		ratio := headArm.blocks / mainArm.blocks
+		t.Logf("READ COST %s arm=%s main=%.0f head=%.0f ratio=%.3f main_walk=%.0f head_walk=%.0f checked=%.0f",
+			label, kind, mainArm.blocks, headArm.blocks, ratio, mainArm.walk, headArm.walk, headArm.checked)
+		if headArm.blocks > mainArm.blocks {
+			problems[kind] = fmt.Sprintf("rule 6: the %s arm reads %.0f blocks under the head's statement at the cut, %.3f times the %.0f it reads under main's",
+				kind, headArm.blocks, ratio, mainArm.blocks)
+			t.Logf("%s: the %s arm under the head's statement at the cut, by scan:\n%s", label, kind, headArm.reads)
+			t.Logf("%s: the %s arm under main's statement at the cut, by scan:\n%s", label, kind, mainArm.reads)
 		}
 	}
 	return problems
-}
-
-// cutReadsCostHolds fails the test on each problem rule 6 finds (cutReadsCostProblems) between
-// past and present, the reads of each meaning arm of kinds under the head's statement of a search
-// at a cut and under the present-time statement of the same search, label naming the case.
-func cutReadsCostHolds(t *testing.T, past, present map[string]cutReadsArm, label string, kinds ...string) {
-	t.Helper()
-	problems := cutReadsCostProblems(t, past, present, label, kinds...)
-	for _, kind := range searchIndexedKinds {
-		if problem, found := problems[kind]; found {
-			t.Errorf("%s: %s", label, problem)
-		}
-	}
 }
 
 // cutReadsVersionProblem holds the kind arm under head, the head's reads of the original
@@ -1904,8 +1789,9 @@ func cutReadsCostHolds(t *testing.T, past, present map[string]cutReadsArm, label
 // label names it. Each filter keeps some of that arm's windows and drops others, so an arm that
 // applies its row filters before its version read reads fewer versions than the windows it
 // checks; an arm that reads the version first reads one for each. This check does not depend on
-// the plan of either reference statement. Rule 6 alone does not hold that order: a version read
-// before the row filters can stay within the arm's budget and pass rule 6.
+// main's plan. Rule 6 alone does not hold that order: main's comment arm under updated_since can
+// read its version for every window, so the old order, the version read before the row filters,
+// can read no more blocks than main's and pass rule 6.
 //
 // It answers a problem naming both counts, or "" where the arm holds, and logs both in every
 // case, label naming it. cutControlReadsVersion plants a version read before the filters
@@ -1930,64 +1816,75 @@ func cutReadsVersionHolds(t *testing.T, head map[string]cutReadsArm, kind, label
 	}
 }
 
-// cutReadsHold reads each meaning arm of live and of present, the head's statement of one search
-// at one cut and the current present-time statement of the same search (cutReadsArmBlocks), holds
-// them by rule 6 (cutReadsCostHolds), label naming the case, and answers the head's and the
-// present's reads: the version-read check reads the head's (cutReadsVersionHolds), and the
-// controls of rule 6 read against the present's.
-func cutReadsHold(t *testing.T, database *store.Store, live, present explaintest.Statement, label string) (headReads, presentReads map[string]cutReadsArm) {
+// cutReadsHold reads each meaning arm of live and of main, the head's and main's statement of
+// one search at one cut (cutReadsArmBlocks), fails the test on each problem rule 6 finds between
+// them (cutReadsCostProblems), label naming the case, and answers the head's and main's reads:
+// the version-read check reads the head's (cutReadsVersionHolds), and the controls of rule 6
+// read against main's.
+func cutReadsHold(t *testing.T, database *store.Store, live, main explaintest.Statement, label string) (headReads, mainReads map[string]cutReadsArm) {
 	t.Helper()
-	presentReads = cutReadsArmBlocks(t, database, present)
+	mainReads = cutReadsArmBlocks(t, database, main)
 	headReads = cutReadsArmBlocks(t, database, live)
-	cutReadsCostHolds(t, headReads, presentReads, label)
-	return headReads, presentReads
-}
-
-// cutControlReadsPresentAsPast is the control of rule 6's checker (cutReadsCostProblems) on two
-// sides that run one statement: present, the present-time statement of a search, read again
-// (cutReadsArmBlocks) as the head's side, against presentReads, the reads of present the case read
-// as the reference side. It fails the test, naming the arm and both numbers, unless the checker
-// finds no problem and each meaning arm reads the same blocks on both sides: a checker that finds
-// a problem where both sides run one statement, or a count that moves from one run of a statement
-// to the next, would judge noise. label names the case.
-func cutControlReadsPresentAsPast(t *testing.T, database *store.Store, present explaintest.Statement, presentReads map[string]cutReadsArm, label string) {
-	t.Helper()
-	label += " control with the present-time statement on both sides"
-	again := cutReadsArmBlocks(t, database, present)
-	problems := cutReadsCostProblems(t, again, presentReads, label)
+	problems := cutReadsCostProblems(t, headReads, mainReads, label)
 	for _, kind := range searchIndexedKinds {
 		if problem, found := problems[kind]; found {
-			t.Errorf("%s: the checker found a problem for identical statements: %s", label, problem)
+			t.Errorf("%s: %s", label, problem)
 		}
-		past, now := again[searchMeaningArmKinds[kind]], presentReads[searchMeaningArmKinds[kind]]
-		if past.blocks != now.blocks {
-			t.Errorf("%s: the %s arm reads %.0f blocks on one side and %.0f on the other, want identical reads",
-				label, kind, past.blocks, now.blocks)
+	}
+	return headReads, mainReads
+}
+
+// cutControlReadsMainAsHead is the control of rule 6's checker (cutReadsCostProblems) on two sides
+// that run one statement: main, main's statement of a search at a cut, read again
+// (cutReadsArmBlocks) as the head's side, against mainReads, the reads of main the case read as
+// main's side. It fails the test, naming the arm and both numbers, unless the checker finds no
+// problem and each meaning arm reads the same blocks on both sides, a ratio of exactly 1: a
+// checker that finds a problem where both sides run one statement, or a count that moves from one
+// run of a statement to the next, would judge noise. label names the case.
+func cutControlReadsMainAsHead(t *testing.T, database *store.Store, main explaintest.Statement, mainReads map[string]cutReadsArm, label string) {
+	t.Helper()
+	label += " control of rule 6 with main's statement as the head's"
+	again := cutReadsArmBlocks(t, database, main)
+	problems := cutReadsCostProblems(t, again, mainReads, label)
+	for _, kind := range searchIndexedKinds {
+		if problem, found := problems[kind]; found {
+			t.Errorf("%s: the checker found a problem where both sides run main's statement: %s", label, problem)
+		}
+		head, mainArm := again[searchMeaningArmKinds[kind]], mainReads[searchMeaningArmKinds[kind]]
+		if head.blocks != mainArm.blocks {
+			t.Errorf("%s: the %s arm reads %.0f blocks as the head's side and %.0f as main's, a ratio of %.3f, want exactly 1",
+				label, kind, head.blocks, mainArm.blocks, head.blocks/mainArm.blocks)
 		}
 	}
 }
 
 // cutReadsPlantedScan is the test cutControlReadsExtraScan plants in the walk of each meaning arm:
-// true of every window, through two independent uncorrelated subqueries that each scan the whole
-// of embeddings and read each row's vector, which vector_dims detoasts. Two scans make a fault
-// large enough to exceed the 1.5 times budget, not merely a few buffers more, and their different
-// predicates prevent common-subplan reuse. Neither is a candidate walk, so neither falls into the
-// extra-walk allowance. The walk keeps the windows it kept, and the arm reads more.
-const cutReadsPlantedScan = `(
-  (select count(*) from public.embeddings planted_a where vector_dims(planted_a.embedding) > 0) +
-  (select count(*) from public.embeddings planted_b where vector_dims(planted_b.embedding) > 1)
-) >= 0`
+// true of every window, through an uncorrelated subquery that scans the whole of embeddings and
+// reads each row's vector, which vector_dims detoasts. The walk keeps the windows it kept, and the
+// arm reads more.
+const cutReadsPlantedScan = "(select count(*) from public.embeddings planted where vector_dims(planted.embedding) > 0) >= 0"
 
 // cutControlReadsExtraScan plants the fault of rule 6 on a copy of head, the head's statement of a
 // search at a cut: cutReadsPlantedScan beside the test of the window kind in the walk of each
 // meaning arm (searchAsOfWindows), by its text, which head must hold once for each arm, so that a
 // plant that did not take fails the test. It reads the copy as cutReadsArmBlocks reads head, and
-// fails the test unless rule 6's checker (cutReadsCostProblems), against presentReads, the reads
-// of the present-time statement of the same search, finds every meaning arm of the copy past its
-// budget (cutControlReadsFound); label names the case.
-func cutControlReadsExtraScan(t *testing.T, database *store.Store, head explaintest.Statement, presentReads map[string]cutReadsArm, label string) {
+// fails the test unless rule 6's checker (cutReadsCostProblems), against mainReads, the reads of
+// main's statement of the same search at the same cut, finds that every meaning arm of the copy
+// reads more blocks than main's, naming the arm and both numbers where it does not; label names
+// the case.
+//
+// The plant lands in each arm. It reads no column of the walk's window, so PostgreSQL plans its
+// subquery as an InitPlan of the level of the plan that tests it, the walk's own select, which is
+// part of that arm's subtree and of no other arm's, and runs it once, the first time the test is
+// made. A node's buffers count those of every node that runs while it runs, an InitPlan among
+// them, so the scan's blocks count in the arm's root, which cutReadsArmBlocks sums. The planted
+// scan tests no window kind, so meaningArms still keys the arm by its walk's scan of embeddings.
+// It reads every window of every kind and project with its vector, where the walk of an arm reads
+// the windows of one kind in one project, so it adds to each arm more blocks than the arm's own
+// walk reads.
+func cutControlReadsExtraScan(t *testing.T, database *store.Store, head explaintest.Statement, mainReads map[string]cutReadsArm, label string) {
 	t.Helper()
-	label += " control with two extra full-vector scans in each arm"
+	label += " control of rule 6 with an extra scan of embeddings in each arm's walk"
 	planted := head
 	for _, kind := range searchIndexedKinds {
 		walk := cutWalkTest(kind)
@@ -1997,76 +1894,58 @@ func cutControlReadsExtraScan(t *testing.T, database *store.Store, head explaint
 		planted.SQL = strings.Replace(planted.SQL, walk, walk+" and "+cutReadsPlantedScan, 1)
 	}
 	reads := cutReadsArmBlocks(t, database, planted)
-	problems := cutReadsCostProblems(t, reads, presentReads, label)
+	problems := cutReadsCostProblems(t, reads, mainReads, label)
 	for _, kind := range searchIndexedKinds {
-		cutControlReadsFound(t, label, kind, "planted two extra full-vector scans in the "+kind+" arm's walk", reads, presentReads, problems)
+		cutControlReadsFound(t, label, kind, "planted an extra scan of embeddings in the "+kind+" arm's walk", reads, mainReads, problems)
 	}
 }
 
-// cutControlReadsDoubledCheck plants a fault of rule 6 in the comment arm's check of each window,
-// where cutControlReadsExtraScan plants one in each arm's walk: on a copy of head, the head's
-// statement of a search of one project at a cut, the comment arm makes its check once for each
-// comment owner its walk reaches (searchAsOfWindows' comment_owner_checks), and the copy makes that
-// check once more for each window its walk hands up, as an arm without the owner checks would: a
-// test of each window, as comment_exact_windows materializes it (cutReadsPlantInCommentWindows),
-// that a count of the rows of the check, reading the comment's present row itself where the owner
-// check reads the row its batch read, is at least 0. Every count is, so the walk keeps the windows
-// it kept, and the plan above the materialized windows stays as it was. The control finds the check
-// by its text (cutReadsOwnerCheck), which head must hold once, so that a plant that did not take
-// fails the test. It reads the copy as cutReadsArmBlocks reads head, and fails the test unless
-// rule 6's checker (cutReadsCostProblems), against presentReads, the reads of the present-time
-// statement of the same search, finds the copy's comment arm past its budget
-// (cutControlReadsFound); label names the case.
+// cutControlReadsDoubledCheck plants a fault of rule 6 in one arm's check of each window, where
+// cutControlReadsExtraScan plants one in each arm's walk: on a copy of head, the head's statement
+// of a search at a cut, the middle level of the comment arm's walk (searchAsOfWindows) tests,
+// after its test of the window's visibility and before it selects kept, that a count of the rows
+// of the arm's check, made once more for the window, is at least 0. Every count is, so the walk
+// keeps the windows it kept, and each window the arm checks reads everything its check reads
+// twice. The control finds the check by its text, between that visibility test
+// (searchAsOfVisibleItem), which head must hold once, and the end of kept, so that a plant that
+// did not take fails the test. It reads the copy as cutReadsArmBlocks reads head, and fails the
+// test unless rule 6's checker (cutReadsCostProblems), against mainReads, the reads of main's
+// statement of the same search at the same cut, finds that the copy's comment arm reads more
+// blocks than main's, naming both numbers where it does not; label names the case.
 //
-// Its callers plant it for every reader in the cases of cutReadsEachCase where rule 6 can see it
-// (cutReadsDoubledCheckSeen), where the head's arm checks each owner its walk reaches, so the
-// copy's extra reads are the cost of checking each window where the arm checks each owner: the
-// cost the owner checks save.
-func cutControlReadsDoubledCheck(t *testing.T, database *store.Store, head explaintest.Statement, presentReads map[string]cutReadsArm, label string) {
+// Its callers plant it in each case of cutReadsEachCase for every reader, and in none for a reader
+// who may see few. The head's comment arm refuses a window of a comment the reader may not see by
+// its visibility test, before its check, where main's arm makes its check for every window and
+// probes graph_nodes inside it (refs.VisibleKind). So for a reader who may see few, the head's
+// arm makes its check for few windows and reads about a third of main's blocks, and its check made
+// twice still reads fewer than main's arm: rule 6 rightly finds nothing there. For every reader
+// both arms make their check for each window the walk hands up, the check is most of what the
+// head's arm reads beside its walk, and the copy's comment arm reads more than main's in each
+// such case.
+func cutControlReadsDoubledCheck(t *testing.T, database *store.Store, head explaintest.Statement, mainReads map[string]cutReadsArm, label string) {
 	t.Helper()
-	label += " control of rule 6 with the comment arm's check made once more for each window"
-	check := cutReadsOwnerCheck(t, head.SQL, label)
-	const batched, own = "from (select lookup.*) c\n", "from public.comments c\n"
-	if count := strings.Count(check, batched); count != 1 {
-		t.Fatalf("%s: the comment arm's owner check reads %d batched owner rows, want 1: the control has nothing to plant on", label, count)
-	}
-	perWindow := strings.ReplaceAll(strings.Replace(check, batched, own, 1), "e.owner_id", windowItemUUID)
+	label += " control of rule 6 with the comment arm's check made twice for each window"
+	visibility := searchAsOfVisibleItem("comment", windowItemUUID+"::text", searchMeaningSeenParam)
+	_, after, _ := strings.Cut(head.SQL, cutReadsCheckAnchor(visibility))
+	check, _, found := strings.Cut(after, " end as kept")
 	planted := head
-	planted.SQL = cutReadsPlantInCommentWindows(t, head.SQL, "("+perWindow+") twice", label)
+	planted.SQL = cutReadsPlantBeforeCheck(t, head.SQL, visibility, check+" twice", label)
+	if !found || !strings.HasPrefix(check, "(select ") || !strings.HasSuffix(check, ")") {
+		t.Fatalf("%s: the comment arm's walk holds no check, a scalar subquery, between its test of a window's visibility and the end of kept: the control has nothing to plant on", label)
+	}
 	reads := cutReadsArmBlocks(t, database, planted)
-	cutControlReadsFound(t, label, "comment", "made the comment arm's check once more for each window", reads, presentReads, cutReadsCostProblems(t, reads, presentReads, label))
-}
-
-// cutReadsDoubledCheckSeen reports whether rule 6 can see cutControlReadsDoubledCheck's fault in
-// the case of cutReadsEachCase where one item in every changed after the cut (none where every is
-// 0): with no item and with one in twenty changed it can, and with one in two changed it cannot.
-//
-// Rule 6 cannot see a doubled comment-arm check with one in two changed. There the present-time
-// comment arm walks more windows, so its budget grows, while the head's arm walks as before.
-// Measured on newCutReadsCorpus's fixture in TestASearchAtACutReadsNoMoreThanThePresentWhenNearestItemsFail,
-// comment arm, every reader: the head read 13,246 blocks; the copy with the check made once more
-// for each window read 33,040; the present-time arm read 26,217, 22,864 of them in its walk; so the
-// copy reads 1.260 times the present's, inside the budget of cutReadsHistoricalRatio (1.5), and
-// rule 6 finds nothing. In the same run the copy read 2.107 times the present's with no item
-// changed and 1.861 times with one in twenty changed, where rule 6 finds it. This is a blind spot of
-// rule 6, not a property of the fault: the case stays in cutReadsEachCase and holds the head to
-// rule 6, and no larger fault is planted there to make the control fire.
-func cutReadsDoubledCheckSeen(every int) bool {
-	return every != 2
+	cutControlReadsFound(t, label, "comment", "made the comment arm's check twice for each window", reads, mainReads, cutReadsCostProblems(t, reads, mainReads, label))
 }
 
 // cutControlReadsVersion plants a version read before the row filters of each arm of kinds on one
-// copy of head, the head's statement of the original scenario's search of one project at cut: the
-// comment arm under updated_since, the issue and document arms under status_<status>. For the
-// issue and document arms it finds by its text each arm's test of a window's visibility, which the
-// copy must hold once, and after that test and before the arm's check, it tests that a count of
-// the window item's version is at least 0: the issue's version at the cut (searchAsOfVersionAt),
-// or the document's newest version, as each arm reads it. The comment arm makes its check once for
-// each owner (searchAsOfWindows' comment_owner_checks), so its plant, as cutControlReadsDoubledCheck's
-// is, is the same count of the comment's version at the cut in a test of each of the arm's windows
-// as comment_exact_windows materializes them (cutReadsPlantInCommentWindows). Every count is at
-// least 0, so the copy keeps the windows head keeps and reads a version for every window each arm
-// of kinds checks, before the row filters.
+// copy of head, the head's statement of the original scenario's search at cut: the comment arm
+// under updated_since, the issue and document arms under status_<status>. As
+// cutControlReadsDoubledCheck does, it finds by its text each arm's test of a window's
+// visibility, which the copy must hold once. After that test and before the arm's check, it tests
+// that a count of the window item's version is at least 0: the issue or comment's version at the
+// cut (searchAsOfVersionAt), or the document's newest version, as each arm reads it. Every count
+// is, so the copy keeps the windows head keeps and reads a version for every window each arm of
+// kinds checks before the row filters.
 //
 // It reads the copy once, as cutReadsArmBlocks reads head: each plant is in its own arm, and
 // cutReadsArmBlocks counts an arm's version reads from that arm's nodes alone. For each kind it
@@ -2091,9 +1970,8 @@ func cutControlReadsVersion(t *testing.T, database *store.Store, head explaintes
 			visibility = searchAsOfVisibleDocument(windowOwnerUUID, searchMeaningSeenParam)
 			probe = "(select v.number from public.artifact_versions v where v.artifact_id = " + windowOwnerUUID + " order by v.number desc limit 1) v"
 		case "comment":
+			visibility = searchAsOfVisibleItem(kind, windowItemUUID+"::text", searchMeaningSeenParam)
 			probe = searchAsOfVersionAt(kind, windowItemUUID+"::text", "n.body", cut.Literal())
-			planted.SQL = cutReadsPlantInCommentWindows(t, planted.SQL, probe, kindLabel(kind))
-			continue
 		default:
 			t.Fatalf("%s: no version-read control for the %s arm", kindLabel(kind), kind)
 		}
@@ -2110,63 +1988,6 @@ func cutControlReadsVersion(t *testing.T, database *store.Store, head explaintes
 		t.Errorf("%s: the control read the %s's version before the row filters, and the checker did not find versionReads >= checked: the copy reads %.0f versions for %.0f windows checked; problem %q",
 			kindLabel(kind), kind, arm.versionReads, arm.checked, problem)
 	}
-}
-
-// cutReadsCommentWindowsEnd is the end of comment_exact_windows, the comment arm's windows of a
-// search of one project at a cut, materialized once in walk order before the arm reads their
-// owners (searchAsOfWindows): a test placed before it tests each window the walk reads, under the
-// alias e, and the plan above the materialized windows does not change.
-const cutReadsCommentWindowsEnd = "), comment_owner_rows as materialized ("
-
-// cutReadsPlantInCommentWindows adds a count of probe, a from item over e, to each window
-// comment_exact_windows materializes in sql. The count is always at least zero, so it keeps the
-// same windows. sql must hold the end of comment_exact_windows once; otherwise it fails the test
-// with label and the count.
-func cutReadsPlantInCommentWindows(t *testing.T, sql, probe, label string) string {
-	t.Helper()
-	if count := strings.Count(sql, cutReadsCommentWindowsEnd); count != 1 {
-		t.Fatalf("%s: the statement holds %d ends of the comment arm's materialized windows, want 1: the control has nothing to plant on", label, count)
-	}
-	return strings.Replace(sql, cutReadsCommentWindowsEnd,
-		" where (select count(*) from "+probe+") >= 0\n              "+cutReadsCommentWindowsEnd, 1)
-}
-
-// cutReadsOwnerCheckAnchor is the SQL that keeps a comment owner's check in the comment arm of a
-// search of one project at a cut (searchAsOfWindows' comment_owner_checks): the owner's visibility
-// test over e.owner_id (searchAsOfVisibleItem), then the test of the check's answer.
-func cutReadsOwnerCheckAnchor() string {
-	visibility := searchAsOfVisibleItem("comment", windowItemUUID+"::text", searchMeaningSeenParam)
-	return "where " + strings.ReplaceAll(visibility, windowItemUUID, "e.owner_id") + " and checked.kept is not null"
-}
-
-// cutReadsOwnerCheck is the comment arm's check of one owner in sql: the select of the lateral
-// checked, which follows the lateral that names the owner (select lookup.id as owner_id) e, and
-// which stands just before the owner check's anchor (cutReadsOwnerCheckAnchor). The check holds
-// laterals of its own, so it is found from the owner's lateral forward, not from the anchor back.
-// It fails the test with label where sql holds the anchor other than once or no such select before
-// it.
-func cutReadsOwnerCheck(t *testing.T, sql, label string) string {
-	t.Helper()
-	anchor := cutReadsOwnerCheckAnchor()
-	if count := strings.Count(sql, anchor); count != 1 {
-		t.Fatalf("%s: the statement holds %d of the comment arm's owner visibility test beside its check, want 1: the control has nothing to plant on", label, count)
-	}
-	before, _, _ := strings.Cut(sql, anchor)
-	const owner, opener, closer = "cross join lateral (select lookup.id as owner_id) e", "cross join lateral (", ") checked"
-	at := strings.LastIndex(before, owner)
-	if at < 0 {
-		t.Fatalf("%s: the comment arm's owner checks name no owner before their visibility test: the control has nothing to plant on", label)
-	}
-	lateral := before[at+len(owner):]
-	start, end := strings.Index(lateral, opener), strings.LastIndex(lateral, closer)
-	if start < 0 || end < start {
-		t.Fatalf("%s: the comment arm's owner checks hold no lateral check before their visibility test: the control has nothing to plant on", label)
-	}
-	check := strings.TrimSpace(lateral[start+len(opener) : end])
-	if !strings.HasPrefix(check, "select jsonb_build_object(") || !strings.Contains(check, " as kept") || !strings.HasSuffix(check, "limit 1") {
-		t.Fatalf("%s: the comment arm's owner check is not one select of kept: %q", label, check)
-	}
-	return check
 }
 
 // cutReadsCheckAnchor is the SQL that selects an arm's check of a window when its visibility
@@ -2189,18 +2010,18 @@ func cutReadsPlantBeforeCheck(t *testing.T, sql, visibility, probe, label string
 
 // cutControlReadsFound is the end of a control of rule 6 that plants its fault on a copy of the
 // head's statement of a search at a cut: it fails the test unless rule 6's checker
-// (cutReadsCostProblems) found the kind arm of the copy past its budget, naming both numbers where
-// it did not, and logs the problem the checker found where it did. label names the case, fault
-// says what the control did to the kind arm, reads is the copy's reads of each meaning arm
-// (cutReadsArmBlocks), presentReads the present-time statement's reads of the same search, and
-// problems what the checker answered for reads against presentReads.
-func cutControlReadsFound(t *testing.T, label, kind, fault string, reads, presentReads map[string]cutReadsArm, problems map[string]string) {
+// (cutReadsCostProblems) found that the kind arm of the copy reads more blocks than main's, naming
+// both numbers where it did not, and logs the problem the checker found where it did. label names
+// the case, fault says what the control did to the kind arm, reads is the copy's reads of each
+// meaning arm (cutReadsArmBlocks), mainReads main's reads of the same search at the same cut, and
+// problems what the checker answered for reads against mainReads.
+func cutControlReadsFound(t *testing.T, label, kind, fault string, reads, mainReads map[string]cutReadsArm, problems map[string]string) {
 	t.Helper()
-	copied, now := reads[searchMeaningArmKinds[kind]], presentReads[searchMeaningArmKinds[kind]]
-	if problem, found := problems[kind]; found && copied.blocks > 0 && now.blocks > 0 {
+	copied, mainArm := reads[searchMeaningArmKinds[kind]], mainReads[searchMeaningArmKinds[kind]]
+	if problem, found := problems[kind]; found && copied.blocks > 0 && mainArm.blocks > 0 {
 		t.Logf("%s: the control %s, and the checker found it: %s", label, fault, problem)
 		return
 	}
-	t.Errorf("%s: the control %s, and the checker did not find the arm past its budget: the copy's arm reads %.0f blocks, the present's %.0f",
-		label, fault, copied.blocks, now.blocks)
+	t.Errorf("%s: the control %s, and the checker did not find the arm reading more than main's: the copy's arm reads %.0f blocks, main's %.0f",
+		label, fault, copied.blocks, mainArm.blocks)
 }

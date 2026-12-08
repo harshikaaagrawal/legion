@@ -6680,28 +6680,25 @@ A local harness embeds without a model service:
 `DISPATCH_DEV_EMBEDDER=1`, which the server reads only beside `DISPATCH_DEV_SIGNIN=1`, hashes a text's words into a vector in the process (`embed/dev.go`), so two texts rank near each other by the words they share and nothing else.
 Each vector records its embedder's identity in `embeddings.model`, `us.cohere.embed-v4:0` on Bedrock and `azure:<endpoint host>/<deployment>` on Azure, and search compares a query vector only with stored vectors of its own identity.
 
-Meaning candidates use five partial HNSW indexes, one each for `issue`, `document_block`, `comment_block`, `ask_part` and `message_block`, over `binary_quantize(embedding)::bit(1536)` with `bit_hamming_ops`.
-The measured present-time pool keeps 500 issue neighbours and 1,000 neighbours for each window kind, then orders those candidates by exact cosine.
-Unscoped historical searches keep 500 issue neighbours and 2,000 window neighbours, leaving room for historical eligibility checks without repeating them in an exact fallback.
-Scoped historical comment searches read each owner's version and state once, then join that result back to its windows.
+Meaning candidates of a search of the present and of the related-item check use five partial HNSW indexes, one each for `issue`, `document_block`, `comment_block`, `ask_part` and `message_block`, over `binary_quantize(embedding)::bit(1536)` with `bit_hamming_ops`.
+The measured pool keeps 500 issue neighbours and 1,000 neighbours for each window kind, then orders those candidates by exact cosine.
 The cosine threshold, per-item window deduplication and final candidate depths do not change.
 If filters or duplicate bit patterns exhaust a graph before its oversampled limit, the arm instead sorts its eligible rows by exact cosine.
-The related-item check and unscoped searches at a past time use the same candidate access path.
-Project-scoped searches at a past time retain an exact project-index scan, which avoids multiplying their historical item checks; their order adds zero to the cosine distance, so the planner cannot serve it from a float HNSW index while one stands.
-Visibility and historical-state checks remain below the candidate limits.
+Visibility, model and project tests remain below the candidate limits.
 
-Migrations `20261208053139` through `20261208053143` build those indexes concurrently, one per migration.
+A search at a past time runs the statements of the release before: each arm orders by `embedding <=> $9` and walks the float HNSW indexes, under `hnsw.ef_search = 400`, `hnsw.iterative_scan = relaxed_order` and pgvector's default `hnsw.max_scan_tuples`.
+
+Migrations `20261208053139` through `20261208053143` build the binary indexes concurrently, one per migration.
 Each build allows ordinary reads and writes while it scans the heap twice; a failed build's invalid index is dropped and rebuilt on the next attempt by the migration runner.
 
 This release keeps the four float HNSW indexes, `embeddings_cosine`, `embeddings_cosine_issue`, `embeddings_cosine_ask_part` and `embeddings_cosine_message_block`.
-No statement of this release reads them, but a binary of the release before it, during the rollout or after an image rollback, still orders its meaning arms by them.
-Until the next release drops them, each embedding write maintains its float graphs beside its kind's compact graph.
+A search at a past time walks them, and so does every meaning arm of a binary of the release before, during the rollout or after an image rollback.
+Each embedding write maintains its float graphs beside its kind's compact graph.
 
 After deployment, `/healthz` reports a schema version of at least `20261208053143`.
 Check `pg_index.indisvalid` for all five `embeddings_hamming_*` names above; the four `embeddings_cosine*` indexes stay valid beside them.
 Five valid indexes confirm the migration, not the query cutover.
-A representative every-project meaning plan must order its candidate walks by `binary_quantize(...)::bit(1536) <~> ...` and rescore the limited candidates by exact cosine, and no plan of this release names an `embeddings_cosine*` index.
-Project-scoped historical searches instead retain their exact project-index path.
+A representative every-project meaning plan of a search of the present must order its candidate walks by `binary_quantize(...)::bit(1536) <~> ...` and rescore the limited candidates by exact cosine, and name no `embeddings_cosine*` index.
 
 An issue's write enqueues its text through its table's trigger (0073, as 0140 replaced it) in the same transaction.
 Every other kind is embedded in windows of its blocks, written through `embeddings_enqueue_window`, which also deletes the owner's windows the new set does not name.

@@ -584,9 +584,7 @@ func TestAMeaningSearchAtACutCountsNoWindowOfAnItemItsReaderMayNotSee(t *testing
 	// Each set of hidden nodes of a kind opens its where clause with the same test of the kind
 	// (searchAsOfHiddenNode), which the control plants on. A set the control did not empty would
 	// still refuse the reserved item's windows.
-	// The binary walk and exact fallback each guard their own reads. Ask and message arms
-	// additionally guard the shared item map once.
-	sets := map[string]int{"issue": 2, "comment": 2, "document": 4, "ask": 3, "message": 3}
+	sets := map[string]int{"issue": 1, "comment": 1, "document": 2, "ask": 2, "message": 2}
 	emptied := every.SQL
 	for _, items := range arms {
 		kind, _ := node(items.kind, items.reserved)
@@ -597,10 +595,10 @@ func TestAMeaningSearchAtACutCountsNoWindowOfAnItemItsReaderMayNotSee(t *testing
 		emptied = strings.ReplaceAll(emptied, set, "where false and item_node.kind = '"+kind+"'")
 	}
 	perWindow := searchAsOfVisibleItem("artifact", "a.ref_key", searchMeaningSeenParam)
-	if held := strings.Count(every.SQL, perWindow); held != 2 {
-		t.Fatalf("the meaning statement holds %d document ref_key tests (%q), want 2, one per candidate path", held, perWindow)
+	if held := strings.Count(every.SQL, perWindow); held != 1 {
+		t.Fatalf("the meaning statement holds %d of the document arm's test of a window's document by its ref_key (%q), want 1: the control plants on it", held, perWindow)
 	}
-	walkSetAlone := strings.ReplaceAll(every.SQL, perWindow, "true")
+	walkSetAlone := strings.Replace(every.SQL, perWindow, "true", 1)
 	for _, depth := range []int{contracts.SearchKindDepth, 1} {
 		for _, side := range []struct {
 			reader, name, sql string
@@ -687,7 +685,7 @@ const hiddenNodesIndex = "graph_nodes_hidden"
 // A Bitmap Heap Scan is judged by the Bitmap Index Scans under it, which name the index it reads.
 func cutHiddenSetReads(t *testing.T, database *store.Store, statement explaintest.Statement, what string) (json.RawMessage, map[string][]string) {
 	t.Helper()
-	plan := explainSearch(t, database, statement, append(slices.Clone(searchMeaningScan), "set local enable_seqscan = off"), "costs off", what, 1)
+	plan := explainSearch(t, database, statement, append(slices.Clone(searchMeaningScanAtACut), "set local enable_seqscan = off"), "costs off", what, 1)
 	tree := newSearchPlanTree(t, plan)
 	catalog := newPlanIndexCatalog(database)
 	arms, found := tree.meaningArms(t, catalog)

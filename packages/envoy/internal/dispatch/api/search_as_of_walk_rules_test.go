@@ -78,9 +78,10 @@ type cutWalkRun struct {
 //  4. A run that crosses the limit, has more than one owner and holds other windows on each side
 //     fails; it is never passed as unknown.
 //  5. Every stage after the walk is the same on both sides (cutStageProblems).
-//  6. Each historical arm meets the current present-time budget: at most 1.5x after the
-//     extra-candidate-walk allowance, or the per-window budget for tiny post tables
-//     (cutReadsCostProblems). Candidate depth, the cosine floor, reach and visibility stay fixed.
+//  6. No meaning arm reads more blocks under the head's statement at the cut than under main's
+//     statement of the same search at the same cut, both measured in the same run
+//     (cutReadsCostProblems); and the floor, reach, visibility and the limits do not change
+//     (cutRoutedPages).
 //
 // The fixture holds no run of more than one owner that crosses the limit, since rule 4 would then
 // judge two accidents of main's sort; such a run on main's side is a fault of the fixture
@@ -264,7 +265,7 @@ func cutWalkMissing(want, got map[string]int) []string {
 
 // cutWalkOrderBreaks is each place where rows, rows of a walk (cutWalkWindows), give a distance
 // below the one before it. No rule fails one: the walk runs under hnsw.iterative_scan =
-// relaxed_order (searchMeaningScan), which may give one, and cutWalksHold logs them.
+// relaxed_order (searchMeaningScanAtACut), which may give one, and cutWalksHold logs them.
 func cutWalkOrderBreaks(rows []string) []string {
 	var breaks []string
 	previous, previousText := math.Inf(-1), ""

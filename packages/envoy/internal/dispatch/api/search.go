@@ -976,13 +976,33 @@ var searchWindowLimit = "limit " + strconv.Itoa(searchWindowCandidates)
 //     the arm. max_scan_tuples and scan_mem_multiplier give filtered oversampling room to run;
 //     neither guarantees a full walk, so searchMeaningCandidates retains an exact fallback.
 //
-// Both meaning queries run in a transaction beginMeaningScan opens, and set them there.
+// A search of the present and the related-item check run in a transaction beginMeaningScan opens
+// with these settings; a search at a cut runs under searchMeaningScanAtACut instead.
 var searchMeaningScan = []string{
 	searchClientConnectionCheck,
 	`set local hnsw.ef_search = 200`,
 	`set local hnsw.iterative_scan = relaxed_order`,
 	`set local hnsw.max_scan_tuples = 200000`,
 	`set local hnsw.scan_mem_multiplier = 8`,
+}
+
+// searchMeaningScanAtACut is what a meaning statement at a cut (searchAsOfMeaningQuery) runs
+// under. Its arms walk the float HNSW indexes by `x.embedding <=> $9`, as the release before the
+// binary graphs did, so they keep that release's settings: the bound and the connection check of
+// searchMeaningScan, and pgvector's own max_scan_tuples (20,000) and scan_mem_multiplier.
+//
+//   - hnsw.ef_search: how many nearest vectors the HNSW index walks before the kind, project
+//     and model filters run. pgvector's default, 40, is spent on whichever kind holds the most
+//     vectors of embeddings_cosine - the document windows, tens of thousands of them against one
+//     row per issue - so the other arms are left with few candidates or none. 400 keeps them, at
+//     a wider walk of the index paid once per query.
+//   - hnsw.iterative_scan: with it off, an arm whose filters reject every one of those 400
+//     answers nothing at all; relaxed_order lets the scan carry on past them. Every arm re-ranks
+//     its rows by distance, so nothing downstream reads the index's order.
+var searchMeaningScanAtACut = []string{
+	searchClientConnectionCheck,
+	`set local hnsw.ef_search = 400`,
+	`set local hnsw.iterative_scan = relaxed_order`,
 }
 
 // searchKeywordScan is what the keyword statement's transaction sets before it runs
@@ -1126,14 +1146,19 @@ func searchFailed(ctx context.Context, err error) error {
 }
 
 // beginMeaningScan opens the read transaction a meaning query runs in, searchMeaningScan's
-// settings applied to it (beginSearchScan). Search's own query (runMeaningSearch) and the
-// related-item check's (relatedMeaningSearch) both start here, so neither can read the index on
-// other settings than the other, and neither can outlive the bound. At a cut the bound is the
-// meaning statement's share of it (searchBounds), which leaves the keyword fallback its
-// time; only a search runs at a cut, since the related-item check's routes hold no history.
+// settings applied to it (beginSearchScan), or searchMeaningScanAtACut's for a search at a cut.
+// Search's own query (runMeaningSearch) and the related-item check's (relatedMeaningSearch) both
+// start here, so neither can read the index on other settings than the other, and neither can
+// outlive the bound. At a cut the bound is the meaning statement's share of it (searchBounds),
+// which leaves the keyword fallback its time; only a search runs at a cut, since the related-item
+// check's routes hold no history.
 func (s *server) beginMeaningScan(ctx context.Context) (pgx.Tx, error) {
 	bound, _ := s.searchBounds(ctx)
-	return s.beginSearchScan(ctx, searchMeaningScan, bound)
+	scan := searchMeaningScan
+	if _, atCut := asof.CutFrom(ctx); atCut {
+		scan = searchMeaningScanAtACut
+	}
+	return s.beginSearchScan(ctx, scan, bound)
 }
 
 // beginKeywordScan opens a transaction with the bound for this keyword read.

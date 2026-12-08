@@ -18,9 +18,9 @@ func TestCensusAdmitsTheBinaryMeaningIndexesAtAnyTableSize(t *testing.T) {
 	}
 }
 
-// The five binary graphs stand valid beside the four float graphs, which this release keeps so a
-// binary of the release before it, during a rollout or after a rollback, still walks the float
-// graph its meaning statements order by. The next release drops them.
+// The five binary graphs stand valid beside the four float graphs, which a search at a past time
+// walks, as does every meaning search of a binary of the release before, during a rollout or after
+// a rollback.
 func TestBinaryMeaningMigrationsBuildAGraphPerKindBesideTheFloatGraphs(t *testing.T) {
 	t.Parallel()
 	db := openMigratedTestStore(t, 20261208053143)

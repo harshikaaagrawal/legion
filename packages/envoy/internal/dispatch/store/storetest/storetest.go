@@ -340,8 +340,8 @@ func (h *heldConnections) split() (open int, closed []*pgx.Conn) {
 // analyzes a clone when its own schedule reaches it, which it did inside one unloaded run of a
 // test a few seconds long. An analyze that lands after a test has written its windows and before
 // their vectors reads every row as holding none, and the planner then takes every meaning arm
-// through embeddings_cosine, pgvector's approximate HNSW index, where at any other moment it takes
-// an exact scan and sort of a table this small. Measured on
+// through one of pgvector's approximate HNSW indexes of embeddings, where at any other moment it
+// takes an exact scan and sort of a table this small. Measured on
 // TestMeaningSearchFindsOtherItemsPastOneLongDocumentsWindows (INFRA-3149), whose long document
 // holds a hundred identical vectors: with that analyze planted, 6 of 12 searches lost the short
 // document and 1 lost the comment; analyzed once every vector was in, 12 of 12 found all three;

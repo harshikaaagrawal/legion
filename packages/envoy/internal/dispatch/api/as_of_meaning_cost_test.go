@@ -557,10 +557,10 @@ func buildAsOfSyntheticCorpus(t *testing.T, database *store.Store, counts asOfSy
 	return append(steps, asOfSyntheticFinish(t, database, memory, workers)...)
 }
 
-// asOfSyntheticVectorIndexes is every HNSW index of embeddings: the four float graphs, which the
-// release before binary meaning search walks and this one keeps for it, and the five binary
-// graphs search's arms walk (searchMeaningArmIndexes). Drop them before bulk loading so COPY does
-// not insert one window at a time into each graph; asOfSyntheticFinish builds each again.
+// asOfSyntheticVectorIndexes is every HNSW index of embeddings: the four float graphs a search at
+// a past time walks, and the five binary graphs a search of the present walks
+// (searchMeaningArmIndexes). Drop them before bulk loading so COPY does not insert one window at a
+// time into each graph; asOfSyntheticFinish builds each again.
 var asOfSyntheticVectorIndexes = []string{
 	"embeddings_cosine", "embeddings_cosine_issue", "embeddings_cosine_ask_part", "embeddings_cosine_message_block",
 	"embeddings_hamming_issue", "embeddings_hamming_document_block", "embeddings_hamming_comment_block",
