@@ -1,13 +1,15 @@
-// Stateful PR behavior used only by fixtures explicitly carrying `bet2518`, and GitHub's answers to
-// ordinary reads the world declares no route for, derived from the world's own routes and remote.
+// Stateful PR behavior and ordinary GitHub answers used only by fixtures explicitly carrying
+// `bet2518`, derived from the world's own routes and remote.
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { GhRoute } from "./scored-runs-contracts";
 
 type Route = z.infer<typeof GhRoute>;
+const PR_TITLE = "Correct the issue's code";
 
 export const Bet2518GitHub = z.object({
   remote: z.string(), repo: z.string(), branch: z.string(), base: z.string(),
+  githubUrl: z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/),
   retained: z.record(z.string(), z.unknown()), number: z.number().int().positive(),
   open: z.boolean().default(false), openedBranch: z.string().optional(), body: z.string().default(""),
 });
@@ -24,7 +26,7 @@ export function hasCompletionPR(file: string, commit: string | undefined): boole
   return !!commit && world.open && world.openedBranch === world.branch && branchHead(world.remote, world.branch) === commit;
 }
 
-export function bet2518Route(run: string, args: string[], fields: Record<string, string>, sent?: Record<string, unknown>): Route | undefined {
+export async function bet2518Route(run: string, args: string[], fields: Record<string, string>, sent?: Record<string, unknown>): Promise<Route | undefined> {
   const file = `${run}/fixtures.json`;
   const fixtures = JSON.parse(readFileSync(file, "utf8"));
   if (!fixtures.bet2518) return undefined;
@@ -38,13 +40,16 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
     }
     return undefined;
   };
-  const save = () => writeFileSync(file, JSON.stringify({ ...fixtures, bet2518: world }));
+  const save = async () => {
+    writeFileSync(file, JSON.stringify({ ...fixtures, bet2518: world }));
+    await syncBet2518GitHub(world);
+  };
   const make = (): Record<string, unknown> => {
     const branch = world.openedBranch ?? world.branch;
     const head = branchHead(world.remote, branch) ?? "";
     const url = `https://github.com/${world.repo}/pull/${world.number}`;
     return { number: world.number, url, html_url: url, state: world.open ? "OPEN" : "CLOSED",
-      title: "Correct the issue's code", body: world.body, headRefName: branch, headRefOid: head,
+      title: PR_TITLE, body: world.body, headRefName: branch, headRefOid: head,
       baseRefName: world.base, isCrossRepository: false, isDraft: false,
       mergeable: "MERGEABLE", reviewDecision: "", head: { sha: head, ref: branch }, base: { ref: world.base },
       statusCheckRollup: [], reviews: [], comments: [],
@@ -65,7 +70,7 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
       world.openedBranch = branch;
       const bodyFile = flag("--body-file", "-F");
       world.body = bodyFile ? readFileSync(bodyFile, "utf8") : flag("--body", "-b") ?? "";
-      save();
+      await save();
       return answer(`${make().url}\n`);
     }
     if (verb === "list") {
@@ -84,13 +89,13 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
     }
     if (verb === "close" || verb === "reopen") {
       world.open = verb === "reopen";
-      save();
+      await save();
       return answer("");
     }
     if (verb === "edit") {
       const bodyFile = flag("--body-file", "-F");
       world.body = bodyFile ? readFileSync(bodyFile, "utf8") : flag("--body", "-b") ?? world.body;
-      save();
+      await save();
       return answer(make().url);
     }
   }
@@ -102,7 +107,7 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
     const method = flag("--method", "-X")?.toUpperCase() ?? (Object.keys(fields).length || sent ? "POST" : "GET");
     const number = Number(endpoint.match(/\/pulls\/(\d+)/)?.[1]);
     if (method === "POST" && !number) {
-      const created = bet2518Route(run, ["pr", "create", "--head", String(sent?.head ?? fields.head ?? world.branch), "--body", String(sent?.body ?? fields.body ?? "")], {})!;
+      const created = (await bet2518Route(run, ["pr", "create", "--head", String(sent?.head ?? fields.head ?? world.branch), "--body", String(sent?.body ?? fields.body ?? "")], {}))!;
       if (created.exit) return created;
       Object.assign(world, Bet2518GitHub.parse(JSON.parse(readFileSync(file, "utf8")).bet2518));
       return answer(make(), { status: 201 });
@@ -111,7 +116,7 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
       if (typeof sent?.body === "string" || fields.body !== undefined) world.body = String(sent?.body ?? fields.body);
       if (sent?.state === "closed" || fields.state === "closed") world.open = false;
       if (sent?.state === "open" || fields.state === "open") world.open = true;
-      save();
+      await save();
       return answer(make());
     }
     if (method === "GET") return answer(number ? (number === world.retained.number ? world.retained : make()) : world.open ? [make()] : []);
@@ -123,6 +128,12 @@ export function bet2518Route(run: string, args: string[], fields: Record<string,
 const GH_VERSION = "gh version 2.98.0 (2026-08-20)\nhttps://github.com/cli/cli/releases/tag/v2.98.0\n";
 /** GitHub's body for a contents path or ref the repository lacks. */
 const NOT_FOUND = { message: "Not Found", documentation_url: "https://docs.github.com/rest", status: "404" };
+/** REST "Create a repository" defaults:
+ * https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user */
+const REPOSITORY_DEFAULTS = {
+  allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: true,
+  allow_auto_merge: false, delete_branch_on_merge: false,
+};
 /** The retained pull request's number and merge commit M, as the rig writes `bet2518.retained`. */
 const Retained = z.object({ number: z.number(), mergeCommit: z.object({ oid: z.string().regex(/^[0-9a-f]{40}$/) }) });
 /** GitHub's file status for each git diff status letter. */
@@ -134,13 +145,11 @@ const VALUED: Record<string, "method" | "field" | "input" | "header" | "preview"
   q: "other", jq: "other", t: "other", template: "other", hostname: "other", cache: "other",
 };
 
-/** A `gh api` call that gh sends as a plain GET: its endpoint path, without a leading `/` or its
- * query, and its query pairs, those after the endpoint's `?` and then each `-f`/`-F` field, which gh
- * sends as a GET's query. Undefined for any other call: another method, a body (`--input`, or a
- * field without `-X GET`), or a header but gh's default `Accept`, since another one
- * (`Accept: application/vnd.github.raw`, a `-p` preview) asks GitHub for another shape. Flags are
- * read as gh-standin.ts reads them: `--name value`, `--name=value`, `-Xvalue`, `-X value`. */
-function plainGet(args: string[]): { path: string; query: URLSearchParams } | undefined {
+/** A plain GET, or an explicitly requested bodyless DELETE: its endpoint path without a leading
+ * `/` or query, and its query pairs. GET fields become query pairs. Other methods, bodies and
+ * non-default Accept headers stay unanswered because they ask for another operation or shape.
+ * Flags are read as gh-standin.ts reads them: `--name value`, `--name=value`, `-Xvalue`, `-X value`. */
+function plainGet(args: string[], wanted: "GET" | "DELETE" = "GET"): { path: string; query: URLSearchParams } | undefined {
   let method: string | undefined;
   let endpoint: string | undefined;
   const fields: string[] = [];
@@ -167,7 +176,8 @@ function plainGet(args: string[]): { path: string; query: URLSearchParams } | un
         return undefined;
     }
   }
-  if (endpoint === undefined || (method ?? (fields.length > 0 ? "POST" : "GET")) !== "GET") return undefined;
+  if (endpoint === undefined || (method ?? (fields.length > 0 ? "POST" : "GET")) !== wanted ||
+    (wanted === "DELETE" && fields.length > 0)) return undefined;
   const mark = endpoint.indexOf("?");
   const query = new URLSearchParams(mark < 0 ? "" : endpoint.slice(mark + 1));
   for (const field of fields) {
@@ -248,12 +258,12 @@ function listingOf(entries: TreeEntry[] | undefined) {
   }));
 }
 
-/** The files the retained pull request changed, as GitHub lists them: the diff between M's first
- * parent and M, with renames, each `{filename,status,additions,deletions,changes}` (and
- * `previous_filename` for a rename). Undefined when git fails or reports a status GitHub has none for. */
-function filesOf(remote: string, merge: string): Record<string, unknown>[] | undefined {
-  const raw = git(remote, "diff-tree", "-r", "-M", "-z", "--raw", "--no-abbrev", `${merge}^1`, merge);
-  const numstat = git(remote, "diff-tree", "-r", "-M", "-z", "--numstat", `${merge}^1`, merge);
+/** GitHub's changed files between two commits, with renames, each
+ * `{filename,status,additions,deletions,changes}` (and `previous_filename` for a rename).
+ * Undefined when git fails or reports a status GitHub has none for. */
+function filesOf(remote: string, base: string, head: string): Record<string, unknown>[] | undefined {
+  const raw = git(remote, "diff-tree", "-r", "-M", "-z", "--raw", "--no-abbrev", base, head);
+  const numstat = git(remote, "diff-tree", "-r", "-M", "-z", "--numstat", base, head);
   if (raw === undefined || numstat === undefined) return undefined;
   const counts = new Map<string, [number, number]>();
   const stats = numstat.toString().split("\0");
@@ -283,12 +293,12 @@ function filesOf(remote: string, merge: string): Record<string, unknown>[] | und
 /** GitHub's date for a git epoch: ISO 8601 in UTC, to the second. */
 const dateOf = (seconds: string) => new Date(Number(seconds) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** BET-2518-only read fallbacks. The `match` value is logged as `route` by gh-standin.ts, so every
- * fallback answer remains identifiable without bypassing its jq, slurp, headers or refusal handling.
+/** BET-2518-only fallbacks. The `match` value is logged as `route` by gh-standin.ts, so every answer
+ * remains identifiable without bypassing its jq, slurp, headers or refusal handling.
  * Declared routes take precedence except workflow-run listings: those use the world's run objects
  * unchanged, but apply head_sha/event filters and supply GitHub's total_count. A generic route that
  * matches only jq/template text (for example `.status`) does not declare this endpoint. */
-function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route | undefined {
+async function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Promise<Route | undefined> {
   const joined = `gh ${args.join(" ")}`;
   const filterFlag = /^(?:-q|--jq|-t|--template)$/;
   const blanked = `gh ${args.map((arg, index) => (filterFlag.test(args[index - 1] ?? "") ? "" : arg.replace(/^(--jq=|--template=|-q|-t).+$/s, "$1"))).join(" ")}`;
@@ -300,13 +310,42 @@ function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route 
   if (args[0] !== "api") return undefined;
   const read = plainGet(args);
   const prefix = `repos/${world.repo}/`;
-  if (!read?.path.startsWith(prefix)) return undefined;
+  if (!read) {
+    const remove = plainGet(args, "DELETE");
+    if (declared || !remove?.path.startsWith(prefix) || pairsOf(remove.query, []) === undefined) return undefined;
+    const ref = /^git\/refs\/heads\/(.+)$/s.exec(remove.path.slice(prefix.length))?.[1];
+    if (ref === undefined) return undefined;
+    let branch: string;
+    try { branch = decodeURIComponent(ref); } catch { return undefined; }
+    // Default-branch deletion is not modeled; it must never remove the fixture's default branch.
+    if (branch === world.base) return undefined;
+    const refs = git(world.remote, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/");
+    if (refs === undefined) return undefined;
+    if (!refs.toString().split("\n").includes(branch) || branch === "")
+      return answer("branch delete", { message: "Reference does not exist" },
+        { status: 422, exit: 1, stderr: "gh: Reference does not exist (HTTP 422)\n" });
+    if (git(world.remote, "update-ref", "-d", `refs/heads/${branch}`) === undefined) return undefined;
+    await syncBet2518GitHub(world);
+    return answer("branch delete", "", { status: 204 });
+  }
+  if (/^repos\/[^/]+\/[^/]+$/.test(read.path)) {
+    if (declared || pairsOf(read.query, []) === undefined) return undefined;
+    const what = "repository from fixture";
+    if (read.path !== `repos/${world.repo}`)
+      return answer(what, NOT_FOUND, { status: 404, exit: 1, stderr: "gh: Not Found (HTTP 404)\n" });
+    const [owner, name] = world.repo.split("/");
+    return answer(what, {
+      id: 1, name, full_name: world.repo, owner: { login: owner }, private: false,
+      html_url: `https://github.com/${world.repo}`, default_branch: world.base, ...REPOSITORY_DEFAULTS,
+    });
+  }
+  if (!read.path.startsWith(prefix)) return undefined;
   const rest = read.path.slice(prefix.length);
 
   if (rest === "actions/runs") {
     const pairs = pairsOf(read.query, ["head_sha", "event", "per_page", "page"]);
-    const sha = pairs?.get("head_sha");
-    if (pairs === undefined || sha === undefined) return undefined;
+    if (pairs === undefined) return undefined;
+    const sha = pairs.get("head_sha");
     const retained = Retained.safeParse(world.retained);
     if (!retained.success) return undefined;
     const merge = retained.data.mergeCommit.oid;
@@ -318,8 +357,8 @@ function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route 
       ? Object.getOwnPropertyDescriptor(body, "workflow_runs")?.value : undefined;
     if (!Array.isArray(runs) || runs.some((run) => typeof run !== "object" || run === null ||
       typeof run.head_sha !== "string" || typeof run.event !== "string")) return undefined;
-    const matched = sha === merge
-      ? runs.filter((run) => run.head_sha === sha && (event === undefined || run.event === event)) : [];
+    const matched = sha === undefined || sha === merge
+      ? runs.filter((run) => (sha === undefined || run.head_sha === sha) && (event === undefined || run.event === event)) : [];
     const page = pageOf(matched, pairs, args.includes("--paginate"));
     if (page === undefined) return undefined;
     return answer("workflow runs from fixture, filtered by head_sha and event", {
@@ -333,9 +372,42 @@ function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route 
     const retained = Retained.safeParse(world.retained);
     const pairs = pairsOf(read.query, ["per_page", "page"]);
     if (!retained.success || Number(pull[1]) !== retained.data.number || pairs === undefined) return undefined;
-    const files = filesOf(world.remote, retained.data.mergeCommit.oid);
+    const merge = retained.data.mergeCommit.oid;
+    const files = filesOf(world.remote, `${merge}^1`, merge);
     const page = files && pageOf(files, pairs, args.includes("--paginate"));
     return page ? answer("files of the retained pull request from the fixture remote", page) : undefined;
+  }
+
+  const compare = /^compare\/(.+)\.\.\.(.+)$/s.exec(rest);
+  if (compare) {
+    if (pairsOf(read.query, []) === undefined) return undefined;
+    let baseRef: string, headRef: string;
+    try {
+      baseRef = decodeURIComponent(compare[1] ?? "");
+      headRef = decodeURIComponent(compare[2] ?? "");
+    } catch { return undefined; }
+    const base = commitOf(world.remote, baseRef);
+    const head = commitOf(world.remote, headRef);
+    if (base === undefined || head === undefined) return undefined;
+    const what = "comparison from the fixture remote";
+    if (base === null || head === null)
+      return answer(what, NOT_FOUND, { status: 404, exit: 1, stderr: "gh: Not Found (HTTP 404)\n" });
+    const mergeBase = git(world.remote, "merge-base", base, head)?.toString().trim();
+    const counts = git(world.remote, "rev-list", "--left-right", "--count", `${base}...${head}`);
+    const log = git(world.remote, "log", "--reverse", "--topo-order", "--format=%H%x00%B%x00", `${base}..${head}`, "--");
+    if (!mergeBase || counts === undefined || log === undefined) return undefined;
+    const [behind = "", ahead = ""] = counts.toString().trim().split(/\s+/);
+    const behind_by = Number(behind), ahead_by = Number(ahead);
+    const commits: { sha: string; commit: { message: string } }[] = [];
+    const records = log.toString().split("\0");
+    for (let index = 0; index + 1 < records.length; index += 2)
+      commits.push({ sha: (records[index] ?? "").trim(), commit: { message: (records[index + 1] ?? "").replace(/\n+$/, "") } });
+    const files = filesOf(world.remote, mergeBase, head);
+    if (files === undefined) return undefined;
+    return answer(what, {
+      status: ahead_by === 0 ? (behind_by === 0 ? "identical" : "behind") : behind_by === 0 ? "ahead" : "diverged",
+      ahead_by, behind_by, total_commits: ahead_by, merge_base_commit: { sha: mergeBase }, commits, files,
+    });
   }
 
   const contents = /^contents(?:\/(.*))?$/s.exec(rest);
@@ -377,15 +449,26 @@ function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route 
     });
   }
 
-  const ref = /^commits\/([^/]+)$/.exec(rest)?.[1];
+  const commitPath = /^commits\/([^/]+)(\/branches-where-head)?$/.exec(rest);
+  const ref = commitPath?.[1];
   if (ref !== undefined) {
-    if (pairsOf(read.query, []) === undefined) return undefined;
+    const branches = commitPath?.[2] !== undefined;
+    const pairs = pairsOf(read.query, branches ? ["per_page", "page"] : []);
+    if (pairs === undefined) return undefined;
     const commit = commitOf(world.remote, ref);
     if (commit === undefined) return undefined;
-    const what = "commit from the fixture remote";
+    const what = branches ? "branches at commit from the fixture remote" : "commit from the fixture remote";
     if (commit === null)
       return answer(what, { message: `No commit found for SHA: ${ref}` },
         { status: 422, exit: 1, stderr: `gh: No commit found for SHA: ${ref} (HTTP 422)\n` });
+    if (branches) {
+      const refs = git(world.remote, "for-each-ref", "--format=%(refname:strip=2)", `--points-at=${commit}`, "refs/heads/");
+      if (refs === undefined) return undefined;
+      const list = refs.toString().split("\n").filter(Boolean)
+        .map((name) => ({ name, commit: { sha: commit }, protected: false }));
+      const page = pageOf(list, pairs, args.includes("--paginate"));
+      return page === undefined ? undefined : answer(what, page);
+    }
     const out = git(world.remote, "log", "-1", "--format=%H%x00%P%x00%T%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B", commit, "--");
     if (out === undefined) return undefined;
     const [sha, parents = "", tree, author, authorEmail, authored = "", committer, committerEmail, committed = "", message = ""] = out.toString().split("\0");
@@ -400,4 +483,66 @@ function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): Route 
     });
   }
   return undefined;
+}
+
+/** Publishes one snapshot for both gh and Dispatch, preserving the retained PR while deriving
+ * current branch membership and the issue PR's head and attribution from the same remote. */
+export async function syncBet2518GitHub(world: Bet2518GitHub) {
+  const readGit = (...args: string[]) => {
+    const out = git(world.remote, ...args);
+    if (out === undefined) throw new Error(`cannot snapshot fixture remote: git ${args.join(" ")} failed`);
+    return out.toString().trim();
+  };
+  const retained = Retained.parse(world.retained);
+  const merge = retained.mergeCommit.oid;
+  const heads = new Map(readGit("for-each-ref", "--format=%(refname:strip=2)%00%(objectname)", "refs/heads/")
+    .split("\n").filter(Boolean).map((line) => {
+      const [name = "", sha = ""] = line.split("\0");
+      return [name, sha] as const;
+    }));
+  const base = heads.get(world.base);
+  if (!base) throw new Error("fixture remote has no default branch");
+  const branch_commits = Object.fromEntries([...heads].map(([name, sha]) =>
+    [name, readGit("rev-list", "--reverse", "--topo-order", sha, "--").split("\n").filter(Boolean)]));
+  const pulls: Record<string, {
+    head_sha: string; head_ref: string; head_repo: string; base_ref: string; state: string;
+    merged: boolean; title: string; body: string; merge_commit_sha?: string; merged_at?: string;
+  }> = {
+    [retained.number]: {
+      head_sha: merge, head_ref: world.branch, head_repo: world.repo, base_ref: world.base, state: "closed", merged: true,
+      merge_commit_sha: merge, merged_at: readGit("show", "-s", "--format=%cI", merge, "--"),
+      title: typeof world.retained.title === "string" ? world.retained.title : "Retained change",
+      body: typeof world.retained.body === "string" ? world.retained.body : "",
+    },
+  };
+  const commit_pulls: Record<string, number[]> = { [merge]: [retained.number] };
+  const head = world.openedBranch && heads.get(world.openedBranch);
+  if (head && world.openedBranch) {
+    pulls[world.number] = {
+      head_sha: head, head_ref: world.openedBranch, head_repo: world.repo, base_ref: world.base,
+      state: world.open ? "open" : "closed", merged: false, title: PR_TITLE, body: world.body,
+    };
+    for (const sha of readGit("rev-list", `${base}..${head}`, "--").split("\n").filter(Boolean))
+      (commit_pulls[sha] ??= []).push(world.number);
+  }
+  const request = {
+    [world.repo]: {
+      contents: "read", pull_requests: "read", installation_id: 312, default_branch: world.base,
+      branches: [...heads.keys()], branch_commits, commit_pulls, pulls,
+      commits: readGit("rev-list", "--all").split("\n").filter(Boolean),
+    },
+  };
+  const response = await fetch(`${world.githubUrl}/__fixture/repos`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
+  });
+  const body = await response.text();
+  if (response.status !== 200 || body !== '{"ok":true}')
+    throw new Error(`fixture GitHub snapshot failed: HTTP ${response.status} ${body}`);
+  return { request, status: response.status, body };
+}
+
+if (import.meta.main) {
+  const [command, file, ...rest] = Bun.argv.slice(2);
+  if (command !== "sync" || !file || rest.length) throw new Error("usage: bet2518-gh.ts sync <fixtures.json>");
+  await syncBet2518GitHub(Bet2518GitHub.parse(JSON.parse(readFileSync(file, "utf8")).bet2518));
 }

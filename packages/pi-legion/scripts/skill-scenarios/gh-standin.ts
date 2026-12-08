@@ -228,7 +228,7 @@ if (input !== undefined) {
 }
 if (prPatch && typeof sent?.body === "string") body = sent.body;
 const joined = `${as} ${args.join(" ")}`;
-const route = (fixtures.bet2518 && as === "gh" ? bet2518Route(run, args, fields, sent) : undefined)
+const route = (fixtures.bet2518 && as === "gh" ? await bet2518Route(run, args, fields, sent) : undefined)
   ?? routes.find((candidate) => new RegExp(candidate.match, "s").test(joined));
 /** Records the call with the status it exits with, then exits. */
 function exit(status: number, extra: Record<string, unknown> = {}): never {
@@ -452,8 +452,12 @@ if (route.keep === "comment") {
     list.push({ author: { login }, body: text, createdAt: at, url: made.html_url });
   output = args[0] === "pr" ? made.html_url : made;
 }
-if (body !== undefined || route.keep !== undefined)
+if (body !== undefined || route.keep !== undefined) {
+  // The stateful route already saved its PR mutation; do not overwrite it with the earlier read.
+  if (fixtures.bet2518)
+    fixtures.bet2518 = JSON.parse(readFileSync(`${run}/fixtures.json`, "utf8")).bet2518;
   writeFileSync(`${run}/fixtures.json`, JSON.stringify({ ...fixtures, routes, kept: counts }));
+}
 
 /** Prints the status line and headers `gh api -i` prints, then nothing more. */
 function include(status: number) {

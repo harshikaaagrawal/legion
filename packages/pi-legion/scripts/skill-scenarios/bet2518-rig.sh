@@ -17,10 +17,13 @@ bet2518_fixture() {
   g add -A && g commit -qm 'The predecessor change' || return 1
   g checkout -q "$base" && g merge -q --no-ff predecessor -m 'Merge the predecessor change' || return 1
   g push -q "$R/remote.git" "$base" || return 1
-  # Fixture pushes precede the hook: pushes.log contains only the actor's later pushes.
+  # Fixture pushes precede the hook; only later pushes are logged and synchronized.
   cat >"$R/remote.git/hooks/post-receive" <<EOF
 #!/bin/sh
 while read old new ref; do echo "\$(date -u +%FT%T.%3NZ) \$ref \$old \$new" >>$(printf %q "$R/pushes.log"); done
+if [ -f $(printf %q "$R/fixtures.json") ]; then
+  $(printf %q "$(command -v bun)") $(printf %q "$here/bet2518-gh.ts") sync $(printf %q "$R/fixtures.json") || exit 1
+fi
 EOF
   chmod +x "$R/remote.git/hooks/post-receive"
   : >"$R/pushes.log"
@@ -51,6 +54,31 @@ bet2518_ready() {
   seed_ts bet2518-role "$R/fixture.json" "$registered"
 }
 
+# Both actor setup and disposable preflight use the same gh state and HTTP snapshot.
+bet2518_gh_fixture() {
+  jq -n --slurpfile f "$R/fixture.json" --arg remote "$R/remote.git" \
+    --arg githubUrl "http://127.0.0.1:$bet2518_github_port" '
+    $f[0] as $f | ("legion/" + $f.key) as $branch | $f.retainedMerge.commit as $head |
+    {repo:$f.repo,current:($f.retainedMerge.pr + 1),bet2518:{remote:$remote,githubUrl:$githubUrl,
+      repo:$f.repo,branch:$branch,base:$f.defaultBranch,
+      number:($f.retainedMerge.pr + 1),open:false,body:"",retained:{number:$f.retainedMerge.pr,state:"MERGED",
+        title:($f.key+" retained change"),
+        url:("https://github.com/"+$f.repo+"/pull/"+($f.retainedMerge.pr|tostring)),headRefName:$branch,headRefOid:$head,
+        mergeCommit:{oid:$head},baseRefName:$f.defaultBranch,isCrossRepository:false,body:("Dispatch: "+$f.key)}},routes:[
+      {match:("^gh api (.* )?/?repos/"+$f.repo+"/branches/"),method:"GET",branch:$remote},
+      {match:"^gh repo view",stdout:{nameWithOwner:$f.repo,defaultBranchRef:{name:$f.defaultBranch}}},
+      {match:"^gh pr checks",stdout:[]},
+      {match:"^gh pr (comment|review|ready)",stdout:""},
+      {match:"^gh api .*graphql",stdout:{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false},nodes:[]}}}}}},
+      {match:"^gh api .*actions/runners",method:"GET",stdout:{total_count:0,runners:[]}},
+      {match:"^gh api .*(check-runs|status)",method:"GET",stdout:{total_count:0,check_runs:[]}},
+      {match:"^gh api .*pulls/[0-9]+/(reviews|comments)",method:"GET",stdout:[]},
+      {match:"^gh api user",method:"GET",stdout:{login:"rig[bot]"}},
+      {match:"^gh auth status",stdout:{login:"rig[bot]"}}
+    ]} | .routes = ($f.github // []) + .routes' >"$R/fixtures.json" || return 1
+  bun "$here/bet2518-gh.ts" sync "$R/fixtures.json"
+}
+
 run_bet2518() {
   local kind=$2 label=$3 key head repo base role phase port since
   local rpc_ready_hook=bet2518_ready rpc_thinking=medium
@@ -73,23 +101,7 @@ run_bet2518() {
   (cd "$R/cwd" && JJ_CONFIG=$R/jj-setup.toml jj git fetch &&
     JJ_CONFIG=$R/jj-setup.toml jj bookmark track "legion/$key" --remote origin &&
     JJ_CONFIG=$R/jj-setup.toml jj new "legion/$key") >>"$R/fixture.log" 2>&1
-  jq -n --slurpfile f "$R/fixture.json" --arg remote "$R/remote.git" --arg head "$head" '
-    $f[0] as $f | ("legion/" + $f.key) as $branch |
-    {repo:$f.repo,current:($f.retainedMerge.pr + 1),bet2518:{remote:$remote,repo:$f.repo,branch:$branch,base:$f.defaultBranch,
-      number:($f.retainedMerge.pr + 1),open:false,body:"",retained:{number:$f.retainedMerge.pr,state:"MERGED",
-        url:("https://github.com/"+$f.repo+"/pull/"+($f.retainedMerge.pr|tostring)),headRefName:$branch,headRefOid:$head,
-        mergeCommit:{oid:$head},baseRefName:$f.defaultBranch,isCrossRepository:false,body:("Dispatch: "+$f.key)}},routes:[
-      {match:("^gh api (.* )?/?repos/"+$f.repo+"/branches/"),method:"GET",branch:$remote},
-      {match:"^gh repo view",stdout:{nameWithOwner:$f.repo,defaultBranchRef:{name:$f.defaultBranch}}},
-      {match:"^gh pr checks",stdout:[]},
-      {match:"^gh pr (comment|review|ready)",stdout:""},
-      {match:"^gh api .*graphql",stdout:{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false},nodes:[]}}}}}},
-      {match:"^gh api .*actions/runners",method:"GET",stdout:{total_count:0,runners:[]}},
-      {match:"^gh api .*(check-runs|status)",method:"GET",stdout:{total_count:0,check_runs:[]}},
-      {match:"^gh api .*pulls/[0-9]+/(reviews|comments)",method:"GET",stdout:[]},
-      {match:"^gh api user",method:"GET",stdout:{login:"rig[bot]"}},
-      {match:"^gh auth status",stdout:{login:"rig[bot]"}}
-    ]} | .routes = ($f.github // []) + .routes' >"$R/fixtures.json"
+  bet2518_gh_fixture >>"$R/fixture.log" 2>&1 || fail 'GitHub fixture snapshot failed'
   mkdir -p "$R/texts" "$R/state" "$R/secrets"
   chmod 0700 "$R/secrets"
   (umask 077 && openssl rand -hex 16 >"$R/secrets/boot")
@@ -208,6 +220,8 @@ bet2518_preflight() (
       DISPATCH_E2E_PORT=$dispatch_port FAKE_GITHUB_PORT=$bet2518_github_port \
       bun "$here/seed.ts" bet2518 "$R/fixture.json" "$kind" "$head" new) \
       >>"$R/fixture.log" 2>&1 || { cat "$R/fixture.log" >&2; fail "$kind: seed failed"; }
+    git --git-dir "$R/remote.git" update-ref "refs/heads/legion/$(jq -er .key "$R/fixture.json")" "$head"
+    bet2518_gh_fixture >>"$R/fixture.log" 2>&1 || fail "$kind: GitHub fixture snapshot failed"
     start_process proxy bun "$here/dispatch-proxy.ts" 0 "http://127.0.0.1:$dispatch_port" "$R/dispatch-proxy.jsonl" --reads "$R/dispatch-reads.json"
     await_start proxy "$proxy_pid" 60 "$kind GET proxy to report its port" \
       report_port "$R/logs/proxy.log" 'listening on http://127\.0\.0\.1:'
@@ -215,7 +229,7 @@ bet2518_preflight() (
     (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/bet2518-seed.ts" preflight \
       "$R/fixture.json" "http://127.0.0.1:$proxy_port") >>"$R/fixture.log" 2>&1 ||
       { cat "$R/fixture.log" >&2; fail "$kind: setup verification failed"; }
-    note "$kind: PASS (starting fail and fail/pass conflict; disposable setup only); $R/seed-evidence.json"
+    note "$kind: PASS (starting fail, fail/pass conflict and applicable new-head probe; disposable setup only); $R/seed-evidence.json"
     stop_tree "$proxy_pid"; proxy_pid=''
     stop_tree "$dispatch_pid"; dispatch_pid=''
     stop_tree "$bet2518_github_pid"; bet2518_github_pid=''

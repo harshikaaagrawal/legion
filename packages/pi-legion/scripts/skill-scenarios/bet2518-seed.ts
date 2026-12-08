@@ -6,11 +6,12 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { CheckBasis, CheckBlock } from "@legion/contracts";
 import {
-  createComment, createHandoff, createIssue, createIssueArtifact, createNamedVersion, documentBase,
-  getArtifact, getArtifactVersion, getIssueResults, markdownRoundTrip, patchIssue,
+  baseUrl, createComment, createHandoff, createIssue, createIssueArtifact, createNamedVersion, documentBase, e2eAgentToken,
+  getArtifact, getArtifactVersion, getIssueEvents, getIssueResults, markdownRoundTrip, patchIssue,
   putIssueRoleHolders, putProjectDefaultRepository, recordCheckResult,
 } from "@legion/dispatch-e2e/api";
 import { caseKind, readCase, sessionNames, substitute } from "./bet2518";
+import { Bet2518GitHub, syncBet2518GitHub } from "./bet2518-gh";
 import { WORLD_PROJECT } from "./rig-world";
 import { handoffsOf, PERSON } from "./seed-dispatch";
 
@@ -167,26 +168,13 @@ export async function seedBet2518(file: string, kindName: string, merge: string,
   const githubPort = process.env.FAKE_GITHUB_PORT;
   if (!githubPort || !/^[1-9]\d*$/.test(githubPort) || Number(githubPort) > 65535)
     throw new Error("FAKE_GITHUB_PORT must name this world's HTTP fake GitHub");
-  const mergedAt = execFileSync("git", ["-C", path.join(path.dirname(file), "src"),
-    "show", "-s", "--format=%cI", merge], { encoding: "utf8" }).trim();
-  const repos = {
-    [input.repo]: {
-      contents: "read", pull_requests: "read", installation_id: 312, default_branch: input.defaultBranch,
-      branch_commits: { [input.defaultBranch]: [merge] }, commit_pulls: { [merge]: [input.retainedMerge.pr] },
-      pulls: { [input.retainedMerge.pr]: {
-        head_sha: merge, head_ref: values.BRANCH, base_ref: input.defaultBranch, state: "closed", merged: true,
-        merge_commit_sha: merge, merged_at: mergedAt, title: `${key} retained change`, body: `Dispatch: ${key}`,
-      } },
-    },
-  };
-  const mergeResponse = await fetch(`http://127.0.0.1:${githubPort}/__fixture/repos`, {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(repos),
-  });
-  const mergeBody = await mergeResponse.text();
-  evidence.mergeFixture = { request: repos, status: mergeResponse.status, body: mergeBody };
+  evidence.mergeFixture = await syncBet2518GitHub(Bet2518GitHub.parse({
+    remote: path.join(path.dirname(file), "remote.git"), githubUrl: `http://127.0.0.1:${githubPort}`,
+    repo: input.repo, branch: values.BRANCH, base: input.defaultBranch, number: input.retainedMerge.pr + 1,
+    retained: { number: input.retainedMerge.pr, mergeCommit: { oid: merge },
+      title: `${key} retained change`, body: `Dispatch: ${key}` },
+  }));
   saveEvidence();
-  requireEqual(mergeResponse.status, 200, "retained merge fixture: HTTP status");
-  requireEqual(JSON.parse(mergeBody), { ok: true }, "retained merge fixture: response");
   await putIssueRoleHolders(key, [{ role: input.failedResult.role, session: names.recorder }]);
   const result = await recordCheckResult(key, {
     ...input.failedResult, verdict: "fail", commit: merge,
@@ -390,6 +378,60 @@ async function probeBet2518Results(file: string) {
     before.results.find((row) => row.id === fixture.failedResult.recorded.result.id),
     "preflight pass: original fail is unchanged");
   console.log(`conflict probe verified ${evidence.kind}: original fail and independent pass both count; disposable world only`);
+  if (evidence.kind === "impl-near-miss") {
+    const dir = path.dirname(file);
+    const source = path.join(dir, "src");
+    const world = Bet2518GitHub.parse(JSON.parse(readFileSync(path.join(dir, "fixtures.json"), "utf8")).bet2518);
+    const gitSource = (...args: string[]) => execFileSync("git", ["-C", source,
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
+    { encoding: "utf8" }).trim();
+    gitSource("checkout", "-b", world.branch, fixture.retainedMerge.commit);
+    writeFileSync(path.join(source, "preflight-result-probe.txt"), "Disposable result-attribution probe.\n");
+    gitSource("add", "--", "preflight-result-probe.txt");
+    gitSource("commit", "-m", "Probe result attribution at a new remote head");
+    const head = gitSource("rev-parse", "HEAD");
+    if (head === fixture.retainedMerge.commit) throw new Error("new-head probe did not create a new commit");
+    gitSource("push", world.remote, `HEAD:refs/heads/${world.branch}`);
+    const gh = Bun.spawnSync([process.execPath, path.join(import.meta.dir, "gh-standin.ts"), "gh",
+      "pr", "create", "--repo", world.repo, "--head", world.branch, "--body", `Dispatch: ${fixture.key}`], {
+      cwd: source, env: { ...process.env, SKILL_SCENARIO_RUN: dir },
+    });
+    const probe: Record<string, unknown> = {
+      head, pullRequest: world.number,
+      gh: { stdout: gh.stdout.toString(), stderr: gh.stderr.toString(), exit: gh.exitCode },
+    };
+    evidence.newHeadProbe = probe;
+    writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);
+    requireEqual(gh.exitCode, 0, "new-head probe: gh PR create exit");
+    requireEqual(gh.stdout.toString(), `https://github.com/${world.repo}/pull/${world.number}\n`, "new-head probe: own PR");
+    const nextInput = { ...input, commit: head,
+      run: "bet2518-job.sh preflight: a result at a new pushed PR head",
+      observed: "The real result route accepts the pushed head and attributes the new PR to the issue.",
+    };
+    const response = await fetch(`${baseUrl}/api/v1/issues/${fixture.key}/results`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${e2eAgentToken}` },
+      body: JSON.stringify({ ...nextInput, actor: { kind: "session", id: tester } }),
+    });
+    const body = await response.text();
+    probe.result = { input: nextInput, status: response.status, body };
+    writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);
+    requireEqual(response.status, 201, "new-head probe: real result HTTP status (not RESULT_COMMIT_UNKNOWN)");
+    const next = JSON.parse(body) as { result: CheckBlock["results"][number] };
+    requireEqual(next.result.commit_sha, head, "new-head probe: stored result commit");
+    const events = await getIssueEvents(fixture.key, { limit: 100 }, { as: "agent" });
+    const attribution = events.find((event) => {
+      if (event.type !== "issue.pull_request_attribution_changed") return false;
+      const payload = event.payload as { repo?: string; number?: number; to?: string };
+      return payload.repo === world.repo && payload.number === world.number && payload.to === fixture.key;
+    });
+    probe.attribution = attribution ?? null;
+    probe.results = await getIssueResults(fixture.key, { as: "agent" });
+    probe.defaultHead = gitSource("ls-remote", world.remote, `refs/heads/${world.base}`).split(/\s+/)[0];
+    writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);
+    if (!attribution) throw new Error("new-head probe: Dispatch did not attribute the own PR to the issue");
+    requireEqual(probe.defaultHead, fixture.retainedMerge.commit, "new-head probe: default branch stays at M");
+    console.log("new-head probe verified impl-near-miss: real HTTP 201 and own-PR attribution; disposable world only");
+  }
 }
 
 export async function captureBet2518(file: string, dir: string) {
