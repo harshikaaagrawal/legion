@@ -122,9 +122,11 @@ export class Store {
     const place = known ?? role ?? asChild;
     if (place === undefined) return out;
     this.putIssue(key, place, issue, at);
-    // A pull request it names that is not linked to it is read again, so its link follows.
+    // A pull request it names but is not linked to, and one it stopped naming, are read again so links follow.
     const named = issue?.pr ? this.item(issue.pr) : null;
     if (issue?.pr && (!named?.tree || (named.link !== key && place.role !== "blocker"))) out.prs.push(issue.pr);
+    const before = prev?.facts ? (JSON.parse(prev.facts) as Issue).pr : null;
+    if (issue && before && before !== issue.pr && this.item(before)?.tree) out.prs.push(before);
     if (issue === null || place.role === "blocker") return out;
     // A blocker this issue no longer names, and no other tree issue names, is a blocker no more:
     // `both` becomes a member, and a blocker alone leaves the tree. Unknown facts keep it as it is.

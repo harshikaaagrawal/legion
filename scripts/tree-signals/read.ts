@@ -25,10 +25,7 @@ export interface Issue {
   seenAt?: string;
 }
 /** An issue's place: a tree issue, a blocker of one, or both (a child also named in `blocked_by`). */
-export interface Role {
-  tree: string;
-  role: "member" | "blocker" | "both";
-}
+export interface Role { tree: string; role: "member" | "blocker" | "both" }
 export interface PrRaw {
   key: string;
   repo: string;
@@ -59,11 +56,7 @@ export interface PrRaw {
   /** The push to the base that made this read: a conflict it shows began at that push. */
   basePushAt?: string;
 }
-export interface Merge {
-  key: string;
-  tree: string;
-  mergedAt: string;
-}
+export interface Merge { key: string; tree: string; mergedAt: string }
 export interface Snapshot {
   at: string;
   issues: Map<string, Issue>;

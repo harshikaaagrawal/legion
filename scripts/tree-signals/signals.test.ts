@@ -288,13 +288,16 @@ test("a query whose cost was estimated low cannot take the hour past 300 points"
   done();
 });
 
-test("an issue that comes to name a tracked PR has that PR read again, so its link follows", async () => {
+test("an issue that comes to name a tracked PR, or moves its pull request away from one, has that PR read again", async () => {
   const { store, done } = scratch();
   store.applyIssues(new Map([["INFRA-7", issueOf("INFRA-7")], ["INFRA-8", issueOf("INFRA-8")]]), new Map([["INFRA-7", member("T-1")], ["INFRA-8", member("T-1")]]), new Set(), at(0));
   store.applyPrs([raw({ headRef: "INFRA-8" })], [], at(1));
   const out = await store.applyIssue("INFRA-7", issueOf("INFRA-7", { pr: "o/r#1" }), at(2), async () => null);
   store.applyPrs([raw({ headRef: "INFRA-8" })], [], at(3));
   expect([out.prs, store.item("o/r#1")?.link]).toEqual([["o/r#1"], "INFRA-7"]);
+  const moved = await store.applyIssue("INFRA-7", issueOf("INFRA-7", { pr: "o/r#2" }), at(4), async () => null);
+  store.applyPrs([raw({ headRef: "INFRA-8", seenAt: at(5) })].filter((p) => moved.prs.includes(p.key)), [], at(5)); // one event pass
+  expect([moved.prs, store.item("o/r#1")?.link]).toEqual([["o/r#2", "o/r#1"], "INFRA-8"]);
   done();
 });
 
