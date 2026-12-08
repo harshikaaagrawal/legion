@@ -442,7 +442,7 @@ func (l Locking) Census(ctx context.Context, conn *pgx.Conn, migrations []Migrat
 			entry.exemptionVoided = fmt.Sprintf("its statements are only %s, which would exempt it from the limit, but %s them", kinds, runsCode)
 		}
 		if migration.NonTransactional {
-			if _, err := concurrentIndexOf(classified.statements); err == nil {
+			if index, err := concurrentIndexOf(classified.statements); err == nil && !index.Drop {
 				if runsCode == "" {
 					entry.ConcurrentIndex = true
 				} else {

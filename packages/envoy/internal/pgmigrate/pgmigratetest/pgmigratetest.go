@@ -158,8 +158,9 @@ func CheckTouchedTablesAreKnown(fsys fs.FS, dir string) error {
 // CheckTouchedTablesAgainstLocks applies every migration of the set in fsys, in version order and
 // each in its declared execution mode, on conn's database. Transactional migrations are checked
 // against pg_locks before commit: the tables CensusTables reads must be what they lock above
-// ACCESS SHARE, with index locks counted as their table. A concurrent build releases those locks
-// before returning, so its actual index target is read from the catalog at ddl_command_end.
+// ACCESS SHARE, with index locks counted as their table. Concurrent operations release those
+// locks before returning: builds expose their actual catalog target at ddl_command_end, and
+// drops are identified by the index OIDs removed from the pre-operation catalog snapshot.
 // Only preexisting tables count: a newly created table holds no row or other session's lock.
 // Two ways to fail:
 //
@@ -215,8 +216,8 @@ func auditMigrationLocks(ctx context.Context, conn *pgx.Conn, migration pgmigrat
 			named[table.Name] = true
 		}
 	}
-	// A concurrent build releases its table locks before ddl_command_end. For that single
-	// statement, audit the index's actual catalog target instead of claiming to observe locks.
+	// Concurrent index operations release their table locks before returning. Audit their actual
+	// created or removed index targets independently of the census's SQL-name extraction.
 	query := `
 		select coalesce(i.indrelid, l.relation), l.mode
 		from pg_locks l left join pg_index i on i.indexrelid = l.relation
@@ -225,6 +226,7 @@ func auditMigrationLocks(ctx context.Context, conn *pgx.Conn, migration pgmigrat
 	var tx pgx.Tx
 	if migration.NonTransactional {
 		if _, err := conn.Exec(ctx, `create temp table pgmigrate_audit_locks (relation oid, mode text);
+			create temp table pgmigrate_audit_indexes as select indexrelid, indrelid from pg_index;
 			create function pg_temp.pgmigrate_audit_locks() returns event_trigger language plpgsql as $body$
 			begin insert into pgmigrate_audit_locks
 				select i.indrelid, 'IndexTarget' from pg_event_trigger_ddl_commands() d
@@ -234,9 +236,14 @@ func auditMigrationLocks(ctx context.Context, conn *pgx.Conn, migration pgmigrat
 			execute function pg_temp.pgmigrate_audit_locks()`); err != nil {
 			return fmt.Errorf("migration %s: install concurrent lock audit: %w", migration.Name, err)
 		}
-		defer conn.Exec(ctx, "drop event trigger pgmigrate_audit_locks; drop function pg_temp.pgmigrate_audit_locks(); drop table pgmigrate_audit_locks")
+		defer conn.Exec(ctx, "drop event trigger pgmigrate_audit_locks; drop function pg_temp.pgmigrate_audit_locks(); drop table pgmigrate_audit_locks; drop table pgmigrate_audit_indexes")
 		if err := pgmigrate.ExecNonTransactional(ctx, conn, migration, nil); err != nil {
 			return err
+		}
+		if _, err := conn.Exec(ctx, `insert into pgmigrate_audit_locks
+			select prior.indrelid, 'IndexTarget' from pgmigrate_audit_indexes prior
+			where not exists (select 1 from pg_index current where current.indexrelid = prior.indexrelid)`); err != nil {
+			return fmt.Errorf("migration %s: read removed index targets: %w", migration.Name, err)
 		}
 		query = "select relation, mode from pgmigrate_audit_locks"
 	} else {

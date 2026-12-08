@@ -251,9 +251,8 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 					continue
 				}
 				t.Logf("%s lock on existing relation %s: %s", name, rel, mode)
-				if heldRelations[rel] && mode == "AccessExclusiveLock" {
-					t.Errorf("%s took AccessExclusiveLock on %s, a relation of the held list",
-						name, rel)
+				if err := heldRelationLockError(name, rel, mode, heldRelations); err != nil {
+					t.Error(err)
 				}
 				aboveRead[rel] = append(aboveRead[rel], mode)
 			}
@@ -282,6 +281,40 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 		}
 	}
 
+	t.Run("plain index drop control", func(t *testing.T) {
+		const name = "plain-drop-control"
+		if _, err := runnerConn.Exec(ctx, "create index held_policy_control on embeddings(id)"); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := runnerConn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, "drop index held_policy_control"); err != nil {
+			t.Fatal(err)
+		}
+		locks, err := readRelationLocks(runnerPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refusal error
+		for _, mode := range locks["embeddings"] {
+			if err := heldRelationLockError(name, "embeddings", mode, heldRelations); err != nil {
+				refusal = err
+			}
+		}
+		if refusal == nil || !strings.Contains(refusal.Error(), name) || !strings.Contains(refusal.Error(), "embeddings") {
+			t.Fatalf("plain DROP control was not refused by name: locks=%v refusal=%v", locks, refusal)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runnerConn.Exec(ctx, "drop index held_policy_control"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	for _, m := range pending {
 		stem := strings.TrimSuffix(m.Name, ".up.sql")
 		wantAbove, hasWant := wantAboveAccessRead[stem]
@@ -307,12 +340,16 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 			continue
 		}
 
-		// A non-transactional migration builds its index concurrently. A third connection holds
-		// ROW EXCLUSIVE on every table pgmigrate.TouchedTables names for the migration, so the
-		// build waits on that transaction after it takes its own lock. The test reads pg_locks
-		// from db.Pool while the build waits, then releases the holder and waits for the
-		// migration to finish.
-		tables := pgmigrate.TouchedTables(m.SQL)
+		// Concurrent index operations wait on this holder without taking ACCESS EXCLUSIVE.
+		// Resolve index drops through the catalog; their SQL names an index, not its table.
+		touched, err := pgmigrate.CensusTables(ctx, db.Pool, m.SQL)
+		if err != nil {
+			t.Fatalf("resolve tables for non-transactional migration %s: %v", m.Name, err)
+		}
+		var tables []string
+		for _, table := range touched {
+			tables = append(tables, table.Name)
+		}
 		if len(tables) == 0 {
 			t.Fatalf("non-transactional migration %s names no table to lock", m.Name)
 		}
@@ -408,4 +445,11 @@ func readOlderMigrations(t *testing.T, path string) map[string]string {
 		older[name] = sum
 	}
 	return older
+}
+
+func heldRelationLockError(name, relation, mode string, held map[string]bool) error {
+	if held[relation] && mode == "AccessExclusiveLock" {
+		return fmt.Errorf("%s took AccessExclusiveLock on %s, a relation of the held list", name, relation)
+	}
+	return nil
 }

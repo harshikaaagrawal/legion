@@ -781,17 +781,17 @@ func TestConcurrentIndexKeepsEachRefusal(t *testing.T) {
 		{
 			name:    "no statement",
 			sql:     marker + "-- only a comment\n",
-			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS statement",
+			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement",
 		},
 		{
 			name:    "two statements",
 			sql:     marker + "create index concurrently if not exists i on t (a); select 1;",
-			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS statement",
+			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement",
 		},
 		{
 			name:    "not an IndexStmt",
 			sql:     marker + "create table t (a int)",
-			wantErr: "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS",
+			wantErr: "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS",
 		},
 		{
 			name:      "unique index refused before concurrently",

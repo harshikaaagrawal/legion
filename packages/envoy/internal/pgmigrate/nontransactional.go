@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	pg_query "github.com/pganalyze/pg_query_go/v6"
 )
 
 type indexStatement struct {
@@ -14,16 +15,16 @@ type indexStatement struct {
 	Concurrent  bool
 	IfNotExists bool
 	Unique      bool
+	Drop        bool
 	Relation    struct {
 		Relname    string
 		Schemaname string
 	}
 }
 
-// concurrentIndex accepts exactly one idempotent, non-unique concurrent index build. A UNIQUE
-// build validates existing rows and must not receive this mode's census size exception. Keeping
-// this mode idempotent makes a successful statement safe to repeat if recording its version
-// fails: unlike a transactional migration, the statement and version cannot commit atomically.
+// concurrentIndex accepts one idempotent concurrent index build or drop. A UNIQUE build
+// validates existing rows and must not receive this mode's census size exception. Idempotency
+// permits retry when the statement succeeds but its separate version record fails.
 func concurrentIndex(sql string) (indexStatement, error) {
 	tree, err := parseTree(sql)
 	if err != nil {
@@ -41,19 +42,36 @@ func concurrentIndexParseError(err error) error {
 	return fmt.Errorf("parse non-transactional migration: %w", err)
 }
 
-// concurrentIndexOf reads the one CREATE INDEX CONCURRENTLY IF NOT EXISTS of a non-transactional
-// migration from its already-parsed statements, which the census parsed once for the whole
-// migration. It refuses, in this order: a count other than one; a statement that is not an
-// IndexStmt; a UNIQUE index, refused before the flags, keeping the fields read; and a build without
-// CONCURRENTLY, without IF NOT EXISTS, or with no index name or no table name.
+// concurrentIndexOf reads one concurrent index operation from already-parsed statements.
+// Builds must be non-unique and have IF NOT EXISTS. Drops require IF EXISTS, one index name
+// and RESTRICT semantics. Every other statement or multi-statement file is refused.
 func concurrentIndexOf(statements []statement) (indexStatement, error) {
 	var index indexStatement
 	if len(statements) != 1 {
-		return index, errors.New("non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS statement")
+		return index, errors.New("non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement")
+	}
+	if drop := statements[0].tree.GetDropStmt(); drop != nil {
+		if drop.GetRemoveType() != pg_query.ObjectType_OBJECT_INDEX || !drop.GetConcurrent() ||
+			!drop.GetMissingOk() || drop.GetBehavior() != pg_query.DropBehavior_DROP_RESTRICT || len(drop.GetObjects()) != 1 {
+			return index, errors.New("non-transactional drop must be DROP INDEX CONCURRENTLY IF EXISTS with one index and no CASCADE")
+		}
+		parts := drop.GetObjects()[0].GetList().GetItems()
+		if len(parts) < 1 || len(parts) > 2 {
+			return index, errors.New("non-transactional drop must name one index, optionally schema-qualified")
+		}
+		index.Idxname = parts[len(parts)-1].GetString_().GetSval()
+		if len(parts) == 2 {
+			index.Relation.Schemaname = parts[0].GetString_().GetSval()
+		}
+		if index.Idxname == "" {
+			return index, errors.New("non-transactional drop must name one index")
+		}
+		index.Drop, index.Concurrent = true, true
+		return index, nil
 	}
 	build := statements[0].tree.GetIndexStmt()
 	if build == nil {
-		return index, errors.New("non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS")
+		return index, errors.New("non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS")
 	}
 	index.Idxname = build.GetIdxname()
 	index.Concurrent = build.GetConcurrent()
@@ -77,16 +95,14 @@ func ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migration Migrati
 	return Locking{}.ExecNonTransactional(ctx, conn, migration, signIn)
 }
 
-// ExecNonTransactional runs a marked, single concurrent index build on an idle connection.
-// It takes no first lock: a concurrent index build cannot run inside a transaction that holds one.
-// Its own lock waits, and the drop's below, run under l's IndexBuildTimeout (IndexBuildLockTimeout
-// says why), which it sets for the session once the session is pinned (PinSession).
-// Its caller must hold the runner's session-level advisory lock until the version is recorded,
-// then close the connection: the build and that record cannot be one transaction. A build that
-// failed, or one still running, leaves an INVALID index of the migration's own name on the
-// migration's own table; the next attempt drops that leftover with DROP INDEX CONCURRENTLY and
-// builds the index again, so a timed-out or killed build does not stop every later boot. A
-// relation of that name that is not an index on the target table is refused instead, because the
+// ExecNonTransactional runs one marked concurrent index build or drop on an idle connection.
+// It takes no first lock: neither operation can run inside a transaction that holds one.
+// Both operations use l's IndexBuildTimeout and the session settings below. The caller holds
+// its session-level advisory lock until the separate version record commits, then closes
+// the connection. A build's own INVALID leftover is dropped before rebuilding; a concurrent
+// drop instead repeats its idempotent statement, which also finishes dropping an INVALID
+// index left by an interrupted drop.
+// A build refuses a relation of its name that is not an index on its target table, because the
 // runner did not build it and IF NOT EXISTS would skip over it.
 // The session takes the settings that Pin gives Exec's transaction (PinSession): lock_timeout at
 // l's Timeout, which the build's own lock_timeout then replaces, the text settings
@@ -96,7 +112,7 @@ func ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migration Migrati
 // IndexBuildMaintenanceWorkMem or the session's own, whichever is larger, and with
 // max_parallel_maintenance_workers at 0 (indexBuildMemory), which IndexBuildMaintenanceWorkMem
 // says why. Each takes its value whatever the session, a connection option or a database default
-// set. Each of the nine is read first and given its
+// set. Each changed setting is read first and given its
 // value back on return, under diagnosisCleanupTimeout on l's Clock, so a caller that pinned the
 // session before it (PinSession) has the pinned values on return too, lock_timeout at l's Timeout
 // among them, whatever the build's own code set. The same lock watch diagnoses failures, the
@@ -128,7 +144,9 @@ func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migra
 	for _, s := range pinned {
 		names = append(names, s.name)
 	}
-	names = append(names, "maintenance_work_mem", "max_parallel_maintenance_workers")
+	if !index.Drop {
+		names = append(names, "maintenance_work_mem", "max_parallel_maintenance_workers")
+	}
 	// The restore below picks session_authorization and role out by name and gives each back as its
 	// own statement, in the order resetSettings lists them, before the rest go back in one select.
 	// The restore is deferred before the session is pinned, so a pin that fails after one of its
@@ -169,7 +187,10 @@ func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migra
 	// caller's values back.
 	build, args := setConfig(false, []setting{{"lock_timeout", l.indexBuildTimeoutSetting()}})
 	if _, err := conn.Exec(ctx, build, args...); err != nil {
-		return fmt.Errorf("migration %s: set the index build's lock_timeout: %w", migration.Name, err)
+		return fmt.Errorf("migration %s: set concurrent index lock_timeout: %w", migration.Name, err)
+	}
+	if index.Drop {
+		return l.execWatched(ctx, conn, migration, signIn)
 	}
 	if _, err := conn.Exec(ctx, indexBuildMemory, IndexBuildMaintenanceWorkMem); err != nil {
 		return fmt.Errorf("migration %s: set the index build's maintenance_work_mem and workers: %w", migration.Name, err)
