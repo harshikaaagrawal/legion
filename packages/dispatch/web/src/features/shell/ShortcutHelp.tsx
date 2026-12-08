@@ -9,42 +9,16 @@ import {
   kbdHint,
   textMutedOnSurface,
 } from "../../theme/shell-classes";
-import {
-  ALT_KEY_LABEL,
-  type KeyBindingDescription,
-  type KeymapScope,
-  MOD_KEY_LABEL,
-} from "./keymap";
+import { type KeyBindingDescription, type KeymapScope, keyTokens } from "./keymap";
 import { useCloseOnNavigation, useDialog } from "./useDialog";
-
-const KEY_GLYPHS: Record<string, string> = {
-  Alt: ALT_KEY_LABEL,
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  Escape: "Esc",
-};
-
-/** Each step of a chord as shown (`$mod+k` → `⌘+k`), keyed by its position so `g g` renders twice. */
-function keyTokens(keys: string): { key: string; token: string }[] {
-  return keys
-    .trim()
-    .split(/\s+/)
-    .map((combo, position) => ({
-      key: `${position}:${combo}`,
-      token: combo
-        .split("+")
-        .map((part) => (part === "$mod" ? MOD_KEY_LABEL : (KEY_GLYPHS[part] ?? part)))
-        .join("+"),
-    }));
-}
 
 /** Every scope's heading in `?`; the compiler checks this record covers `KeymapScope`. */
 export const SCOPE_LABELS: Record<KeymapScope, string> = {
   "agent-live": "Agent workspace",
   agents: "Agents",
+  answers: "Answered by you",
   architecture: "Architecture",
+  ask: "Ask card",
   board: "Board",
   delivery: "Delivery",
   dialog: "Dialog",
@@ -56,14 +30,17 @@ export const SCOPE_LABELS: Record<KeymapScope, string> = {
 };
 
 /**
- * Section order in `?`: the shell's own scope, then page scopes outermost first, then dialogs.
- * Registration order would do, except React runs child layout effects first, so a page that
- * mounts straight into its Board would list `board` above `project`.
+ * Section order in `?`: the ask card's keys first, since a card in hand is what the reader acts
+ * on and its scope takes a key before any other; then the shell's own scope, then page scopes
+ * outermost first, then dialogs. Registration order would do, except React runs child layout
+ * effects first, so a page that mounts straight into its Board would list `board` above
+ * `project`.
  *
  * A scope left out here is drawn nowhere, which no type catches: `ShortcutHelp.test.tsx` holds
  * this list to the scopes `SCOPE_LABELS` names.
  */
 export const SCOPE_ORDER: readonly KeymapScope[] = [
+  "ask",
   "global",
   "project",
   "architecture",
@@ -73,6 +50,7 @@ export const SCOPE_ORDER: readonly KeymapScope[] = [
   "inbox",
   "agents",
   "agent-live",
+  "answers",
   "delivery",
   "dialog",
 ];
@@ -259,8 +237,12 @@ export function KeyHints({ keys }: { keys: readonly string[] }): ReactNode {
       {keys.map((chord, alternative) => (
         <span className="flex items-center gap-1" key={chord}>
           {alternative === 0 ? null : <span className={`text-xs ${textMutedOnSurface}`}>or</span>}
-          {keyTokens(chord).map(({ key, token }) => (
-            <kbd className={kbdClass} key={key}>
+          {keyTokens(chord).map((token, position) => (
+            <kbd
+              className={kbdClass}
+              // biome-ignore lint/suspicious/noArrayIndexKey: a chord can repeat a key (g g), and its place tells the two apart.
+              key={`${position}:${token}`}
+            >
               {token}
             </kbd>
           ))}

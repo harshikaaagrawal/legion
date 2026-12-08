@@ -51,10 +51,11 @@
 // that head up until the pull request's next event.
 //
 // An object read from GitHub maps through contracts.GithubCIObservation, the mapping the webhook's
-// own body goes through, so a read over a run the listener already recorded changes nothing: the
-// observation is the one the webhook made, and cistore's write applies an unchanged observation
-// as no change. Reads write with a cistore writer, which binds the listener's bucket and creates
-// none (cistore.OpenWriter), so one record per head is shared by both processes.
+// own body goes through, so a read over a run the listener already recorded changes nothing,
+// except to restore App metadata an earlier writer dropped. Restoring only that metadata writes
+// the record without re-arming the head or changing its quiet period. Reads write with a cistore
+// writer, which binds the listener's bucket and creates none (cistore.OpenWriter), so one record
+// per head is shared by both processes.
 //
 // Where the token a read holds for a repository holds Commit statuses, it reads the commit
 // statuses of the head as well. Each status in success, failure or error is mapped through

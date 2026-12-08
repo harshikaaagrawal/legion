@@ -599,13 +599,13 @@ func TestADigitFreeAccessKeyIdWhereAProviderVariableGoesIsNeverPrinted(t *testin
 }
 
 // A token pasted where a file boot reads goes, `instructions` (the daemon's and the controller's),
-// a hook's `prompt_file`, a role's `prompt_file`, or the `instructions` of a project's memory block
-// or of a variant, loads, since the loader reads none of those files, and the read is refused
-// naming the key, never the
-// path nor the read's error, which repeats it; a token pasted where a hook's name goes is named by
-// the hook's place, while the path beside it, written in a path's shape, is named; and a token an
-// experiment and its variant take as their names is named by neither in the read of the variant's
-// file. It reads the refusal's text for each 8-character piece of the token, as
+// `plan_guidance`, a hook's `prompt_file`, a role's `prompt_file`, or the `instructions` of a
+// project's memory block or of a variant, loads, since the loader reads none of those files, and
+// the read is refused naming the key, never the path nor the read's error, which repeats it; a
+// token pasted where a hook's name goes is named by the hook's place, while the path beside it,
+// written in a path's shape, is named; and a token an experiment and its variant take as their
+// names is named by neither in the read of the variant's file. It reads the refusal's text for
+// each 8-character piece of the token, as
 // TestATokenThatFitsTheRoleGrammarIsNeverPrinted does.
 func TestATokenWhereABootReadFileGoesIsNeverPrinted(t *testing.T) {
 	hook := func(name, promptFile string) string {
@@ -651,6 +651,10 @@ func TestATokenWhereABootReadFileGoesIsNeverPrinted(t *testing.T) {
 				_, err := loadedConfig(t, minimalFile+"instructions: "+token.text+"\n").ReadInstructions()
 				return err
 			}, place: "instructions names a file that could not be read: it does not exist"},
+			"plan_guidance": {read: func(t *testing.T) error {
+				_, err := loadedConfig(t, minimalFile+"plan_guidance: "+token.text+"\n").ReadPlanGuidance()
+				return err
+			}, place: "plan_guidance names a file that could not be read: it does not exist"},
 			"a hook's prompt_file": {read: func(t *testing.T) error {
 				_, err := ReadHookPrompt(0, loadedConfig(t, hook("nudge", token.text)).Hooks[0])
 				return err
@@ -690,6 +694,14 @@ func TestATokenWhereABootReadFileGoesIsNeverPrinted(t *testing.T) {
 				occupied(t, DeploymentInstructionsCopy(stateDir))
 				return WriteDeploymentInstructions([]byte("Look first.\n"), stateDir, "DEMO")
 			}, place: "write the deployment instructions' copy in the state directory: "},
+			"the state directory of the plan guidance's copy": {read: func(t *testing.T) error {
+				return WritePlanGuidance([]byte("Look first.\n"), filepath.Join(blocked(t), token.text), "DEMO")
+			}, place: "create the state directory: "},
+			"the plan guidance's copy": {read: func(t *testing.T) error {
+				stateDir := filepath.Join(t.TempDir(), token.text)
+				occupied(t, PlanGuidanceCopy(stateDir))
+				return WritePlanGuidance([]byte("Look first.\n"), stateDir, "DEMO")
+			}, place: "write the plan guidance's copy in the state directory: "},
 			"the state directory of the copy of a variant the token names": {read: func(t *testing.T) error {
 				experiment, variant := declared(t, "{"+token.text+": {variants: [{name: "+token.text+", instructions: /etc/legion/x.md}]}}")
 				return WriteVariantInstructions([]byte("Look first.\n"), blocked(t), "DEMO", experiment, variant)

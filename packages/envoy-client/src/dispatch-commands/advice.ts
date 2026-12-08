@@ -79,9 +79,9 @@ export function movedApprovalDocuments<
  *
  * A carried review is Dispatch's own bookkeeping of an earlier approval, so its line says so and
  * prints no reason: the stored reason is Dispatch's sentence, its time is when Dispatch recorded
- * the carry, and the version it names is the one the carry's reason names, which is the version
- * the person read. `carried_from_version` is set on a carried review and on no other, so it is
- * what tells the two apart.
+ * the carry, and the version it names is the one Dispatch recorded on the carry (the review's
+ * `carries_version`), which is the version the person read. `carried_from_version` is set on a
+ * carried review and on no other, whatever a reason says, so it is what tells the two apart.
  */
 export function standingReviewLines(advice: WriteAdvice | undefined): string[] {
   const review = advice?.standing_review;

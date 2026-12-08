@@ -2,7 +2,8 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { NavigationType, useLocation, useNavigationType } from "react-router-dom";
 
 import { firstFocusableIn, focusableIn } from "../../components/focus-place";
-import { DIALOG_SCOPE, useKeymap, useKeymapScope } from "./keymap";
+import { selectionBarKeys } from "../threads/quote-reply";
+import { DIALOG_SCOPE, type KeyBinding, useKeymap, useKeymapScope } from "./keymap";
 
 /** Below Tailwind's `xl`: the margin is a sheet and the sidebar a drawer. The exact inverse of the
  *  `xl:` classes, which is how Tailwind writes `max-xl:`, and in `rem` for `MD_VIEWPORT_QUERY`'s
@@ -243,8 +244,17 @@ export interface DialogHandle<T extends HTMLElement> {
  * control outside the dialog. While open it pushes the
  * `dialog` keymap scope, which masks every page and global binding, and registers Escape there
  * for the innermost open dialog, whatever element holds focus; a descendant that owns its Escape
- * (the margin Composer dismissing its picker) stops propagation before the dispatcher sees it.
- * Tab trapping listens on the container.
+ * (the margin Composer dismissing its picker) stops propagation before the dispatcher sees it,
+ * and one whose Escape is a binding of the `dialog` scope (the Inbox drawer's way back to a row)
+ * takes the key first, the close being that scope's `fallback`. Tab trapping listens on the
+ * container.
+ *
+ * The selected words' bar (`threads/SelectedWordsBar.tsx`) is drawn over words selected in a
+ * dialog as it is over the page's, with Quote reply `q` and Define `d` beside its buttons, and
+ * the page's bindings of those keys are masked here: so the innermost open dialog registers them
+ * in its own scope for the words selected inside it, as fallbacks under any binding of the scope
+ * that takes the key first (the Inbox drawer's own, an ask card's).
+ *
  * At close, an open dialog holding focus keeps it and can take over the saved target.
  * Otherwise focus goes to the caller's override, if given, or back to the element that held
  * it at open (or the target another dialog handed it). Where that element has gone, focus
@@ -273,12 +283,32 @@ export function useDialog<T extends HTMLElement>({
           {
             effect: "moves the reader",
             id: "dialog.close",
+            // The last step of the scope's Escape: what the dialog holds takes the key first.
+            fallback: true,
             inEditable: true,
             keys: "Escape",
             label: "Close dialog",
             run: () => onCloseRef.current(),
             when: () => innermostOpenDialog() === containerRef.current,
           },
+          ...selectionBarKeys().map(
+            (binding): KeyBinding => ({
+              ...binding,
+              fallback: true,
+              when: () => {
+                const container = containerRef.current;
+                const selection = window.getSelection();
+                return (
+                  container !== null &&
+                  innermostOpenDialog() === container &&
+                  selection !== null &&
+                  selection.rangeCount > 0 &&
+                  container.contains(selection.getRangeAt(0).commonAncestorContainer) &&
+                  binding.when?.() !== false
+                );
+              },
+            })
+          ),
         ]
       : []
   );

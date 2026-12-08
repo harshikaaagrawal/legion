@@ -22,8 +22,8 @@ import (
 // edits route refuses a batch whose result drops a block an open ask points at (R5 of
 // dispatch://INFRA-1520), and the editor is the seam R5 exempts. The service reads Identity to
 // admit a socket, and connectBrowserPeer dials with an X-Dispatch-User header, so a nil one
-// would admit no peer.
-func blockAskHandlerWithDocuments(t *testing.T) (http.Handler, *store.Store, *docs.Service) {
+// would admit no peer. Each adjust changes the Deps input (newInteractionServer).
+func blockAskHandlerWithDocuments(t *testing.T, adjust ...func(*DepsInput)) (http.Handler, *store.Store, *docs.Service) {
 	t.Helper()
 	var documentService *docs.Service
 	handler, database := newInteractionHandler(t, func(database *store.Store) docs.API {
@@ -32,7 +32,7 @@ func blockAskHandlerWithDocuments(t *testing.T) (http.Handler, *store.Store, *do
 		})
 		t.Cleanup(func() { _ = documentService.Shutdown(context.Background()) })
 		return documentService
-	})
+	}, adjust...)
 	return handler, database, documentService
 }
 

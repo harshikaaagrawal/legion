@@ -130,7 +130,7 @@ The one Bun package that does not is the fixture package itself, whose tests imp
   `nativesCache` in `packages/daemon/internal/testbin/natives.go` computes that same path with `os.UserCacheDir` and `OMPHome` hardlinks out of it, so moving the Bun side alone would split a cache that exists to be shared by both languages and either fills for the other.
   Where the test's `TMPDIR` is on another filesystem than that cache, as on a dev box whose `TMPDIR` is on a data disk, `link(2)` fails with `EXDEV` and both sides' `linkTree` puts a symlink to the cached file in the HOME instead:
   the pin loads its native through it and writes nothing there, so the result of a test does not depend on where the machine puts the two.
-  The Go build and module caches of the `go run` in `runDaemonPane` (`packages/pi-legion/scripts/skill-scenarios/daemon-pane.ts`) stay for the same reason:
+  The Go build and module caches of the `go run` and the `go test -c` in `goInDaemonModule` (`packages/pi-legion/scripts/skill-scenarios/daemon-pane.ts`) stay for the same reason:
   CI's `pi-legion` job restores `~/.cache/go-build` and `~/go/pkg/mod`, keyed `go-daemon-<runner os>-<runner arch>-go<version>`, before it runs that scenario (`.github/workflows/ci-job-pi-legion.yaml`).
   Those of `scripts/e2e/lib/held-port.test.ts` stay there too, although the `test` job that runs it restores no Go cache now that the daemon's Go suite is `daemon-go`'s.
   The condition is the rename: `fillNativesCache` in `packages/pi-shared/test/omp-natives.ts` renames a directory inside the cache root.

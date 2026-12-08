@@ -161,6 +161,7 @@ var listenerSubscribe = []string{"_INBOX.>", "notifications.role.> envoy-listene
 var listenerDeny = []string{"notifications.dispatch.>", "notifications.github.>"}
 
 func TestListenerPermissions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish:   core.Rules{Allow: listenerPublish, Deny: listenerDeny},
 		Subscribe: core.Rules{Allow: listenerSubscribe},
@@ -171,6 +172,7 @@ func TestListenerPermissions(t *testing.T) {
 // after the role lanes, which no reader is left for: a user no session shares, so it holds
 // none of the session's publish entries.
 func TestListenerHostPermissions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish:   core.Rules{Allow: listenerPublish, Deny: listenerDeny},
 		Subscribe: core.Rules{Allow: append(append([]string{}, listenerSubscribe...), "notifications.>")},
@@ -180,6 +182,7 @@ func TestListenerHostPermissions(t *testing.T) {
 // The webhook listener's set is the listener-host set with GitHub's lane taken off its deny: the
 // listener that receives GitHub's webhook publishes every GitHub event, and still no Dispatch event.
 func TestWebhookListenerHostPermissions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish:   core.Rules{Allow: listenerPublish, Deny: []string{"notifications.dispatch.>"}},
 		Subscribe: core.Rules{Allow: append(append([]string{}, listenerSubscribe...), "notifications.>")},
@@ -196,6 +199,7 @@ func init() { webhookListenerGrant = core.WebhookListenerHostPermissions }
 // share, carries that subscribe and no consumer call, so a listener connecting as it refuses
 // every registration that asks for consumer delivery by name and writes nothing.
 func TestListenerHostPermissionsHoldTheConsumerCallsAndEveryTopic(t *testing.T) {
+	t.Parallel()
 	grant := core.ListenerHostPermissions("example-host-a")
 	require.Subset(t, grant.Publish.Allow, sessionConsumerPublish)
 	require.Contains(t, grant.Subscribe.Allow, "notifications.>")
@@ -210,6 +214,7 @@ func TestListenerHostPermissionsHoldTheConsumerCallsAndEveryTopic(t *testing.T) 
 // and in the listener state bucket's keys (bus.ListenerLeaseKey, bus.ListenerHandBackPrefix,
 // bus.ListenerLedgerPrefix).
 func TestListenerPermissionsNameTheDurableAndQueueOfAMachineIDWithASpace(t *testing.T) {
+	t.Parallel()
 	p := core.ListenerPermissions("example host")
 	require.Contains(t, p.Publish.Allow, "$JS.API.CONSUMER.CREATE.ENVOY_NOTIFICATIONS.listener-example-host")
 	require.Contains(t, p.Publish.Allow, "$JS.ACK.ENVOY_NOTIFICATIONS.listener-example-host.>")
@@ -231,6 +236,7 @@ func edgePermissions(t *testing.T, machineID string, projects ...string) core.Pe
 // EdgePermissions refuses what natsgrant.Edge refuses, and renders nothing of it: here a wildcard
 // key, which would render every project's role subjects.
 func TestEdgePermissionsRefuseWhatTheEdgeGrantRefuses(t *testing.T) {
+	t.Parallel()
 	p, err := core.EdgePermissions("example-host-a", []string{"*"})
 	require.Error(t, err)
 	require.Equal(t, core.Permissions{}, p)
@@ -241,6 +247,7 @@ func TestEdgePermissionsRefuseWhatTheEdgeGrantRefuses(t *testing.T) {
 // machine's included. The rules are read from the rendered block, as the server reads them; the
 // listener's own set, which the same check reads, subscribes to every reply inbox.
 func TestEdgePermissionsRefuseASubscribeToOtherClientsInboxes(t *testing.T) {
+	t.Parallel()
 	_, subscribe := renderedRules(t, edgePermissions(t, "example-host-a", "PRIV"))
 	require.Contains(t, subscribe, "_INBOX_envoy_edge_example-host-a.>")
 	for _, entry := range subscribe {
@@ -257,6 +264,7 @@ func TestEdgePermissionsRefuseASubscribeToOtherClientsInboxes(t *testing.T) {
 // renders its edge users from natsgrant.Edge, as cmd/listener's and natsgrant's live tests do since
 // those packages cannot import this one, holds exactly what a hub renders from this set.
 func TestEdgePermissionsAreTheEdgeGrant(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"m", "example-edge-a"} {
 		for _, projects := range [][]string{{"PRIV"}, {"OTHER", "PRIV"}} {
 			grant, err := natsgrant.Edge(id, projects)
@@ -274,6 +282,7 @@ func TestEdgePermissionsAreTheEdgeGrant(t *testing.T) {
 // notification topic that carries a message: a notification reaches it as a relay frame of its own
 // consumer, which the listener owning the session publishes there, or not at all.
 func TestSessionPermissions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish: core.Rules{Allow: []string{"_INBOX.>", "agentstream.*.frames"}},
 		Subscribe: core.Rules{Allow: []string{
@@ -289,6 +298,7 @@ func TestSessionPermissions(t *testing.T) {
 // as the server reads them. A host's user subscribes to the inboxes for its listener, which the same
 // check finds.
 func TestSessionPermissionsRefuseASubscribeToReplyInboxes(t *testing.T) {
+	t.Parallel()
 	publish, subscribe := renderedRules(t, core.SessionPermissions())
 	require.Contains(t, publish, "_INBOX.>", "a session publishes the receipt of each relay frame")
 	for _, entry := range subscribe {
@@ -337,6 +347,7 @@ func admitsInbox(entry string) bool {
 // lane, by a stream update that adds a subject transform, until the host's sessions connect
 // through the auth service (dispatch://INFRA-840); this test checks the deny alone.
 func TestHostPermissionsAreTheListenersThenTheSessions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish: core.Rules{Allow: append(append([]string{}, listenerBasePublish...), "_INBOX.>", "agentstream.*.frames"), Deny: listenerDeny},
 		Subscribe: core.Rules{Allow: append(append([]string{}, listenerSubscribe...),
@@ -350,6 +361,7 @@ func TestHostPermissionsAreTheListenersThenTheSessions(t *testing.T) {
 // user keep until dispatch://INFRA-840 gives each session a credential of its own, and the host
 // listener's own reach over the topics it serves.
 func TestHostPermissionsKeepTheSubscribeToEveryTopicTheSessionsLost(t *testing.T) {
+	t.Parallel()
 	require.NotContains(t, core.SessionPermissions().Subscribe.Allow, "notifications.>")
 	require.Contains(t, core.HostPermissions("example-host-a").Subscribe.Allow, "notifications.>")
 	require.Contains(t, core.ListenerHostPermissions("example-host-a").Subscribe.Allow, "notifications.>")
@@ -360,6 +372,7 @@ func TestHostPermissionsKeepTheSubscribeToEveryTopicTheSessionsLost(t *testing.T
 // lane taken off, envoy-dispatch publishing every event there and nothing on GitHub's lane, then
 // the listener's resume lane, which only a listener holding the session consumers' calls writes.
 func TestDispatchPermissions(t *testing.T) {
+	t.Parallel()
 	dispatchPublish := append(append([]string{}, listenerBasePublish...),
 		"$JS.API.CONSUMER.INFO.ENVOY_NOTIFICATIONS.delivery-events",
 		"$JS.API.CONSUMER.CREATE.ENVOY_NOTIFICATIONS.delivery-events.>",
@@ -411,6 +424,7 @@ func permissionSets(t *testing.T) map[string]core.Permissions {
 }
 
 func TestOnlyDispatchsSetReachesTheRoomSubjects(t *testing.T) {
+	t.Parallel()
 	for name, p := range permissionSets(t) {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, roomSetProblem(name, p, name == "dispatch"))
@@ -472,6 +486,7 @@ func roomSetProblem(name string, p core.Permissions, dispatch bool) error {
 // host's, holds none of them, nor does a session's, so a listener connecting as one of those users
 // keeps its own durable alone and serves its sessions over core NATS.
 func TestOnlyTheListenersOwnSetsHoldTheSessionConsumersCalls(t *testing.T) {
+	t.Parallel()
 	require.Subset(t, core.ListenerPermissions("example-host-a").Publish.Allow, sessionConsumerPublish)
 	require.Subset(t, core.ListenerHostPermissions("example-host-a").Publish.Allow, sessionConsumerPublish)
 	require.Subset(t, core.WebhookListenerHostPermissions("example-host-a").Publish.Allow, sessionConsumerPublish)
@@ -490,6 +505,7 @@ func TestOnlyTheListenersOwnSetsHoldTheSessionConsumersCalls(t *testing.T) {
 // nats-server takes a repeated entry, so a duplicate would be noise in every rendered block; none of
 // the sets holds one, the union included.
 func TestNoSetRepeatsAnEntry(t *testing.T) {
+	t.Parallel()
 	for name, p := range permissionSets(t) {
 		for direction, entries := range map[string][]string{
 			"publish": p.Publish.Allow, "publish deny": p.Publish.Deny, "subscribe": p.Subscribe.Allow,
@@ -506,6 +522,7 @@ func TestNoSetRepeatsAnEntry(t *testing.T) {
 // Each call returns lists of its own, so a caller that edits one, as a consumer narrowing a grant
 // does, changes no later call's.
 func TestASetIsTheCallersToChange(t *testing.T) {
+	t.Parallel()
 	first := core.HostPermissions("example-host-a")
 	first.Publish.Allow[0] = "edited"
 	first.Publish.Deny[0] = "edited"
@@ -548,6 +565,7 @@ func TestASetIsTheCallersToChange(t *testing.T) {
 
 // A set drops into a User as its rules, and the authorization renders it.
 func TestASetIsAUsersRules(t *testing.T) {
+	t.Parallel()
 	p := core.HostPermissions("example-host-a")
 	a := core.Authorization{Users: []core.User{{
 		Name:      "example-host-a",
@@ -563,6 +581,7 @@ func TestASetIsAUsersRules(t *testing.T) {
 // The expected daemon grant is written out literally rather than built from Envoy's subject names,
 // so a change to the grant or to the names it is built from fails here until reviewed.
 func TestDaemonPermissions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, core.Permissions{
 		Publish: core.Rules{Allow: []string{
 			"$JS.API.STREAM.INFO.ENVOY_NOTIFICATIONS",
@@ -619,6 +638,7 @@ func requireNoTaskBucketGrant(t *testing.T, p core.Permissions) {
 // The matcher the no-grant tests read every entry with admits what NATS admits, so a set passes
 // them for holding no entry that reaches the bucket and not for a matcher that admits nothing.
 func TestTheTaskBucketMatcherAdmitsWhatNATSAdmits(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		pattern, subject string
 		want             bool
@@ -641,6 +661,7 @@ func TestTheTaskBucketMatcherAdmitsWhatNATSAdmits(t *testing.T) {
 // The listener's two sets hold the task bucket's reads and none of its writes: the daemon is the
 // bucket's one writer.
 func TestListenerPermissionsReadTheTaskBucketAndWriteNothingOfIt(t *testing.T) {
+	t.Parallel()
 	for name, p := range map[string]core.Permissions{
 		"listener":      core.ListenerPermissions("example-host-a"),
 		"listener host": core.ListenerHostPermissions("example-host-a"),
@@ -661,17 +682,20 @@ func TestListenerPermissionsReadTheTaskBucketAndWriteNothingOfIt(t *testing.T) {
 // A host's user is shared by its sessions, so it holds nothing of the task bucket: no session reads
 // another claim's value, and the listener connecting as it relays no task.
 func TestHostPermissionsHoldNoTaskBucketGrant(t *testing.T) {
+	t.Parallel()
 	requireNoTaskBucketGrant(t, core.HostPermissions("example-host-a"))
 }
 
 // Dispatch's user, which envoy-dispatch and the listener beside it share, holds nothing of the task
 // bucket.
 func TestDispatchPermissionsHoldNoTaskBucketGrant(t *testing.T) {
+	t.Parallel()
 	requireNoTaskBucketGrant(t, core.DispatchPermissions("example-host-a"))
 }
 
 // A session reads its value from the relay frame its listener publishes, never from the bucket.
 func TestSessionPermissionsHoldNoTaskBucketGrant(t *testing.T) {
+	t.Parallel()
 	requireNoTaskBucketGrant(t, core.SessionPermissions())
 }
 
@@ -681,6 +705,7 @@ func TestSessionPermissionsHoldNoTaskBucketGrant(t *testing.T) {
 // no bucket. So an edge listener runs no task relay, and a session at the edge is relayed no task
 // value.
 func TestEdgePermissionsHoldNoTaskBucketGrant(t *testing.T) {
+	t.Parallel()
 	for _, projects := range [][]string{{"PRIV"}, {"OTHER", "PRIV"}} {
 		requireNoTaskBucketGrant(t, edgePermissions(t, "example-host-a", projects...))
 	}
@@ -689,11 +714,13 @@ func TestEdgePermissionsHoldNoTaskBucketGrant(t *testing.T) {
 // The daemon is the task bucket's one writer, and its user holds nothing of the bucket: the daemon
 // code that writes the bucket brings the daemon's grant.
 func TestDaemonPermissionsHoldNoTaskBucketGrant(t *testing.T) {
+	t.Parallel()
 	requireNoTaskBucketGrant(t, core.DaemonPermissions())
 }
 
 // The task bucket is the daemon's, not one of the buckets the listener keeps and raises, so the
 // listener grant every user that runs a listener holds grants it nothing.
 func TestListenerBucketsHoldNoTaskBucket(t *testing.T) {
+	t.Parallel()
 	require.NotContains(t, bus.ListenerBuckets(), legiontasks.Bucket)
 }

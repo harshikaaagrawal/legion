@@ -312,8 +312,8 @@ func (c *ttlCache[K, V]) forget(key K) {
 
 // Limits is the GitHub rate limits every process obeys together (ratelimit.Store, over
 // github_rate_limits): GitHub budgets the App and each installation, not a process, so a limit
-// one process meets must stop the others from asking too. Scopes are AppScope,
-// InstallationScope's, GraphQLScope and GraphQLInstallationScope's.
+// one process meets must stop the others from asking too. Scopes are AppScope (or a cancel
+// client's AppIDScope), InstallationScope's, GraphQLScope and GraphQLInstallationScope's.
 type Limits interface {
 	// Wait is how long the limit in force on scope has left, zero when none is, and when that limit
 	// was last recorded: the same for one limit however much of it has passed, changed by every
@@ -328,9 +328,16 @@ type Limits interface {
 	Strike(ctx context.Context, scope string, wait time.Duration) (ratelimit.Limit, error)
 }
 
-// AppScope is the scope of every call the App JWT signs: installation lookups, token mints and the
-// App webhook's delivery endpoints, which GitHub budgets as the App's.
+// AppScope is the scope of every call the primary App's JWT signs: installation lookups, token
+// mints and the App webhook's delivery endpoints, which GitHub budgets as the App's. A client
+// NewCancelClient builds signs as another App, whose calls GitHub budgets apart, and records them
+// under AppIDScope instead.
 const AppScope = "app"
+
+// AppIDScope is the scope of every call the JWT of the App whose numeric ID is id signs, for a
+// client of an App other than the primary one (NewCancelClient): `app:<id>`, so a limit either App
+// meets holds that App's calls alone.
+func AppIDScope(id int64) string { return "app:" + strconv.FormatInt(id, 10) }
 
 // InstallationScope is the scope of every call made with installation id's token, which GitHub
 // budgets as that installation's. It is exported so a caller outside this package -- a poller
@@ -455,6 +462,9 @@ type Client struct {
 	// after its fetch, a span cireconcile's recheck row moves its fake past when it moves it by
 	// AbsentAppRecheck.
 	limitClock clock.Clock
+	// appScope is the scope every call this client signs with its App's JWT is held and recorded
+	// under: AppScope, but for a cancel client's AppIDScope (NewCancelClient).
+	appScope string
 	// requestTimeout bounds each API call the client sends (send, callTimeout): zero, which reads
 	// RequestTimeout at each call, unless WithRequestTimeout gives it a timeout of its own.
 	requestTimeout time.Duration
@@ -578,6 +588,7 @@ func New(app *auth.AppConfig, base string, options ...Option) (*Client, error) {
 		http:           &http.Client{},
 		now:            time.Now,
 		limitClock:     clock.Real(),
+		appScope:       AppScope,
 		tokens:         map[int64]cachedToken{},
 		installationOf: map[string]mintedToken{},
 	}
@@ -679,7 +690,7 @@ func (c *Client) installation(ctx context.Context, owner, repo string) (Installa
 		return Installation{}, err
 	}
 	target := c.base + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation"
-	body, status, header, err := c.do(ctx, AppScope, http.MethodGet, target, "Bearer "+jwt)
+	body, status, header, err := c.do(ctx, c.appScope, http.MethodGet, target, "Bearer "+jwt)
 	if err != nil {
 		return Installation{}, err
 	}
@@ -702,6 +713,15 @@ func (c *Client) installation(ctx context.Context, owner, repo string) (Installa
 	}
 	c.grants.remember(installation.ID, installation.Granted)
 	return installation, nil
+}
+
+// installationID is the ID of the installation covering owner/repo, from the repository cache
+// (repositories) or, past it, an installation lookup.
+func (c *Client) installationID(ctx context.Context, owner, repo string) (int64, error) {
+	return c.repositories.get(ctx, owner+"/"+repo, installationLookupCalls, func(ctx context.Context) (int64, error) {
+		installation, err := c.installation(ctx, owner, repo)
+		return installation.ID, err
+	})
 }
 
 // installationPayload is GitHub's one object shape for an installation, shared by
@@ -801,7 +821,7 @@ func (c *Client) listInstallations(ctx context.Context) ([]Installation, error) 
 	var installations []Installation
 	for page := 1; ; page++ {
 		target := fmt.Sprintf("%s/app/installations?per_page=%d&page=%d", c.base, installationsPerPage, page)
-		body, status, header, err := c.request(ctx, AppScope, http.MethodGet, target, "Bearer "+jwt, mediaTypeJSON, "", nil, responseLimit)
+		body, status, header, err := c.request(ctx, c.appScope, http.MethodGet, target, "Bearer "+jwt, mediaTypeJSON, "", nil, responseLimit)
 		if err != nil {
 			return nil, fmt.Errorf("list installations (page %d): %w", page, err)
 		}
@@ -847,7 +867,7 @@ func (c *Client) AppIdentity(ctx context.Context) (id int64, slug string, err er
 		return 0, "", err
 	}
 	target := c.base + "/app"
-	body, status, header, err := c.do(ctx, AppScope, http.MethodGet, target, "Bearer "+jwt)
+	body, status, header, err := c.do(ctx, c.appScope, http.MethodGet, target, "Bearer "+jwt)
 	if err != nil {
 		return 0, "", err
 	}
@@ -889,10 +909,7 @@ func (c *Client) RepositoryTokenWithStatuses(ctx context.Context, owner, repo st
 		return "", false, ErrNoAppKey
 	}
 	name := owner + "/" + repo
-	installationID, err := c.repositories.get(ctx, name, installationLookupCalls, func(ctx context.Context) (int64, error) {
-		installation, err := c.installation(ctx, owner, repo)
-		return installation.ID, err
-	})
+	installationID, err := c.installationID(ctx, owner, repo)
 	if err != nil {
 		return "", false, err
 	}
@@ -1128,7 +1145,7 @@ func (c *Client) recordGraphQLLimit(ctx context.Context, installation string, li
 func (c *Client) installationGrant(ctx context.Context, id int64, jwt string) (map[string]string, error) {
 	return c.grants.get(ctx, id, installationLookupCalls, func(ctx context.Context) (map[string]string, error) {
 		target := c.base + "/app/installations/" + strconv.FormatInt(id, 10)
-		body, status, header, err := c.do(ctx, AppScope, http.MethodGet, target, "Bearer "+jwt)
+		body, status, header, err := c.do(ctx, c.appScope, http.MethodGet, target, "Bearer "+jwt)
 		if err != nil {
 			return nil, err
 		}
@@ -1191,7 +1208,7 @@ func (c *Client) token(ctx context.Context, installationID int64) (cachedToken, 
 		return cachedToken{}, fmt.Errorf("encode installation token permissions: %w", err)
 	}
 	target := c.base + "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
-	body, status, header, err := c.request(ctx, AppScope, http.MethodPost, target, "Bearer "+jwt, mediaTypeJSON, "", bytes.NewReader(encoded), responseLimit)
+	body, status, header, err := c.request(ctx, c.appScope, http.MethodPost, target, "Bearer "+jwt, mediaTypeJSON, "", bytes.NewReader(encoded), responseLimit)
 	if err != nil {
 		return cachedToken{}, err
 	}
@@ -1448,11 +1465,54 @@ func (c *Client) ReadPastHold(ctx context.Context, token, path string) ([]byte, 
 }
 
 // RequestAnswer is one GitHub HTTP attempt. Answer is the HTTP status, or zero if the transport
-// returned no response. Installation is the installation ID, or zero if unknown.
+// returned no response. Installation is the installation ID, or zero if unknown. AppID is the
+// numeric ID of the App whose client sent the attempt, as its configuration names it (zero where it
+// names none), and Rate is what the answer's rate-limit headers said, every one absent for an
+// attempt with no answer. Every field is a fixed scalar: no header, query or body text.
 type RequestAnswer struct {
 	Method, PathTemplate string
 	Installation         int64
 	Answer               int
+	AppID                int64
+	Rate                 RateHeaders
+}
+
+// RateHeaders is what GitHub's X-RateLimit-* headers said of one answer: the budget it was charged
+// to (Resource, such as core), that budget's size (Limit), what it had left and had used, and when
+// it resets (Reset, in epoch seconds). Each Has field says its header was there and read. A header
+// that is absent, or that holds no count (for Resource, no budget's name), leaves its field zero
+// and its Has field false, so an answer that named no remaining count never reads as one with none
+// left.
+type RateHeaders struct {
+	Resource                                               string
+	Limit, Remaining, Used, Reset                          int64
+	HasResource, HasLimit, HasRemaining, HasUsed, HasReset bool
+}
+
+// rateResourceName is the shape of a budget's name GitHub's X-RateLimit-Resource carries (core,
+// graphql, search, integration_manifest): the one header text a RequestAnswer keeps.
+var rateResourceName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// rateHeadersOf reads the X-RateLimit-* headers of header.
+func rateHeadersOf(header http.Header) RateHeaders {
+	var rate RateHeaders
+	if resource := header.Get("X-RateLimit-Resource"); rateResourceName.MatchString(resource) {
+		rate.Resource, rate.HasResource = resource, true
+	}
+	rate.Limit, rate.HasLimit = rateCount(header, "X-RateLimit-Limit")
+	rate.Remaining, rate.HasRemaining = rateCount(header, "X-RateLimit-Remaining")
+	rate.Used, rate.HasUsed = rateCount(header, "X-RateLimit-Used")
+	rate.Reset, rate.HasReset = rateCount(header, "X-RateLimit-Reset")
+	return rate
+}
+
+// rateCount is the non-negative whole number header's name carries, and whether it carries one.
+func rateCount(header http.Header, name string) (int64, bool) {
+	value, err := strconv.ParseInt(strings.TrimSpace(header.Get(name)), 10, 64)
+	if err != nil || value < 0 {
+		return 0, false
+	}
+	return value, true
 }
 
 type requestObserverKey struct{}
@@ -1484,17 +1544,19 @@ func (t requestObserverTransport) RoundTrip(req *http.Request) (*http.Response, 
 		installation = minted.installation
 	}
 	response, err := t.base.RoundTrip(req)
-	answer := 0
+	answer := RequestAnswer{Method: req.Method, PathTemplate: template, Installation: installation, AppID: t.client.app.ID}
 	if response != nil {
-		answer = response.StatusCode
+		answer.Answer = response.StatusCode
+		answer.Rate = rateHeadersOf(response.Header)
 	}
-	observe(RequestAnswer{Method: req.Method, PathTemplate: template, Installation: installation, Answer: answer})
+	observe(answer)
 	return response, err
 }
 
-// requestEndpoint recognizes merge-window routes by their fixed segments. No object names or
-// query strings enter the template. A new or redirected route still counts, without logging
-// arbitrary path text. For an App-authenticated route by installation ID, the path supplies it.
+// requestEndpoint recognizes the merge window's and the merge-group cancel's routes by their fixed
+// segments. No object names or query strings enter the template. A new or redirected route still
+// counts, without logging arbitrary path text. For an App-authenticated route by installation ID,
+// the path supplies it.
 func requestEndpoint(route string) (template string, installation int64) {
 	switch route {
 	case "/app", "/graphql", "/app/installations", "/installation/repositories":
@@ -1542,6 +1604,24 @@ func requestEndpoint(route string) (template string, installation int64) {
 			case "":
 				return repo + "/pulls/{number}", 0
 			}
+		case strings.HasPrefix(rest, "actions/workflows/"):
+			workflow, suffix, _ := strings.Cut(strings.TrimPrefix(rest, "actions/workflows/"), "/")
+			if workflow != "" && suffix == "runs" {
+				return repo + "/actions/workflows/{workflow}/runs", 0
+			}
+		case strings.HasPrefix(rest, "actions/runs/"):
+			id, suffix, _ := strings.Cut(strings.TrimPrefix(rest, "actions/runs/"), "/")
+			switch {
+			case id == "":
+			case suffix == "":
+				return repo + "/actions/runs/{id}", 0
+			case suffix == "force-cancel":
+				return repo + "/actions/runs/{id}/force-cancel", 0
+			}
+		case strings.HasPrefix(rest, "git/ref/heads/") && rest != "git/ref/heads/":
+			return repo + "/git/ref/heads/{branch}", 0
+		case strings.HasPrefix(rest, "compare/") && rest != "compare/":
+			return repo + "/compare/{range}", 0
 		}
 	}
 	return "/{other}", 0

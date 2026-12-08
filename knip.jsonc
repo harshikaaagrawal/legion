@@ -186,7 +186,11 @@
         // README.md gives its command.
         "bin/stand-in-gateway.ts",
         // .github/workflows/ci-job-envoy-session-stall.yaml runs `bun test ./test/session-stall.ts`.
-        "test/session-stall.ts"
+        "test/session-stall.ts",
+        // test/kind-at-cut/capture.sh runs it.
+        "test/kind-at-cut/capture.ts",
+        // README.md gives its command.
+        "test/kind-at-cut/replay.ts"
       ]
     },
     "packages/cipher-client": {

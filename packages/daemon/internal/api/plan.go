@@ -310,7 +310,10 @@ func (s *server) stopTask(w http.ResponseWriter, r *http.Request) {
 // blocks names it (dispatch.DocumentRef). So a `parent` puts a block under a block of this
 // document alone, and a `needs` word names an element of this document alone. A block the plan's
 // grammar cannot read, a `parent` that is not one reference among them, is a refused plan whose
-// one reason names the block; a Dispatch that gives no blocks cannot show Legion a plan at all.
+// one reason names the block; a Dispatch that gives no blocks cannot show Legion a plan at all. A
+// version Dispatch serves as a stored file's bytes (dispatch.ErrStoredFile) is 409
+// PLAN_VERSION_STORED_FILE naming that version: a read of it again answers the same bytes, so the
+// refusal asks for a version written as Markdown, where a failed read asks for the same call again.
 // Every refusal records nothing.
 func (s *server) planAt(w http.ResponseWriter, r *http.Request, artifactID, reference string, version int, issue string) (plan.Plan, bool) {
 	document, err := s.dispatch.PlanDocument(r.Context(), artifactID, version)
@@ -322,6 +325,11 @@ func (s *server) planAt(w http.ResponseWriter, r *http.Request, artifactID, refe
 		return plan.Plan{}, false
 	case dispatch.Missing(err), err == nil && document.IssueKey != issue:
 		s.writeFailure(w, r, http.StatusNotFound, "ARTIFACT_NOT_ON_ISSUE", fmt.Sprintf("%s is not a document of %s", artifactID, issue))
+		return plan.Plan{}, false
+	case errors.Is(err, dispatch.ErrStoredFile):
+		s.writeFailure(w, r, http.StatusConflict, "PLAN_VERSION_STORED_FILE", fmt.Sprintf(
+			"Dispatch serves version %d of %s as a stored file's bytes, not as Markdown, so Legion cannot read a plan from it. Nothing was recorded; give register_plan a version of the plan written as Markdown",
+			version, artifactID))
 		return plan.Plan{}, false
 	case err != nil:
 		s.refuseDispatchRead(w, r, fmt.Sprintf("%s at version %d", artifactID, version), registerPlanRoute)

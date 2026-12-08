@@ -359,7 +359,7 @@ func TestReviewerGitReadsNoRepositoryConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := NewRunnerIn(procgroup.NoReaper, setup.Env, testTimeout, map[string]string{"git": git, "jj": jj})
-	if err := ProvisionReviewClone(context.Background(), run, ReviewRequest{
+	if _, err := ProvisionReviewClone(context.Background(), run, ReviewRequest{
 		Clone: located.Clone, Dir: reviewDir, Repo: repo, Issue: issue, DefaultBranch: "main",
 	}); err != nil {
 		t.Fatalf("ProvisionReviewClone: %v", err)

@@ -108,6 +108,12 @@ type recordingRunner struct {
 	timeout time.Duration
 	// tools are the git and jj the production runner starts: testTools', or a test's own.
 	tools map[string]string
+	// othersBound, when set, is the bound every command but the checkout (isCheckout) runs under
+	// in place of the one provisioning gave it, which Calls still records: a case about the
+	// checkout's bound gives the rest what remains of the test binary's deadline, so a loaded
+	// machine slowing one of them past timeout fails nothing, while Timeout still reports timeout
+	// as the budget provisioning hands out.
+	othersBound time.Duration
 
 	mu           sync.Mutex
 	commands     []Command
@@ -146,6 +152,9 @@ func (r *recordingRunner) Run(ctx context.Context, command Command) (Result, err
 
 	actual := command
 	actual.Argv = append([]string(nil), command.Argv...)
+	if r.othersBound > 0 && !isCheckout(actual.Argv) {
+		actual.Timeout = r.othersBound
+	}
 	// A Jujutsu clone reaches the fixture remote directly through the runner's rewritten argument.
 	if isClone(actual.Argv) {
 		actual.Argv[3] = r.remote

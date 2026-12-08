@@ -1,0 +1,11 @@
+kind: Added
+body: |-
+  Read commands describe omitted document kinds, roles, approvals and version tokens in their
+  `Left out at` line. Document lists and picture refusals describe an omitted kind in words.
+  Without an explicit version, `dispatch doc-read` reads bytes when kind is omitted and the
+  highest-numbered version carries `sha256`. It does not infer file versus image, substitute an
+  earlier version, or invent a missing token. A newest version with no stored type keeps
+  Dispatch's refusal. Known-kind document and picture rendering stays unchanged.
+time: 2026-12-08T04:22:46Z
+custom:
+  Issue: pr7986

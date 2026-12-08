@@ -301,13 +301,13 @@ func TestListenerRefusesInvalidOrOccupiedProxyPort(t *testing.T) {
 	t.Cleanup(func() { _ = occupied.Close() })
 	addr := occupied.Addr().(*net.TCPAddr)
 	noNATS := "nats://" + testport.Refused(t)
-	for _, row := range []struct{ port, want string }{
-		{"-1", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
-		{"65536", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
-		{"not-a-port", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
-		{strconv.Itoa(addr.Port), "bind ENVOY_PROXY_PORT"},
+	for _, row := range []struct{ name, port, want string }{
+		{"-1", "-1", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
+		{"65536", "65536", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
+		{"not-a-port", "not-a-port", "ENVOY_PROXY_PORT must be an integer from 0 to 65535"},
+		{"occupied", strconv.Itoa(addr.Port), "bind ENVOY_PROXY_PORT"},
 	} {
-		t.Run(row.port, func(t *testing.T) {
+		t.Run(row.name, func(t *testing.T) {
 			cmd := exec.Command(binary)
 			cmd.Env = []string{
 				"ENVOY_MACHINE_ID=invalid-proxy-port",

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 // ErrIssueResolvedProgressGone is the progress row 20261205103102 creates for the issue_resolved
@@ -18,13 +17,6 @@ var ErrIssueResolvedProgressGone = errors.New("the issue_resolved fill has no pr
 // the size bounds how long such a write waits behind the fill: one batch. A larger batch makes
 // fewer transactions and longer waits, a smaller one the reverse.
 const IssueResolvedBatch = 500
-
-// issueResolvedBatchSize and issueResolvedProgressEvery are FillIssueResolved's batch size and
-// progress period, variables for the reason priorityMembersBatchSize is one.
-var (
-	issueResolvedBatchSize     = IssueResolvedBatch
-	issueResolvedProgressEvery = 30 * time.Second
-)
 
 const (
 	issueResolvedFillBeganLine    = "dispatch: the issue_resolved fill began"
@@ -46,8 +38,8 @@ var IssueResolvedFill = CursorFill{
 	fillingLine:   issueResolvedFillFillingLine,
 	finishedLine:  issueResolvedFillFinishedLine,
 	nothingLine:   issueResolvedFillNothingLine,
-	batchSize:     &issueResolvedBatchSize,
-	progressEvery: &issueResolvedProgressEvery,
+	batchSize:     IssueResolvedBatch,
+	progressEvery: cursorFillProgressEvery,
 }
 
 // IssueResolvedFillDone answers whether the issue_resolved boot fill has recorded itself

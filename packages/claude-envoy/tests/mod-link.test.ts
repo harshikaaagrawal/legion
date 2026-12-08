@@ -1,8 +1,12 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, jest, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { chmod, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { createServer, type Server } from "node:net"
 import { dirname, join } from "node:path"
+import { type DeliveryReplyArgs, renderInbound } from "@legion/envoy-client/delivery"
+import type { DispatchClient } from "@legion/envoy-client/dispatch-http"
+import { turn, turnsUntil } from "@legion/test-fixtures/fake-clock"
 import {
   MOD_HEALTH_MARKER,
   MOD_INSTANCE_HEADER,
@@ -12,13 +16,16 @@ import {
   MOD_ROUTE_REQUESTS,
   MOD_ROUTE_RESULTS,
   MOD_STATUS_TAKEN,
+  type ModConfigRow,
   type ModEvent,
   type ModRequest,
   type ModResult,
   modSocketPath,
 } from "../hooks/mod-protocol"
-import { type ModLink, startModLink } from "../src/mod-link"
+import { type ModLink, ModRequestNotSentError, startModLink } from "../src/mod-link"
 import { type ModSession, modSession } from "../src/mod-session"
+import { createUserTurnRouter } from "../src/user-turn-router"
+import { userTurnState } from "../src/user-turn-state"
 
 /** Where the socket homes are made. A mod socket is `<home>/claude-envoy/ce-<hash>.sock`, and that
  *  whole path has 100 bytes to fit in (`MOD_SOCKET_PATH_MAX_BYTES`): under `tmpdir()` a deep
@@ -415,7 +422,7 @@ test("a request that timed out is not handed to a mod that polls afterwards", as
     },
     { timeoutMs: 20 },
   )
-  expect(await rejection(gone)).toBe("the mod did not answer session.message within 20 ms")
+  await expect(gone).rejects.toBeInstanceOf(ModRequestNotSentError)
 
   const answered = link.request("session.model", undefined)
   const requests = polled(await call(link.socketPath, "POST", MOD_ROUTE_REQUESTS, {}))
@@ -462,9 +469,9 @@ test("the link reports the first poll of a mod that never said hello, and only t
 test("the queue goes with the link, so nothing of it waits for a later mod", async () => {
   const dir = await directory()
   const link = await start(dir, "s22")
-  const gone = rejection(link.request("session.model", undefined))
+  const gone = link.request("session.model", undefined).catch((error: unknown) => error)
   await link.close()
-  expect(await gone).toBe("the mod link closed before the mod answered")
+  expect(await gone).toBeInstanceOf(ModRequestNotSentError)
 
   const next = await start(dir, "s22")
   const answered = next.request("session.message", {
@@ -512,9 +519,9 @@ test("a card no mod answered is written once, by its resend, when the mod finall
   const link = await start(dir, "s23")
   const session = sessionOn(link, 300)
 
-  await expect(session.show({ content: BLOCKS, eventId: "evt-1", text: CARD })).rejects.toThrow(
-    "the mod did not answer session.message within 300 ms",
-  )
+  await expect(
+    session.show({ content: BLOCKS, eventId: "evt-1", text: CARD }),
+  ).rejects.toBeInstanceOf(ModRequestNotSentError)
 
   const showing = session.show({ content: BLOCKS, eventId: "evt-1", text: CARD })
   const requests = polled(await call(link.socketPath, "POST", MOD_ROUTE_REQUESTS, {}))
@@ -550,8 +557,8 @@ test("no card is answered as delivered while no mod has ever connected", async (
   const session = sessionOn(link, 150)
 
   for (const text of [CARD, SECOND_CARD, CARD]) {
-    await expect(session.show({ content: BLOCKS, text })).rejects.toThrow(
-      "the mod did not answer session.message within 150 ms",
+    await expect(session.show({ content: BLOCKS, text })).rejects.toBeInstanceOf(
+      ModRequestNotSentError,
     )
   }
 
@@ -568,3 +575,206 @@ test("no card is answered as delivered while no mod has ever connected", async (
   })
   expect(await model).toBe("claude-opus-5")
 })
+
+/** Accept a real rendered Send, then drive its command over the real mod socket. Only
+ *  Dispatch is a stand-in: it gives the stored body and records the replies the person reads. */
+async function commandRouterOn(link: ModLink, dir: string, body: string, staleConnection = false) {
+  const acceptingSessionId = "ses_command"
+  let liveSessionId = acceptingSessionId
+  const messageId = "33333333-3333-4333-8333-333333333333"
+  const topic = `notifications.agent.${acceptingSessionId}`
+  const replies: { result: DeliveryReplyArgs; sessionId: string | undefined }[] = []
+  const session = modSession({ link, warn: () => undefined })
+  const mode = "steer"
+  const router = createUserTurnRouter({
+    // A connected check can precede a close. The request still uses the real closed link.
+    session: staleConnection ? { ...session, connected: () => true } : session,
+    sessionId: () => liveSessionId,
+    state: userTurnState(join(dir, "turns.json"), { handled: [], commands: [], rows: [] }),
+    dispatch: async () =>
+      ({
+        acceptMessageDelivery: async () => ({ message_id: messageId, body, delivery: mode }),
+      }) as unknown as DispatchClient,
+    reply: async (_delivery, result, sessionId) => {
+      replies.push({ result, sessionId })
+    },
+    effortPicked: () => undefined,
+    refreshSettings: () => undefined,
+    warn: () => undefined,
+  })
+  const rendered = renderInbound(
+    JSON.stringify({
+      event_id: "evt-command",
+      source: "dispatch",
+      source_event_id: "src-command",
+      topic,
+      dedupe_key: `agent.${acceptingSessionId}.${messageId}:${mode}`,
+      issued_at: 1_760_000_000_000,
+      payload_summary: body,
+      payload: JSON.stringify({
+        event: {
+          actor: { id: "alice", kind: "user" },
+          issue_key: null,
+          type: "message.created",
+          payload: {
+            author: { id: "alice", kind: "user" },
+            body,
+            created_at: "2026-09-30T00:00:00Z",
+            deliveries: [],
+            id: messageId,
+            in_reply_to: null,
+            issue_key: null,
+            target: `session:${acceptingSessionId}`,
+          },
+        },
+        delivery: { attempt: 1, mode },
+      }),
+      trace_id: "trace-command",
+    }),
+    acceptingSessionId,
+    topic,
+  )
+  const prepared = await router.prepare(
+    rendered,
+    () => undefined,
+    () => undefined,
+  )
+  if (prepared?.acceptedKind !== "command") throw new Error("Dispatch did not accept the command")
+  return {
+    handoff: prepared.handoff,
+    replies,
+    move: () => {
+      liveSessionId = "ses_after_command"
+    },
+  }
+}
+
+const commandReplies = JSON.parse(
+  readFileSync(
+    new URL("../../contracts/fixtures/command-reply-outcomes.json", import.meta.url),
+    "utf8",
+  ),
+) as readonly {
+  name: string
+  line: string
+  reply: string
+  outcome: "ran" | "refused" | "not_sent" | "not_known"
+  mod?: (
+    | { ending: "mod-refusal"; error: string }
+    | {
+        ending: "timeout" | "close" | "closed" | "queued-timeout" | "queued-close" | "model-refusal"
+      }
+  ) & {
+    call: ModRequest["call"]
+    args: unknown
+    timeoutMs: number
+  }
+}[]
+
+/** The `/config` row `model` a session answers `config.list` with, trimmed from Claude Code
+ *  2.1.310's (`./fixtures/claude-2.1.310-turn.json`). */
+const offeredModels: ModConfigRow = {
+  isLocked: false,
+  key: "model",
+  kind: "choice",
+  label: "Model",
+  options: ["sonnet", "opus", "haiku"],
+  provider: { plugin: "engine", tier: "core" },
+  value: "Default (recommended)",
+}
+
+for (const row of commandReplies) {
+  if (row.mod === undefined) continue
+  const scenario = row.mod
+  test(`command reply fixture: ${row.name}`, async () => {
+    jest.useFakeTimers()
+    let link: ModLink | undefined
+    try {
+      const dir = await directory()
+      link = await start(dir, "ses_command")
+      await call(link.socketPath, "POST", MOD_ROUTE_EVENTS, { events: [] })
+      const routed = await commandRouterOn(link, dir, row.line, scenario.ending === "closed")
+      expect(routed.replies).toEqual([])
+      if (scenario.ending === "closed") await link.close()
+      await routed.handoff()
+      let asked: ModRequest | undefined
+      const handed = !scenario.ending.startsWith("queued-") && scenario.ending !== "closed"
+      if (handed) {
+        const requests = polled(await call(link.socketPath, "POST", MOD_ROUTE_REQUESTS, {}))
+        expect(requests).toHaveLength(1)
+        asked = requests[0]
+        expect(asked).toMatchObject({ call: scenario.call, args: scenario.args })
+      }
+      routed.move()
+      const waited = scenario.ending !== "closed" && scenario.ending !== "queued-close"
+      if (waited) {
+        // Advance after the socket handed out the request, or while the request remains queued.
+        jest.advanceTimersByTime(10_000)
+        await turnsUntil(() => routed.replies.length === 1, "the command's waiting reply")
+        expect(routed.replies[0]?.result).toMatchObject({
+          body: expect.stringContaining(`${row.line.split(" ")[0]} is still running`),
+          followUp: false,
+        })
+        expect(routed.replies[0]?.result).not.toHaveProperty("command_outcome")
+        expect(routed.replies[0]?.sessionId).toBeUndefined()
+      }
+
+      switch (scenario.ending) {
+        case "timeout":
+        case "queued-timeout":
+          jest.advanceTimersByTime(scenario.timeoutMs - 10_000)
+          break
+        case "close":
+        case "queued-close":
+          await link.close()
+          break
+        case "mod-refusal":
+        case "model-refusal":
+          if (asked === undefined) throw new Error("the command was handed over as no request")
+          await call(link.socketPath, "POST", MOD_ROUTE_RESULTS, {
+            results: [
+              scenario.ending === "mod-refusal"
+                ? { id: asked.id, ok: false, error: scenario.error }
+                : { id: asked.id, ok: true, value: { deny: "model unavailable" } },
+            ],
+          })
+          if (scenario.ending === "model-refusal") {
+            // A pick Claude Code refused is answered with the models the session offers
+            // (`pickModel`), which the router reads with one more request.
+            const [listing] = polled(await call(link.socketPath, "POST", MOD_ROUTE_REQUESTS, {}))
+            expect(listing).toMatchObject({ call: "config.list" })
+            await call(link.socketPath, "POST", MOD_ROUTE_RESULTS, {
+              results: [{ id: listing?.id ?? "", ok: true, value: [offeredModels] }],
+            })
+          }
+          break
+        case "closed":
+          break
+      }
+      const count = waited ? 2 : 1
+      await turnsUntil(() => routed.replies.length === count, "the command's final reply")
+      expect(routed.replies[count - 1]).toEqual({
+        result: {
+          body: row.reply,
+          followUp: waited,
+          ...(row.outcome === "not_known" ? {} : { command_outcome: row.outcome }),
+        },
+        sessionId: "ses_command",
+      })
+      if (scenario.ending === "timeout" && asked !== undefined) {
+        // A late answer cannot turn a lost acknowledgment into a terminal report.
+        await call(link.socketPath, "POST", MOD_ROUTE_RESULTS, {
+          results: [{ id: asked.id, ok: true, value: {} }],
+        })
+        await turn()
+        expect(routed.replies).toHaveLength(count)
+      }
+    } finally {
+      try {
+        await link?.close()
+      } finally {
+        jest.useRealTimers()
+      }
+    }
+  })
+}

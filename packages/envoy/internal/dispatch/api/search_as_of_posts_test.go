@@ -1,9 +1,6 @@
 // search_as_of_posts_test.go holds a meaning search at a past time to reading each item, and the
 // issue and the document it belongs to, as they stood at the cut, whether they changed after the
-// cut or not: an issue that did not change is read from its present row and one that did from its
-// shadow at the cut (searchAsOfIssueThen), a post from its present row with the columns a write
-// changes from its shadow (searchAsOfEditedAt, searchAsOfShown), and the answer is the shadow's
-// either way.
+// cut or not: the answer is the shadow's either way.
 // It holds each arm to counting against its limit only the windows its test keeps
 // (searchAsOfWindows).
 package api

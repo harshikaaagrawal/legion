@@ -82,6 +82,7 @@
   --color-ink-muted: var(--color-slate-500);
   --color-ink-muted-strong: var(--color-slate-600);
   --color-ink-disabled: var(--color-slate-400);
+  --color-split-action-refused-ink: var(--color-slate-400);
   --color-status-pill-ink: var(--color-slate-800);
   --color-line: var(--color-slate-200);
   --color-line-strong: var(--color-slate-300);
@@ -100,6 +101,9 @@
   --color-badge-info: var(--color-sky-100);
   --color-badge-info-ink: var(--color-sky-800);
   --color-badge-info-raised: var(--color-sky-100);
+  --color-badge-info-hover: var(--color-sky-200);
+  --color-badge-info-outline: var(--color-sky-300);
+  --color-badge-info-edge: var(--color-sky-200);
   --color-danger: var(--color-rose-700);
   --color-danger-hover: var(--color-rose-900);
   --color-danger-hover-line: var(--color-rose-300);
@@ -108,6 +112,7 @@
   --color-badge-danger: var(--color-rose-100);
   --color-badge-danger-ink: var(--color-rose-800);
   --color-badge-danger-raised: var(--color-rose-100);
+  --color-badge-danger-hover: var(--color-rose-200);
   --color-diff-removed-ink: var(--color-rose-950);
   --color-dot-danger: var(--color-rose-500);
   --color-code-error: var(--color-white);
@@ -153,6 +158,9 @@
   --color-rail-danger: var(--color-rose-300);
   --color-rail-badge: var(--color-sky-500);
   --color-rail-needs-you: var(--color-amber-500);
+  --color-selection-bar: var(--color-neutral-900);
+  --color-selection-bar-ink: var(--color-neutral-100);
+  --color-selection-bar-key-ink: var(--color-neutral-300);
   --color-status-triage: var(--color-sky-100);
   --color-status-icebox: var(--color-sky-200);
   --color-status-backlog: var(--color-sky-300);
@@ -164,12 +172,13 @@
   --color-status-done: var(--color-sky-950);
   --color-status-ink: var(--color-sky-950);
 
-  /* The translucent shadows and the details scrim, the same in both schemes. */
   --color-header-shadow: rgb(28 25 23 / 0.06); /* page-ink at 6% alpha */
   --color-composer-shadow: rgb(28 25 23 / 0.07); /* page-ink at 7% alpha */
   --color-margin-shadow: rgb(28 25 23 / 0.14); /* page-ink at 14% alpha */
   --color-menu-shadow: rgb(28 25 23 / 0.18); /* page-ink at 18% alpha */
   --color-details-scrim: rgb(28 25 23 / 0.25); /* page-ink at 25% alpha */
+  --color-split-button-rule: rgb(255 255 255 / 0.35); /* pure-white at 35% alpha */
+  --color-selection-bar-tint: rgb(255 255 255 / 0.12); /* pure-white at 12% alpha */
   --color-contents-shadow: rgb(0 0 0 / 0.2); /* pure-black at 20% alpha */
   --color-sheet-shadow: rgb(15 23 42 / 0.08); /* slate-900-v3 at 8% alpha */
 
@@ -260,6 +269,7 @@
     --color-ink-muted: var(--color-slate-400);
     --color-ink-muted-strong: var(--color-slate-400);
     --color-ink-disabled: var(--color-slate-600);
+    --color-split-action-refused-ink: var(--color-slate-500);
     --color-status-pill-ink: var(--color-slate-200);
     --color-line: var(--color-slate-800);
     --color-line-strong: var(--color-slate-700);
@@ -278,6 +288,9 @@
     --color-badge-info: var(--color-sky-950);
     --color-badge-info-ink: var(--color-sky-300);
     --color-badge-info-raised: var(--color-sky-900);
+    --color-badge-info-hover: var(--color-sky-900);
+    --color-badge-info-outline: var(--color-sky-800);
+    --color-badge-info-edge: var(--color-sky-800);
     --color-danger: var(--color-rose-400);
     --color-danger-hover: var(--color-rose-300);
     --color-danger-hover-line: var(--color-rose-800);
@@ -287,6 +300,7 @@
     --color-badge-danger: var(--color-rose-950);
     --color-badge-danger-ink: var(--color-rose-300);
     --color-badge-danger-raised: var(--color-rose-900);
+    --color-badge-danger-hover: var(--color-rose-900);
     --color-diff-removed-ink: var(--color-rose-100);
     --color-dot-danger: var(--color-rose-400);
     --color-code-error: var(--color-rose-950);
@@ -1381,6 +1395,13 @@ html:has([data-issue-page])
   > [data-proof-block-content]
   > ul {
   display: block;
+}
+
+/* A rewritten decision whose card shows the agent's original wording (`AskBody`, the badge or
+   `w`): the card draws that wording in place of the document's text, so the content hole hides
+   while the card marks the frame `data-ask-original`. The document still holds the rewrite. */
+.proof-typed-block-ask[data-ask-original] > [data-proof-block-content] {
+  display: none;
 }
 
 /* A malformed decision shows its source list, the only place its options show. A blank item in

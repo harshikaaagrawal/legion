@@ -34,13 +34,18 @@ func parseAskID(r *http.Request) (string, error) {
 	return id, nil
 }
 
+const (
+	askOwnerColumns = `a.issue_key, a.artifact_id::text`
+	askOwnerByID    = `from asks a where a.id = $1`
+)
+
 // loadAskOwner returns the owner of an ask (its issue or unlinked document) or
 // pgx.ErrNoRows when the ask does not exist.
 func (s *server) loadAskOwner(ctx context.Context, q queryer, askID string) (owner, error) {
 	var issueKey, artifactID *string
 	if err := q.QueryRow(ctx, `
-		select issue_key, artifact_id::text from asks where id = $1
-	`, askID).Scan(&issueKey, &artifactID); err != nil {
+		select `+askOwnerColumns+`
+		`+askOwnerByID, askID).Scan(&issueKey, &artifactID); err != nil {
 		return owner{}, err
 	}
 	return ownerOf(issueKey, artifactID), nil

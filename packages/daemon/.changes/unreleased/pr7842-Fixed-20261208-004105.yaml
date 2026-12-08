@@ -1,0 +1,10 @@
+kind: Fixed
+body: |-
+    The session client's openings stop a transaction_timeout another client left on a pooled
+    connection right after their first nine statements, the application_name mark, the error and
+    timeout resets and the search_path, restrict_nonsystem_relation_kind and row_security pins.
+    Before, they stopped it at their 85th statement, so where the resets between ran slowly the
+    left timer ended the opening itself and the client opened a new connection.
+time: 2026-12-08T00:41:05Z
+custom:
+    Issue: pr7842

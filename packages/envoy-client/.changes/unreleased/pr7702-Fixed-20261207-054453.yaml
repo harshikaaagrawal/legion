@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  JSON document reads reject Content-Disposition: attachment before parsing the body, without
+  retrying it as a gateway failure. A file saved as JSON stays a file, including a version a
+  document retains from before its conversion to Markdown. Raw file reads and genuinely empty
+  document text are unchanged.
+time: 2026-12-07T05:44:53Z
+custom:
+  Issue: pr7702

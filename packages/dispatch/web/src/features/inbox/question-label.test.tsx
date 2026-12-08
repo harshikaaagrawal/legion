@@ -162,6 +162,9 @@ test("a question back's label reads the question's plain-text projection", async
   try {
     await user.click(card.getByLabelText("Your answer"));
     await user.paste("Which build?");
+    // Ask back is the card's menu's; the split button's action then sends the question back.
+    await user.click(card.getByRole("button", { name: "More actions" }));
+    await user.click(await within(document.body).findByRole("menuitem", { name: "Ask back" }));
     await user.click(card.getByRole("button", { name: "Ask back" }));
     expect(await labelOut(client)).toBe(`Question back on “${PROJECTED}”`);
   } finally {
@@ -197,7 +200,11 @@ test("a decline's label reads the question's plain-text projection", async () =>
   );
   const card = within(view.container);
   try {
-    await user.click(await card.findByRole("button", { name: "Decline to answer" }));
+    // Decline to answer is the card's menu's, which opens its dialog.
+    await user.click(await card.findByRole("button", { name: "More actions" }));
+    await user.click(
+      await within(document.body).findByRole("menuitem", { name: "Decline to answer" })
+    );
     const dialog = card.getByRole("dialog", { name: "Decline to answer" });
     await user.click(within(dialog).getByRole("button", { name: "Decline to answer" }));
     expect(await labelOut(client)).toBe(`Decline of “${PROJECTED}”`);

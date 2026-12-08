@@ -55,6 +55,7 @@ func renderedTimeout(t *testing.T, text string) int {
 // the row fails. The control that the rig would admit a client at all is an answer at 0.5 s, which
 // e7c174fa1b admitted while it refused the 3.5 s one.
 func TestACalloutAnswerInsideTheRenderedTimeoutAdmitsTheClient(t *testing.T) {
+	// Not parallel: the 1.5 s answer must arrive inside nats-server's 2 s auth timeout on a one-CPU container.
 	rig := newCalloutRig(t, false)
 	text := rig.render(t, true)
 	timeout := renderedTimeout(t, text)

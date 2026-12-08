@@ -1,0 +1,16 @@
+{
+  "url": "https://api.github.com/repos/acme/widgets/compare/460168eb30ba5538482e6755147fe742b8a58667...3b257dcf34bfeace8e93a75bbcbb1bacff2c41cb",
+  "html_url": "https://github.com/acme/widgets/compare/460168eb30ba5538482e6755147fe742b8a58667...3b257dcf34bfeace8e93a75bbcbb1bacff2c41cb",
+  "base_commit": {
+    "sha": "460168eb30ba5538482e6755147fe742b8a58667"
+  },
+  "merge_base_commit": {
+    "sha": "3b257dcf34bfeace8e93a75bbcbb1bacff2c41cb"
+  },
+  "status": "behind",
+  "ahead_by": 0,
+  "behind_by": 5,
+  "total_commits": 0,
+  "commits": [],
+  "files": []
+}

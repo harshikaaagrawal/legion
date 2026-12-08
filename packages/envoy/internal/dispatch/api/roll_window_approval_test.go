@@ -59,15 +59,17 @@ func whileTheReleaseBeforeServes(t *testing.T, database *store.Store, write func
 
 // requireCarriedTo fails t unless the document reads approved by alice at version number, its
 // approval carried from her approval of version from by the server-owned ask attributes' case
-// (docs' attributeRemovalCase).
+// (docs' attributeRemovalCase) and recorded as the carry of that approval (carries_version).
 func requireCarriedTo(t *testing.T, handler http.Handler, artifactID string, from, number int, what string) {
 	t.Helper()
 	read := readApproval(t, handler, artifactID)
 	prefix := fmt.Sprintf("Carried forward from the approval of version %d: the server-owned attributes of its ask blocks", from)
 	if read.Approval == nil || read.Approval.State != "approved" || read.Approval.LatestVersion != number ||
 		read.Approval.Version == nil || *read.Approval.Version != number || read.Approval.By == nil || read.Approval.By.ID != "alice" ||
-		read.Approval.Reason == nil || !strings.HasPrefix(*read.Approval.Reason, prefix) {
-		t.Fatalf("%s: the spec's approval = %s, want approved by alice at version %d with a reason opening %q", what, describeApproval(read), number, prefix)
+		read.Approval.Reason == nil || !strings.HasPrefix(*read.Approval.Reason, prefix) ||
+		read.Approval.CarriesVersion == nil || *read.Approval.CarriesVersion != from {
+		t.Fatalf("%s: the spec's approval = %s, want approved by alice at version %d with a reason opening %q, carrying version %d",
+			what, describeApproval(read), number, prefix, from)
 	}
 }
 

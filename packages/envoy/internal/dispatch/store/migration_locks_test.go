@@ -22,12 +22,12 @@ import (
 // reads from pg_locks every lock each migration's connection holds on a table or view that
 // existed before this change's migrations ran, and it logs every lock above ACCESS SHARE. No
 // migration of this change takes ACCESS EXCLUSIVE on a relation of the held list, the 28 tables
-// that long reads hold. The held list is this test's own rule. Each of this change's eleven
-// migrations has an exact list of locks above ACCESS SHARE; a later migration added to
-// migrations/ enters the selected set without an edit to this test and is held to the held-list
-// check. The two restatements' ACCESS EXCLUSIVE on graph_edges is the one such lock, and the held
-// list admits it, because a sample of the production database's locks found graph_edges with no
-// holder in 66.5% of samples, with gaps up to 9.2 s.
+// that long reads hold. The held list is this test's own rule. Each of this change's migrations
+// has an exact list of locks above ACCESS SHARE; a later migration added to migrations/ enters the
+// selected set without an edit to this test and is held to the held-list check. The two
+// restatements' ACCESS EXCLUSIVE on graph_edges is the one such lock, and the held list admits it,
+// because a sample of the production database's locks found graph_edges with no holder in 66.5% of
+// samples, with gaps up to 9.2 s.
 func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testing.T) {
 	// Not parallel: it gives each concurrent index build a 10 s wall-clock window to be seen waiting on its holder's lock, which the load of the package's tests beside it could stretch.
 	ctx := context.Background()
@@ -72,9 +72,11 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 		t.Fatal("no embedded migration differs from testdata/older_migrations.txt")
 	}
 
-	// wantAboveAccessRead is each of this change's eleven migrations' exact locks above ACCESS
+	// wantAboveAccessRead is each of this change's migrations' exact locks above ACCESS
 	// SHARE on relations that existed before this change, keyed by migration stem, with each
-	// relation's lock modes in ascending alphabetical order.
+	// relation's lock modes in ascending alphabetical order. The last three hold issues to SHARE
+	// UPDATE EXCLUSIVE, which no read or write of an issue waits on: the fillfactor change, the
+	// concurrent build of issues_in_flight_projects, and the concurrent drop of issues_in_flight.
 	wantAboveAccessRead := map[string]map[string][]string{
 		"20261116081010_block_pointer_targets_present": {},
 		"20261116172615_graph_nodes_proposed_index": {
@@ -105,6 +107,15 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 		"20261206140000_refs_store_forms_owed": {},
 		"20261206140100_refs_forms_store_relay_trigger": {
 			"refs_forms_owed": {"ShareRowExclusiveLock"},
+		},
+		"20261205093459_issues_fillfactor": {
+			"issues": {"ShareUpdateExclusiveLock"},
+		},
+		"20261207080200_issues_in_flight_projects": {
+			"issues": {"ShareUpdateExclusiveLock"},
+		},
+		"20261207080201_drop_issues_in_flight": {
+			"issues": {"ShareUpdateExclusiveLock"},
 		},
 	}
 
@@ -340,14 +351,18 @@ func TestThisChangesMigrationsTakeNoAccessExclusiveLockOnAHeldRelation(t *testin
 			continue
 		}
 
-		// Concurrent index operations wait on this holder without taking ACCESS EXCLUSIVE.
-		// Resolve index drops through the catalog; their SQL names an index, not its table.
-		touched, err := pgmigrate.CensusTables(ctx, db.Pool, m.SQL)
+		// A non-transactional migration builds or drops an index concurrently. A third connection
+		// holds ROW EXCLUSIVE on every table the census reads for the migration
+		// (pgmigrate.CensusTables), the table of an index a drop drops among them, so the statement
+		// waits on that transaction after it takes its own lock. The test reads pg_locks from
+		// db.Pool while the statement waits, then releases the holder and waits for the migration
+		// to finish.
+		reading, err := pgmigrate.CensusTables(ctx, db.Pool, m.SQL)
 		if err != nil {
-			t.Fatalf("resolve tables for non-transactional migration %s: %v", m.Name, err)
+			t.Fatalf("read the tables %s locks: %v", m.Name, err)
 		}
-		var tables []string
-		for _, table := range touched {
+		tables := make([]string, 0, len(reading))
+		for _, table := range reading {
 			tables = append(tables, table.Name)
 		}
 		if len(tables) == 0 {

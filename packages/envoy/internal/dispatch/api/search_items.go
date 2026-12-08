@@ -91,8 +91,7 @@ func RunSearchItemsFill(ctx context.Context, database *store.Store, leases duty.
 // runSearchItemsFillOn is RunSearchItemsFill with its wait between tries on c, so a test moves a
 // fake to the next try.
 func runSearchItemsFillOn(ctx context.Context, c clock.Clock, database *store.Store, leases duty.Leases) {
-	runLeasedFill(ctx, c, leases, leasedFill{
-		lease:          searchItemsFillLease,
+	runLeasedFill(ctx, c, leases, searchItemsFillLease, fillLoop{
 		fill:           database.FillSearchItems,
 		done:           database.SearchItemsFillDone,
 		retry:          searchItemsFillRetry,

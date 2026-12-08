@@ -383,7 +383,8 @@ func dismissedScaleOver(ratio, bound float64) bool {
 // reads, 245 for the dismissal, 2,576 for Mark all read). Besides the reads the test names, every
 // read request sends the caller's identity upsert (`insert into people … on conflict do nothing`,
 // counted as a change), `select now()` and the read of the page's session names
-// (nameAgentSessions: 126 rows and 18 accesses at the pile, 60 and 20 at one page dismissed).
+// (delivery.QueueSessionTitles, on the page's batch: 126 rows and 18 accesses at the pile, 60 and
+// 20 at one page dismissed).
 //
 //   - state=inbox: 1.10x and 1.38x (1.09x and 1.34x), held to twice in both.
 //   - The Inbox count: 1.06x and 1.55x to 1.57x (1.05x and 1.90x), held to twice in both. Its

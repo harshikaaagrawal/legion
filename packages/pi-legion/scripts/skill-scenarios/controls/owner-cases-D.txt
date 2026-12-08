@@ -1,0 +1,11 @@
+# owner-cases, arm (D) of v-guidance-walk: "(D) is (H)
+# with the sentence of the owner's prompt part that names the read of earlier plans taken out, and
+# with each heading and sentence of the skill's copy of skills/legion-architect/references/plan.md
+# that names dispatch plans or the read of how finished plans went taken out." (H) is the label's
+# commit as it is: D takes out the paragraph of go/architect-common.md that names `dispatch plans`,
+# and plan.md's heading "Reading how plans went" and the three lines under it that name
+# `dispatch plans` and ask for its read. The line under the heading that names
+# `dispatch steps --issue` names neither, and stays (controls/patches/README.md).
+drop packages/daemon/internal/prompts/go/architect-common.md controls/drops/owner-cases-D-plans-sentence.txt
+drop skills/legion-architect/references/plan.md controls/drops/owner-cases-D-plans-heading.txt
+drop skills/legion-architect/references/plan.md controls/drops/owner-walk-plans-read.txt

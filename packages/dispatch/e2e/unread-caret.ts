@@ -11,17 +11,17 @@ import {
 } from "./test";
 import { asUser } from "./users";
 
-// The rows of `unread-caret-keys.e2e.ts` and `unread-caret-remote.e2e.ts` act in the window
-// between a caret move the browser has made and ProseMirror's reading of it.
+// The rows that use this module act in the window between a caret move the browser has made
+// and ProseMirror's reading of it.
 //
 // The browser moves the caret at once on a key such as End or ArrowLeft, and tells ProseMirror
 // of the move later, in a `selectionchange` event (prosemirror-view's
 // `DOMObserver.onSelectionChange`). A person who types fast, or a page whose main thread is
 // busy, acts inside that window. The rows hold the window open the way a slow `selectionchange`
 // does: a listener in the window's capture phase stops each `selectionchange` before it reaches
-// the document's listeners, and the end of the hold delivers one. Nothing else is held: every key
-// handler of the editor runs, the browser's own key action runs, and a DOM change still reaches
-// ProseMirror's mutation observer.
+// the document's listeners, and the end of the hold delivers one. The hold stops nothing else:
+// every key handler of the editor runs, the browser's own key action runs, and a DOM change still
+// reaches ProseMirror's mutation observer.
 
 /** A ProseMirror transaction, as far as these rows read it. */
 interface KeptTransaction {
@@ -248,18 +248,19 @@ export function remoteDispatches(page: Page): Promise<RemoteDispatch[]> {
   });
 }
 
-/** Where the carets stand in a paragraph: the browser's and ProseMirror's (`readCarets`). */
+/** Where the carets stand in an element of the document editor: the browser's and
+ *  ProseMirror's (`readCarets`). */
 export interface Carets {
   browser: number | null;
   proseMirror: number;
 }
 
-/** Where the carets stand in paragraph `number` of `page`, as the number of characters a caret
- *  can enter before each: null for the browser's where its selection is not a caret in that
- *  paragraph, and ProseMirror's read against the paragraph's start, so a selection in another
- *  paragraph reads as an offset outside 0 to its length. */
-export function readCarets(page: Page, number: number): Promise<Carets> {
-  return paragraph(page, number).evaluate((element) => {
+/** Where the carets stand in `target`, an element of the document editor, as the number of
+ *  characters a caret can enter before each: null for the browser's where its selection is not
+ *  a caret in that element, and ProseMirror's read against the element's start, so a selection
+ *  outside the element reads as an offset outside 0 to its length. */
+export function readCarets(target: Locator): Promise<Carets> {
+  return target.evaluate((element) => {
     const view = window.__unreadCaretView;
     if (view === undefined) throw new Error("the document editor's view is not kept");
     const selection = window.getSelection();

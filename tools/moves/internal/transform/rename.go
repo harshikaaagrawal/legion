@@ -34,10 +34,13 @@ type renamePair struct {
 }
 
 // textNeedle is one string a file_rename rewrites in its non_go_targets. A tree path is followed
-// by '.' in a sibling file's name (asks.go beside asks/), which is no reference to it.
+// by '.' in a sibling file's name (asks.go beside asks/), which is no reference to it. A symbol
+// needle is a symbols key; in a map with symbols_scope "module" it matches only in text relative
+// to the move's module (symbolScope).
 type textNeedle struct {
 	old, new string
 	treePath bool
+	symbol   bool
 }
 
 // renameTree moves every tracked path under each source to its destination, rewrites Go imports
@@ -58,7 +61,9 @@ type textNeedle struct {
 // (moved-under-source), as are a specifier whose targets the move cannot tell
 // (ambiguous-specifier) and a file the pass refuses
 // (unscanned-module). The specifier pass runs in the bridge tsbridge.Acquire gives ctx, which needs
-// Bun on PATH where the pass has a file.
+// Bun on PATH where the pass has a file. A map with symbols_scope "module" rewrites its symbols
+// keys only in text relative to its sources' module, and is refused (symbols-scope) where its
+// sources sit in no one module that the move leaves in place.
 func renameTree(ctx context.Context, r *gitx.Repo, tree string, m manifest.Manifest) (string, error) {
 	treeOID, err := r.Tree(ctx, tree)
 	if err != nil {
@@ -99,6 +104,12 @@ func renameTree(ctx context.Context, r *gitx.Repo, tree string, m manifest.Manif
 			}
 		}
 	}
+	var scope *symbolScope
+	if m.SymbolsScope == manifest.ScopeModule {
+		if scope, err = newSymbolScope(ctx, r, m, entries, byPath); err != nil {
+			return "", err
+		}
+	}
 
 	// The files whose content may change: Go files naming an old import path, the Go files of a
 	// renamed package's directory, the non_go_targets naming any needle, and the files of the
@@ -115,7 +126,7 @@ func renameTree(ctx context.Context, r *gitx.Repo, tree string, m manifest.Manif
 		}
 	}
 	for old, new := range m.Symbols {
-		text = append(text, textNeedle{old: old, new: new})
+		text = append(text, textNeedle{old: old, new: new, symbol: true})
 		needles = append(needles, old)
 	}
 	slices.SortFunc(text, func(a, b textNeedle) int { return len(b.old) - len(a.old) })
@@ -236,7 +247,13 @@ func renameTree(ctx context.Context, r *gitx.Repo, tree string, m manifest.Manif
 			content = rewriteGo(content, pairs, clause)
 		}
 		if slices.Contains(textFiles, p) {
-			content = rewriteText(content, text, treePaths, nil)
+			// The scope reads the bytes rewriteText reads, before any needle is replaced: for a
+			// YAML file, which neither the Go rewrite nor the specifier pass changes, the original.
+			var inScope func(int) bool
+			if scope != nil {
+				inScope = scope.at(p, content)
+			}
+			content = rewriteText(content, text, treePaths, nil, inScope)
 		}
 		if !bytes.Equal(content, original) {
 			written[p] = content
@@ -276,7 +293,12 @@ func renameTree(ctx context.Context, r *gitx.Repo, tree string, m manifest.Manif
 		out := passed[f.Path]
 		content := out.content
 		if slices.Contains(textFiles, f.Path) {
-			content = rewriteText(content, text, treePaths, out.keep)
+			// The scope reads the bytes rewriteText reads: the content the pass gives.
+			var inScope func(int) bool
+			if scope != nil {
+				inScope = scope.at(f.Path, content)
+			}
+			content = rewriteText(content, text, treePaths, out.keep, inScope)
 		}
 		if !bytes.Equal(content, contents[f.OID]) {
 			rewrites[f.Path] = content
@@ -430,30 +452,226 @@ func importPaths(ctx context.Context, r *gitx.Repo, byPath map[string]gitx.Entry
 	return oldImport, newImport, nil
 }
 
+// importPath is the Go import path of dir and the directory of the go.mod it comes from, the
+// nearest at or above dir, or "" for both where dir sits in no module or that go.mod names none.
 func importPath(ctx context.Context, r *gitx.Repo, byPath map[string]gitx.Entry, dir string) (string, string, error) {
-	for d := dir; ; d = path.Dir(d) {
-		modFile := path.Join(d, "go.mod")
-		if e, ok := byPath[modFile]; ok {
-			data, err := r.Blob(ctx, e.OID)
-			if err != nil {
-				return "", "", err
-			}
-			module := modulePath(data)
-			if module == "" {
-				return "", "", nil
-			}
-			if d == "." {
-				return module + "/" + dir, d, nil
-			}
-			if d == dir {
-				return module, d, nil
-			}
-			return module + "/" + strings.TrimPrefix(dir, d+"/"), d, nil
+	d, ok := moduleRoot(byPath, dir)
+	if !ok {
+		return "", "", nil
+	}
+	data, err := r.Blob(ctx, byPath[path.Join(d, "go.mod")].OID)
+	if err != nil {
+		return "", "", err
+	}
+	module := modulePath(data)
+	if module == "" {
+		return "", "", nil
+	}
+	if d == "." {
+		return module + "/" + dir, d, nil
+	}
+	if d == dir {
+		return module, d, nil
+	}
+	return module + "/" + strings.TrimPrefix(dir, d+"/"), d, nil
+}
+
+// moduleRoot is the nearest directory at or above p that holds a go.mod in the tree, and false
+// where none does.
+func moduleRoot(byPath map[string]gitx.Entry, p string) (string, bool) {
+	for d := p; ; d = path.Dir(d) {
+		if _, ok := byPath[path.Join(d, "go.mod")]; ok {
+			return d, true
 		}
 		if d == "." {
-			return "", "", nil
+			return "", false
 		}
 	}
+}
+
+// symbolScope is the text a scoped symbols key may rewrite: text relative to module, the module
+// directory of every source of the map. dirs holds the directory of every go.mod the tree tracks,
+// at any depth, the repository root's "." included, in the tree's order; paths holds, for each of
+// those directories, the module path its go.mod names, or "" where it names none.
+type symbolScope struct {
+	module string
+	dirs   []string
+	paths  map[string]string
+}
+
+// newSymbolScope is the scope of map m, whose symbols_scope is "module", on a tree. It refuses
+// (symbols-scope) a source that sits in no module; a source that is its module's root or that
+// root's go.mod, whose move takes the module's go.mod away, so that a second application would
+// find the source in another module or in none; and sources that sit in two or more modules. It
+// reads every go.mod blob of the tree in one batch for its module path; a go.mod that is no blob,
+// such as a submodule, names none.
+func newSymbolScope(ctx context.Context, r *gitx.Repo, m manifest.Manifest, entries []gitx.Entry, byPath map[string]gitx.Entry) (*symbolScope, error) {
+	var outside, roots, rootModules, placed, modules []string
+	for _, source := range m.Sources {
+		root, ok := moduleRoot(byPath, source)
+		switch {
+		case !ok:
+			outside = append(outside, source)
+		case root == source || source == path.Join(root, "go.mod"):
+			roots = append(roots, source)
+			if !slices.Contains(rootModules, root) {
+				rootModules = append(rootModules, root)
+			}
+		default:
+			placed = append(placed, refuse.Path(source)+" in "+refuse.Path(root))
+			if !slices.Contains(modules, root) {
+				modules = append(modules, root)
+			}
+		}
+	}
+	refusal := func(reason, next string) error {
+		return &refuse.Refusal{
+			Kind:    "symbols-scope",
+			Subject: m.ID,
+			Reason:  fmt.Sprintf("map %s scopes its symbols to the module of its sources (symbols_scope \"module\"), and %s", m.ID, reason),
+			Next:    next,
+		}
+	}
+	switch {
+	case len(outside) > 0:
+		return nil, refusal(
+			fmt.Sprintf("no directory at or above %s holds a go.mod, so no module holds the source", refuse.Paths(outside)),
+			fmt.Sprintf("before map %s merges, drop symbols_scope from it or move only sources that sit under one go.mod; on a carry, keep the go.mod at or above %s that the map's own tree has, commit, and run legion-carry again", m.ID, refuse.Paths(outside)))
+	case len(roots) > 0:
+		return nil, refusal(
+			fmt.Sprintf("moving %s moves the go.mod of its module, so a second application of the map would find the source in another module or in none", refuse.Paths(roots)),
+			fmt.Sprintf("before map %s merges, drop symbols_scope from it or move the packages under %s rather than the module's root or its go.mod; on a carry, move the go.mod at %s in your branch to a path the map does not move, commit, and run legion-carry again", m.ID, refuse.Paths(rootModules), refuse.Paths(rootModules)))
+	case len(modules) > 1:
+		return nil, refusal(
+			fmt.Sprintf("its sources sit in %d modules: %s", len(modules), strings.Join(placed, ", ")),
+			fmt.Sprintf("before map %s merges, make it one map per module, each with its symbols written relative to its own module; on a carry, move the go.mod your branch added between a source and its module out of the way, commit, and run legion-carry again", m.ID))
+	}
+	s := &symbolScope{module: modules[0], paths: map[string]string{}}
+	var oids []string
+	for _, e := range entries {
+		if path.Base(e.Path) != "go.mod" {
+			continue
+		}
+		s.dirs = append(s.dirs, path.Dir(e.Path))
+		if e.Type == "blob" && !slices.Contains(oids, e.OID) {
+			oids = append(oids, e.OID)
+		}
+	}
+	goMods, err := r.Blobs(ctx, oids)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range s.dirs {
+		if e := byPath[path.Join(d, "go.mod")]; e.Type == "blob" {
+			s.paths[d] = modulePath(goMods[e.OID])
+		}
+	}
+	return s, nil
+}
+
+// at is whether a scoped symbols key may match at offset i of content, the text of the
+// non_go_targets file name. In a .yaml or .yml file with a top-level key that names a module
+// directory, i lies in a section of the move's module (sections). In every file, the module that
+// owns i, where one does, is the move's module (owner).
+func (s *symbolScope) at(name string, content []byte) func(i int) bool {
+	var sections [][2]int
+	keyed := false
+	if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
+		sections, keyed = s.sections(content)
+	}
+	return func(i int) bool {
+		if keyed {
+			in := false
+			for _, r := range sections {
+				if r[0] <= i && i < r[1] {
+					in = true
+					break
+				}
+			}
+			if !in {
+				return false
+			}
+		}
+		d := s.owner(content, i)
+		return d == "" || d == s.module
+	}
+}
+
+// sections is the byte ranges of a YAML file that a top-level key naming the move's module opens,
+// and whether any top-level key names a module directory, the root module's being ".". A
+// top-level line is one whose first byte is no space, tab, '#' or line end; its key is the text
+// before its first ':', trimmed of spaces and of one pair of matching quotes. Every top-level
+// line ends the section before it, and one with no key, such as "---" or "- x", opens none.
+func (s *symbolScope) sections(content []byte) (sections [][2]int, keyed bool) {
+	open, start := -1, 0
+	for line := range bytes.Lines(content) {
+		switch line[0] {
+		case ' ', '\t', '#', '\n', '\r':
+		default:
+			if open >= 0 {
+				sections = append(sections, [2]int{open, start})
+				open = -1
+			}
+			if colon := bytes.IndexByte(line, ':'); colon >= 0 {
+				key := bytes.Trim(line[:colon], " ")
+				if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[len(key)-1] == key[0] {
+					key = key[1 : len(key)-1]
+				}
+				for _, d := range s.dirs {
+					keyed = keyed || string(key) == d
+				}
+				if string(key) == s.module {
+					open = start
+				}
+			}
+		}
+		start += len(line)
+	}
+	if open >= 0 {
+		sections = append(sections, [2]int{open, len(content)})
+	}
+	return sections, keyed
+}
+
+// owner is the directory of the module whose text holds offset i of content, or "" where no
+// module's does. The path before the key is the run of ASCII letters, digits, '_', '-', '.' and
+// '/' right before it; where that run is empty or does not end with '/', no module owns the match,
+// and otherwise its last '/' is dropped. Of the module directories and module paths (the path each
+// go.mod names) that the path before the key passes through as whole segments, the longest owns
+// the match, the sources' own module included; at equal lengths, whichever comes first in the
+// tree's order owns it. The root's "." never counts as a directory, but the root's module path
+// counts.
+func (s *symbolScope) owner(content []byte, i int) string {
+	start := i
+	for start > 0 && (nameByte(content[start-1]) || content[start-1] == '/' || content[start-1] == '.') {
+		start--
+	}
+	if start == i || content[i-1] != '/' {
+		return ""
+	}
+	run := content[start : i-1]
+	owner, longest := "", 0
+	for _, d := range s.dirs {
+		if d != "." && len(d) > longest && holdsSegments(run, d) {
+			owner, longest = d, len(d)
+		}
+		if p := s.paths[d]; len(p) > longest && holdsSegments(run, p) {
+			owner, longest = d, len(p)
+		}
+	}
+	return owner
+}
+
+// holdsSegments is whether text appears in run, a slash path, as whole segments: where it starts
+// run or follows a '/', and ends run or comes before a '/'.
+func holdsSegments(run []byte, text string) bool {
+	for k := 0; k+len(text) <= len(run); k++ {
+		end := k + len(text)
+		if (k == 0 || run[k-1] == '/') && (end == len(run) || run[end] == '/') && string(run[k:end]) == text {
+			return true
+		}
+	}
+	return false
 }
 
 // modulePath is the path a go.mod's module directive names.
@@ -562,8 +780,10 @@ func nameByte(b byte) bool {
 // or is '.' that does not begin a sibling file's suffix the tree holds. Text that already reads
 // the new form is left alone, so a second application changes nothing. The ranges keep, in
 // order, are the relative specifiers of a TypeScript or JavaScript file, which only the specifier
-// pass rewrites: they are copied as they are, and no needle reaches into one.
-func rewriteText(content []byte, needles []textNeedle, treeHas func(string) bool, keep []span) []byte {
+// pass rewrites: they are copied as they are, and no needle reaches into one. A symbol needle
+// matches only at an offset inScope accepts where inScope is set; a map without symbols_scope
+// passes none, and its symbol needles match at every path boundary.
+func rewriteText(content []byte, needles []textNeedle, treeHas func(string) bool, keep []span, inScope func(int) bool) []byte {
 	var out bytes.Buffer
 	for i := 0; i < len(content); {
 		if len(keep) > 0 && i == keep[0].start {
@@ -599,6 +819,9 @@ func rewriteText(content []byte, needles []textNeedle, treeHas func(string) bool
 				}
 			}
 			if k := strings.Index(n.new, n.old); k >= 0 && i >= k && bytes.HasPrefix(content[i-k:], []byte(n.new)) {
+				continue
+			}
+			if n.symbol && inScope != nil && !inScope(i) {
 				continue
 			}
 			out.WriteString(n.new)

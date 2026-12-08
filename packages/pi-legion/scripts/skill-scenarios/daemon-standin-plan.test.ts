@@ -42,7 +42,8 @@ interface SeenRequest {
  *  Dispatch's version read answers them
  *  (`GET /api/v1/artifacts/{id}/versions/{n}?blocks=true`). With `documentStatus`, the document
  *  read is refused with that status; with `versionAnswer`, the version read answers what it
- *  returns at the time of the read. It records each request. */
+ *  returns at the time of the read; with `versionHeaders`, the version read carries them. It
+ *  records each request. */
 function stubDispatch(document: {
   readonly artifactId: string;
   readonly issue: string | null;
@@ -52,6 +53,7 @@ function stubDispatch(document: {
   readonly blocks: readonly Record<string, unknown>[];
   readonly documentStatus?: number;
   readonly versionAnswer?: () => Record<string, unknown>;
+  readonly versionHeaders?: Record<string, string>;
 }): { readonly server: Server<undefined>; readonly url: string; readonly seen: SeenRequest[] } {
   const seen: SeenRequest[] = [];
   const server = Bun.serve({
@@ -91,7 +93,8 @@ function stubDispatch(document: {
             number: document.version,
             named: false,
             blocks: document.blocks,
-          }
+          },
+          { headers: document.versionHeaders }
         );
       }
       return Response.json(
@@ -292,6 +295,7 @@ async function withPlanCheck(
     readonly issue?: string | null;
     readonly documentStatus?: number;
     readonly versionAnswer?: () => Record<string, unknown>;
+    readonly versionHeaders?: Record<string, string>;
   },
   body: (context: {
     readonly registerPlan: (version: number) => Promise<Response>;
@@ -482,6 +486,30 @@ test("register_plan answers 502 for a version whose blocks it cannot read, and r
       }
       expect(existsSync(path.join(entryDir, "request-seen.json"))).toBe(false);
       expect(planStatuses(standin)).toEqual([502, 502, 502, 502]);
+    }
+  );
+});
+
+// Catches: a stand-in that reads a stored file's bytes as the version's plan, here a file saved as
+// JSON that spells version 2 with its block under `Content-Disposition: attachment`, and runs the
+// label's check on it, where the label's client refuses such an answer unread and its route answers
+// 409 PLAN_VERSION_STORED_FILE (api/plan.go planAt).
+test("register_plan refuses a version Dispatch serves as a stored file's bytes 409 PLAN_VERSION_STORED_FILE, and runs no entry", async () => {
+  await withPlanCheck(
+    {
+      versionHeaders: {
+        "Content-Disposition": `attachment; filename="plan-v2.md"; filename*=UTF-8''plan-v2.md`,
+      },
+    },
+    async ({ registerPlan, standin, entryDir }) => {
+      writeFileSync(path.join(entryDir, "planted-answer.json"), RAN_ANYWAY);
+      const response = await registerPlan(2);
+      expect(response.status).toBe(409);
+      expect(LegionErrorResponse.parse(await response.json())).toMatchObject({
+        code: "PLAN_VERSION_STORED_FILE",
+      });
+      expect(existsSync(path.join(entryDir, "request-seen.json"))).toBe(false);
+      expect(planStatuses(standin)).toEqual([409]);
     }
   );
 });

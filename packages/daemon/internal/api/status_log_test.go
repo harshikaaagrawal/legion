@@ -257,3 +257,9 @@ func refusingStatusWrites(t *testing.T) func(*statusRecorder) dispatch.Client {
 func (d refusedStatusWrites) SetStatusAt(ctx context.Context, reading dispatch.Issue, status string) (dispatch.Issue, error) {
 	return d.client.SetStatusAt(ctx, reading, status)
 }
+
+// SetStatusMarked meets the refused connection too, as SetStatusAt does: without it the embedded
+// fake's own would take the write.
+func (d refusedStatusWrites) SetStatusMarked(ctx context.Context, reading dispatch.Issue, status, _ string, _ int) (dispatch.Issue, error) {
+	return d.SetStatusAt(ctx, reading, status)
+}

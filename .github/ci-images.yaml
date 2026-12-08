@@ -16,10 +16,11 @@
 #             bytes whatever upstream did since. That script copies only a row the package does
 #             not hold, so this repository reads an upstream registry a few times a year.
 #   built     the Dockerfile this repository builds the image from, where a copied row names an
-#             upstream: .github/docker/browser.Dockerfile is one.
-#             .github/workflows/browser-image.yaml builds that file and pushes the image into
-#             the package, so mirror-ci-images.sh copies nothing for such a row. Whether the
-#             package holds it is read by the gate's package mode, as it is for every row.
+#             upstream: .github/docker/browser.Dockerfile is one. .github/scripts/ci_images.py
+#             registers the Dockerfiles and their recipe labels. .github/workflows/ci-image-build.yaml
+#             builds them and pushes the images into the package, so mirror-ci-images.sh copies
+#             nothing for such a row. Whether the package holds it is read by the gate's package
+#             mode, as it is for every row.
 #   tag       the image's tag in the package. A tag keeps the manifest from being a package
 #             version nothing names, which a retention policy may remove. For a copied row the
 #             rule is the upstream repository's last path element, then the upstream tag when
@@ -43,8 +44,8 @@
 #
 # To add an image this repository builds rather than copies, or to change one, push its build
 # recipe first: the push that changes any part of the recipe (rule 10 of check-ci-images.sh says
-# what the recipe holds) builds the image and lands it in the package, and a later push moves the
-# row's `digest:` onto what that build pushed, for the reason the two commits below are two.
+# what the recipe holds) builds the image and lands it in the package, and a later push adds the
+# row, or moves its `digest:`, onto what that build pushed, for the reason the two commits below are two.
 #
 # To move an image to a new version, push two commits. The first adds the new version's row and
 # leaves every consumer on the row it has, so the ci-images job of that run copies the new
@@ -71,13 +72,21 @@
 registry: ghcr.io/cybermonklabs/legion/ci
 
 images:
-  # Postgres with pgvector, PostgreSQL 18.6 (the image's PG_VERSION is 18.6-1.pgdg12+2): the
-  # `services:` Postgres of CI's jobs, the server LEGION_TEST_PG_DSN names for the daemon's tests in
-  # CI and on a development box (docs/testing.md, "The server LEGION_TEST_PG_DSN names"), and
-  # Envoy's testpg.Image.
+  # Postgres with pgvector, PostgreSQL 18.6 (the image's PG_VERSION is 18.6-1.pgdg12+2), an index
+  # for linux/amd64 and linux/arm64: the base of .github/pgvector-textsearch/pgvector-textsearch.Dockerfile
+  # (the row below), and nothing else names it.
   - upstream: docker.io/pgvector/pgvector@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
     tag: pgvector-2358fcba
     digest: sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+
+  # That image with pg_textsearch 1.3.1 preloaded, an index for linux/amd64 and linux/arm64, since
+  # CI's jobs run on runners of both: the `services:` Postgres of CI's jobs, the server
+  # LEGION_TEST_PG_DSN names for the daemon's tests in CI and on a development box (docs/testing.md,
+  # "The server LEGION_TEST_PG_DSN names"), Envoy's testpg.Image, and the development, end-to-end
+  # and load-test scripts.
+  - built: .github/pgvector-textsearch/pgvector-textsearch.Dockerfile
+    tag: pgvector-textsearch-f3132e77
+    digest: sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
 
   # PgBouncer 1.25.2, the pool internal/ompsessions' TestEveryPoolPinsItsSearchPath starts with
   # docker in transaction mode in front of its test Postgres: its PoolImage constant
@@ -93,7 +102,7 @@ images:
   # starts with docker, directly and behind the PgBouncer row above. 16.4 is the first 16 release
   # with restrict_nonsystem_relation_kind, which every transaction of the session client sets.
   # Docker Hub's 16.16 tag has moved since, so the row names the digest alone. No test reads it
-  # through LEGION_TEST_PG_DSN; the daemon's tests read the pgvector row above through it.
+  # through LEGION_TEST_PG_DSN; the daemon's tests use the pgvector-textsearch row above for that.
   - upstream: docker.io/library/postgres@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
     tag: postgres-3950ad7c
     digest: sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
@@ -261,10 +270,10 @@ images:
     tag: playwright-v1.64.1-noble-2f05f8a7
     digest: sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
 
-  # The browser image this repository builds from the row above, and the one row of this file
-  # with `built:` where every other has `upstream:`: .github/workflows/browser-image.yaml builds
-  # and pushes it, and nothing copies it. Every CI job that can launch WebKit or Firefox runs in
+  # The browser image this repository builds from the row above: ci.yaml's browser-image job
+  # calls .github/workflows/ci-image-build.yaml, which builds and pushes it, and nothing copies
+  # it. Every CI job that can launch WebKit or Firefox runs in
   # it, pinned at this digest by each `.github/workflows/dispatch-browser.yaml#container:`.
   - built: .github/docker/browser.Dockerfile
-    tag: browser-c903a323
-    digest: sha256:c903a3236aec9166c21608023cb1a3eacd5d44627c6c35d2e67ed51c5ad05bf1
+    tag: browser-2144b7c6
+    digest: sha256:2144b7c6271bb2b3d717e8e387eff4241604cbbe626e8e9b778509116c8b5e67

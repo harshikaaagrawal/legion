@@ -1,0 +1,10 @@
+kind: Added
+body: |-
+  Both Dispatch OpenAPI documents declare optional `SessionAnswer.command_outcome` for a person's direct `/` or `!` line, sent as a Send or an Aside.
+  This includes lines with no command name.
+  Its values are `ran`, `refused`, `not_sent`, or `not_known`.
+  Both message reply requests accept optional terminal `command_outcome` metadata (`ran`, `refused`, or `not_sent`) from the original accepting session.
+  Both answers routes declare `command_outcomes=true` for readers that can mark failed accepted commands; an omitted option keeps the previous item set.
+time: 2026-12-03T21:43:43Z
+custom:
+    Issue: pr6972

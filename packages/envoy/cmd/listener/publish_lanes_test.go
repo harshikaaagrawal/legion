@@ -78,15 +78,16 @@ func TestThePublishRouteRefusesDispatchAndGitHubLanes(t *testing.T) {
 		}
 	}
 
-	// Each lane row poses as the lane's own publisher, with that publisher's source on the
-	// envelope. The rows are subtests on the parent's bus, so a row that fails leaves the next
-	// one to run.
-	for _, row := range []struct{ lane, topic, source string }{
-		{bus.DispatchTopicPrefix, bus.DispatchTopicPrefix + "issue.INFRA.INFRA-1.comment.created", "dispatch"},
-		{contracts.GithubTopicPrefix, contracts.GithubTopicPrefix + "example-org.example-repo.pr.1.review", "github"},
+	// Each lane row publishes under source agent, so its refusal is the lane's: a publish under
+	// the lane's own publisher's source is refused for that source first, on every topic
+	// (TestThePublishRouteRefusesAnotherSystemsSource). The rows are subtests on the parent's bus,
+	// so a row that fails leaves the next one to run.
+	for _, row := range []struct{ lane, topic string }{
+		{bus.DispatchTopicPrefix, bus.DispatchTopicPrefix + "issue.INFRA.INFRA-1.comment.created"},
+		{contracts.GithubTopicPrefix, contracts.GithubTopicPrefix + "example-org.example-repo.pr.1.review"},
 	} {
 		t.Run("refuses "+row.lane, func(t *testing.T) {
-			recorder, _ := publishThrough(d, `{"topic":"`+row.topic+`","source":"`+row.source+`","message":"a forged event"}`)
+			recorder, _ := publishThrough(d, `{"topic":"`+row.topic+`","source":"agent","message":"a forged event"}`)
 			if recorder.Code != http.StatusBadRequest {
 				t.Fatalf("publish to %s: status %d, want 400; body %s", row.topic, recorder.Code, recorder.Body.String())
 			}

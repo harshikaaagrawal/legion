@@ -35,7 +35,7 @@ const (
 )
 
 // ReviewColumns selects one artifact_reviews row in the order ScanReview reads it.
-const ReviewColumns = `id::text, artifact_id::text, version, state, kind, actor, reason, ask_id::text, created_at, event_seq, content_sha256, content_sha256_source`
+const ReviewColumns = `id::text, artifact_id::text, version, state, kind, carries_version, actor, reason, ask_id::text, created_at, event_seq, content_sha256, content_sha256_source`
 
 // ReviewOrder sorts a document's reviews newest first by the order their events committed: the
 // event sequence each review kept on its document's owner, then, for a review recorded before the
@@ -57,7 +57,7 @@ const ReviewOrder = `event_seq desc nulls last, created_at desc, artifact_review
 func ScanReview(row pgx.Row) (model.ArtifactReview, error) {
 	var review model.ArtifactReview
 	var actor []byte
-	if err := row.Scan(&review.ID, &review.ArtifactID, &review.Version, &review.State, &review.Kind, &actor, &review.Reason, &review.AskID, &review.CreatedAt, &review.EventSeq, &review.ContentSHA256, &review.ContentSHA256Source); err != nil {
+	if err := row.Scan(&review.ID, &review.ArtifactID, &review.Version, &review.State, &review.Kind, &review.CarriesVersion, &actor, &review.Reason, &review.AskID, &review.CreatedAt, &review.EventSeq, &review.ContentSHA256, &review.ContentSHA256Source); err != nil {
 		return model.ArtifactReview{}, err
 	}
 	if err := json.Unmarshal(actor, &review.Actor); err != nil {
@@ -72,7 +72,8 @@ func ScanReview(row pgx.Row) (model.ArtifactReview, error) {
 // ReviewKindPlanReview). askID is the approval ask the review answers, nil
 // when it was given from the document header with no request open. The review row keeps the
 // event's sequence on that owner (event_seq), which places a read of the review among the owner's
-// events.
+// events. It records no carry: the review's carries_version is null, which only a carry's own
+// write sets (writeCarriedReview, queueReview).
 //
 // Every caller already holds the owner's lock before it queues this, and its statements go on one
 // write phase's batch: the row is inserted before the event is appended and its sequence written
@@ -92,19 +93,27 @@ func ScanReview(row pgx.Row) (model.ArtifactReview, error) {
 // the default logger as it is when the batch runs. A caller joined to a service's transaction
 // queues through its ledger instead (Ledger.QueueReview), whose warning goes to that service's.
 func QueueReview(b *store.WriteBatch, broker *events.Broker, artifact model.Artifact, version int, state, kind string, actor model.Actor, reason *string, askID *string, written func(model.ArtifactReview, model.Event)) error {
-	return queueReview(nil, b, broker, artifact, version, state, kind, actor, reason, askID, written)
+	return queueReview(nil, b, broker, artifact, version, state, kind, actor, reason, askID, nil, written)
 }
 
 // QueueReview is the package's QueueReview for a caller joined to this ledger's transaction, its
 // warning going to the logger of the service that joined it (Join), or where the default points
 // for a ledger of no service.
 func (l *Ledger) QueueReview(b *store.WriteBatch, broker *events.Broker, artifact model.Artifact, version int, state, kind string, actor model.Actor, reason *string, askID *string, written func(model.ArtifactReview, model.Event)) error {
-	return queueReview(l.logger(), b, broker, artifact, version, state, kind, actor, reason, askID, written)
+	return queueReview(l.logger(), b, broker, artifact, version, state, kind, actor, reason, askID, nil, written)
 }
 
 // queueReview is QueueReview with its warning going to logger, which it resolves (logTo) inside
-// the insert's callback, as the batch runs, rather than as the review is queued.
-func queueReview(logger *slog.Logger, b *store.WriteBatch, broker *events.Broker, artifact model.Artifact, version int, state, kind string, actor model.Actor, reason *string, askID *string, written func(model.ArtifactReview, model.Event)) error {
+// the insert's callback, as the batch runs, rather than as the review is queued, and with
+// carriesVersion, the version of the approval a carry stands for (approvalOrigin), which
+// writeCarriedReview alone passes, and nil for every other review.
+//
+// The insert names carries_version every time, null included: the column's default, 0, is for the
+// release before this one, whose insert names no carries_version, and its insert trigger
+// (migration 20261130181700) gives such a row its carry by the rule that reads that release's
+// carries. A review of this release is a carry only where its own carry says so, whatever its
+// reason's words, so its insert never takes the default.
+func queueReview(logger *slog.Logger, b *store.WriteBatch, broker *events.Broker, artifact model.Artifact, version int, state, kind string, actor model.Actor, reason *string, askID *string, carriesVersion *int, written func(model.ArtifactReview, model.Event)) error {
 	actorJSON, err := json.Marshal(actor)
 	if err != nil {
 		return fmt.Errorf("encode review actor: %w", err)
@@ -117,9 +126,9 @@ func queueReview(logger *slog.Logger, b *store.WriteBatch, broker *events.Broker
 	var review model.ArtifactReview
 	var event model.Event
 	b.Queue("", `
-		insert into artifact_reviews (id, artifact_id, version, state, kind, actor, reason, ask_id)
-		values ($1, $2, $3, $4, $5, $6, $7, $8)
-		returning `+ReviewColumns, id, artifact.ID, version, state, kind, actorJSON, reason, askID).QueryRow(func(row pgx.Row) error {
+		insert into artifact_reviews (id, artifact_id, version, state, kind, carries_version, actor, reason, ask_id)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		returning `+ReviewColumns, id, artifact.ID, version, state, kind, carriesVersion, actorJSON, reason, askID).QueryRow(func(row pgx.Row) error {
 		scanned, err := ScanReview(row)
 		if err != nil {
 			return fmt.Errorf("insert artifact review: %w", err)
@@ -134,13 +143,14 @@ func queueReview(logger *slog.Logger, b *store.WriteBatch, broker *events.Broker
 	if err := broker.QueueAppend(b, documentAskEvent(
 		artifactOwner{IssueKey: artifact.IssueKey}, artifact.ID, eventType, actor,
 		model.ArtifactReviewEventPayload{
-			ArtifactID: artifact.ID,
-			Name:       artifact.Name,
-			Version:    version,
-			Kind:       kind,
-			Actor:      actor,
-			Reason:     reason,
-			AskID:      askID,
+			ArtifactID:     artifact.ID,
+			Name:           artifact.Name,
+			Version:        version,
+			Kind:           kind,
+			CarriesVersion: carriesVersion,
+			Actor:          actor,
+			Reason:         reason,
+			AskID:          askID,
 			// content_sha256 and content_sha256_source are not set here: the insert's trigger
 			// derives them, and the statement after this append writes them into this payload.
 		},

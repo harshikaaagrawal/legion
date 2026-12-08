@@ -170,19 +170,12 @@ func TestTheMigrationOfMergedNewWork(t *testing.T) {
 // stranding its own version. Block B has taken the done-by-checks version row, so the statements
 // that read the defects table and restore the two kind checks are guarded off, and the
 // unconditional deletes, the column drop and the version-row delete still run. The store is
-// migrated through 20261204000400_tree_run, so it holds fifteen of the twenty-two migrations
-// above this one, and their ways back run first, newest release first, as a rollback past them
-// runs them: the three whose releases reached main last first of all,
+// migrated through 20261204000400_tree_run, and the ways back of the migrations it holds above
+// this one run first, newest release first, as a rollback past them runs them:
 // 20261203182606_release_suspends_claims, then 20261203182604_pod_resume_claim, then
 // 20261203131223_step_suspension_and_delivery_agent (runTheClaimTokenWaysBack), then those from
-// the tree run's down to the task copies' (runTheWaysBackFromTheTreeRunThroughTheTaskCopies).
-// The store holds none of the seven above 20261204000400: 20261204000500_stacked_merge_snapshots,
-// 20261204085751_cap_prompt, 20261205154717_claim_starting_since,
-// 20261205174728_release_cyber_policy_holds, 20261205212853_claim_launch_failure_times,
-// 20261205224500_pod_releases_issue_suspending and 20261207001429_production_check_of_each_merge.
-// The index of pod releases has no way back and stays; the others' ways back would run after the
-// three and before the tree run's. So the release before done-by-checks is the database of every
-// migration below 20261201223437.
+// the tree run's down to the task copies' (runTheWaysBackFromTheTreeRunThroughTheTaskCopies). So
+// the release before done-by-checks is the database of every migration below 20261201223437.
 //
 // It fails on the migration before the guard: the way back's first notice reads the dropped
 // defects table and the whole transaction rolls back with SQLSTATE 42P01.

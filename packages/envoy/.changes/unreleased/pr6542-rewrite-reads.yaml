@@ -1,0 +1,11 @@
+kind: Added
+body: |-
+  Every read of an ask now carries `rewrite {state, by, at, original, reason?}` where a person's
+  Rewrite touched it: `rewriting`, `rewritten` or `failed`, and `original` the wording before the
+  rewrite. No event payload carries it, and a read at a past time leaves it out.
+  The web app marks a rewritten ask with one **Rewritten** badge, on every surface of its card and
+  in a decision block's header. Pressing the badge, or `w` while the card is in hand, shows the
+  original wording in place.
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

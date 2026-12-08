@@ -1,0 +1,534 @@
+[
+  {
+    "name": "Pi model query ran",
+    "source": "pi",
+    "line": "/model",
+    "reply": "Current model: anthropic/claude-haiku-4-5",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon model query ran",
+    "source": "pi",
+    "line": "/model:",
+    "reply": "Current model: anthropic/claude-haiku-4-5",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi models query ran",
+    "source": "pi",
+    "line": "/models",
+    "reply": "Current model: anthropic/claude-haiku-4-5",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon models query ran",
+    "source": "pi",
+    "line": "/models:",
+    "reply": "Current model: anthropic/claude-haiku-4-5",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi model is unknown",
+    "source": "pi",
+    "line": "/model probe/missing-model",
+    "reply": "Unknown model: probe/missing-model. Use ACP `session/setModel` for picker-driven selection or list available models with /model.",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon model is unknown",
+    "source": "pi",
+    "line": "/model:probe/missing-model",
+    "reply": "Unknown model: probe/missing-model. Use ACP `session/setModel` for picker-driven selection or list available models with /model.",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi models alias is unknown",
+    "source": "pi",
+    "line": "/models probe/missing-model",
+    "reply": "Unknown model: probe/missing-model. Use ACP `session/setModel` for picker-driven selection or list available models with /model.",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon models alias is unknown",
+    "source": "pi",
+    "line": "/models:probe/missing-model",
+    "reply": "Unknown model: probe/missing-model. Use ACP `session/setModel` for picker-driven selection or list available models with /model.",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi model setting failed",
+    "source": "pi",
+    "line": "/model openai/gpt-5.5",
+    "reply": "Failed to set model: No API key for openai/gpt-5.5",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi model setting ran",
+    "source": "pi",
+    "line": "/model anthropic/claude-haiku-4-5",
+    "reply": "Model set to anthropic/claude-haiku-4-5.",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon model setting ran",
+    "source": "pi",
+    "line": "/model:anthropic/claude-haiku-4-5",
+    "reply": "Model set to anthropic/claude-haiku-4-5.",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi models setting ran",
+    "source": "pi",
+    "line": "/models anthropic/claude-haiku-4-5",
+    "reply": "Model set to anthropic/claude-haiku-4-5.",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi thinking query ran",
+    "source": "pi",
+    "line": "/effort",
+    "reply": "Thinking: off\nAvailable: off, auto, minimal, low, medium, high, xhigh",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon thinking query ran",
+    "source": "pi",
+    "line": "/effort:",
+    "reply": "Thinking: off\nAvailable: off, auto, minimal, low, medium, high, xhigh",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi thinking level is unknown",
+    "source": "pi",
+    "line": "/effort bogus",
+    "reply": "Unknown thinking level: bogus. Available: off, auto, minimal, low, medium, high, xhigh",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon thinking level is unknown",
+    "source": "pi",
+    "line": "/effort:bogus",
+    "reply": "Unknown thinking level: bogus. Available: off, auto, minimal, low, medium, high, xhigh",
+    "outcome": "refused",
+    "pi": "command"
+  },
+  {
+    "name": "Pi thinking setting ran",
+    "source": "pi",
+    "line": "/effort low",
+    "reply": "Thinking set to low.",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi colon thinking setting ran",
+    "source": "pi",
+    "line": "/effort:low",
+    "reply": "Thinking set to low.",
+    "outcome": "ran",
+    "pi": "command"
+  },
+  {
+    "name": "Pi terminal command is refused",
+    "source": "pi",
+    "line": "/new",
+    "reply": "/new runs only in the session's own terminal; nothing was sent.",
+    "outcome": "refused",
+    "pi": "terminal-only"
+  },
+  {
+    "name": "Pi unknown slash has no reply",
+    "source": "pi",
+    "line": "/t2503-no-such-command",
+    "reply": "",
+    "outcome": "not_known",
+    "pi": "prompt"
+  },
+  {
+    "name": "Pi nameless slash prompt has no reply",
+    "source": "pi",
+    "line": "/ reply with one word",
+    "reply": "",
+    "outcome": "not_known",
+    "pi": "prompt"
+  },
+  {
+    "name": "Pi bare slash has no reply",
+    "source": "pi",
+    "line": "/",
+    "reply": "",
+    "outcome": "not_known",
+    "pi": "prompt"
+  },
+  {
+    "name": "Pi shell output ran",
+    "source": "pi",
+    "line": "!printf T2503-CAP",
+    "reply": "!printf T2503-CAP\n\n```\nT2503-CAP\n```",
+    "outcome": "ran",
+    "pi": "shell"
+  },
+  {
+    "name": "Pi bare bang has no reply",
+    "source": "pi",
+    "line": "!",
+    "reply": "",
+    "outcome": "not_known",
+    "pi": "prompt"
+  },
+  {
+    "name": "Pi failing shell still ran",
+    "source": "pi",
+    "line": "!false",
+    "reply": "!false\n\nThe command printed nothing.\n\nThe command ended with exit status 1.",
+    "outcome": "ran",
+    "pi": "shell"
+  },
+  {
+    "name": "Pi blank bang has no reply",
+    "source": "pi",
+    "line": "!   ",
+    "reply": "",
+    "outcome": "not_known",
+    "pi": "prompt"
+  },
+  {
+    "name": "Claude model query ran",
+    "source": "claude",
+    "line": "/model",
+    "reply": "Current model: `Haiku 4.5`\nUsage: /model <name>. Available: sonnet, opus, haiku, fable, best, sonnet[1m], opus[1m], fable[1m], opusplan, default, or a full model ID.",
+    "outcome": "ran",
+    "piOutcome": "ran",
+    "claude": "command"
+  },
+  {
+    "name": "Claude colon model query is refused",
+    "source": "claude",
+    "line": "/model:",
+    "reply": "/model: was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /model: in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "model:" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /model: in this session"
+    }
+  },
+  {
+    "name": "Claude models alias is refused",
+    "source": "claude",
+    "line": "/models",
+    "reply": "/models was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /models in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "models" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /models in this session"
+    }
+  },
+  {
+    "name": "Claude accepts an arbitrary model name",
+    "source": "claude",
+    "line": "/model probe-missing-model",
+    "reply": "The session's model is now anthropic/probe-missing-model.",
+    "outcome": "ran",
+    "piOutcome": "not_known",
+    "claude": "model"
+  },
+  {
+    "name": "Claude model pick ran",
+    "source": "claude",
+    "line": "/model claude-haiku-4-5",
+    "reply": "The session's model is now anthropic/claude-haiku-4-5.",
+    "outcome": "ran",
+    "piOutcome": "not_known",
+    "claude": "model"
+  },
+  {
+    "name": "Claude colon model pick is refused",
+    "source": "claude",
+    "line": "/model:claude-haiku-4-5",
+    "reply": "/model:claude-haiku-4-5 was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /model:claude-haiku-4-5 in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "model:claude-haiku-4-5" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /model:claude-haiku-4-5 in this session"
+    }
+  },
+  {
+    "name": "Claude models pick is refused",
+    "source": "claude",
+    "line": "/models claude-haiku-4-5",
+    "reply": "/models was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /models in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "models", "args": "claude-haiku-4-5" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /models in this session"
+    }
+  },
+  {
+    "name": "Claude thinking query ran",
+    "source": "claude",
+    "line": "/effort",
+    "reply": "Usage: /effort <low|medium|high|xhigh|max|auto>",
+    "outcome": "ran",
+    "piOutcome": "not_known",
+    "claude": "command"
+  },
+  {
+    "name": "Claude colon thinking query is refused",
+    "source": "claude",
+    "line": "/effort:",
+    "reply": "/effort: was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /effort: in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "effort:" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /effort: in this session"
+    }
+  },
+  {
+    "name": "Claude invalid thinking argument is refused",
+    "source": "claude",
+    "line": "/effort bogus",
+    "reply": "Invalid argument: bogus. Valid options are: low, medium, high, xhigh, max, auto",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "claude": "command",
+    "claudeEffortOutcome": "refused"
+  },
+  {
+    "name": "Claude colon thinking pick is refused",
+    "source": "claude",
+    "line": "/effort:high",
+    "reply": "/effort:high was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /effort:high in this session",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "effort:high" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /effort:high in this session"
+    }
+  },
+  {
+    "name": "Claude thinking pick ran",
+    "source": "claude",
+    "line": "/effort high",
+    "reply": "The session's thinking level is now high.",
+    "outcome": "ran",
+    "piOutcome": "not_known",
+    "claude": "effort"
+  },
+  {
+    "name": "Claude command printed nothing",
+    "source": "claude",
+    "line": "/new",
+    "reply": "/new ran in this session and printed nothing.",
+    "outcome": "ran",
+    "piOutcome": "ran",
+    "claude": "silent"
+  },
+  {
+    "name": "Claude unknown slash is refused",
+    "source": "claude",
+    "line": "/t2503-no-such-command",
+    "reply": "/t2503-no-such-command was not run: the mod could not command.run: claude-envoy: $.command.run: no command named /t2503-no-such-command in this session",
+    "outcome": "refused",
+    "piOutcome": "ran",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "t2503-no-such-command" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run: no command named /t2503-no-such-command in this session"
+    }
+  },
+  {
+    "name": "Claude nameless slash prompt is refused",
+    "source": "claude",
+    "line": "/ reply with one word",
+    "reply": "This message was not run: the mod could not command.run: claude-envoy: $.command.run takes { command, args? } (the command's name without the slash)",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "", "args": "/ reply with one word" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run takes { command, args? } (the command's name without the slash)"
+    }
+  },
+  {
+    "name": "Claude bare slash is refused",
+    "source": "claude",
+    "line": "/",
+    "reply": "This message was not run: the mod could not command.run: claude-envoy: $.command.run takes { command, args? } (the command's name without the slash)",
+    "outcome": "refused",
+    "piOutcome": "not_known",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "", "args": "/" },
+      "timeoutMs": 86400000,
+      "error": "claude-envoy: $.command.run takes { command, args? } (the command's name without the slash)"
+    }
+  },
+  {
+    "name": "Claude bang prompt has no reply",
+    "source": "claude",
+    "line": "!printf T2503-CAP",
+    "reply": "",
+    "outcome": "not_known",
+    "claude": "prompt"
+  },
+  {
+    "name": "Claude bare bang has no reply",
+    "source": "claude",
+    "line": "!",
+    "reply": "",
+    "outcome": "not_known",
+    "claude": "prompt"
+  },
+  {
+    "name": "terminal refusal retains the raw token",
+    "source": "plugin",
+    "line": "/new:copy",
+    "reply": "/new:copy runs only in the session's own terminal; nothing was sent.",
+    "outcome": "refused",
+    "pi": "terminal-only"
+  },
+  {
+    "name": "handed request timed out",
+    "source": "plugin",
+    "line": "/effort high",
+    "reply": "/effort was not run: the mod did not answer set-effort within 30000 ms",
+    "outcome": "not_known",
+    "mod": {
+      "ending": "timeout",
+      "call": "set-effort",
+      "args": { "effort": "high" },
+      "timeoutMs": 30000
+    }
+  },
+  {
+    "name": "handed request lost its acknowledgment on close",
+    "source": "plugin",
+    "line": "/model dummy",
+    "reply": "/model was not run: the mod link closed before the mod answered",
+    "outcome": "not_known",
+    "mod": {
+      "ending": "close",
+      "call": "config.set",
+      "args": { "key": "model", "value": "dummy" },
+      "timeoutMs": 30000
+    }
+  },
+  {
+    "name": "closed link refused the request before queueing",
+    "source": "plugin",
+    "line": "/model dummy",
+    "reply": "/model was not run: the mod link is closed",
+    "outcome": "not_sent",
+    "mod": {
+      "ending": "closed",
+      "call": "config.set",
+      "args": { "key": "model", "value": "dummy" },
+      "timeoutMs": 30000
+    }
+  },
+  {
+    "name": "queued request timed out without being sent",
+    "source": "plugin",
+    "line": "/compact",
+    "reply": "/compact was not run: the mod request command.run was not sent before its 86400000 ms timeout",
+    "outcome": "not_sent",
+    "mod": {
+      "ending": "queued-timeout",
+      "call": "command.run",
+      "args": { "command": "compact" },
+      "timeoutMs": 86400000
+    }
+  },
+  {
+    "name": "queued request was closed without being sent",
+    "source": "plugin",
+    "line": "/effort high",
+    "reply": "/effort was not run: the mod link closed before the request was sent",
+    "outcome": "not_sent",
+    "mod": {
+      "ending": "queued-close",
+      "call": "set-effort",
+      "args": { "effort": "high" },
+      "timeoutMs": 30000
+    }
+  },
+  {
+    "name": "mod explicitly refused the command",
+    "source": "plugin",
+    "line": "/compact",
+    "reply": "/compact was not run: the mod could not command.run: host refused the request",
+    "outcome": "refused",
+    "mod": {
+      "ending": "mod-refusal",
+      "call": "command.run",
+      "args": { "command": "compact" },
+      "timeoutMs": 86400000,
+      "error": "host refused the request"
+    }
+  },
+  {
+    "name": "session explicitly refused the model",
+    "source": "plugin",
+    "line": "/model dummy",
+    "reply": "/model was not run: Claude Code did not set the model anthropic/dummy (model unavailable). The models this session offers: anthropic/sonnet, anthropic/opus, anthropic/haiku.",
+    "outcome": "refused",
+    "mod": {
+      "ending": "model-refusal",
+      "call": "config.set",
+      "args": { "key": "model", "value": "dummy" },
+      "timeoutMs": 30000
+    }
+  },
+  {
+    "name": "Dispatch refused the output after the command ran",
+    "source": "plugin",
+    "line": "/diagnostics",
+    "reply": "Dispatch refused the command report: the reply contains a NUL character",
+    "outcome": "not_known",
+    "pi": "output-rejection",
+    "piOutcome": "ran"
+  }
+]

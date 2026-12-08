@@ -813,14 +813,10 @@ test("on a phone the reading view answers a decision block, steps and approves a
       )
       .toBe("changes_requested");
 
-    // A question's card in the view hands it on, as the card in its row did.
+    // A question's card in the view hands it on, as the card in its row did: Hand this question
+    // to… in its split button's menu, and the person in the picker it opens.
     await selectRow(page, seed.plainAskId);
-    await handTo(
-      pane
-        .locator(`[data-ask-hand-on="${seed.plainAskId}"]`)
-        .getByRole("button", { name: "Hand this question to" }),
-      "bob"
-    );
+    await handTo(pane.getByTestId(`ask-${seed.plainAskId}`), "bob");
     await expect
       .poll(async () => (await getAsk(seed.plainAskId, { login: "alice" })).ask.waiting_on_person)
       .toBe("bob");

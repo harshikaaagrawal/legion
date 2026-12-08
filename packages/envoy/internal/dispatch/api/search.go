@@ -1026,15 +1026,15 @@ const searchTimeoutFallbackBudget = time.Second
 // (endSearchStatementsAt says why).
 var searchKeywordBudgetAtACut = 6 * time.Second
 
-// searchBoundsAtACut splits searchStatementBound, read at the call since tests shorten it, between
-// a search at a cut's meaning statement and the keyword statement its timeout falls back to: the
-// keyword statement keeps searchKeywordBudgetAtACut and the meaning statement has the rest, so a
-// search whose meaning statement runs out answers its keyword hits with its two statements
-// together within the bound. A bound no longer than the budget, which only a test sets, is split
-// in half, which keeps both statements inside it: the budget would give the keyword statement
-// more than the whole bound and leave the meaning statement none.
-func searchBoundsAtACut() (meaning, keyword time.Duration) {
-	bound := searchStatementBound
+// searchBoundsAtACut splits bound, which its caller passes (searchBounds), between a search at a
+// cut's meaning statement and the keyword statement its timeout falls back to: the keyword
+// statement keeps searchKeywordBudgetAtACut, read at the call since tests shorten it, and the
+// meaning statement has the rest, so a search whose meaning statement runs out answers its
+// keyword hits with its two statements together within the bound. A bound no longer than the
+// budget, which only a test sets, is split in half, which keeps both statements inside it: the
+// budget would give the keyword statement more than the whole bound and leave the meaning
+// statement none.
+func searchBoundsAtACut(bound time.Duration) (meaning, keyword time.Duration) {
 	keyword = searchKeywordBudgetAtACut
 	if keyword >= bound {
 		keyword = bound / 2
@@ -1044,11 +1044,12 @@ func searchBoundsAtACut() (meaning, keyword time.Duration) {
 
 // searchBounds is the bound of a search's meaning statement and the budget of the keyword
 // statement its timeout falls back to, both read at the call since tests shorten them: at a cut
-// the two shares of searchStatementBound (searchBoundsAtACut), and at the present the whole
-// bound and the server's fallback allowance (searchFallbackAllowance).
+// the two shares of searchStatementBound (searchBoundsAtACut), unless this test server overrides
+// the whole bound, and at the present the whole bound and the server's fallback allowance
+// (searchFallbackAllowance).
 func (s *server) searchBounds(ctx context.Context) (meaning, fallback time.Duration) {
 	if _, atCut := asof.CutFrom(ctx); atCut {
-		return searchBoundsAtACut()
+		return searchBoundsAtACut(cmp.Or(s.cutStatementBound, searchStatementBound))
 	}
 	return searchStatementBound, s.searchFallbackAllowance()
 }

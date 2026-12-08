@@ -818,7 +818,8 @@ func TestGitHubHandlerSubIssuesFixture(t *testing.T) {
 }
 
 // TestGitHubHandlerMergeGroup asserts GitHub's merge-queue event is acknowledged with 200,
-// published once on the repository's merge_group topic for Dispatch's merge window, and never
+// published once on the repository's merge_group topic for Dispatch's merge window and the merge
+// queue's webhook cancel, with a destroyed group's reason and none for checks asked, and never
 // recorded as CI: a merge group names no pull request head. The fixture is production-shaped from
 // GitHub's documented merge_group payload; the signature check still refuses it unsigned.
 func TestGitHubHandlerMergeGroup(t *testing.T) {
@@ -843,9 +844,10 @@ func TestGitHubHandlerMergeGroup(t *testing.T) {
 		body       []byte
 		signature  string // "" signs the body with the handler's secret
 		wantStatus int
+		wantReason string // "" wants no reason in the published payload
 	}{
 		{name: "checks_requested publishes one envelope", body: checksRequested, wantStatus: 200},
-		{name: "destroyed publishes one envelope", body: destroyed, wantStatus: 200},
+		{name: "destroyed publishes one envelope", body: destroyed, wantStatus: 200, wantReason: "merged"},
 		{name: "an unsigned merge_group is still refused", body: checksRequested, signature: "sha256=invalid", wantStatus: 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -872,8 +874,17 @@ func TestGitHubHandlerMergeGroup(t *testing.T) {
 			if len(pub.published) != wantPublished {
 				t.Fatalf("published = %d, want %d", len(pub.published), wantPublished)
 			}
-			if wantPublished == 1 && pub.published[0].Topic != "notifications.github.sjawhar.legion.merge_group" {
-				t.Fatalf("topic = %q", pub.published[0].Topic)
+			if wantPublished == 1 {
+				if pub.published[0].Topic != "notifications.github.sjawhar.legion.merge_group" {
+					t.Fatalf("topic = %q", pub.published[0].Topic)
+				}
+				var payload map[string]string
+				if err := json.Unmarshal([]byte(pub.published[0].Payload), &payload); err != nil {
+					t.Fatalf("decode the merge_group payload: %v", err)
+				}
+				if reason, ok := payload["reason"]; reason != tc.wantReason || tc.wantReason == "" && ok {
+					t.Errorf("payload reason = %q (present %t), want %q", reason, ok, tc.wantReason)
+				}
 			}
 			if n := len(recorder.calls) + len(recorder.suiteCalls); n != 0 {
 				t.Errorf("recorder calls = %d, want 0", n)

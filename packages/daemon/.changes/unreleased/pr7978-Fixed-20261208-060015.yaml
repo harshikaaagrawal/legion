@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+    The terminal Ctrl-C test keeps its launch alive until the test releases it, rather than
+    exiting after one second, so a delayed Ctrl-C still reaches the process group. Normal
+    completion and aborted runs both release and wait for the child.
+time: 2026-12-08T06:00:15Z
+custom:
+    Issue: pr7978

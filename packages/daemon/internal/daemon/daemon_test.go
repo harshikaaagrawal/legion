@@ -1539,6 +1539,22 @@ func (d *daemon) stop() {
 	}
 }
 
+// replyContext is the context one request or read a test makes of a server it started (a scratch
+// Dispatch, a database) waits for its reply under: until idleRigRequestSpare (15 s,
+// idle_rig_listener_test.go) before the test binary's deadline, at no span of its own, and with
+// no end under -timeout 0. That is after every testwait wait has given up at its 30 s margin, so
+// the last question of a poll that gives up is still answered, and the poll fails with its own
+// line. How long a reply takes is no subject of the tests that send them; a reply that never comes
+// still fails the test by name before Go's alarm. It reads only t's deadline and fails nothing
+// itself, so a goroutine other than the test's may call it. The reply's body is read under it
+// too, so the caller cancels it once the body is read.
+func replyContext(t *testing.T) (context.Context, context.CancelFunc) {
+	if deadline, bounded := t.Deadline(); bounded {
+		return context.WithDeadline(context.Background(), deadline.Add(-idleRigRequestSpare))
+	}
+	return context.WithCancel(context.Background())
+}
+
 // request sends one request; a nil body sends none. It returns the status and the body.
 func (d *daemon) request(method, path string, body any, operator bool) (int, []byte) {
 	d.t.Helper()

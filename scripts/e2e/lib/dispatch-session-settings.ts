@@ -86,8 +86,6 @@ function refuse(message: string): never {
 
 const OTHER_PERSON = "bob";
 const BROKEN_MODEL = "rig-broken/broken-model";
-const RESTART_NOTICE =
-  "This session does not report its model and thinking level. Restart it on a newer pi-envoy to show and switch them here.";
 const NO_ANSWER =
   "No answer came from the session within 30 seconds. The header shows the model and thinking level the session last reported.";
 /** A1's bound: a change made anywhere but the header shows within this long. */
@@ -580,9 +578,10 @@ async function pickerDuringTurn(context: Context): Promise<void> {
   );
   await main.settled(prompt, 300_000);
   await idle(main);
-  // The run's first request, which asked for the command, was on the old model; every
-  // request the session started after it answered the switch (the run's continuation once the
-  // command returned) is on the picked one.
+  // Oh My Pi chooses the route that serves a run once, at the run boundary: a model picked while
+  // the run streams serves the next run. So every request of the long prompt's run is on the old
+  // model, the requests the session started after it answered the switch (the run's continuation
+  // once the command returned) included, and the next prompt runs on the picked one.
   const answeredAt = pickedAt + answeredMs;
   const run = entries(file)
     .slice(startAt)
@@ -596,8 +595,12 @@ async function pickerDuringTurn(context: Context): Promise<void> {
     `the running turn started on ${turnModel(run[0] as Entry)}, want ${A}`
   );
   expect(
-    later.every((entry) => turnModel(entry) === B),
-    `a request started after the switch's answer ran on ${later.map(turnModel).join(", ")}, want ${B}`
+    later.length > 0,
+    "the long prompt's run started no request after the switch's answer, so nothing shows which model the run's continuation used"
+  );
+  expect(
+    run.every((entry) => turnModel(entry) === A),
+    `a request of the running turn ran on ${run.map(turnModel).join(", ")}, want each on ${A}: the route is chosen at the run boundary`
   );
   const body = "Reply with the one word: bravo";
   const next = await promptFromPage(context, main, body);
@@ -682,7 +685,12 @@ async function forgedSwitchChangesNothing({
   const users = userMessages(file).length;
   const forgedId = crypto.randomUUID();
   const run = forgedId.slice(0, 8);
-  await services.forgeDispatchFrame(S, forgedId, `/model ${forgedModel}`, `forged-${run}`);
+  const refusal = await services.forgeDispatchFrame(
+    S,
+    forgedId,
+    `/model ${forgedModel}`,
+    `forged-${run}`
+  );
   const sender = `rig-sender-${run}`;
   await services.registerClient(sender);
   await services.envoyMessage(sender, S, `/effort ${forgedLevel}`, `envoy-${run}`);
@@ -702,7 +710,10 @@ async function forgedSwitchChangesNothing({
     `if either were applied: the model would read ${forgedModel} (not ${before.model}) or the level ${forgedLevel} (not ${effortLevel(before.effort)})`
   );
   note(
-    `a frame forged with the listener token, a person-shaped steer naming message ${forgedId}, which Dispatch never stored, with body "/model ${forgedModel}": recorded as handled attempt ${forgedId} and delivered as a card`
+    `a frame forged with the listener token, a person-shaped steer naming message ${forgedId}, which Dispatch never stored, with body "/model ${forgedModel}": the send route refused it, 403 naming source (${refusal})`
+  );
+  note(
+    `the same frame, put on notifications.agent.${S} by a bare bus client: recorded as handled attempt ${forgedId} and delivered as a card`
   );
   note(
     `an Envoy message "/effort ${forgedLevel}" from the registered client ${sender}: delivered as a card`
@@ -1061,19 +1072,44 @@ async function fallback(context: Context): Promise<void> {
   const before = await storedIds(services, S);
   await page.send(body);
   await newMessage(services, S, body, before);
-  const change = await until("a model_change with role fallback", 240_000, () =>
-    entries(file)
-      .slice(startAt)
-      .find((entry) => entry.type === "model_change" && entry.role === "fallback")
+  // Oh My Pi chooses the route that serves a run at the run boundary, so a fallback writes a
+  // model-cooldown for the failed route and a retryRecovery naming the model that served the
+  // retry, and no model_change with role fallback.
+  const { cooldown, patch, served } = await until(
+    `a model-cooldown of ${BROKEN_MODEL} and a retryRecovery that names the model that served the retry`,
+    240_000,
+    () => {
+      const run = entries(file).slice(startAt);
+      const cooled = run.find(
+        (entry) =>
+          entry.type === "custom" &&
+          entry.customType === "model-cooldown" &&
+          entry.data?.route === BROKEN_MODEL
+      );
+      const recovered = run
+        .filter((entry) => entry.type === "custom" && entry.customType === "entry_patch")
+        .flatMap((entry) =>
+          (entry.data?.patches ?? []).flatMap(({ message }) => {
+            const by = message?.retryRecovery?.supersededBy;
+            return message?.retryRecovery?.recovery === "model" && by?.provider && by.model
+              ? [{ patch: entry, served: `${by.provider}/${by.model}` }]
+              : [];
+          })
+        )[0];
+      return cooled && recovered ? { cooldown: cooled, ...recovered } : undefined;
+    }
   );
-  const entryAt = Date.parse(change.timestamp ?? "");
+  const cooledAt = Date.parse(cooldown.timestamp ?? "");
   const usersAtFallback = userMessages(file).length;
+  expect(
+    served === A,
+    `the retryRecovery names ${served} as the model that served the retry, want ${A}`
+  );
   const { header } = await page.headerUntil(A, SHOWN_WITHIN_MS + 10_000, (h) => h.model === A);
   const shownAt = Date.now();
-  expect(change.model === A, `the fallback moved the session to ${change.model}, want ${A}`);
   expect(
-    shownAt - entryAt <= SHOWN_WITHIN_MS,
-    `the header showed ${A} ${shownAt - entryAt} ms after the fallback entry`
+    shownAt - cooledAt <= SHOWN_WITHIN_MS,
+    `the header showed ${A} ${shownAt - cooledAt} ms after the model-cooldown`
   );
   expect(
     userMessages(file).length === usersAtFallback,
@@ -1099,35 +1135,8 @@ async function fallback(context: Context): Promise<void> {
     `the prompt's first request ran on ${turnModel(turns[0] as Entry)}, want a failed one on ${BROKEN_MODEL}`
   );
   note(
-    `the session file's model_change at ${change.timestamp}: role ${change.role}, model ${change.model}; the header showed ${header.model} ${shownAt - entryAt} ms after it, with no further user message`
+    `the session file's model-cooldown at ${cooldown.timestamp}: route ${cooldown.data?.route}; its retryRecovery patch at ${patch.timestamp}: superseded by ${served}; the header showed ${header.model} ${shownAt - cooledAt} ms after the model-cooldown, with no further user message`
   );
-}
-
-async function olderPluginNotice({ page, rig, S, services, startOmp }: Context): Promise<void> {
-  const older = await startOmp("released", rig.releasedPlugin);
-  const R = await registers(services, older);
-  const prompt = await older.prompt("Reply with the one word: delta");
-  await older.settled(prompt, 180_000);
-  const last = assistantMessages((await older.state()).sessionFile).at(-1);
-  expect(last !== undefined, "the released plugin's session ran no turn");
-  const lastModel = turnModel(last as Entry);
-  await page.live(R);
-  const { header } = await page.headerUntil(
-    "the restart notice",
-    60_000,
-    (h) => h.notice === RESTART_NOTICE && h.model === lastModel
-  );
-  expect(
-    !header.modelPicker && !header.thinkingPicker,
-    `the older session's header offers a picker: ${headerText(header)}`
-  );
-  await page.shot("older-plugin-notice");
-  const version = JSON.parse(readFileSync(`${rig.releasedPlugin}/package.json`, "utf8")).version;
-  note(
-    `session ${R} on the released @sjawhar/pi-envoy ${version}: its last turn ran on ${lastModel}; header ${headerText(header)}`
-  );
-  await older.stop();
-  await page.live(S);
 }
 
 async function attribution({ A, B, main, page, S, services }: Context): Promise<void> {
@@ -1179,7 +1188,6 @@ const checks: readonly { name: string; run: (context: Context) => Promise<void> 
   { name: "resume-keeps-switch", run: resumeKeepsSwitch },
   { name: "new-session-defaults", run: newSessionDefaults },
   { name: "fallback", run: fallback },
-  { name: "older-plugin-notice", run: olderPluginNotice },
   { name: "attribution", run: attribution },
 ];
 

@@ -3,16 +3,21 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/sjawhar/envoy/fileerr"
+	"github.com/sjawhar/envoy/internal/dispatch/auth"
 	"github.com/sjawhar/envoy/internal/dispatch/mergewindow"
+	mergecancel "github.com/sjawhar/envoy/internal/dispatch/mergewindow/cancel"
 	"github.com/sjawhar/envoy/internal/dispatch/mergewindow/conflicts"
 	"github.com/sjawhar/envoy/internal/redact"
 )
@@ -296,6 +301,86 @@ func mergeWindowWorkerURL(env settingValues, repos []string) (string, error) {
 		return "", nil
 	}
 	return httpURLSetting("DISPATCH_MERGE_WINDOW_WORKER_URL", "the merge window's conflict worker", raw)
+}
+
+// workflowFile is a workflow's file name as GitHub's Actions API names a workflow by it: a name
+// with no directory, ending .yaml or .yml, and starting with neither `.` nor `-`.
+var workflowFile = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,250}\.ya?ml$`)
+
+// mergeGroupCancels is DISPATCH_MERGE_GROUP_CANCELS as the boot takes it (mergecancel.Entry):
+// each `owner/name/workflow file` entry trimmed, its repository lowercased and held to the rule a
+// DISPATCH_MERGE_WINDOW_REPOS entry is (conflicts.CheckRepo), its workflow a file name ending
+// .yaml or .yml, each entry once, in the order given, and none when the value is empty. It is
+// read apart from the merge window's list: either runs without the other. A list beside
+// DISPATCH_NATS_DISABLED=1 refuses the start, since the merge_group events it acts on come
+// through NATS.
+func mergeGroupCancels(env settingValues, natsDisabled bool) ([]mergecancel.Entry, error) {
+	raw := strings.TrimSpace(env.get("DISPATCH_MERGE_GROUP_CANCELS"))
+	if raw == "" {
+		return nil, nil
+	}
+	if natsDisabled {
+		return nil, errors.New("DISPATCH_MERGE_GROUP_CANCELS requires NATS; unset DISPATCH_NATS_DISABLED")
+	}
+	var cancels []mergecancel.Entry
+	seen := map[mergecancel.Entry]bool{}
+	for _, value := range strings.Split(raw, ",") {
+		entry := strings.TrimSpace(value)
+		owner, rest, _ := strings.Cut(entry, "/")
+		name, workflow, ok := strings.Cut(rest, "/")
+		if !ok {
+			return nil, fmt.Errorf("DISPATCH_MERGE_GROUP_CANCELS: entry %q: must be owner/name/workflow file, such as acme/widgets/ci.yaml", entry)
+		}
+		repo := strings.ToLower(owner + "/" + name)
+		if err := conflicts.CheckRepo(repo); err != nil {
+			return nil, fmt.Errorf("DISPATCH_MERGE_GROUP_CANCELS: repository %q: %w", owner+"/"+name, err)
+		}
+		if !workflowFile.MatchString(workflow) {
+			return nil, fmt.Errorf("DISPATCH_MERGE_GROUP_CANCELS: workflow %q of entry %q: must be a workflow's file name ending .yaml or .yml, with no directory", workflow, entry)
+		}
+		parsed := mergecancel.Entry{Repo: repo, Workflow: workflow}
+		if !seen[parsed] {
+			cancels = append(cancels, parsed)
+			seen[parsed] = true
+		}
+	}
+	return cancels, nil
+}
+
+// cancelAppSettings are the merge-group cancel App's settings, every one of which its App needs.
+var cancelAppSettings = []string{"DISPATCH_CANCEL_APP_CLIENT_ID", "DISPATCH_CANCEL_APP_ID", "DISPATCH_CANCEL_APP_PEM_B64"}
+
+// cancelApp is the merge-group cancel's own App as the boot takes it from the DISPATCH_CANCEL_APP_*
+// settings: nil where none is set, and a refusal naming the settings left unset where some are
+// set and others not, or where cancels names an entry and none is set. The key is read as
+// DISPATCH_APP_PEM_B64's is (auth.AppKey), a refusal naming the variable and never the value, and
+// the ID must be a positive decimal number: it names the scope the shared rate limits hold the
+// App's own calls under (githubapp.AppIDScope).
+func cancelApp(env settingValues, cancels []mergecancel.Entry) (*auth.AppConfig, error) {
+	var unset []string
+	for _, name := range cancelAppSettings {
+		if strings.TrimSpace(env.get(name)) == "" {
+			unset = append(unset, name)
+		}
+	}
+	switch {
+	case len(unset) == len(cancelAppSettings) && len(cancels) == 0:
+		return nil, nil
+	case len(unset) == len(cancelAppSettings):
+		return nil, fmt.Errorf("DISPATCH_MERGE_GROUP_CANCELS needs the merge-group cancel's own App: set %s", strings.Join(cancelAppSettings, ", "))
+	case len(unset) > 0:
+		return nil, fmt.Errorf("the merge-group cancel's App is set only in part: set %s too, or unset every DISPATCH_CANCEL_APP_* setting", strings.Join(unset, " and "))
+	}
+	raw := strings.TrimSpace(env.get("DISPATCH_CANCEL_APP_ID"))
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("DISPATCH_CANCEL_APP_ID=%q (expected the cancel App's numeric ID, a positive decimal number)", raw)
+	}
+	pem, err := auth.AppKey("DISPATCH_CANCEL_APP_PEM_B64", env.get("DISPATCH_CANCEL_APP_PEM_B64"))
+	if err != nil {
+		return nil, err
+	}
+	return &auth.AppConfig{ID: id, ClientID: strings.TrimSpace(env.get("DISPATCH_CANCEL_APP_CLIENT_ID")), PEM: pem}, nil
 }
 
 // httpURLSetting checks the shape of an absolute HTTP(S) URL with no credential.

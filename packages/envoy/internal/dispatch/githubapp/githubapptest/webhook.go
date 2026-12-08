@@ -410,31 +410,9 @@ func (w *Webhook) verifyAppJWT(r *http.Request) {
 			DescribeAuthorization(r.Header.Get("Authorization")))
 		return
 	}
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		w.t.Errorf("App JWT has %d segments, want 3", len(parts))
-		return
-	}
-	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	claims, err := appJWTClaims(raw, w.publicKey)
 	if err != nil {
-		w.t.Errorf("decode App JWT signature: %v", err)
-		return
-	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if err := rsa.VerifyPKCS1v15(w.publicKey, crypto.SHA256, digest[:], signature); err != nil {
-		w.t.Errorf("App JWT does not verify against the App key: %v", err)
-	}
-	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		w.t.Errorf("decode App JWT claims: %v", err)
-		return
-	}
-	var claims struct {
-		Iss string `json:"iss"`
-		Exp int64  `json:"exp"`
-	}
-	if err := json.Unmarshal(claimsJSON, &claims); err != nil {
-		w.t.Errorf("parse App JWT claims: %v", err)
+		w.t.Errorf("App JWT: %v", err)
 		return
 	}
 	if claims.Iss != w.clientID {
@@ -443,4 +421,42 @@ func (w *Webhook) verifyAppJWT(r *http.Request) {
 	if now := time.Now().Unix(); claims.Exp <= now || claims.Exp > now+10*60 {
 		w.t.Errorf("App JWT exp %d outside (now, now+10m]", claims.Exp)
 	}
+}
+
+// JWTIssuer is the iss of token, an App JWT, and true where the token is an RS256 JWT that
+// verifies against key and whose claims decode; false otherwise.
+func JWTIssuer(token string, key *rsa.PublicKey) (iss string, ok bool) {
+	claims, err := appJWTClaims(token, key)
+	return claims.Iss, err == nil
+}
+
+// appJWT is the claims of an App JWT a fake reads.
+type appJWT struct {
+	Iss string `json:"iss"`
+	Exp int64  `json:"exp"`
+}
+
+// appJWTClaims is the claims of token after its RS256 signature verifies against key.
+func appJWTClaims(token string, key *rsa.PublicKey) (appJWT, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return appJWT{}, fmt.Errorf("%d segments, want 3", len(parts))
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return appJWT{}, fmt.Errorf("decode the signature: %w", err)
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], signature); err != nil {
+		return appJWT{}, fmt.Errorf("does not verify against the App key: %w", err)
+	}
+	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return appJWT{}, fmt.Errorf("decode the claims: %w", err)
+	}
+	var claims appJWT
+	if err := json.Unmarshal(claimsJSON, &claims); err != nil {
+		return appJWT{}, fmt.Errorf("parse the claims: %w", err)
+	}
+	return claims, nil
 }

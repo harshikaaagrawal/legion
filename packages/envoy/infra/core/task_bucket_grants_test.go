@@ -37,6 +37,7 @@ var taskBucketConfig = jetstream.KeyValueConfig{
 // The writer stands in for the daemon, the bucket's one writer: DaemonPermissions holds no subject
 // of the bucket, and the daemon code that writes the bucket brings the daemon's grant.
 func TestTaskBucketGrantsOnAServer(t *testing.T) {
+	t.Parallel()
 	writerSeed, writerKey := testnats.User(t)
 	listenerSeed, listenerKey := testnats.User(t)
 	sessionSeed, sessionKey := testnats.User(t)

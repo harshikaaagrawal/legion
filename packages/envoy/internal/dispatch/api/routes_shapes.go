@@ -541,6 +541,8 @@ type sessionAnswersQuery struct {
 	Since string `query:"since"`
 	// MaxChars bounds how much of each item's text the answer carries.
 	MaxChars int `query:"max_chars"`
+	// CommandOutcomes includes failed accepted commands only for readers that can mark them.
+	CommandOutcomes bool `query:"command_outcomes"`
 	// AsOf is the cut the route answers as of (asOfQuery). At a cut the window counts from the
 	// cut: an absent Since is 72 hours before the cut, one more than 7 days before the cut is
 	// 400 INVALID_QUERY, and one after the cut answers no items.

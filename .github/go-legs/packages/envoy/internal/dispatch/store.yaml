@@ -59,6 +59,7 @@
   - TestCensusStillRefusesAnIndexOrAColumnDefaultOnATableAboveTheLimit  # 3.0 s
   - TestCensusTakesEveryVersionTheRunnerHasNotRecordedAsPending  # 0.5 s
   - TestEachBeginRefusalIsKeyedToItsCaller  # 0.0 s
+  - TestEachCursorFillLogsItsStartItsProgressAndItsFinish
   - TestEmbeddingsMigrationsLockOneTableAtATime  # 30.7 s (pod)
   - TestEveryMigrationFromTheCensusRuleOnDeclaresACensus  # 0.5 s
   - TestEveryMigrationLeavesANewDatabaseHoldingBtreeGin  # 0.4 s
@@ -157,10 +158,11 @@
   - TestTheDueDateMigrationKeepsEveryIssueAndAddsANullableDay
   - TestTheEmbeddedMigrationsPassEveryCheckLoadMakes  # 0.4 s
   - TestTheEnqueueOnceMigrationPassesTheCensusAndEnqueuesAMultiVersionInsertOnce
+  - TestTheEventWriteIDsDownMigrationDropsAnEmptyTable
+  - TestTheEventWriteIDsMigrationCreatesItsTable
   - TestTheFillStoresTheTitleTheEventsReadAnswered  # 0.6 s
   - TestTheFleetReadAfterTheGateSeesAnArrivalCommittedAfterTheFirstRead  # 13.9 s
   - TestTheGitHubReadAttemptsTableRefusesARowHealthCannotAnswer  # 18.0 s
-  - TestTheIssueResolvedFillLogsItsStartItsProgressAndItsFinish
   - TestTheIssueResolvedMigrationsApplyBesideWritesInBothLockOrders
   - TestTheIssuesSearchFastupdateMigrationTouchesOnlyIssues  # 4.0 s
   - TestTheItemBlockMigrationsOweEveryStoredItem  # 16.4 s
@@ -269,6 +271,7 @@
   - TestComponentFactsSeedEveryComponentUnrecorded  # 13.1 s
   - TestConcurrentReadsEachHoldOneConnection  # 0.0 s
   - TestDocumentEditNotices  # 14.8 s
+  - TestEachCursorFillWaitsForTransactionsOlderThanTheMigration
   - TestEveryMigrationFileIsEmbedded  # 0.0 s
   - TestEveryProjectHasAnOwner  # 5.7 s
   - TestEverySessionDispatchOpensRunsWithJITOff
@@ -277,7 +280,6 @@
   - TestGitHubReadAttemptsKeepOneRowPerReadWithTheNewestValues  # 13.3 s
   - TestHealthyAnswersAcrossTheWideningOfTheVersionColumn  # 0.3 s
   - TestHorizonIsServedWhileTheSharedPoolIsFullyAcquired  # 0.1 s
-  - TestIssueResolvedFillWaitsForTransactionsOlderThanTheMigration
   - TestIssueResolvedRecomputeRefusesAFixedSnapshot
   - TestIssuesSearchFastupdateMigrationEmptiesTheListItInherits  # 4.4 s
   - TestIssuesSearchFastupdateMigrationStopsTheIndexBatchingItsWrites  # 5.1 s
@@ -319,7 +321,6 @@
   - TestPgPeopleStoreSignInRetiresThePlainTokenItReplaces  # 1.9 s
   - TestPgSessionStoreAdvancesGenerationOnRevocation  # 1.8 s
   - TestPoolRefusesASecondConnectionInsideAnOpenCursor  # 0.0 s
-  - TestPriorityMembersFillWaitsForTransactionsOlderThanTheMigration
   - TestReadSideBySideRefusesACallerHoldingAConnectionBeforeAnyRead  # 0.0 s
   - TestRecordingAGitHubReadAttemptNotifiesItsChannel  # 18.0 s
   - TestRetireKeepsASignInRecordedSinceTheRead  # 10.9 s
@@ -358,7 +359,6 @@
   - TestTheNewestEventFillNeverWaitsOnAHeldIssueRow  # 0.9 s
   - TestTheOpenUnreadMigrationLeavesEveryOpenRowUnread
   - TestTheOwnerLockTakesTheOwnerRowWhileAnEarlierBuildIsInTheFleet  # 4.7 s
-  - TestThePriorityMembersFillLogsItsStartItsProgressAndItsFinish
   - TestThePriorityMembersMigrationsApplyBesideWritesInBothLockOrders
   - TestThePullRequestReadMigrationsApplyOverAStoreAtTheMigrationBeforeThem
   - TestTheReadTheOwnerLockGuardsSeesTheCommitOfAWriterOfAnEarlierBuild  # 23.4 s

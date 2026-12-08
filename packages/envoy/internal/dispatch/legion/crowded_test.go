@@ -366,13 +366,18 @@ func TestAMessageATakeOverDeliversBeforeItsCallbackIsCountedAgainstTheCap(t *tes
 	if held := rig.awaitLogRecords(heldLine, 1)[0]; held["seq"] != float64(31) || held["reason"] != ReadReasonGap || held["handBack"] != float64(1) {
 		t.Errorf("the first message sent back = %v, want 31, the first message past the cap, holding the gap read once: the message the take-over delivered at once is counted among no messages waiting on INFRA's runner", held)
 	}
+	// The window is read once every message is delivered (intakeRig.storedSeq), so the 17 it wants
+	// is read with 32 and 33 delivered and judged beside the runner, not before the durable counts
+	// them.
 	var window int
+	var delivered, stored uint64
 	if !testwait.Holds(3*time.Second, 25*time.Millisecond, func() bool {
 		info := rig.consumerInfo()
-		window = info.NumAckPending
-		return info.NumPending == 0 && window == stateMaxWaiting+1
+		window, delivered, stored = info.NumAckPending, info.Delivered.Stream, rig.storedSeq()
+		return info.NumPending == 0 && delivered >= stored && window == stateMaxWaiting+1
 	}) {
-		t.Errorf("INFRA holds %d messages of the window while 31 holds the gap read, want %d: %d waiting on its runner and 31", window, stateMaxWaiting+1, stateMaxWaiting)
+		t.Errorf("INFRA holds %d messages of the window while 31 holds the gap read, with the durable delivered through stream sequence %d of %d stored, want %d, every message delivered: %d waiting on its runner and 31",
+			window, delivered, stored, stateMaxWaiting+1, stateMaxWaiting)
 	}
 	if served := daemon.served(); served != 2 {
 		t.Errorf("INFRA's daemon served %d reads while its gap read was held, want the starting read and that read alone", served)

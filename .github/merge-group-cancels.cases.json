@@ -1,0 +1,1150 @@
+{
+  "cases": [
+    {
+      "name": "started: an older group of the same pull request is cancelled by the newer group's start",
+      "mode": "started",
+      "asking": {
+        "id": 41871000200,
+        "headBranch": "gh-readonly-queue/main/pr-2700-04cec161128c5a1cdada47ba40626f02b1fdbe38",
+        "headSha": "062c6a459be8cd5eaed216886ddc9b93883d8d8f"
+      },
+      "runs": [
+        {
+          "databaseId": 41871000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2700-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "25c0f077b0d702f7260f16dee46a6ba15ee619b5",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T19:00:00Z"
+        },
+        {
+          "databaseId": 41871000200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2700-04cec161128c5a1cdada47ba40626f02b1fdbe38",
+          "headSha": "062c6a459be8cd5eaed216886ddc9b93883d8d8f",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T19:05:00Z"
+        },
+        {
+          "databaseId": 41871000300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2701-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "8cc1d08b8d25f61f82491cfaee654821534f7385",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T18:50:00Z"
+        }
+      ],
+      "cancels": [41871000100]
+    },
+    {
+      "name": "started: the list does not hold the asking run yet",
+      "mode": "started",
+      "asking": {
+        "id": 41999999999,
+        "headBranch": "gh-readonly-queue/main/pr-2700-04cec161128c5a1cdada47ba40626f02b1fdbe38",
+        "headSha": "6d31ec64af4c156d779ecfd72859d95b96d2afe7"
+      },
+      "runs": [
+        {
+          "databaseId": 41871000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2700-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "25c0f077b0d702f7260f16dee46a6ba15ee619b5",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T19:00:00Z"
+        },
+        {
+          "databaseId": 41871000200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2700-04cec161128c5a1cdada47ba40626f02b1fdbe38",
+          "headSha": "062c6a459be8cd5eaed216886ddc9b93883d8d8f",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T19:05:00Z"
+        },
+        {
+          "databaseId": 41871000300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2701-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "8cc1d08b8d25f61f82491cfaee654821534f7385",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T18:50:00Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "started: a newer group listed before the asking run",
+      "mode": "started",
+      "asking": {
+        "id": 41874000100,
+        "headBranch": "gh-readonly-queue/main/pr-2700-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": "e3819995892a458b147ffe3f70f01af4344899c9"
+      },
+      "runs": [
+        {
+          "databaseId": 41874000200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2700-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "b4d58b6e0c35f5e3c1fad3928ca091ef7bf87e1d",
+          "status": "in_progress",
+          "createdAt": "2026-11-04T19:05:10Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "started: a completed run of the same pull request is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540100200,
+        "headBranch": "gh-readonly-queue/main/pr-6901-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "2243c85a642403baf89df8717f378b94e95c204d"
+      },
+      "runs": [
+        {
+          "databaseId": 47540100100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6901-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "7ac3eab6c9ed47aa432b93fb0f3b8c4cbdcc05d8",
+          "status": "completed",
+          "createdAt": "2026-12-05T17:00:00Z"
+        },
+        {
+          "databaseId": 47540100200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6901-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "2243c85a642403baf89df8717f378b94e95c204d",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:04:00Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "started: a run of the same pull request created after the asking run is kept, with the asking run listed",
+      "mode": "started",
+      "asking": {
+        "id": 47540200100,
+        "headBranch": "gh-readonly-queue/main/pr-6902-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+        "headSha": "f9ed0ce925969416b6ce373de64a6c61dc162afb"
+      },
+      "runs": [
+        {
+          "databaseId": 47540200100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6902-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "f9ed0ce925969416b6ce373de64a6c61dc162afb",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:10:00Z"
+        },
+        {
+          "databaseId": 47540200200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6902-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "e1dbe8017b4b279e75c185e6aacc26e52950f0cf",
+          "status": "queued",
+          "createdAt": "2026-12-05T17:12:00Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "started: another pull request's older group is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540300200,
+        "headBranch": "gh-readonly-queue/main/pr-6904-fddec519e3be0e530d9f17ed82c46192ef67bdeb",
+        "headSha": "7a4387732b417765a6925e538972dc127a366885"
+      },
+      "runs": [
+        {
+          "databaseId": 47540300100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6903-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "fddec519e3be0e530d9f17ed82c46192ef67bdeb",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:20:00Z"
+        },
+        {
+          "databaseId": 47540300200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6904-fddec519e3be0e530d9f17ed82c46192ef67bdeb",
+          "headSha": "7a4387732b417765a6925e538972dc127a366885",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:22:00Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "started: a replacement of an older group is cancelled with it",
+      "mode": "started",
+      "asking": {
+        "id": 47540400300,
+        "headBranch": "gh-readonly-queue/main/pr-6905-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "d55fcd4b3ddd7158c9769c0174c0bd1c9598602e"
+      },
+      "runs": [
+        {
+          "databaseId": 47540400100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6905-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "9d8f74ec9a86e0d60253b75913564e148647c349",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:30:00Z"
+        },
+        {
+          "databaseId": 47540400200,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6905-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "9d8f74ec9a86e0d60253b75913564e148647c349",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:33:00Z",
+          "displayTitle": "CI replacement: run 47540400100, work test, attempt 1, head 9d8f74ec9a86e0d60253b75913564e148647c349",
+          "actor": "github-actions[bot]"
+        },
+        {
+          "databaseId": 47540400300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6905-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "d55fcd4b3ddd7158c9769c0174c0bd1c9598602e",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:35:00Z"
+        }
+      ],
+      "cancels": [47540400100, 47540400200]
+    },
+    {
+      "name": "started: a replacement created after the asking run is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540500200,
+        "headBranch": "gh-readonly-queue/main/pr-6906-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "db66466eef1b866d78378b7f89873e314f0c2931"
+      },
+      "runs": [
+        {
+          "databaseId": 47540500100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6906-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "014871371ba60599ff7d95ddfdae509b0bf6821f",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:40:00Z"
+        },
+        {
+          "databaseId": 47540500200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6906-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "db66466eef1b866d78378b7f89873e314f0c2931",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:45:00Z"
+        },
+        {
+          "databaseId": 47540500300,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6906-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "014871371ba60599ff7d95ddfdae509b0bf6821f",
+          "status": "queued",
+          "createdAt": "2026-12-05T17:45:20Z",
+          "displayTitle": "CI replacement: run 47540500100, work typecheck, attempt 1, head 014871371ba60599ff7d95ddfdae509b0bf6821f",
+          "actor": "github-actions[bot]"
+        }
+      ],
+      "cancels": [47540500100]
+    },
+    {
+      "name": "started: a replacement whose group's merge_group run has completed is cancelled",
+      "mode": "started",
+      "asking": {
+        "id": 47541100300,
+        "headBranch": "gh-readonly-queue/main/pr-6911-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "4d4858ae8888683ff42d19ded0527128d301f4ff"
+      },
+      "runs": [
+        {
+          "databaseId": 47541100100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6911-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "0a82ec30be83112d3cc6697d674441fca6e1eeeb",
+          "status": "completed",
+          "createdAt": "2026-12-05T18:40:00Z"
+        },
+        {
+          "databaseId": 47541100200,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6911-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "0a82ec30be83112d3cc6697d674441fca6e1eeeb",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:43:00Z",
+          "displayTitle": "CI replacement: run 47541100100, work test, attempt 1, head 0a82ec30be83112d3cc6697d674441fca6e1eeeb",
+          "actor": "github-actions[bot]"
+        },
+        {
+          "databaseId": 47541100300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6911-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "4d4858ae8888683ff42d19ded0527128d301f4ff",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:45:00Z"
+        }
+      ],
+      "cancels": [47541100200]
+    },
+    {
+      "name": "started: a dispatch on the older group's branch whose title names no run of it is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540600300,
+        "headBranch": "gh-readonly-queue/main/pr-6907-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "db3ad680ed3ef4e191d20357a1c18b203c6b2e35"
+      },
+      "runs": [
+        {
+          "databaseId": 47540600100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6907-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "4dd842cd159b88ec4f556c2c9cb13bafc3d7e4e5",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:50:00Z"
+        },
+        {
+          "databaseId": 47540600200,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6907-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "4dd842cd159b88ec4f556c2c9cb13bafc3d7e4e5",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:52:00Z",
+          "displayTitle": "CI replacement: run 1, work changes, attempt 1, head 4dd842cd159b88ec4f556c2c9cb13bafc3d7e4e5",
+          "actor": "github-actions[bot]"
+        },
+        {
+          "databaseId": 47540600300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6907-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "db3ad680ed3ef4e191d20357a1c18b203c6b2e35",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T17:55:00Z"
+        }
+      ],
+      "cancels": [47540600100]
+    },
+    {
+      "name": "started: a replacement title from another actor is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540700300,
+        "headBranch": "gh-readonly-queue/main/pr-6908-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "d8057f63e6dcfdb55154dc4af89e5c1def00297a"
+      },
+      "runs": [
+        {
+          "databaseId": 47540700100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6908-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "bb83259e91c3eb4d879dc53079e1aec9f72c5f24",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:00:00Z"
+        },
+        {
+          "databaseId": 47540700200,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6908-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "bb83259e91c3eb4d879dc53079e1aec9f72c5f24",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:02:00Z",
+          "displayTitle": "CI replacement: run 47540700100, work test, attempt 1, head bb83259e91c3eb4d879dc53079e1aec9f72c5f24",
+          "actor": "octocat"
+        },
+        {
+          "databaseId": 47540700300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6908-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "d8057f63e6dcfdb55154dc4af89e5c1def00297a",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:05:00Z"
+        }
+      ],
+      "cancels": [47540700100]
+    },
+    {
+      "name": "started: a replacement title whose head is not the run's head is kept",
+      "mode": "started",
+      "asking": {
+        "id": 47540800300,
+        "headBranch": "gh-readonly-queue/main/pr-6909-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "7c0e084263d520f61e13f0af40f3282f888fe073"
+      },
+      "runs": [
+        {
+          "databaseId": 47540800100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6909-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "bd1c1567cfdf14436b87a72683e7a8bedafd0e9e",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:10:00Z"
+        },
+        {
+          "databaseId": 47540800200,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6909-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "36225b59f9faafbad4eb2c9cd502ffb14ccfdfbb",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:12:00Z",
+          "displayTitle": "CI replacement: run 47540800100, work test, attempt 1, head bd1c1567cfdf14436b87a72683e7a8bedafd0e9e",
+          "actor": "github-actions[bot]"
+        },
+        {
+          "databaseId": 47540800300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6909-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "7c0e084263d520f61e13f0af40f3282f888fe073",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:15:00Z"
+        }
+      ],
+      "cancels": [47540800100]
+    },
+    {
+      "name": "started: out of order, the newest group's event cancels both older groups",
+      "mode": "started",
+      "asking": {
+        "id": 47540900300,
+        "headBranch": "gh-readonly-queue/main/pr-6910-2e6bee77d8053337ff905f41c44da903b17f363a",
+        "headSha": "73dc7d76b505adb64bcc5dd15a24a963a6698584"
+      },
+      "runs": [
+        {
+          "databaseId": 47540900100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "fd7a92de2d7894ff37f1fcc9bf6cad464b637231",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:20:00Z"
+        },
+        {
+          "databaseId": 47540900200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "a38a3ec491dfda4dfef8c4aca61ddfff2f86710d",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:22:00Z"
+        },
+        {
+          "databaseId": 47540900300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-2e6bee77d8053337ff905f41c44da903b17f363a",
+          "headSha": "73dc7d76b505adb64bcc5dd15a24a963a6698584",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:24:00Z"
+        }
+      ],
+      "cancels": [47540900100, 47540900200]
+    },
+    {
+      "name": "started: out of order, a late older event cancels nothing created after it",
+      "mode": "started",
+      "asking": {
+        "id": 47540900200,
+        "headBranch": "gh-readonly-queue/main/pr-6910-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+        "headSha": "a38a3ec491dfda4dfef8c4aca61ddfff2f86710d"
+      },
+      "runs": [
+        {
+          "databaseId": 47540900100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-cd9f12a503ffb64f58df4d6d26c97621c92c7422",
+          "headSha": "fd7a92de2d7894ff37f1fcc9bf6cad464b637231",
+          "status": "completed",
+          "createdAt": "2026-12-05T18:20:00Z"
+        },
+        {
+          "databaseId": 47540900200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-d10d4cc2d62a236af7aba9f62756350c1836b9ab",
+          "headSha": "a38a3ec491dfda4dfef8c4aca61ddfff2f86710d",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:22:00Z"
+        },
+        {
+          "databaseId": 47540900300,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6910-2e6bee77d8053337ff905f41c44da903b17f363a",
+          "headSha": "73dc7d76b505adb64bcc5dd15a24a963a6698584",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:24:00Z"
+        }
+      ],
+      "cancels": []
+    },
+    {
+      "name": "removal: branch gone in both reads, run in progress",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        },
+        {
+          "databaseId": 41880000900,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2703-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T09:59:00Z"
+        }
+      ],
+      "reads": [
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [41880000100]
+    },
+    {
+      "name": "removal: gone then back at the run's head",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": [
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c\trefs/heads/gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c\n04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: at the run's head at the first read, gone at the second",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": [
+        "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c\trefs/heads/gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c\n04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: recreated branch",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000200,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:05:00Z"
+        },
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": [
+        "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d\trefs/heads/gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c\n04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d\trefs/heads/gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c\n04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [41880000100]
+    },
+    {
+      "name": "removal: run completed",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "completed",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": [
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: merged head",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": [
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main",
+        "04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main"
+      ],
+      "merged": ["5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c"],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: a read lists no base",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 41880000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-2702-7f3b9c2d5e8a1b4c6d9e0f2a3b5c7d8e9f0a1b2c",
+          "headSha": "5b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c",
+          "status": "in_progress",
+          "createdAt": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "reads": ["04cec161128c5a1cdada47ba40626f02b1fdbe38\trefs/heads/main", ""],
+      "merged": [],
+      "unknown": true,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason merged cancels nothing",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "merged"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason merged is never unknown, though a read lists no base",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "merged"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": ["de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main", ""],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason dequeued is judged by the keep rules",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "dequeued"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    },
+    {
+      "name": "removal: reason dequeued, a head the base contains is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "dequeued"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": ["372301db36ad2dd1fde0f6189ba0d5d0c710c812"],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason dequeued, a branch a read names at its head is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "dequeued"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "372301db36ad2dd1fde0f6189ba0d5d0c710c812\trefs/heads/gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b\nde6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason invalidated is judged by the keep rules",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "invalidated"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    },
+    {
+      "name": "removal: reason invalidated, a head the base contains is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "invalidated"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": ["372301db36ad2dd1fde0f6189ba0d5d0c710c812"],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: reason invalidated, a branch a read names at its head is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "invalidated"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "372301db36ad2dd1fde0f6189ba0d5d0c710c812\trefs/heads/gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b\nde6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: an absent reason is judged by the keep rules",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    },
+    {
+      "name": "removal: an absent reason, a head the base contains is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": ["372301db36ad2dd1fde0f6189ba0d5d0c710c812"],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: an absent reason, a branch a read names at its head is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "372301db36ad2dd1fde0f6189ba0d5d0c710c812\trefs/heads/gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b\nde6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: an unknown reason is judged by the keep rules",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "unknownword"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    },
+    {
+      "name": "removal: an unknown reason, a head the base contains is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "unknownword"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": ["372301db36ad2dd1fde0f6189ba0d5d0c710c812"],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: an unknown reason, a branch a read names at its head is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "unknownword"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        }
+      ],
+      "reads": [
+        "372301db36ad2dd1fde0f6189ba0d5d0c710c812\trefs/heads/gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b\nde6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": []
+    },
+    {
+      "name": "removal: a reused branch name whose run has another head is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "dequeued"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        },
+        {
+          "databaseId": 47541000500,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "289d8df4a5c140d0f1e0d8828ab3e62031d13ba8",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:41:00Z"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    },
+    {
+      "name": "removal: a replacement of the removed group is cancelled with its run",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+        "reason": "dequeued"
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        },
+        {
+          "databaseId": 47541000300,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:36:00Z",
+          "displayTitle": "CI replacement: run 47541000100, work typecheck, attempt 2, head 372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "actor": "github-actions[bot]"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100, 47541000300]
+    },
+    {
+      "name": "removal: a dispatch on the branch that is no replacement is kept",
+      "mode": "removal",
+      "removed": {
+        "ref": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+        "headSha": null,
+        "reason": null
+      },
+      "runs": [
+        {
+          "databaseId": 47541000100,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:30:00Z"
+        },
+        {
+          "databaseId": 47541000900,
+          "event": "merge_group",
+          "headBranch": "gh-readonly-queue/main/pr-6921-770387981784c81bef452e73ba08117d461c8dcb",
+          "headSha": "d5f6bded6772e58466f99ef51b9132d4f5135e8c",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:29:00Z"
+        },
+        {
+          "databaseId": 47541000400,
+          "event": "workflow_dispatch",
+          "headBranch": "gh-readonly-queue/main/pr-6920-5dd555e24c2140da83a43326739fb3ebde95372b",
+          "headSha": "372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "status": "in_progress",
+          "createdAt": "2026-12-05T18:37:00Z",
+          "displayTitle": "CI replacement: run 47541000900, work test, attempt 1, head 372301db36ad2dd1fde0f6189ba0d5d0c710c812",
+          "actor": "github-actions[bot]"
+        }
+      ],
+      "reads": [
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main",
+        "de6e196e95a9e9cd6f43fb1605c3cc143157250f\trefs/heads/main"
+      ],
+      "merged": [],
+      "unknown": false,
+      "cancels": [47541000100]
+    }
+  ]
+}

@@ -388,7 +388,8 @@ happy_page() {
 # calls ci.yaml, so
 # every job of the run is named under `approval / `, ci.yaml's own as `approval / <job>` or
 # `approval / <job> / <its job>` and this workflow's as `approval / <caller> / <job>`. Beside this
-# lane's jobs it holds the legs of ci.yaml's two other callers of this workflow under the same
+# lane's jobs it holds the legs of ci.yaml's two other callers of this workflow, and the
+# pull-request lane's ask-card job, which runs under dispatch-browser-pr alone, under the same
 # outer name, which that run did not have - ci.yaml runs those two only on a pull_request event,
 # and an approval's is pull_request_review - and which hold the filter to the caller's segment
 # whole under an outer name as happy_page does without one; and one leg under two outer names,
@@ -406,6 +407,7 @@ outer_page() {
     "39|approval / dispatch-multiprocess / dispatch-multiprocess|success" \
     "40|approval / dispatch-browser-pr / shard (1)|failure" \
     "41|approval / dispatch-browser-pr / merge|null" \
+    "46|approval / dispatch-browser-pr / ask-card|failure" \
     "42|approval / dispatch-references / shard (1)|failure" \
     "43|approval / dispatch-references / merge|null" \
     "44|approval / ci-ok|null" \
@@ -591,8 +593,8 @@ check "the visual job is kept, with a null leg and its conclusion" \
 check "the merge job is kept, with a null leg" "$(is "$(field 37 .leg)" null)"
 check "ci.yaml's own jobs under the outer name are dropped" \
   "$(is "$(jq -r '[.[] | select(.id == 38 or .id == 39 or .id == 44)] | length' "$work/out.json")" 0)"
-check "and so are the other two callers' legs under the same outer name" \
-  "$(is "$(jq -r '[.[] | select(.id >= 40 and .id <= 43)] | length' "$work/out.json")" 0)"
+check "and so are the other two callers' jobs under the same outer name" \
+  "$(is "$(jq -r '[.[] | select((.id >= 40 and .id <= 43) or .id == 46)] | length' "$work/out.json")" 0)"
 check "and a leg named under two outer names" \
   "$(is "$(jq -r '[.[] | select(.id == 45)] | length' "$work/out.json")" 0)"
 check "prints no ::error:: line" "$(is "$(errors)" 0)"
@@ -604,9 +606,11 @@ fixture 0
 outer_page
 drive jobs "$work/out.json" dispatch-browser-pr
 check "exits 0" "$(is "$status" 0)"
-check "writes that caller's two jobs and no other" "$(is "$(entries)" 2)"
+check "writes that caller's three jobs and no other" "$(is "$(entries)" 3)"
 check "its shard leg reads shard-1" "$(is "$(field 40 .leg)" shard-1)"
 check "its merge job carries a null leg" "$(is "$(field 41 .leg)" null)"
+check "its ask-card job is kept, with a null leg and its conclusion" \
+  "$(is "$(field 46 '"\(.leg) \(.conclusion)"')" 'null failure')"
 check "and the full lane's shard (1) is not in it" \
   "$(is "$(jq -r '[.[] | select(.id == 31)] | length' "$work/out.json")" 0)"
 

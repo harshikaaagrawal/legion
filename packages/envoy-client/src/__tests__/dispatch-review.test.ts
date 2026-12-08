@@ -115,6 +115,7 @@ const server = Bun.serve({
           version: Number(review[2]),
           state: sent.state,
           kind: "person",
+          carries_version: null,
           actor: { kind: "user", id: PERSON, act: { session: "ses-1" } },
           reason: sent.reason?.trim() || null,
           ask_id: answeredAsk,

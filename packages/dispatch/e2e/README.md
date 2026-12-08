@@ -59,7 +59,7 @@ loopback database: `e2e/seed.ts` empties it before every row and never selects a
 default, and the dev sign-in flag refuses a non-loopback host. psql runs without
 `PGHOSTADDR` (`e2e/psql.ts`), which would otherwise send it somewhere the server
 never checked. The harness ports `DISPATCH_E2E_PORT`, `FAKE_ENVOY_PORT`,
-`FAKE_GITHUB_PORT`, `PLAIN_HTTP_PORT` and `FAKE_BROKER_PORT` are its other
+`FAKE_GITHUB_PORT`, `FAKE_MODEL_PORT`, `PLAIN_HTTP_PORT` and `FAKE_BROKER_PORT` are its other
 inputs, resolved for the whole suite by `e2e/harness-ports.ts`. Unset, each
 server serves on a port the OS chooses and holds until it serves: the Dispatch
 server on a socket `scripts/e2e/lib/held-port.py` hands it, each Bun listener by
@@ -83,8 +83,10 @@ credential-request feature is on, and tests seed its pending requests with
 `setPendingCredentialRequests` from `e2e/fake-broker-helpers.ts`; an empty
 `DISPATCH_E2E_AGENT_SECRETS_URL` runs the suite with no broker instead, as a
 deployment that configures none (`e2e/run-server.sh` and `e2e/harness-broker.ts` have the
-switch). It also starts
-`e2e/plain-http-proxy.ts` for the plain-HTTP project.
+switch).
+It starts `e2e/fake-model.ts`, the stand-in model, which the server's model groups call through `DISPATCH_TEST_MODEL_URL`, and tests script its answers and read the requests it got with `setModelRules` and `modelRequests` from `e2e/fake-model-helpers.ts`.
+The server sets one group, Rewrite and Define's (deployment `stand-in-rewrite-define`), so a person's Rewrite and Define answer.
+It also starts `e2e/plain-http-proxy.ts` for the plain-HTTP project.
 
 `DISPATCH_E2E_EMBEDDER=fake` starts one listener more, `e2e/fake-embedder.ts`, and points the
 server's meaning search at it: the server calls it as it calls Bedrock, and it counts the calls
@@ -166,6 +168,27 @@ bunx playwright test --config e2e/playwright.config.ts --ui
 recipe written as a script, for the container it runs Playwright in. A session
 of the stubbed layer alone needs no stack at all, since it addresses none:
 `--project=stub --ui` opens as it is.
+
+`bun run e2e:ask-card` builds the contracts and the web app, then runs the Rewrite, Define,
+menu and Quote reply specs in Chromium and the iPhone project against the real stack.
+
+The ask card's 25 pictures (check e9277b51) are one row of
+`e2e/ask-card-pictures.e2e.ts`, which runs only where the command names its
+project: `bun run e2e -- --project=ask-card-pictures`. It seeds the demo's
+fixture text (`e2e/ask-card-fixtures.ts`) through the stack's server, with the
+stand-in model, and writes each picture under the row's output directory. With
+`DISPATCH_E2E_ASK_CARD_DEMO` naming a directory of the demo's pictures it lays
+each beside the demo's with its share of changed pixels
+(`bunx pixelmatch@5.3.0`), and
+`bun e2e/tools/ask-card-pictures-diff.ts <built> <demo> <out>` does the same for
+pictures taken elsewhere. The pictures are drawn in Inter, as the demo's were,
+and the app asks for the family `Inter`. On a machine that lacks it, point
+Chromium's fontconfig (`FONTCONFIG_FILE`) at a file that adds Inter 4.1's
+`InterVariable.ttf` (from `Inter-4.1.zip`, the release
+`web/src/fonts/inter/subset.sh` pins) and maps the family `Inter` onto
+`Inter Variable`, the name that file gives itself; without that mapping
+Chromium draws every screen in a fallback, and each picture differs from the
+demo's in every line of text.
 
 Playwright's own `--workers <n>` runs the suite in parallel, and the config's
 default is 1. `e2e/global-setup.ts` starts one stack
@@ -290,7 +313,7 @@ CI's multiprocess job runs it on the harness's own Postgres instead, with the di
 
 ```bash
 cd packages/dispatch
-DISPATCH_E2E_PG_IMAGE=ghcr.io/cybermonklabs/legion/ci@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11 \
+DISPATCH_E2E_PG_IMAGE=ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2 \
   DISPATCH_E2E_PG_STALL_DIR="$(mktemp -d)" bun run e2e:multiprocess
 ```
 
@@ -377,7 +400,7 @@ It exits 0 when both tests pass with their forced timeout fired, 1 when both fai
 
 ## Projects
 
-The suite has sixteen projects. `chromium` runs every spec except the two plain-HTTP specs,
+`e2e/playwright.config.ts` declares the projects. `chromium` runs every spec except the two plain-HTTP specs,
 the wall-clock specs (`aloneProjects` in `e2e/playwright.config.ts`), the one `chromium-bus`
 takes (below) and the stubbed layer's own (packages/dispatch/e2e/stub/README.md, "The stubbed layer"), which the
 last two projects of the list run.
@@ -474,6 +497,8 @@ publishes (`GET /__fixture/bus-frames`, 409 on a listener started with no bus). 
 server for every row of its stack, so the project sets `default: false`, `workers: 1` and
 `retries: 0`, and a run that names it beside another project is refused before anything starts.
 `bun run e2e:bus` runs it; CI runs it as a leg of the alone job.
+`ask-card-pictures` runs `e2e/ask-card-pictures.e2e.ts`, the ask card's 25 pictures, and only
+where the command names it (above, after the harness inputs).
 `bun run e2e:install` installs all three browsers.
 
 ## The Playwright configuration

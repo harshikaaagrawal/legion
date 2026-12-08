@@ -86,16 +86,18 @@ func refuseRoleClaimRead(w http.ResponseWriter, record *requestRecord, role stri
 
 // dispatchFieldRefusal is why a request carrying field, a field the listener takes from Dispatch
 // alone, is refused, or "" for one this listener takes it from: a request whose identity token
-// proved dispatchPrincipal, Dispatch's own (ENVOY_DISPATCH_PRINCIPAL, verifiedPrincipal). Two
+// proved dispatchPrincipal, Dispatch's own (ENVOY_DISPATCH_PRINCIPAL, verifiedPrincipal). Three
 // fields are taken so. A send's role mark (listenerwire.SendRequest.Role) decides who receives
 // the message once the role moves - the listener copies a marked message to the role's next
 // holder, and keeps one whose role moved before it arrived. A role publish's Dispatch post
 // (listenerwire.PublishRequest.DispatchPost, refuseDispatchPost) has the listener keep a message
 // that names no source session and tell Dispatch the end of its copy's hour, which settles a
-// person's delivery attempt. So each is taken from Dispatch's verified identity alone, and never
-// from the body's source, which is the caller's own word. Every other caller is refused: a
-// session's broker token, the shared token, another service's identity token, no credential, and
-// any caller of a listener that names no Dispatch principal.
+// person's delivery attempt. A send's source dispatch (sendHandler) has the session read the
+// message as Dispatch's own delivery, a person's message or comment among them. So each is taken
+// on Dispatch's verified identity alone, never on what the body, the caller's own word, says of
+// who sent it. Every other caller is refused: a session's broker token, the shared token,
+// another service's identity token, no credential, and any caller of a listener that names no
+// Dispatch principal.
 func dispatchFieldRefusal(r *http.Request, dispatchPrincipal, field string) string {
 	if dispatchPrincipal == "" {
 		return field + " is taken from Dispatch's own principal alone, and this listener names none (ENVOY_DISPATCH_PRINCIPAL)"

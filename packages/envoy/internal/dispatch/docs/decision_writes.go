@@ -23,17 +23,19 @@ import (
 // writeDecisionsDocument writes the decisions document: it takes out of it each ask block the
 // restore moves (shape (b), and a copy of an ask of the main shape that the document holds) and
 // each section the pass converts, as this pass reads the document's sections (planSections), and
-// writes its version. The same write takes every attribute a version can store off each ask block
-// the document keeps that has no ask row and is no copy of an ask (withoutAsklessAskAttributes),
-// so its version holds none of the eight there (R10): the phase runs on a fleet of one build alone
-// (restoreIssue). It records whether the document still holds an ask block once those are taken
-// out (decisionsHoldAsks), which keeps it from its retirement. Where the pass holds a person's
-// removal from the document's room (roomRemovals), it writes the version even where it takes no
-// block out. That version states each such removal on the ask's node (removalsOf), so a conversion
-// that then retires the document never retires it with the deletion unstated. It reports each such
-// ask declined, to the person and at that version. A pass that holds such a removal and writes no
-// version fails, so no pass commits the removal unstated. It answers the event of that version,
-// NoEvent where it wrote none.
+// writes its version. Where that takes every block out of the document, or out of a container of
+// it, the document or the container keeps one empty paragraph (withoutBlocksFilled), because the
+// schema refuses a document with no block. The same write takes every attribute a version can
+// store off each ask block the document keeps that has no ask row and is no copy of an ask
+// (withoutAsklessAskAttributes), so its version holds none of the eight there (R10): the phase
+// runs on a fleet of one build alone (restoreIssue). It records whether the document still holds
+// an ask block once those are taken out (decisionsHoldAsks), which keeps it from its retirement.
+// Where the pass holds a person's removal from the document's room (roomRemovals), it writes the
+// version even where it takes no block out. That version states each such removal on the ask's
+// node (removalsOf), so a conversion that then retires the document never retires it with the
+// deletion unstated. It reports each such ask declined, to the person and at that version. A pass
+// that holds such a removal and writes no version fails, so no pass commits the removal unstated.
+// It answers the event of that version, NoEvent where it wrote none.
 //
 // kept for one release: decisions-step
 func (r *issueRestore) writeDecisionsDocument(ctx context.Context) (int64, error) {
@@ -41,7 +43,7 @@ func (r *issueRestore) writeDecisionsDocument(ctx context.Context) (int64, error
 	dropped := func(node *pmdoc.Node) bool {
 		return drop[node.ID()]
 	}
-	err := r.service.applyLive(ctx, r.decisions.id, DecisionStepActor, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
+	err := r.applyDecisionsStep(ctx, r.decisions.id, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
 		tree := current.Node()
 		if tree == nil {
 			return fmt.Errorf("the decisions document of %s is outside the Proof schema, so the decisions step cannot read its sections", r.issue)
@@ -62,7 +64,7 @@ func (r *issueRestore) writeDecisionsDocument(ctx context.Context) (int64, error
 			return err
 		}
 		_, err = rewriteLive(doc, nil, func(live *pmdoc.Node) bool {
-			next, took := withoutBlocks(live, dropped)
+			next, took := withoutBlocksFilled(live, dropped)
 			if !took {
 				return false
 			}
@@ -155,7 +157,7 @@ func (r *issueRestore) writeSpec(ctx context.Context) (int64, error) {
 	var refused error
 	var pointerLine string
 	var headingAdded bool
-	err = r.service.applyLive(ctx, r.spec.id, DecisionStepActor, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
+	err = r.applyDecisionsStep(ctx, r.spec.id, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
 		if current.Node() == nil {
 			return fmt.Errorf("the spec of %s is outside the Proof schema, so the decisions step cannot write into it", r.issue)
 		}
@@ -372,7 +374,7 @@ func (r *issueRestore) writePresentDocuments(ctx context.Context) error {
 		}
 		document := r.documents[id]
 		edits := r.present[id]
-		err := r.service.applyLive(ctx, id, DecisionStepActor, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
+		err := r.applyDecisionsStep(ctx, id, func(doc *crdt.Doc, current pmdoc.ValidDocument, _ func(func(*crdt.Transaction))) error {
 			if current.Node() == nil {
 				return fmt.Errorf("%s is outside the Proof schema, so the decisions step cannot write into it", document.address)
 			}

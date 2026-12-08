@@ -28,6 +28,7 @@ import {
   resolveAsk,
   resolveComment,
 } from "./api";
+import { openAskRecipients, pressMenuItem } from "./ask-card";
 import { seedDeliveryFixture, seedSessionGroupsFixture } from "./delivery-seed";
 import { connectedDot, documentEditor } from "./editor";
 import { seedFakeGithub } from "./fake-github-helpers";
@@ -2425,8 +2426,6 @@ interface PickList {
 
 /** What the lists are read over, as `seedPickLists` made it. */
 interface PickListSeed {
-  /** One question waiting on alice for each width, since a width's pick hands its own on. */
-  readonly asks: readonly string[];
   /** The one member of the first epic, which the List's selection marks. */
   readonly member: string;
   /** The issue whose spec, and whose `notes.md`, are each in two versions. */
@@ -2450,14 +2449,13 @@ interface PickListSeed {
 /** The Agents page's two live sessions and CORE's Keyboard issue and Rollout plan
  *  (`seedAgents`); a second project, OPS, which carol makes, so the search bar's and the Create
  *  issue dialog's Project lists and the Settings page's Source project list hold more than one
- *  project, OPS names carol as its default assignee, and the people a question can be handed to,
- *  an issue assigned to, or a project named by, are alice, bob and carol; three epics, the first
- *  with a member; a spec and a second document of one issue, each in two versions; a question for
- *  each width; CORE's default repository, acme/widgets; three priorities; an issue of CORE
- *  assigned to alice, which names no repository of its own and advances no priority; for each
- *  width an issue of CORE at P3 with a question; the Delivery page's fixture
- *  (`seedDeliveryFixture`), which adds project ACME; and, last, so the Inbox lists them first,
- *  three questions for each width that the Snoozes defer. */
+ *  project, OPS names carol as its default assignee, and the people an issue can be assigned to,
+ *  or a project named by, are alice, bob and carol; three epics, the first with a member; a spec
+ *  and a second document of one issue, each in two versions; CORE's default repository,
+ *  acme/widgets; three priorities; an issue of CORE assigned to alice, which names no repository
+ *  of its own and advances no priority; for each width an issue of CORE at P3 with a question;
+ *  the Delivery page's fixture (`seedDeliveryFixture`), which adds project ACME; and, last, so the
+ *  Inbox lists them first, three questions for each width that the Snoozes defer. */
 async function seedPickLists(): Promise<PickListSeed> {
   await seedAgents();
   await createProject({ key: "OPS", name: "Ops" }, { login: "carol" });
@@ -2485,16 +2483,6 @@ async function seedPickLists(): Promise<PickListSeed> {
     await expect
       .poll(async () => ((await getArtifact(id)).versions ?? []).length)
       .toBeGreaterThanOrEqual(2);
-  }
-  const asks: string[] = [];
-  for (const width of [1440, 390]) {
-    const owner = await createIssue({ project: "CORE", title: `Lease question at ${width}` });
-    const ask = await createAsk(
-      owner.key,
-      { question: `Who holds the lease at ${width}?` },
-      SURFACE_SESSION
-    );
-    asks.push(ask.id);
   }
   await putProjectDefaultRepository("CORE", "acme/widgets");
   for (const title of ["Ship the daemon", "Cut the review queue", "Retire the old ledger"]) {
@@ -2530,7 +2518,6 @@ async function seedPickLists(): Promise<PickListSeed> {
     snoozes.push({ after, bulk, row });
   }
   return {
-    asks,
     documented: documented.key,
     header: header.key,
     member: member.key,
@@ -2539,9 +2526,9 @@ async function seedPickLists(): Promise<PickListSeed> {
   };
 }
 
-/** The twenty-five single-pick lists, in the order the row reads them at one width; `step` is the
- *  width's place, which picks the question it hands on, the issue it addresses, and the person
- *  and the repository the issue header's lists and the Settings page's people lists pick. */
+/** The twenty-four single-pick lists, in the order the row reads them at one width; `step` is the
+ *  width's place, which picks the issue it addresses, and the person and the repository the issue
+ *  header's lists and the Settings page's people lists pick. */
 function pickLists(page: Page, seed: PickListSeed, step: number): PickList[] {
   const main = page.getByTestId("main-content");
   const palette = page.getByRole("dialog", { name: "Search" });
@@ -2565,8 +2552,6 @@ function pickLists(page: Page, seed: PickListSeed, step: number): PickList[] {
   const status = listTrigger(filters, "Status");
   const moveTo = listTrigger(page, "Move to epic");
   const mergeInto = listTrigger(page, "Merge into another epic");
-  const question = seed.asks[step];
-  const handOn = listTrigger(page.getByTestId(`ask-${question}`), "Hand this question to");
   const agent = agentRow(page, plannerSession.session_id);
   const issue = listTrigger(agent, "Choose issue");
   const version = listTrigger(page, "Version");
@@ -2752,22 +2737,6 @@ function pickLists(page: Page, seed: PickListSeed, step: number): PickList[] {
       word: "p2",
       left: ["P2"],
       picked: /^P2$/,
-    },
-    {
-      // Every person's questions, so the question stays listed once it waits on bob. Its list is
-      // on its card, in the pane its row opens: the reading column's, or below its width the
-      // reading view's.
-      name: "the Inbox's Hand this question to",
-      reach: async () => {
-        await navigateInApp(page, "/?assignee=everyone");
-        await selectRow(page, question);
-      },
-      trigger: handOn,
-      value: shown(handOn),
-      word: "bo",
-      // The list heads its people with Nobody, the row no pick takes, which "bo" leaves too.
-      left: ["Nobody", "bob"],
-      picked: /^Asked of bob$/,
     },
     {
       // The reader's own questions, newest first. The row's question is picked first, so the
@@ -3007,13 +2976,13 @@ function pickLists(page: Page, seed: PickListSeed, step: number): PickList[] {
   ];
 }
 
-// SLOW(>=2s): twenty-six lists on nine pages, each list opened three times at each of two widths.
+// SLOW(>=2s): twenty-five lists on nine pages, each list opened three times at each of two widths.
 // R3: "Every list of options a reader picks from holds a text box that narrows the options."
-// The row covers the twenty-five single picks of the shared list (`components/MultiSelect.tsx`),
+// The row covers the twenty-four single picks of the shared list (`components/MultiSelect.tsx`),
 // the lists whose options grow with the project among them: the search bar's Project and Status,
 // the List's Move to epic and Rows per page (`Pager`), an epic's Merge into another epic, the
-// priority of a List row, a Board card and an Inbox question (`PriorityControl`), the Inbox's
-// Hand this question to (`AskHandOn`), a row's Snooze (`SnoozeControl`) and the selection bar's
+// priority of a List row, a Board card and an Inbox question (`PriorityControl`), a row's Snooze
+// (`SnoozeControl`) and the selection bar's
 // Snooze selected asks (`Inbox`), the Agents composer's Issue, the Agents page's Delivery mode
 // (`BroadcastComposer`), the Spec tab's Version (`SpecToolbar`), a document page's Version
 // (`ArtifactHeader`) and its compare From and To (`ArtifactDetails`), the issue header's Assignee
@@ -3042,9 +3011,9 @@ function pickLists(page: Page, seed: PickListSeed, step: number): PickList[] {
 // row now at the deferred row's place, which takes the focus itself; a row's Snooze, with the
 // reading column drawn, hands it to the column's own stop; at 390 the row reads none.
 // A list that holds no text box is named and the row goes on, so one run names every such list.
-// WebKit: opening Hand on focuses the shared list's text box; typing narrows its listbox to Nobody
-// and bob, Tab and Escape leave the value alone, and Enter picks the person. The other lists use
-// the same component. Firefox keeps the cheaper keyboard checks in `keyboard-agents-picker` and
+// WebKit: opening a list focuses the shared list's text box; typing narrows its listbox, Tab and
+// Escape leave the value alone, and Enter picks the option the word left. Every list uses the
+// same component. Firefox keeps the cheaper keyboard checks in `keyboard-agents-picker` and
 // the Tab and Escape panel row: this full sweep took 2.1 min per engine in run 44206548149.
 test("every list of options a reader picks from holds a text box that narrows it, at 1440 and 390 @webkit", async ({
   page,
@@ -4450,9 +4419,8 @@ test("the Inbox's Decline dialog keeps the keyboard focus inside itself while it
     for (const id of asks) await expect(inboxRow(page, id)).toBeVisible();
     const target = asks[0] ?? "";
     const card = await askCard(page, target);
-    const trigger = card.getByRole("button", { exact: true, name: "Decline to answer" });
-    await trigger.focus();
-    await page.keyboard.press("Enter");
+    // Decline to answer is an item of the menu of the card's split button.
+    await pressMenuItem(card, "decline");
     const dialog = page.getByRole("dialog", { name: "Decline to answer" });
     await expect(dialog).toBeVisible();
     // The dialog puts the focus in its note a frame after it opens.
@@ -4695,12 +4663,11 @@ test("Unfollow and Unsubscribe on an Inbox card's recipients keep the keyboard f
       await page.goto("/");
       await expect(inboxRow(page, ask.id)).toBeVisible();
       const card = await askCard(page, ask.id);
-      const inCard = `[data-testid="ask-${ask.id}"]`;
-      const recipients = card.getByRole("region", { name: "Recipients" });
-      const reaches = recipients.getByRole("button", { name: /^Reaches/ });
-      await expect(reaches).toHaveText(/^Reaches 3/);
-      await reaches.focus();
-      await page.keyboard.press("Enter");
+      // The card, and the popover its asker's chevron opens, which holds the Recipients list
+      // under its `Reaches N` heading: each control a removal can hand the focus to is in one.
+      const inCard = `[data-testid="ask-${ask.id}"], [role="dialog"]:has([aria-label="Recipients"])`;
+      const recipients = await openAskRecipients(card);
+      await expect(recipients.getByRole("heading", { name: /^Reaches/ })).toHaveText(/^Reaches 3/);
       const chip = recipients
         .getByRole("listitem")
         .filter({ has: page.locator(`[title="${who}"]`) });

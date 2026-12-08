@@ -566,6 +566,7 @@ func (r *run) stepFinished(state aisdk.OnStepFinishState) {
 		Blocks: blocksOf(state.Content, r.kind),
 		Usage:  priced(state.Usage, r.req.Model.Price),
 		Finish: string(state.FinishReason.Unified),
+		Model:  state.Response.ModelID,
 	}
 	r.mu.Lock()
 	r.steps = append(r.steps, step)

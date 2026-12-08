@@ -14,14 +14,15 @@
 # NO CASE REACHES THE NETWORK. Every case but one reads the package through
 # CI_IMAGES_MANIFEST_HEAD: when that variable is set, the check runs the command it names once
 # per try of each row's read and reads what the command prints — the HTTP status code of the
-# manifest HEAD, and after it the legion.browser-image.source-sha256 label of the image at that
-# digest, where the stand-in answers for one, or else a line naming the transport error that
-# try ended in. Most cases set it to `head.sh` below, which answers 200 for every digest but the
-# ones MISSING names, 404 for those, and the label LABELS pairs with a digest; the mode case and
-# the transport cases set it to `spy.sh`, which logs each digest it is asked about and answers
-# each try of a digest from a list where SPY_ANSWERS gives one. The proxy case leaves the
-# variable unset, so the check reads through urllib as it does in CI, behind an https_proxy
-# naming `proxy.py` below on 127.0.0.1, which answers for ghcr.io itself and forwards nothing.
+# manifest HEAD, and after it the recipe label the check names (its second argument) of the
+# image at that digest, where the stand-in answers for one, or else a line naming the transport
+# error that try ended in. Most cases set it to `head.sh` below, which answers 200 for every
+# digest but the ones MISSING names, 404 for those, and the label LABELS pairs with a digest;
+# the mode case and the transport cases set it to `spy.sh`, which logs each digest it is asked
+# about and answers each try of a digest from a list where SPY_ANSWERS gives one. The proxy case
+# leaves the variable unset, so the check reads through urllib as it does in CI, behind an
+# https_proxy naming `proxy.py` below on 127.0.0.1, which answers for ghcr.io itself and
+# forwards nothing.
 # So the two checks that read ghcr.io are driven by a case, and nothing is pulled.
 #
 # EVERY CASE NAMES ITS MODE. The check takes one mode: `tree` runs the checks that read the
@@ -59,15 +60,22 @@ GOLANG=sha256:3d4e5f60718293a43d4e5f60718293a43d4e5f60718293a43d4e5f60718293a4
 GOLANG_NEXT=sha256:5f60718293a4b5c65f60718293a4b5c65f60718293a4b5c65f60718293a4b5c6
 UNKNOWN=sha256:9f8e7d6c5b4a30219f8e7d6c5b4a30219f8e7d6c5b4a30219f8e7d6c5b4a3021
 BROWSER=sha256:60718293a4b5c6d760718293a4b5c6d760718293a4b5c6d760718293a4b5c6d7
+PGVECTOR_TEXTSEARCH=sha256:718293a4b5c6d7e8718293a4b5c6d7e8718293a4b5c6d7e8718293a4b5c6d7e8
+PGVECTOR_DOCKERFILE=.github/pgvector-textsearch/pgvector-textsearch.Dockerfile
+BUILT_WORKFLOW=.github/workflows/ci-image-build.yaml
+PGVECTOR_LABEL=legion.pgvector-textsearch-image.source-sha256
+BROWSER_LABEL=legion.browser-image.source-sha256
 REGISTRY=ghcr.io/cybermonklabs/legion/ci
 
 # The stand-in for the package's reads: the package holds every digest but the ones MISSING
-# names, and the image at a digest LABELS pairs a sha256 with carries that sha256 in its
-# legion.browser-image.source-sha256 label, which is what rule 10 holds a built row's build
-# recipe to. LABELS is `<digest>=<sha256>`, space separated; a digest it does not name is
-# answered with the status alone, which is an answer for the manifest and not for a label, and
-# which rule 10 refuses for a `built` row rather than passing it over — so every case below
-# whose package holds a built row names that row's label.
+# names, and the image at a digest LABELS pairs a sha256 with carries that sha256 in the label
+# the check asks for, which is what rule 10 holds a built row's build recipe to. LABELS is
+# `<digest>:<label>=<sha256>`, space separated, or `<digest>=<sha256>` for the browser image's
+# label. `<digest>:<label>:<platform>=<sha256>` answers for just one platform. A digest and
+# label it does not name is answered with the status alone, which is an
+# answer for the manifest and not for a label, and which rule 10 refuses for a `built` row
+# rather than passing it over — so every case below whose package holds a built row names that
+# row's label.
 head_script="$work/head.sh"
 cat > "$head_script" <<'SH'
 #!/usr/bin/env bash
@@ -78,7 +86,9 @@ esac
 label=
 for pair in ${LABELS:-}; do
   case "$pair" in
-    "$1="*) label=" ${pair#*=}" ;;
+    "$1:${2-}"=*) label=" ${pair#*=}" ;;
+    "$1:${2-}:${3-}"=*) label=" ${pair#*=}" ;;
+    "$1="*) if [ "${2-}" = legion.browser-image.source-sha256 ]; then label=" ${pair#*=}"; fi ;;
   esac
 done
 echo "$status$label"
@@ -118,6 +128,7 @@ fixture() {
   fi
   mkdir -p "$root/.github/scripts" "$root/.github/workflows" "$root/.github/docker" \
     "$root/.github/actions/pull-test-images" \
+    "$root/.github/pgvector-textsearch" \
     "$root/packages/envoy/docker" "$root/packages/envoy/infra/host/heldportwrapper" \
     "$root/packages/daemon/docker" "$root/packages/daemon/internal/testnats" \
     "$root/packages/daemon/internal/ompsessions" \
@@ -185,7 +196,7 @@ runs:
         image=$(sed -n "s/^const Image = \"\(.*\)\"$/\1/p" "$file")
         docker pull "$image"
 YAML
-  # The Dockerfile a `built:` row names. Every fixture holds it, because CI's reach names it
+  # A Dockerfile a `built:` row names. Every fixture holds it, because CI's reach names it
   # and the check fails on a reach file that is gone; the row itself is the business of the
   # cases that call browser_row below.
   cat > "$root/.github/docker/browser.Dockerfile" <<YAML
@@ -195,14 +206,18 @@ YAML
   # The workflow that builds that Dockerfile. Every fixture holds it too: its own text is half
   # of the build recipe rule 10 holds a `built:` row's published image to, so a tree without it
   # is a tree that rule cannot hash a row against.
-  cat > "$root/.github/workflows/browser-image.yaml" <<'YAML'
-name: Browser Image
+  cat > "$root/$BUILT_WORKFLOW" <<'YAML'
+name: Build CI Image
 on: [workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - run: echo the build no fixture runs
+YAML
+  cat > "$root/$PGVECTOR_DOCKERFILE" <<YAML
+FROM $REGISTRY@$NATS
+RUN echo the pgvector textsearch image
 YAML
   cat > "$root/packages/envoy/docker/Dockerfile" <<YAML
 FROM $REGISTRY@$GOLANG AS build
@@ -329,9 +344,9 @@ YAML
 }
 
 # browser_row <root>: appends the row for the image this repository builds rather than copies,
-# the one .github/workflows/browser-image.yaml pushes. Its tag is the rule a built row's tag
-# follows: the Dockerfile's name without the .Dockerfile suffix, then the first eight hex
-# characters of the digest.
+# the browser image .github/workflows/ci-image-build.yaml pushes. Its tag is the rule a built
+# row's tag follows: the Dockerfile's name without the .Dockerfile suffix, then the first eight
+# hex characters of the digest.
 browser_row() {
   cat >> "$1/.github/ci-images.yaml" <<YAML
   - built: .github/docker/browser.Dockerfile
@@ -353,10 +368,10 @@ browser_job() {
 YAML
 }
 
-# recipe <root> [dockerfile]: the sha256 of that tree's build recipe — the Dockerfile's own
-# path, every file of .github/docker and .github/workflows/browser-image.yaml — which is what
-# the build stamps into the image it pushes and what rule 10 holds that label to. The rule is
-# .github/scripts/ci_images.py's recipe_sha256, the one the check under test reads it with,
+# recipe <root> [dockerfile]: the sha256 of that tree's build recipe — the
+# Dockerfile's own path, every file of the directory it sits in and the build workflow — which is
+# what the build stamps into the image it pushes and what rule 10 holds that label to. The rule
+# is .github/scripts/ci_images.py's recipe_sha256, the one the check under test reads it with,
 # because a second copy of the rule here would be a hash this test demands and no build ever
 # writes; what the cases below prove is that the hash MOVES when any part of the recipe does,
 # which is the whole of rule 10. The second argument is the row's Dockerfile,
@@ -364,12 +379,13 @@ YAML
 # that directory is what proves the hash tells two Dockerfiles of one context apart.
 recipe() {
   (cd "$1" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.github/scripts \
-    DOCKERFILE="${2:-.github/docker/browser.Dockerfile}" python3 -c '
+    DOCKERFILE="${2:-.github/docker/browser.Dockerfile}" \
+    WORKFLOW="$BUILT_WORKFLOW" python3 -c '
 import os
 
 from ci_images import recipe_sha256
 
-print(recipe_sha256(os.environ["DOCKERFILE"], ".github/workflows/browser-image.yaml"))
+print(recipe_sha256(os.environ["DOCKERFILE"], os.environ["WORKFLOW"]))
 ')
 }
 
@@ -481,7 +497,7 @@ check "and is named the digest alone" "$(contains "$out" 'Name this row ubuntu-9
 
 echo "case: a row this repository builds, and the job that runs in it"
 # A built row carries the Dockerfile it is built from where a copied row carries its upstream.
-# Nothing copies it — .github/workflows/browser-image.yaml pushes it — but the package holds it
+# Nothing copies it — .github/workflows/ci-image-build.yaml pushes it — but the package holds it
 # like any other row, so the package mode reads it like any other row.
 root=$(fixture built-row)
 browser_row "$root"
@@ -494,11 +510,51 @@ check "the package mode exits 0" "$(is "$status" 0)"
 check "and reports it held like the others" \
   "$(contains "$out" 'holds 5 row(s), 5 of them in the package')"
 
+echo "case: rules 8 and 10 — the pgvector-textsearch recipe and its own label"
+root=$(fixture pgvector-textsearch)
+browser_row "$root"
+outputs=$(cd "$root" && python3 .github/scripts/ci_images.py "$PGVECTOR_DOCKERFILE" "${PGVECTOR_DOCKERFILE%/*}")
+check "the first push has no pgvector-textsearch row" "$(contains "$outputs" '^digest=$')"
+check "the workflow selects the requested Dockerfile's image key" "$(contains "$outputs" '^image-key=pgvector-textsearch$')"
+check "the workflow reads the selected Dockerfile's label" "$(contains "$outputs" "^label=$PGVECTOR_LABEL$")"
+check "pgvector-textsearch builds on amd64 and arm64" "$(contains "$outputs" '^platforms=\["linux/amd64", "linux/arm64"\]$')"
+browser_outputs=$(cd "$root" && python3 .github/scripts/ci_images.py .github/docker/browser.Dockerfile .github/docker)
+check "the browser still builds on amd64 alone" "$(contains "$browser_outputs" '^platforms=\["linux/amd64"\]$')"
+cat >> "$root/.github/ci-images.yaml" <<YAML
+  - built: ./$PGVECTOR_DOCKERFILE
+    tag: pgvector-textsearch-718293a4
+    digest: $PGVECTOR_TEXTSEARCH
+YAML
+run_check tree "$root"
+check "rule 8 accepts both Dockerfiles" "$(is "$status" 0)"
+published=$(recipe "$root" "$PGVECTOR_DOCKERFILE")
+outputs=$(cd "$root" && python3 .github/scripts/ci_images.py "$PGVECTOR_DOCKERFILE" "${PGVECTOR_DOCKERFILE%/*}")
+check "the workflow reads the row regardless of a leading ./" "$(contains "$outputs" "^digest=$PGVECTOR_TEXTSEARCH$")"
+check "the workflow computes its own recipe hash" "$(contains "$outputs" "^source=$published$")"
+labels="$BROWSER:$BROWSER_LABEL=$(recipe "$root")"
+LABELS="$labels $PGVECTOR_TEXTSEARCH:$PGVECTOR_LABEL=$published $PGVECTOR_TEXTSEARCH:$BROWSER_LABEL=wrong" \
+  run_check package "$root"
+check "rule 10 reads each Dockerfile's own recipe label" "$(is "$status" 0)"
+check "both built rows were compared" "$(contains "$out" '2 built row(s) at the build recipe this tree holds')"
+LABELS="$labels $PGVECTOR_TEXTSEARCH:$BROWSER_LABEL=$published" run_check package "$root"
+check "the browser label alone cannot satisfy rule 10 for pgvector-textsearch" "$(is "$status" 1)"
+check "the refusal names the missing label" "$(contains "$out" "no $PGVECTOR_LABEL label")"
+
+printf '\n# changed shared publisher\n' >> "$root/$BUILT_WORKFLOW"
+edited=$(recipe "$root" "$PGVECTOR_DOCKERFILE")
+LABELS="$labels $PGVECTOR_TEXTSEARCH:$PGVECTOR_LABEL=$published" run_check package "$root"
+check "a change to the shared workflow invalidates both rows" "$(is "$status" 1)"
+check "the refusal hashes the shared workflow for pgvector-textsearch" \
+  "$(contains "$out" "$BUILT_WORKFLOW hash to sha256 $edited")"
+check "the refusal hashes the shared workflow for browser as well" \
+  "$(contains "$out" "$BUILT_WORKFLOW hash to sha256 $(recipe "$root")")"
+
 echo "case: rule 8 — a built row naming a Dockerfile the build workflow does not build"
-# .github/workflows/browser-image.yaml builds one Dockerfile. A row built from another file is
-# a row nothing pushes, so no image of the package was pushed from it and rule 10 below refuses
-# it over the network — the case after this one is that refusal — while the tree alone says the
-# same, so the tree mode is where it is said on every change.
+# .github/workflows/ci-image-build.yaml builds the Dockerfiles ci_images.py's BUILT_IMAGES
+# registers. A row built from another file is a row nothing pushes, so no image of the package
+# was pushed from it and rule 10 below refuses it over the network — the case after this one is
+# that refusal — while the tree alone says the same, so the tree mode is where it is said on
+# every change.
 root=$(fixture built-other-dockerfile)
 cp "$root/.github/docker/browser.Dockerfile" "$root/.github/docker/other.Dockerfile"
 cat >> "$root/.github/ci-images.yaml" <<YAML
@@ -509,8 +565,8 @@ YAML
 browser_job "$root" "$BROWSER"
 run_check tree "$root"
 check "fails" "$(is "$status" 1)"
-check "names the file the row gives and the one that workflow builds" \
-  "$(contains "$out" 'this row is built from .github/docker/other.Dockerfile, and .github/workflows/browser-image.yaml builds .github/docker/browser.Dockerfile and no other file')"
+check "names the file the row gives and the files that workflow builds" \
+  "$(contains "$out" 'this row is built from .github/docker/other.Dockerfile, and .github/workflows/ci-image-build.yaml builds only the Dockerfiles')"
 check "and says nothing builds the row" "$(contains "$out" 'so nothing builds this row')"
 
 echo "case: rule 10 — two Dockerfiles of one directory are two recipes"
@@ -518,7 +574,9 @@ echo "case: rule 10 — two Dockerfiles of one directory are two recipes"
 # hashed are the same files and the workflow is the same workflow: the Dockerfile's own path is
 # what tells the two recipes apart, folded into the hash by .github/scripts/ci_images.py's
 # recipe_sha256. Without it this row would carry the very sha256 the published browser image's
-# label holds, and this mode would pass a row no build ever pushed an image from.
+# label holds. The package mode refuses the row before it hashes, because BUILT_IMAGES
+# registers no label for that file; the hash check is what keeps a later registration of it
+# from passing on the browser image's sha256.
 root=$(fixture built-two-dockerfiles)
 cp "$root/.github/docker/browser.Dockerfile" "$root/.github/docker/other.Dockerfile"
 cat >> "$root/.github/ci-images.yaml" <<YAML
@@ -533,10 +591,8 @@ check "the two Dockerfiles of one directory hash to two recipes" \
   "$(is "$(is "$published" "$other")" false)"
 LABELS="$BROWSER=$published" run_check package "$root"
 check "fails" "$(is "$status" 1)"
-check "naming the recipe the row's own Dockerfile gives" \
-  "$(contains "$out" "hash to sha256 $other as this tree holds them")"
-check "and the sha256 the published image carries" \
-  "$(contains "$out" "the image at that digest carries sha256 $published in its legion.browser-image.source-sha256 label")"
+check "the package mode refuses the row whose Dockerfile has no registered label" \
+  "$(contains "$out" "is built from .github/docker/other.Dockerfile, for which .github/scripts/ci_images.py's BUILT_IMAGES registers no label")"
 
 echo "case: rule 10 — a built row whose image was built from the recipe this tree holds"
 # The build writes the recipe's own sha256 into the image it pushes — every file of the build
@@ -551,6 +607,25 @@ published=$(recipe "$root")
 LABELS="$BROWSER=$published" run_check package "$root"
 check "the package mode exits 0" "$(is "$status" 0)"
 check "and counts the built row it compared" "$(contains "$out" '1 built row(s) at the build recipe this tree holds')"
+
+echo "case: rule 10 — a built index must carry the recipe on both platforms"
+root=$(fixture built-index)
+cat >> "$root/.github/ci-images.yaml" <<YAML
+  - built: $PGVECTOR_DOCKERFILE
+    tag: pgvector-textsearch-718293a4
+    digest: $PGVECTOR_TEXTSEARCH
+YAML
+published=$(recipe "$root" "$PGVECTOR_DOCKERFILE")
+amd64="$PGVECTOR_TEXTSEARCH:$PGVECTOR_LABEL:linux/amd64"
+arm64="$PGVECTOR_TEXTSEARCH:$PGVECTOR_LABEL:linux/arm64"
+LABELS="$amd64=$published $arm64=$published" run_check package "$root"
+check "passes when both platforms carry the recipe" "$(is "$status" 0)"
+LABELS="$amd64=$published" run_check package "$root"
+check "refuses a missing arm64 child" "$(is "$status" 1)"
+check "names the missing arm64 read" "$(contains "$out" "no $PGVECTOR_LABEL label after it for linux/arm64")"
+LABELS="$amd64=$published $arm64=${UNKNOWN#sha256:}" run_check package "$root"
+check "refuses an old arm64 child even when amd64 matches" "$(is "$status" 1)"
+check "names the stale arm64 label" "$(contains "$out" "carries sha256 ${UNKNOWN#sha256:} in its $PGVECTOR_LABEL label for linux/arm64")"
 
 echo "case: rule 10 — a built row whose image was built from another Dockerfile"
 # The hole this rule closes: a one-line edit to the Dockerfile that no build pushed. The row
@@ -568,7 +643,7 @@ check "the edit moved the recipe's hash" "$(is "$(is "$published" "$edited")" fa
 LABELS="$BROWSER=$published" run_check package "$root"
 check "fails" "$(is "$status" 1)"
 check "names the recipe and the sha256 this tree holds" \
-  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and .github/workflows/browser-image.yaml hash to sha256 $edited")"
+  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and $BUILT_WORKFLOW hash to sha256 $edited")"
 check "and the sha256 the published image carries" \
   "$(contains "$out" "the image at that digest carries sha256 $published in its legion.browser-image.source-sha256 label")"
 check "and the remedy" \
@@ -590,13 +665,13 @@ browser_row "$root"
 browser_job "$root" "$BROWSER"
 published=$(recipe "$root")
 echo '      - run: echo a build input the published image was not built with' \
-  >> "$root/.github/workflows/browser-image.yaml"
+  >> "$root/$BUILT_WORKFLOW"
 edited=$(recipe "$root")
 check "the workflow edit moved the recipe's hash" "$(is "$(is "$published" "$edited")" false)"
 LABELS="$BROWSER=$published" run_check package "$root"
 check "fails" "$(is "$status" 1)"
 check "names the recipe and the sha256 this tree holds" \
-  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and .github/workflows/browser-image.yaml hash to sha256 $edited")"
+  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and $BUILT_WORKFLOW hash to sha256 $edited")"
 check "and says a file of the recipe changed with no build behind it" \
   "$(contains "$out" "the two differ when a file of the recipe changed and no build pushed the change")"
 
@@ -614,7 +689,7 @@ check "the new context file moved the recipe's hash" \
 LABELS="$BROWSER=$published" run_check package "$root"
 check "fails" "$(is "$status" 1)"
 check "naming the recipe this tree holds" \
-  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and .github/workflows/browser-image.yaml hash to sha256 $(recipe "$root")")"
+  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and $BUILT_WORKFLOW hash to sha256 $(recipe "$root")")"
 
 echo "case: rule 10 — a tree holding no build workflow"
 # Half the recipe is that workflow's own text, so a tree without it is a tree this rule cannot
@@ -623,11 +698,11 @@ root=$(fixture built-workflow-missing)
 browser_row "$root"
 browser_job "$root" "$BROWSER"
 published=$(recipe "$root")
-rm "$root/.github/workflows/browser-image.yaml"
+rm "$root/$BUILT_WORKFLOW"
 LABELS="$BROWSER=$published" run_check package "$root"
 check "fails" "$(is "$status" 1)"
 check "names the workflow that is gone" \
-  "$(contains "$out" "this tree holds no .github/workflows/browser-image.yaml, and that workflow's own text is half of the build recipe")"
+  "$(contains "$out" "this tree holds no $BUILT_WORKFLOW, and that workflow's own text is part of the build recipe")"
 check "without a traceback" "$(is "$(contains "$out" 'Traceback')" false)"
 
 echo "case: rule 10 — a stand-in that answers for the manifest and not for the label"
@@ -645,7 +720,7 @@ check "names the stand-in and what it left out" \
 check "and says how to answer for the label" \
   "$(contains "$out" "Have it print that label after the status, or unset CI_IMAGES_MANIFEST_HEAD")"
 check "and holds the row to the recipe this tree holds" \
-  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and .github/workflows/browser-image.yaml hash to sha256 $(recipe "$root")")"
+  "$(contains "$out" "is not the image this tree's build recipe makes: the name .github/docker/browser.Dockerfile, every file of .github/docker and $BUILT_WORKFLOW hash to sha256 $(recipe "$root")")"
 
 echo "case: a row carrying both upstream: and built:"
 root=$(fixture row-both-kinds)
@@ -1188,26 +1263,34 @@ check "naming them" "$(contains "$out" 'this check takes one mode')"
 # every run of this suite, which reaches no registry.
 echo "case: the repository's own tree, in the package mode"
 
-# This tree's own `built` row carries the digest of an image this repository published, and
-# rule 10 holds that image's label to the recipe this tree holds. The row is read out of
+# This tree's own `built` rows carry the digests of images this repository published, and
+# rule 10 holds each image's label to the recipe this tree holds. The rows are read out of
 # .github/ci-images.yaml rather than written here, so a row that moves takes this case with
 # it, and the label the stand-in answers with is the hash the build stamps into what it
-# pushes: the row passes here for the reason it passes in CI.
+# pushes: each row passes here for the reason it passes in CI.
 repository=$(cd "$script_dir/../.." && pwd)
-built_digest=$(cd "$repository" && PYTHONDONTWRITEBYTECODE=1 python3 -c '
-import yaml
+built_labels=$(cd "$repository" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.github/scripts python3 -c '
+from pathlib import Path
 
-rows = yaml.safe_load(open(".github/ci-images.yaml"))["images"]
-print(next(row["digest"] for row in rows if "built" in row))
+import yaml
+from ci_images import BUILT, BUILT_WORKFLOW, built_image, recipe_sha256, row_kind
+
+for row in yaml.safe_load(Path(".github/ci-images.yaml").read_text())["images"]:
+    kind, source = row_kind(row)
+    if kind == BUILT:
+        label = built_image(source).label
+        digest = row["digest"]
+        print(f"{digest}:{label}={recipe_sha256(source, BUILT_WORKFLOW)}")
 ')
+built_count=$(wc -w <<<"$built_labels")
 set +e
-out=$(CI_IMAGES_MANIFEST_HEAD="$head_script" LABELS="$built_digest=$(recipe "$repository")" \
+out=$(CI_IMAGES_MANIFEST_HEAD="$head_script" LABELS="$built_labels" \
   "$check_script" package 2>&1)
 status=$?
 set -e
 check "the real tree passes the package mode, with every row held" "$(is "$status" 0)"
 check "says so" "$(contains "$out" "holds .* row(s), .* of them in the package")"
-check "and compared its built row" \
-  "$(contains "$out" '1 built row(s) at the build recipe this tree holds')"
+check "and compared every built row" \
+  "$(contains "$out" "$built_count built row(s) at the build recipe this tree holds")"
 
 summary "check-ci-images.sh"

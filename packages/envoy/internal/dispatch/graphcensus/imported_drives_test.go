@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -153,12 +155,20 @@ func newWritersRig(t *testing.T) *writersRig {
 	if err != nil {
 		t.Fatalf("parse the agent token: %v", err)
 	}
+	// Dispatch presents an identity of its own to the listener, as a deployment does: without one
+	// it refuses every send (envoy.ErrNoListenerIdentity), and the drives' mentions and message
+	// are sends. The stand-in listener checks no bearer.
+	accountToken := filepath.Join(t.TempDir(), "envoy-account-token")
+	if err := os.WriteFile(accountToken, []byte("dispatch-test-account-token\n"), 0o600); err != nil {
+		t.Fatalf("write Dispatch's test account token: %v", err)
+	}
 	deps, err := api.NewDeps(api.DepsInput{
-		Store:       rig.database,
-		Identity:    caller,
-		AgentTokens: tokens,
-		ServerURL:   writersServerURL,
-		EnvoyURL:    listener.URL,
+		Store:                 rig.database,
+		Identity:              caller,
+		AgentTokens:           tokens,
+		ServerURL:             writersServerURL,
+		EnvoyURL:              listener.URL,
+		EnvoyAccountTokenFile: accountToken,
 		// The API's timers and the listener client's window run on a held fake clock whose
 		// timers never fire on their own, so the held send waits on the test for as long as the
 		// test holds it. The refused session's stand-in answers 500, which a sender does not
@@ -723,7 +733,7 @@ func importedDrives(t *testing.T) []graphcensus.StoreDrive {
 		// named changed by it. The ask is one of its own, so the ask ses_asker opened keeps the
 		// question alice's answer of it confirms (askDrives).
 		Name: "api/asks.go#rewordAsk, made for a run", Database: r.database,
-		Sites: []string{"api/asks.go#rewordAsk"},
+		Sites: []string{"api/asks.go#writeAskEdit"},
 		Ready: func(t *testing.T) {
 			reworded = decoded[model.Ask](t, r.request(t, http.MethodPost, "/api/v1/issues/"+r.issue+"/asks",
 				map[string]any{"question": "Which store does a run reword?"}, "alice", http.StatusCreated)).ID

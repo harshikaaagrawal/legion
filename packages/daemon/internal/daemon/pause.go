@@ -345,6 +345,10 @@ func (p *projectPause) stopTx(ctx context.Context, tx pgx.Tx, c supervise.Claim,
 	if wake.Claim, err = record.SuperviseClaimNamed(p.token, c.Issue, c.Role, c.Token); err != nil {
 		return made, &supervise.RowRefusedError{Rule: supervise.RulePauseStop, Err: err}
 	}
+	// A merger stopped with its sign-off mark standing is stopped during the launch the sign-off's
+	// start raised, and this row carries that launch on, so it carries the mark too
+	// (record.SuperviseRequest.AfterSignOff); the outbox keeps it only while that start's work stands.
+	wake.AfterSignOff = c.Role == claim.RoleMerger && c.SignOffMarked()
 	row, err := record.NewOutboxRow(c.Issue, wake, at)
 	if err != nil {
 		// A row the outbox refuses to build is the stop's own records refused in Go, which the

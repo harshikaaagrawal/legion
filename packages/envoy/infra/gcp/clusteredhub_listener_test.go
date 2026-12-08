@@ -34,10 +34,11 @@ func clusteredListenerPodSpec(t *testing.T, m *pulumitest.Mocks) map[string]any 
 	return deploymentPodTemplate(t, m, clusteredListenerName)["spec"].(map[string]any)
 }
 
-// The session listener's pod, whole: the listener container alone, as the uid its image's own
-// user has, with the NATS seed from the operator's Secret by reference and nothing of the tailnet
-// host beside it. It prints how many objects the hub rendered and how many containers that pod
-// holds, so a reader of the run knows the set the golden was compared over was not empty.
+// The session listener's pod, whole: the listener container, after the seed-stat init container,
+// as the uid its image's own user has, with the NATS seed from the operator's Secret by reference,
+// mode 0440 under the pod's fsGroup, and nothing of the tailnet host beside it. It prints how many
+// objects the hub rendered and how many containers that pod holds, so a reader of the run knows
+// the set the golden was compared over was not empty.
 func TestClusteredNatsHubListenerPodMatchesGolden(t *testing.T) {
 	t.Parallel()
 	m := runClusteredHub(t, clusteredArgs())
@@ -148,8 +149,8 @@ func TestClusteredNatsHubListenerBudget(t *testing.T) {
 // The listener container's environment in its own pod: its machine id on every address of that
 // pod at port 9020, the Service's tailnet name first among the hosts it answers, the hub's client
 // Service as its NATS URL, marked remote, its seed as a file from the operator's Secret, mounted
-// read-only, and the flag that lets /v1 serve with no credential. No ENVOY_API_TOKEN: what keeps
-// /v1 to its callers is the listener's NetworkPolicy.
+// read-only with mode 0440, and the flag that lets /v1 serve with no credential. No
+// ENVOY_API_TOKEN: what keeps /v1 to its callers is the listener's NetworkPolicy.
 func TestClusteredNatsHubListenerEnvironment(t *testing.T) {
 	t.Parallel()
 	args := clusteredArgs()
@@ -178,7 +179,7 @@ func TestClusteredNatsHubListenerEnvironment(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[string]any{"name": "nats-seed", "secret": map[string]any{
-		"secretName": "envoy-hub-listener-seed", "items": []any{map[string]any{"key": "seed", "path": "nats-seed"}},
+		"secretName": "envoy-hub-listener-seed", "defaultMode": float64(0o440), "items": []any{map[string]any{"key": "seed", "path": "nats-seed"}},
 	}}, seed)
 }
 

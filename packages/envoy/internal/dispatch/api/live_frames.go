@@ -14,9 +14,9 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/legion"
 )
 
-// The Go mirror of packages/contracts/src/dispatch-api.ts's Live* and DeliveryLive* frames: what an
+// The Live* and DeliveryLive* frames in packages/contracts/src/dispatch-api.ts describe what an
 // open page and Dispatch send each other over GET /ws/live, the page's one live socket. A page
-// subscribes to views by kind. A delivery view (LEGION-690) is answered a snapshot (the matching
+// subscribes to views by kind. A delivery view is answered a snapshot (the matching
 // GET route's body and a revision per key), then only deltas: list items by id, map entries by
 // key, counts two levels deep, and the other fields whole. The events view is the event feed,
 // event by event, and the agent view one session's live conversation.
@@ -59,18 +59,19 @@ type DeliveryLiveView struct {
 	At      *string             `json:"at,omitempty"`
 	Project *string             `json:"project,omitempty"`
 	// Issue is the one issue a legion_issue view names, the key GET /api/v1/issues/{key}/legion
-	// reads (dispatch://INFRA-4869), held as the frame's raw JSON. The socket's decode is a plain
-	// json.Unmarshal (decodeSocketClientFrame), which type-checks every member its struct declares,
-	// so a typed field would refuse a frame whose issue is a number or an object on any kind, a
-	// frame every kind before this one subscribed. Raw, the decode accepts an `issue` member of any
-	// JSON type on every kind; only legion_issue's parse reads it, as a string, and refuses what is
-	// not one (parseLegionIssueLiveView), and every other kind ignores it whatever its type.
+	// reads, held as the frame's raw JSON. The socket's decode is a plain json.Unmarshal (the
+	// server's decodeSocketClientFrame, in internal/dispatch/api), which type-checks every member
+	// its struct declares, so a typed field would refuse a frame whose issue is a number or an
+	// object on any kind, although non-legion_issue kinds ignore it. Raw, the decode accepts an
+	// `issue` member of any JSON type on every kind; only legion_issue's parse reads it, as a
+	// string, and refuses what is not one (the server's parseLegionIssueLiveView), and every other
+	// kind ignores it whatever its type.
 	Issue json.RawMessage `json:"issue,omitempty"`
 }
 
-// DeliveryLiveRevs is what a page holds, as revisions (deliveryLiveRevision) in the frame's own
-// sections: by list and item id, by map and key, by count map, facet and value, and by the name
-// of each field sent whole.
+// DeliveryLiveRevs is what a page holds, as revisions (the server's deliveryLiveRevision, in
+// internal/dispatch/api) in the frame's own sections: by list and item id, by map and key, by
+// count map, facet and value, and by the name of each field sent whole.
 type DeliveryLiveRevs struct {
 	Items  map[string]map[string]string            `json:"items"`
 	Maps   map[string]map[string]string            `json:"maps"`

@@ -293,12 +293,11 @@ func TestDispatchAppContainerDefaultsToOneCPUAnd4Gi(t *testing.T) {
 	require.Equal(t, appResources("1", "4Gi"), container["resources"])
 }
 
-// proxyContainer is the app pod template's cloud-sql-proxy native sidecar.
+// proxyContainer is the app pod template's cloud-sql-proxy native sidecar, which seed-stat runs
+// before in the seeded mode.
 func proxyContainer(t *testing.T, template map[string]any) map[string]any {
 	t.Helper()
-	proxy := template["spec"].(map[string]any)["initContainers"].([]any)[0].(map[string]any)
-	require.Equal(t, "cloud-sql-proxy", proxy["name"])
-	return proxy
+	return podInitContainer(t, template, "cloud-sql-proxy")
 }
 
 // Unset, proxyCpu and proxyMemory size the cloud-sql-proxy sidecar for one server pod's pools,
@@ -1526,6 +1525,20 @@ func podContainer(t *testing.T, template map[string]any, name string) map[string
 	return found[0]
 }
 
+// podInitContainer returns the pod template's single init container named name.
+func podInitContainer(t *testing.T, template map[string]any, name string) map[string]any {
+	t.Helper()
+	var found []map[string]any
+	items, _ := template["spec"].(map[string]any)["initContainers"].([]any)
+	for _, item := range items {
+		if container := item.(map[string]any); container["name"] == name {
+			found = append(found, container)
+		}
+	}
+	require.Len(t, found, 1, "one init container named %s", name)
+	return found[0]
+}
+
 // containerEnv indexes a container's environment by name, as the kubelet does: a plain variable
 // maps to its value, and one from a Secret to its secretKeyRef.
 func containerEnv(t *testing.T, container map[string]any) map[string]any {
@@ -2448,8 +2461,9 @@ func requirePodGolden(t *testing.T, m *pulumitest.Mocks, deployment, golden stri
 	require.Equal(t, readGolden(t, golden), string(got)+"\n")
 }
 
-// The app's pod holds envoy-dispatch and the cloud-sql-proxy native sidecar alone, and reaches the
-// front door's proxy and the listener at their Services.
+// The app's pod holds envoy-dispatch, the cloud-sql-proxy native sidecar and, before both, the
+// seed-stat init container alone, and reaches the front door's proxy and the listener at their
+// Services.
 func TestDispatchPodMatchesGolden(t *testing.T) {
 	t.Parallel()
 	m, err := runDispatch(t, dispatchArgs(), true)
@@ -3272,10 +3286,12 @@ func appResources(cpu, memory string) map[string]any {
 	return map[string]any{"requests": values, "limits": values}
 }
 
-// appCpu and appMemory size the app's envoy-dispatch container and nothing else: the app's pod
-// template is the default's with that one container's resources changed, so cloud-sql-proxy keeps
-// its default 1 CPU and 2Gi, and the front door's and the listener's pods match their goldens.
-func TestDispatchAppResourcesReachEnvoyDispatchAlone(t *testing.T) {
+// appCpu and appMemory size the app's envoy-dispatch container and the seed-stat init container
+// that runs on envoy-dispatch's image, resources and security context, and nothing else: the app's
+// pod template is the default's with those two containers' resources changed, so cloud-sql-proxy
+// keeps its default 1 CPU and 2Gi, and the front door's and the listener's pods match their
+// goldens.
+func TestDispatchAppResourcesReachEnvoyDispatchAndItsSeedStat(t *testing.T) {
 	t.Parallel()
 	defaults, err := runDispatch(t, dispatchArgs(), true)
 	require.NoError(t, err)
@@ -3289,6 +3305,7 @@ func TestDispatchAppResourcesReachEnvoyDispatchAlone(t *testing.T) {
 	require.Equal(t, appResources("2", "8Gi"), podContainer(t, got, "envoy-dispatch")["resources"])
 	want := deploymentPodTemplate(t, defaults, "example-dispatch")
 	podContainer(t, want, "envoy-dispatch")["resources"] = appResources("2", "8Gi")
+	podInitContainer(t, want, "seed-stat")["resources"] = appResources("2", "8Gi")
 	require.Equal(t, want, got)
 	require.Equal(t, appResources("1", "2Gi"), proxyContainer(t, got)["resources"])
 	requirePodGolden(t, m, "example-dispatch-listener", "dispatch-listener-pod.golden")
@@ -3403,10 +3420,12 @@ func TestDispatchAcceptsEphemeralStorageWithinAutopilotsBounds(t *testing.T) {
 	}
 }
 
-// Each ephemeral-storage input reaches its own container alone, beside the CPU and memory it had:
-// the app's pod template is the default's with that container's resources gaining it, the other
-// container still names none, and the front door's and the listener's pods match their goldens.
-func TestDispatchEphemeralStorageReachesItsContainerAlone(t *testing.T) {
+// Each ephemeral-storage input reaches its own containers and no other, beside the CPU and memory
+// they had: proxyEphemeralStorage the cloud-sql-proxy sidecar, and appEphemeralStorage
+// envoy-dispatch and the seed-stat init container, which takes envoy-dispatch's resources. The
+// app's pod template is the default's with those containers' resources gaining it, the other
+// containers still name none, and the front door's and the listener's pods match their goldens.
+func TestDispatchEphemeralStorageReachesItsOwnContainers(t *testing.T) {
 	t.Parallel()
 	defaults, err := runDispatch(t, dispatchArgs(), true)
 	require.NoError(t, err)
@@ -3429,6 +3448,7 @@ func TestDispatchEphemeralStorageReachesItsContainerAlone(t *testing.T) {
 			require.Equal(t, row.proxy, proxyContainer(t, got)["resources"])
 			want := deploymentPodTemplate(t, defaults, "example-dispatch")
 			podContainer(t, want, "envoy-dispatch")["resources"] = row.app
+			podInitContainer(t, want, "seed-stat")["resources"] = row.app
 			proxyContainer(t, want)["resources"] = row.proxy
 			require.Equal(t, want, got)
 			requirePodGolden(t, m, "example-dispatch-listener", "dispatch-listener-pod.golden")

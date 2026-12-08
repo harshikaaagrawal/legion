@@ -1,0 +1,383 @@
+name: Build CI Image
+
+# Builds and publishes each CI image this repository builds from a Dockerfile: the image of a
+# `built:` row of .github/ci-images.yaml, or one whose row is not yet written. Each ci.yaml
+# job that builds one calls this file with its Dockerfile, its context and its own job id, so
+# every image shares one reusable workflow under check-workflow-files.sh's call limit.
+# .github/scripts/ci_images.py's BUILT_IMAGES lists the registered Dockerfiles and platforms.
+# A push that changes a recipe builds and pushes its image, and a later push writes the digest
+# this run prints into the row. A published digest is reused only when its label matches this
+# tree's recipe.
+on:
+  workflow_call:
+    inputs:
+      dockerfile:
+        description: Registered Dockerfile to build
+        type: string
+        required: true
+      context:
+        description: Directory containing the Dockerfile
+        type: string
+        required: true
+      job:
+        description: Caller job ID for the ci-ok report
+        type: string
+        required: true
+      ci-ok-changes:
+        description: ci.yaml's toJSON(needs.changes), for the ci-ok report
+        type: string
+        required: false
+        default: ""
+    outputs:
+      digest:
+        description: Digest pushed by this run, or the digest the current row names
+        value: ${{ jobs.publish.outputs.digest }}
+      ref:
+        description: Image reference pinned by that digest
+        value: ${{ jobs.publish.outputs.ref }}
+  # A direct dispatch builds the browser image by default and skips the ci-ok report, because it
+  # passes no ci-ok-changes.
+  workflow_dispatch:
+    inputs:
+      dockerfile:
+        description: Registered Dockerfile to build
+        type: string
+        default: .github/docker/browser.Dockerfile
+      context:
+        description: Directory containing the Dockerfile
+        type: string
+        default: .github/docker
+
+concurrency:
+  # These calls run in parallel at the same SHA. One image must not cancel the other.
+  # Hold the group across the decision, all build legs, and publication. A scheduled run keys on
+  # its run id (a called workflow's `github` context is its caller's), as ci.yaml's own group
+  # does: keyed on github.sha, it would share main's tip's group with the bypass check's dispatch
+  # there, and GitHub cancels a pending run of a group when another is queued in it, whatever
+  # cancel-in-progress says (.github/ci-notes/ci.md#the-daily-run-every-job-a-merge-group-can-run-at-mains-tip).
+  group: ci-image-build-${{ inputs.dockerfile }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'schedule' && format('schedule-{0}', github.run_id) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    # Run 46662415000: 24 s (job 142699517807), 26 s (job 142699517769); checkout took up to 20 s.
+    # 26 s x 1.15 rounds to 30 s, so use the 2-minute floor.
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    # The commit each job checks out: the PR head on a pull request (github.sha would be the
+    # ephemeral merge commit there), the triggering commit on every other event, where no
+    # pull_request payload exists. Each job that checks out names it itself, as worker-image.yaml's
+    # build job does: held at workflow level, CodeQL's actions/cache-poisoning/poisonable-step
+    # query read it as a checkout of a pull request's code in workflow_dispatch's default-branch
+    # context, which it never is, since a dispatch carries no pull_request payload and takes
+    # github.sha.
+    env:
+      BUILT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      registry: ${{ steps.row.outputs.registry }}
+      digest: ${{ steps.row.outputs.digest }}
+      source: ${{ steps.row.outputs.source }}
+      label: ${{ steps.row.outputs.label }}
+      platforms: ${{ steps.row.outputs.platforms }}
+      image-key: ${{ steps.row.outputs.image-key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BUILT_SHA }}
+          persist-credentials: false
+      - uses: ./.github/actions/install-crane
+
+      - name: Read this image's row of .github/ci-images.yaml
+        id: row
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          output=$(python3 .github/scripts/ci_images.py "$DOCKERFILE" "$CONTEXT")
+          printf '%s\n' "$output" | tee -a "$GITHUB_OUTPUT"
+
+      # A digest alone could still name an old recipe. An unrecorded matching label alone
+      # is not enough either: consumers pin the digest named in the row.
+      - name: Decide whether to publish
+        id: decide
+        env:
+          REGISTRY: ${{ steps.row.outputs.registry }}
+          ROW_DIGEST: ${{ steps.row.outputs.digest }}
+          SOURCE: ${{ steps.row.outputs.source }}
+          SOURCE_LABEL: ${{ steps.row.outputs.label }}
+        run: |
+          publish=true
+          why="no built row yet; publish a digest for the next push to record"
+          # Read the amd64 child when the row points to an index.
+          if [ -n "$ROW_DIGEST" ]; then
+            carried=$(crane config --platform linux/amd64 "$REGISTRY@$ROW_DIGEST" | jq -r --arg label "$SOURCE_LABEL" '.config.Labels[$label] // ""' || true)
+            if [ "$carried" = "$SOURCE" ]; then
+              publish=false
+              why="$REGISTRY@$ROW_DIGEST already carries this recipe ($SOURCE)"
+            else
+              why="$REGISTRY@$ROW_DIGEST has a missing or different $SOURCE_LABEL label"
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish: $why"
+
+      # Each of prepare, build and publish ends with its own ci-ok report, so its result reaches
+      # ci-ok at once on a merge group. .github/scripts/runner-shutdown.sh reads a runner shutdown
+      # from the killed job's own check run.
+      # On a pull request the job first checks out its head (BUILT_SHA), which can predate the
+      # report step. Check out .github again at the run's own commit (github.sha) to run its
+      # report action and .github/scripts/ci-ok-report.sh.
+      # Both steps run only when the caller passes ci-ok-changes, as every call from ci.yaml does.
+      # A direct dispatch passes none, so it builds and publishes without reporting to ci-ok.
+      - if: always() && inputs.ci-ok-changes != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Report ci-ok when this job decides a merge-group run
+        if: always() && inputs.ci-ok-changes != ''
+        uses: ./.github/actions/ci-ok-report
+        with:
+          job: ${{ inputs.job }}
+          changes: ${{ inputs.ci-ok-changes }}
+          job-status: ${{ job.status }}
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    strategy:
+      # One leg's failure leaves the other legs running. A runner shutdown cancels no sibling.
+      # runner-shutdown.sh reads the killed leg's own check run.
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
+    # Each leg runs natively; no emulation.
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # Run 47105859696: the other steps, the report pair among them, took at most 53 s
+    # (job 144257768174, 144 s minus the build step's 91 s). The build step's 5-minute bound
+    # plus 53 s x 1.15 (61 s) is 361 s, rounded up to 7 minutes.
+    timeout-minutes: 7
+    env:
+      BUILT_SHA: ${{ github.event.pull_request.head.sha || github.sha }} # prepare says why
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BUILT_SHA }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # why: .github/ci-notes/ci-job-lint.md#why-every-buildx-step-skips-the-builders-teardown
+          cleanup: false
+          # Disable staging GitHub's event payload in the BuildKit provenance predicate.
+          driver-opts: |
+            provenance-add-gha=false
+            image=ghcr.io/cybermonklabs/legion/ci@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Run 46662415000: 45 s (job 142704637544), 50 s (job 142704637533) and 250 s (the browser,
+      # job 142704689659). 250 s x 1.15 = 288 s, rounded up to 5 minutes.
+      - name: Build and push
+        id: build
+        timeout-minutes: 5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # The action logs its metadata even with provenance: false. Keep the event payload
+          # out of that log and the separate build summary.
+          BUILDX_METADATA_PROVENANCE: disabled
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          # A revision or version label would move the digest even for an unchanged recipe.
+          labels: ${{ needs.prepare.outputs.label }}=${{ needs.prepare.outputs.source }}
+          outputs: type=image,name=${{ needs.prepare.outputs.registry }},push-by-digest=true,name-canonical=true,push=true
+          # Do not reuse or publish layer caches across PR builds. Another PR's layers must
+          # not enter an image main pins (GHSA-f2v9-hprr-32q3).
+
+      # A matrix job output would keep only one leg's digest. Keep one artifact per leg.
+      - name: Save the platform digest
+        id: save-digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [[ ! $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The $PLATFORM build returned no valid digest." >&2
+            exit 1
+          fi
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest-${PLATFORM#*/}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-image-${{ needs.prepare.outputs.image-key }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digest-*
+          if-no-files-found: error
+          # A failed-only rerun can reuse the successful legs' artifacts.
+          overwrite: true
+
+      # See prepare for why this job reports its own result from the run's commit.
+      - if: always() && inputs.ci-ok-changes != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Report ci-ok when this job decides a merge-group run
+        if: always() && inputs.ci-ok-changes != ''
+        uses: ./.github/actions/ci-ok-report
+        with:
+          job: ${{ inputs.job }}
+          changes: ${{ inputs.ci-ok-changes }}
+          job-status: ${{ job.status }}
+
+  publish:
+    needs: [prepare, build]
+    # Build is skipped when the published row already matches. Still report that row's digest.
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' &&
+          ((needs.prepare.outputs.publish == 'false' && needs.build.result == 'skipped') ||
+           (needs.prepare.outputs.publish == 'true' && needs.build.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    # Run 46662415000: 18 s (job 142710422619), 13 s (job 142713023994).
+    # 18 s x 1.15 rounds to 21 s, so use the 2-minute floor.
+    timeout-minutes: 2
+    env:
+      BUILT_SHA: ${{ github.event.pull_request.head.sha || github.sha }} # prepare says why
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+      checks: write
+    outputs:
+      digest: ${{ steps.record.outputs.digest }}
+      ref: ${{ steps.record.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BUILT_SHA }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - if: needs.prepare.outputs.publish == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: ci-image-${{ needs.prepare.outputs.image-key }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+      - if: needs.prepare.outputs.publish == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: needs.prepare.outputs.publish == 'true'
+        uses: ./.github/actions/install-crane
+
+      - name: Tag and record the image this run leaves
+        id: record
+        env:
+          REGISTRY: ${{ needs.prepare.outputs.registry }}
+          ROW_DIGEST: ${{ needs.prepare.outputs.digest }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+          IMAGE_KEY: ${{ needs.prepare.outputs.image-key }}
+        run: |
+          digest=$ROW_DIGEST
+          if [ "$PUBLISH" = true ]; then
+            platforms=$(jq -r '.[]' <<< "$PLATFORMS")
+            sources=()
+            for platform in $platforms; do
+              file="$RUNNER_TEMP/digests/digest-${platform#*/}"
+              if [ ! -f "$file" ]; then
+                echo "::error::No digest artifact for $platform." >&2
+                exit 1
+              fi
+              child=$(<"$file")
+              if [[ ! $child =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "::error::Invalid digest in the $platform artifact." >&2
+                exit 1
+              fi
+              sources+=("$REGISTRY@$child")
+              digest=$child
+            done
+            # The browser row keeps its single manifest, not a one-platform index.
+            if [ "${#sources[@]}" -gt 1 ]; then
+              # The staging tag can move. Read the index digest from this push's metadata.
+              metadata="$RUNNER_TEMP/index-metadata.json"
+              docker buildx imagetools create --metadata-file "$metadata" \
+                --tag "$REGISTRY:$IMAGE_KEY-index" "${sources[@]}"
+              digest=$(jq -r '."containerimage.descriptor".digest' "$metadata")
+            fi
+          fi
+          if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::No valid image digest to report for the selected recipe.' >&2
+            exit 1
+          fi
+          ref="$REGISTRY@$digest"
+          tag=$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.github/scripts DIGEST="$digest" python3 -c '
+          import os
+          from ci_images import BUILT, row_tag
+          print(row_tag(BUILT, os.environ["DOCKERFILE"], os.environ["DIGEST"]))
+          ')
+          if [ "$PUBLISH" = true ]; then
+            crane tag "$ref" "$tag"
+          fi
+          printf 'digest=%s\nref=%s\n' "$digest" "$ref" >> "$GITHUB_OUTPUT"
+          printf '%s\nref: %s\ntag: %s:%s\n' "$digest" "$ref" "$REGISTRY" "$tag"
+          {
+            printf '### CI image\n\n`%s`\n\nTag: `%s`\n' "$ref" "$tag"
+            if [ "$PUBLISH" = true ]; then
+              echo 'Record this digest and tag in the built row of .github/ci-images.yaml in the next push.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # See prepare for why this job reports its own result from the run's commit.
+      - if: always() && inputs.ci-ok-changes != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Report ci-ok when this job decides a merge-group run
+        if: always() && inputs.ci-ok-changes != ''
+        uses: ./.github/actions/ci-ok-report
+        with:
+          job: ${{ inputs.job }}
+          changes: ${{ inputs.ci-ok-changes }}
+          job-status: ${{ job.status }}
+
+  # Attest every digest this run pushed, including on a pull request: its digest can be pinned
+  # in the next push. The attestation names the publishing workflow, ref and commit, not main.
+  attest:
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.prepare.outputs.registry }}
+          subject-digest: ${{ needs.publish.outputs.digest }}

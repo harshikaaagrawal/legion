@@ -1,15 +1,18 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/sjawhar/legion/daemon/internal/runtime/shellprefix"
 	"github.com/sjawhar/legion/daemon/internal/testkernel"
 )
 
@@ -204,21 +207,42 @@ func TestATerminalAttemptEndedByCtrlCIsInterrupted(t *testing.T) {
 func TestATerminalAttemptRecordsACtrlCTheLaunchExitsZeroOn(t *testing.T) {
 	t.Parallel()
 	job := &terminalJob{}
-	// The launch ignores SIGINT and finishes normally, exit 0: the case no exit status carries.
-	launch := `exec sh -c 'trap "" INT; sleep 1; exit 0'`
 	run := func(ctrlC bool) *os.ProcessState {
 		t.Helper()
+		release := filepath.Join(t.TempDir(), "release")
+		// The launch ignores SIGINT and exits 0 only when released or the test process is gone,
+		// never on a timer of its own.
+		launch := `exec sh -c 'trap "" INT; while [ ! -e "$1" ] && kill -0 "$2" 2>/dev/null; do sleep 0.01; done; exit 0' sh ` +
+			shellprefix.Literal(release) + " " + shellprefix.Literal(strconv.Itoa(os.Getpid()))
 		cmd := exec.Command("sh", "-c", job.script(launch))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
+		defer func() {
+			if cmd.ProcessState != nil {
+				return
+			}
+			// On any early exit, release the child before joining the owned command.
+			if err := os.WriteFile(release, nil, 0o644); err != nil {
+				t.Errorf("release the launch during cleanup: %v", err)
+				// Unreleased, the inner loop runs while this process lives: end the whole
+				// owned process group (Setpgid), not only the outer shell, before joining it.
+				if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+					t.Errorf("kill the unreleased launch's process group: %v", err)
+				}
+			}
+			_ = cmd.Wait()
+		}()
 		if ctrlC {
 			time.Sleep(300 * time.Millisecond)
 			// The terminal's Ctrl-C reaches the whole foreground process group.
 			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if err := os.WriteFile(release, nil, 0o644); err != nil {
+			t.Fatal(err)
 		}
 		_ = cmd.Wait()
 		return cmd.ProcessState

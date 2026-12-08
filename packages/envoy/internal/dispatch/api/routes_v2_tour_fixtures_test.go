@@ -23,6 +23,8 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/agentstream"
 	"github.com/sjawhar/envoy/internal/dispatch/auth"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/modeltest"
+	"github.com/sjawhar/envoy/internal/dispatch/reviewer"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 	"github.com/sjawhar/envoy/internal/githubtest"
 )
@@ -52,13 +54,17 @@ type routeTour struct {
 	// personToken and scopelessToken are alice's personal tokens, one holding the person scope
 	// and one holding no scope: an agent of alice's acting with and without her authority.
 	personToken, scopelessToken string
+	// rewriteModel is the stand-in model of Rewrite and Define's group, which rewrites the tour's
+	// ask as it stands and defines `tour`.
+	rewriteModel *modeltest.Model
 	// keys numbers the projects the fixtures make, so each is a project of its own.
 	keys atomic.Int32
 }
 
 // newRouteTour builds the tour's server: the package's own test server (newRegisteredTestServer)
 // on a database of its own, its test hooks in, with the listener, GitHub, the secrets broker, the
-// broker that decides a broker-issued token and the store of the dashboard builds' files faked.
+// broker that decides a broker-issued token, Rewrite and Define's model and the store of the
+// dashboard builds' files faked.
 func newRouteTour(t *testing.T) *routeTour {
 	t.Helper()
 	fakeURL, listener := newFakeListener(t, nil, nil)
@@ -72,6 +78,10 @@ func newRouteTour(t *testing.T) *routeTour {
 		t.Fatalf("generate the App's key: %v", err)
 	}
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	stand := modeltest.New(t,
+		modeltest.Rule{Contains: rewriteMarker, Reply: modeltest.Reply{Text: `{"body":"Which way does the tour go?","options":[],"multiple":false}`}},
+		modeltest.Rule{Contains: defineMarker, Reply: modeltest.Reply{Text: `{"definitions":[{"words":"tour","meaning":"The way the tour goes.","links":[]}]}`}},
+	)
 	agentStream := agentstream.NewMemory()
 	agentStream.SetInterrupt(interruptTestSession, agentstream.Frame(`{"v":1,"outcome":"nothing_to_stop"}`))
 	handler, database, _, served := newRegisteredTestServer(t, testServerOptions{
@@ -82,6 +92,7 @@ func newRouteTour(t *testing.T) *routeTour {
 		agentSecretsURL: secrets.server.URL,
 		brokerTokens:    stubBrokerTokens(t, brokerTokens),
 		agentStream:     agentStream,
+		rewriteDefine:   NewRewriteDefine(RewriteDefineConfig{Model: standInModel(stand.URL), Rules: reviewer.DefaultRules}),
 		dashboardAssets: holdingSourceMap(tourSourceMap),
 	})
 	routes := map[string]apiRoute{}
@@ -96,6 +107,7 @@ func newRouteTour(t *testing.T) *routeTour {
 		agentStream:    agentStream,
 		personToken:    personalTokenOwnedBy(t, database, "alice", model.ScopePerson),
 		scopelessToken: personalTokenOwnedBy(t, database, "alice"),
+		rewriteModel:   stand,
 	}
 }
 

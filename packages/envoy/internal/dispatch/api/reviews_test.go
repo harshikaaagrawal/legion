@@ -33,6 +33,9 @@ type approvalRead struct {
 		By            *struct {
 			ID string `json:"id"`
 		} `json:"by"`
+		// CarriesVersion is the latest review's carries_version: the version of the approval the
+		// person gave that Dispatch carried to it, nil where it is no carry.
+		CarriesVersion *int `json:"carries_version"`
 	} `json:"approval"`
 }
 
@@ -944,8 +947,9 @@ func TestTheApprovalReadNamesTheReviewThatCommittedLast(t *testing.T) {
 
 // writeReviewInTx writes one review of kind in tx through the statements every production review
 // goes through (docs.QueueReview), sent as a batch of their own (store.RunWrite) rather than in a
-// route's write phase, for a test that holds a transaction of its own open. It returns the review
-// and its event as the batch left them; the caller commits tx and publishes the event.
+// route's write phase, for a test that holds a transaction of its own open. The review is no carry,
+// as every review but writeCarriedReview's: its insert names carries_version null. It returns the
+// review and its event as the batch left them; the caller commits tx and publishes the event.
 func writeReviewInTx(
 	ctx context.Context,
 	tx pgx.Tx,

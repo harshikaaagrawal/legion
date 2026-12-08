@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/sjawhar/envoy/internal/dispatch/asks"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
+	"github.com/sjawhar/envoy/internal/testbaseline"
 )
 
 // baseRelease is the envoy-dispatch binary of the base release, which the Verification
@@ -34,19 +36,32 @@ import (
 // that held.
 func baseRelease(t *testing.T) string {
 	t.Helper()
-	dir := os.Getenv("TMPDIR")
-	if dir == "" {
-		t.Fatal("TMPDIR is unset, so the base release at $TMPDIR/base-dispatch cannot be found; build it as the Verification document's preamble does")
-	}
-	binary := filepath.Join(dir, "base-dispatch")
-	info, err := os.Stat(binary)
+	binary, err := releaseBinary("base release", "base-dispatch", testbaseline.Variable)
 	if err != nil {
-		t.Fatalf("the base release %s cannot be read: %v; build it from BASELINE_SHA as the Verification document's preamble does", binary, err)
-	}
-	if info.IsDir() || info.Mode()&0o111 == 0 {
-		t.Fatalf("the base release %s is no executable file", binary)
+		t.Fatal(err)
 	}
 	return binary
+}
+
+// releaseBinary is the envoy-dispatch binary the Verification document's preamble built at
+// $TMPDIR/file from the commit the environment variable variable names, which what calls, or why
+// it cannot be run: TMPDIR is unset, the file cannot be read, or it is no executable file. It builds
+// nothing, for the reason baseRelease gives. baseRelease fails the test with that reason, and the
+// named builds (named_builds_test.go) fail it as a run that could not run.
+func releaseBinary(what, file, variable string) (string, error) {
+	dir := os.Getenv("TMPDIR")
+	if dir == "" {
+		return "", fmt.Errorf("TMPDIR is unset, so the %s at $TMPDIR/%s cannot be found; build it as the Verification document's preamble does", what, file)
+	}
+	binary := filepath.Join(dir, file)
+	info, err := os.Stat(binary)
+	if err != nil {
+		return "", fmt.Errorf("the %s %s cannot be read: %v; build it from %s as the Verification document's preamble does", what, binary, err, variable)
+	}
+	if info.IsDir() || info.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("the %s %s is no executable file", what, binary)
+	}
+	return binary, nil
 }
 
 // previousBuildSigningKey is the one DISPATCH_SIGNING_KEY both builds carry: a process whose key

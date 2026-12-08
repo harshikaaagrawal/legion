@@ -2,6 +2,14 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { temporaryDirectories } from "@legion/test-fixtures/temporary-directories";
+import { runCapturedCli } from "../../test/kind-at-cut/cli-test";
+import {
+  answer,
+  bytesOf,
+  headerOf,
+  jsonBody,
+  loadCapture,
+} from "../../test/kind-at-cut/recordings";
 import { runDispatchCli } from "../dispatch-cli";
 import { resetAdviceMemory } from "../dispatch-execute";
 import { asksWhoami, WHOAMI_NO_CUT } from "./whoami-stand-in";
@@ -12,9 +20,12 @@ import { asksWhoami, WHOAMI_NO_CUT } from "./whoami-stand-in";
 // a `Content: sha256:` line, as document reads print them. The line goes in the header, so the
 // text after it is the stored file unchanged, a leading byte order mark included, but for the line
 // feed the dispatch command adds after a file that ends without one. The header's own wording is
-// dispatch-execute.test.ts's to pin; these rows read only where the hash line sits, what it
-// holds, and the requests made. The command runs whole, through runDispatchCli, against a stub
-// Dispatch that records every path it is asked.
+// dispatch-execute.test.ts's to pin; the rows of uploaded files read only where the hash line
+// sits, what it holds, and the requests made. The command runs whole, through runDispatchCli,
+// against a stub Dispatch that records every path it is asked.
+//
+// The omitted-kind describe replays whole real producer responses. The ordinary upload rows
+// keep their focused stand-ins, including the unsorted list, image, BOM and missing-token controls.
 
 const makeDirectory = temporaryDirectories("doc-read-file-token");
 
@@ -53,7 +64,7 @@ const issue = {
       name: "sweep.json",
       kind: "file",
       primary: false,
-      versions: [version(1, "application/json", 10, "1"), version(2, "application/json", 17, "2")],
+      versions: [version(2, "application/json", 17, "2"), version(1, "application/json", 10, "1")],
     },
     {
       id: "image-8",
@@ -122,7 +133,7 @@ beforeEach(() => {
   resetAdviceMemory();
 });
 
-/** A Dispatch that answers DSP-1's read and its files' versions, and nothing else. */
+/** A Dispatch that answers DSP-1's ordinary uploads and their versions, and nothing else. */
 const stubDispatch = (async (input: string | URL | Request, init?: RequestInit) => {
   const request = new Request(input, init);
   const { pathname } = new URL(request.url);
@@ -170,7 +181,7 @@ const secondLine = (stdout: string) => stdout.split("\n")[1];
 describe("dispatch doc-read of an uploaded file or picture", () => {
   // R1: the latest version's token on the header's second line, and after the header's blank
   // line the stored file whole, ending where it ends.
-  test("prints the latest version's token in the header, and the stored file after it", async () => {
+  test("prints the highest-numbered version's token and bytes when the version list is unsorted", async () => {
     const { code, stdout } = await run([
       "doc-read",
       "--issue",
@@ -247,5 +258,81 @@ describe("dispatch doc-read of an uploaded file or picture", () => {
     expect(code, stdout).toBe(0);
     expect(stdout).not.toContain("Document token:");
     expect(stdout.endsWith("\n\nold\n")).toBe(true);
+  });
+});
+
+describe("dispatch doc-read of a document whose kind Dispatch left out at the cut", () => {
+  const producer = loadCapture("producer");
+  const stored = answer(producer, "bytes-version");
+  const planText = bytesOf(stored).toString("utf8");
+  const bytes = producer.scenarios.bytes;
+  const typeless = producer.scenarios.typeless;
+  const metadata = jsonBody<{ versions: { number: number; sha256?: string }[] }>(
+    answer(producer, "bytes-metadata")
+  );
+  const sha256 = metadata.versions.find((version) => version.number === 1)?.sha256;
+
+  function documentRequests(calls: readonly string[]): string[] {
+    return calls
+      .map((call) => call.split("?")[0] ?? call)
+      .filter((call) => !call.endsWith("/api/v1/whoami"));
+  }
+
+  test("doc-read reads one whose newest version stores bytes as the file it was, not through its text route", async () => {
+    const {
+      code,
+      stdout,
+      requests: calls,
+    } = await runCapturedCli(producer, "bytes-latest", stateDir);
+    expect(code, stdout).toBe(0);
+    expect(documentRequests(calls)).toEqual([
+      `GET /api/v1/issues/${bytes.issue}`,
+      `GET /api/v1/artifacts/${bytes.artifact}/versions/1`,
+    ]);
+    const [leftOut, header] = stdout.split("\n");
+    expect(leftOut).toStartWith(`Left out at ${producer.cut}: `);
+    expect(leftOut).toContain(
+      "the kind of each document that a Markdown upload may have made of a file"
+    );
+    expect(header).toBe(
+      `File plan.md: ${headerOf(stored, "Content-Type")}, version 1, ${bytesOf(stored).length} bytes.`
+    );
+    expect(planText).toBe("The plan, typed in an editor.\n");
+    expect(stdout.endsWith(`\n\n${planText}`)).toBe(true);
+  });
+
+  test("doc-read of an explicit version keeps its hash and bytes when the kind is omitted", async () => {
+    const {
+      code,
+      stdout,
+      requests: calls,
+    } = await runCapturedCli(producer, "bytes-version", stateDir);
+    expect(code, stdout).toBe(0);
+    expect(documentRequests(calls)).toEqual([
+      `GET /api/v1/issues/${bytes.issue}`,
+      `GET /api/v1/artifacts/${bytes.artifact}/versions/1`,
+    ]);
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(stdout).toContain(`\nContent: sha256:${sha256}\n\n${planText}`);
+    expect(stdout).not.toContain("Document token:");
+    expect(stdout.endsWith(`\n\n${planText}`)).toBe(true);
+  });
+
+  test("doc-read fails with Dispatch's refusal of one whose newest version names no type, and reads no older version", async () => {
+    const {
+      code,
+      stdout,
+      stderr,
+      requests: calls,
+    } = await runCapturedCli(producer, "typeless-latest", stateDir);
+    const refusal = answer(producer, "typeless-text");
+    const problem = jsonBody<{ code: string; error: string }>(refusal);
+    expect(refusal.status).toBe(503);
+    expect(problem.code).toBe("FILE_STORE_UNAVAILABLE");
+    expect(headerOf(refusal, "Dispatch-As-Of")).toBeUndefined();
+    expect(code, `${stdout}${stderr}`).toBe(1);
+    expect(`${stdout}${stderr}`).toContain(`${problem.code}: ${problem.error}`);
+    expect(documentRequests(calls)).toContain(`GET /api/v1/artifacts/${typeless.artifact}/text`);
+    expect(calls.filter((call) => call.includes("/versions/"))).toEqual([]);
   });
 });

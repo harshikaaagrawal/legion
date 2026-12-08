@@ -92,15 +92,26 @@ sheet from the bottom.
 
 ![A comment thread in the margin, next to its highlighted text](/legion/media/dispatch/margin-thread.png)
 
-To comment, select some text. A bar appears with three actions:
+To comment, select some text.
+A bar appears with these actions:
 
 - **Comment** opens a comment on the selection. `Ctrl+Alt+M` (`⌘+⌥+M` on a Mac) does the same
   from the keyboard.
 - **Suggest** proposes replacement text for the selection.
 - **Ask** opens a question on the selection, with an urgency, options, and **Allow multiple**.
+- **Define** shows what the selected words mean in this document, beside them.
+  Dispatch reads the meaning from what it holds on the document's issue or project, and links to where it read it.
+  It changes nothing in the document, and nobody else sees it.
+  `Ctrl+Alt+Y` (`⌘+⌥+Y`) does the same while you edit, and `d` while you read.
 
-You can switch between the three in the composer before you send. The selection is highlighted in
-the document, and choosing a highlight opens its thread in the margin.
+You can switch between the first three in the composer before you send.
+The selection is highlighted in the document, and choosing a highlight opens its thread in the margin.
+
+Define is on every document of an issue or a project: in the editor, in a view you cannot edit, and in a past version.
+It answers only where the deployment gives it a model.
+Words in an ask block get the question's definition, with the asking agent's answer beside it when that answer comes within a minute ([Define](/legion/dispatch/inbox-and-asks/#define)).
+A view you cannot edit offers no Suggest and no Ask.
+A file, an image and an agent conversation's upload offer no Define.
 
 A thread is a card with its replies in order. In a thread you can:
 
@@ -133,6 +144,8 @@ declining the ask, or closing or reopening its issue, writes one version of the 
 answer, resolve, decline, close or reopen is that version's whole change, the version changes only
 the ask block's `state` and, where the ask is answered, `answered_by` and `answered_at`. The block
 of an open ask holds no `state`.
+
+A person's **Rewrite** of an ask block ([Rewrite](/legion/dispatch/inbox-and-asks/#rewrite)) is a new version of the document.
 
 To edit an ask block's options, click into its question. The option list appears for that block,
 and folds away again when you click elsewhere.

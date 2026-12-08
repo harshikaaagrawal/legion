@@ -98,7 +98,7 @@ async function pressAfterUnreadMoves(page: Page, run: (typeof cases)[number]): P
   for (const move of run.moves) await page.keyboard.press(move);
   // Before the last key: the browser's caret is where the moves put it, and ProseMirror's
   // selection is not there, or the row would not be in the window it is about.
-  const carets = await readCarets(page, 2);
+  const carets = await readCarets(paragraph(page, 2));
   test.info().annotations.push({
     description: `case ${run.name}: ${JSON.stringify(carets)}`,
     type: "carets before the last key",

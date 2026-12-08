@@ -122,6 +122,11 @@ func (d *stepRecordDispatch) SetAcceptanceStatus(ctx context.Context, write disp
 	return d.SetStatusAt(ctx, dispatch.Issue{Key: write.Issue, LastSeq: write.Sequence}, write.Status)
 }
 
+// SetStatusMarked is this stand-in's own SetStatusAt too, for the same reason SetStatusAt is.
+func (d *stepRecordDispatch) SetStatusMarked(ctx context.Context, issue dispatch.Issue, status, _ string, _ int) (dispatch.Issue, error) {
+	return d.SetStatusAt(ctx, issue, status)
+}
+
 func (d *stepRecordDispatch) received() []stepPut {
 	d.mu.Lock()
 	defer d.mu.Unlock()

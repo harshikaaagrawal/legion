@@ -16,6 +16,7 @@ import (
 // (bus.ListenerDurable, bus.ListenerQueue), each a name NATS takes and one token of its subject.
 // cmd/listener's test of this name runs that listener.
 func TestADottedMachineIDStartsAndDelivers(t *testing.T) {
+	t.Parallel()
 	const machineID = "host.example.internal"
 	require.NoError(t, core.CheckMachineID("machineId", machineID))
 	require.NoError(t, core.ListenerConfig{MachineID: machineID, Port: core.DefaultListenerPort}.Check())
@@ -36,6 +37,7 @@ func TestADottedMachineIDStartsAndDelivers(t *testing.T) {
 		{"DispatchPermissions", core.DispatchPermissions(machineID)},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			for _, entry := range []string{
 				"$JS.API.CONSUMER.INFO.ENVOY_NOTIFICATIONS." + durable,
 				"$JS.API.CONSUMER.CREATE.ENVOY_NOTIFICATIONS." + durable,

@@ -3,6 +3,7 @@ import { Plugin, PluginKey } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import type { CodeHighlighter, CodeToken } from "./code-highlighting";
+import { canReadTheCaret, readThePage } from "./progressive-build";
 
 const key = new PluginKey<DecorationSet>("code-highlighting");
 
@@ -58,14 +59,18 @@ export function codeHighlightingPlugin(highlightCode?: CodeHighlighter) {
           const pending = new Map<ProseMirrorNode, { cancel: () => void }>();
           let destroyed = false;
           let redrawQueued = false;
+          // The redraw has ProseMirror write the editor's selection over the page's, so it first
+          // reads a caret move the page holds unread (`readThePage`), where `canReadTheCaret`
+          // allows, and then writes the caret the page already shows.
           function redraw(): void {
             if (redrawQueued) return;
             redrawQueued = true;
-            // A host cache can answer during a view update. Dispatch only after it returns.
+            // A host cache can answer during a view update. Read and dispatch only after it returns.
             queueMicrotask(() => {
               redrawQueued = false;
-              if (!destroyed && !view.isDestroyed)
-                view.dispatch(view.state.tr.setMeta(key, true).setMeta("addToHistory", false));
+              if (destroyed || view.isDestroyed) return;
+              if (canReadTheCaret(view)) readThePage(view);
+              view.dispatch(view.state.tr.setMeta(key, true).setMeta("addToHistory", false));
             });
           }
           function highlightDocument(view: EditorView): void {

@@ -26,15 +26,16 @@ type rebuildArtifactInput struct {
 // written into its seed (docs.Service.RebuildDocument), so a block whose ask the close withdrew
 // reads resolved once the rebuild commits, not open as the latest version saved it.
 //
-// One rebuild needs no person: an upload of a whole document whose live state would pass the
-// decode cap rebuilds the document's history from the upload itself, under any credential that may
-// upload (docs.Service.ReplaceText, rebuildUpload). Without it, a document rewritten many times
-// refuses its next version because of the items its earlier versions deleted, whatever its size.
-// That rebuild deletes no word the upload keeps, keeps every saved version, block id, anchor and
-// margin record, and is refused in the cases holdRoomForRebuild names, where a room of the
-// document may be open; that function also names the cases it does not cover. It runs with no
-// person asking for it. That rests on an assumption, not on a person's answer: a document that
-// refuses its next version because of its own history is taken as a bug the rebuild fixes.
+// Two kinds of write may rebuild without a person: an upload of a whole document whose live state
+// would pass the decode cap (docs.Service.ReplaceText, rebuildUpload), under any credential that
+// may upload, and the decisions step's own writes (docs' applyDecisionsStep), through the same
+// rebuild. Without it, a document rewritten many times refuses its next version because of the
+// items its earlier versions deleted, whatever its size. That rebuild deletes no word the write
+// keeps, keeps every saved version, block id, anchor and margin record, and is refused in the cases
+// holdRoomForRebuild names, where a room of the document may be open; that function also names the
+// cases it does not cover. It runs with no person asking for it. That rests on an assumption, not
+// on a person's answer: a document that refuses its next version because of its own history is
+// taken as a bug the rebuild fixes.
 func (s *server) rebuildArtifact(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actingPerson(w, r)
 	if !ok {

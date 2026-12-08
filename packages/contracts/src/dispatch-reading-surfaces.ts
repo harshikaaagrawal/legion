@@ -60,6 +60,7 @@ export type DispatchReadingSurface =
   | "resolved-ask"
   | "ask-option-text"
   | "ask-thread-reply"
+  | "define-agent-answer"
   | "inbox-ask-row"
   | "inbox-control-name"
   | "approval-ask-question"
@@ -787,6 +788,17 @@ export const DISPATCH_READING_SURFACES: readonly DispatchReadingSurfaceRow[] = [
     record: true,
     rendered: true,
     surface: "ask-thread-reply",
+  },
+  // Define's popover, beside the words a reader selected on an ask card: what the asking session
+  // answered to Dispatch's side question about them.
+  {
+    files: ["packages/dispatch/web/src/features/inbox/DefinePopover.tsx"],
+    reach: '/, an ask card\'s question, Define on words of it, `[data-define-agent="answered"]`',
+    reason:
+      "The asking session's answer to Define's side question is no record of the reference graph: a definition is none of the four kinds a `TextSource` names (an artifact, an ask, a comment, a message), it is its reader's alone, and Dispatch keeps the answer on the definition's own row and indexes nothing from it - so a `#id` in it declares nothing and names nothing. The popover draws the meaning the model gave and this answer as plain paragraphs of its one muted text, so the answer goes in as the characters the session gave.",
+    record: false,
+    rendered: false,
+    surface: "define-agent-answer",
   },
   {
     files: ["packages/dispatch/web/src/features/inbox/Inbox.tsx"],

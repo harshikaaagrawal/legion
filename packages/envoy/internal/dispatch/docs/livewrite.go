@@ -719,9 +719,9 @@ func (s *Service) coldFork(ctx context.Context, write *liveWrite, head int64) (*
 // a client of its own, since every client of the replaced history is retired. It sets every fork
 // field coldFork sets, as a cold fork of the seed would: no room behind it, so no read point, no
 // replica's mark or rendering, and no in-flight credit. The fork hold stays what the transaction's
-// read held, the replaced history through its head, which is what the upload's version takes out
-// of the pending authors (uploadCapture). The seed is the next of write's updates once the
-// operation records it, so rebuiltAt is that index, from which a fork built again starts
+// read held, the replaced history through its head, which is what the write's version takes out
+// of the pending authors (uploadCapture, captureAuthors). The seed is the next of write's updates
+// once the operation records it, so rebuiltAt is that index, from which a fork built again starts
 // (rebuildFork).
 func (w *liveWrite) reseatRebuilt(seed []byte) (*crdt.Doc, error) {
 	fork, err := buildFork(crdt.NewClientID(), seed)

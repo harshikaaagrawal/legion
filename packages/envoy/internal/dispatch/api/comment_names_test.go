@@ -56,8 +56,9 @@ func TestEveryGateNameACommentNamesExists(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("a comment of this package names a check the repository declares nowhere:\n\t%s\n"+
 			"Name the check the code runs now, or delete the citation.", strings.Join(missing, "\n\t"))
+	} else {
+		t.Logf("%d gate names in this package's comments, all declared; %d declared in the repository", len(named), len(declared))
 	}
-	t.Logf("%d gate names in this package's comments, all declared; %d declared in the repository", len(named), len(declared))
 }
 
 // declaredGateNames is every refuse… or within… name the repository declares, in any language: a

@@ -28,6 +28,7 @@ import (
 // the edge confirms a session by (StoredByWriter) reads the session's own record as a writer's and
 // the republished one as none.
 func TestADeleteOverARepublishedRecordDeletesItAtItsTrueSequence(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx := context.Background()
@@ -84,6 +85,7 @@ func TestADeleteOverARepublishedRecordDeletesItAtItsTrueSequence(t *testing.T) {
 // message the server wrote, and replaces it at the sequence it is stored at, so the registration
 // heals.
 func TestARegistrationOverARepublishedRecordHealsAtItsTrueSequence(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	kv, err := client.JS().KeyValue(bus.SessionBucket)
@@ -133,6 +135,7 @@ func TestARegistrationOverARepublishedRecordHealsAtItsTrueSequence(t *testing.T)
 // lands after it, and the leader read returns [PRIV]. A decision made on the direct get keeps PUB;
 // the leader read does not.
 func TestADirectGetAndTheLeaderReadCanReturnDifferentProjects(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	const victim = "ses_two_read_race"
@@ -182,12 +185,14 @@ func TestADirectGetAndTheLeaderReadCanReturnDifferentProjects(t *testing.T) {
 // writer's. The control is the same steps on a direct-get client (every in-house listener), which
 // refused the laundering write before this fix too.
 func TestAGapWriteDoesNotLaunderARepublishedRecordForTheEdge(t *testing.T) {
+	t.Parallel()
 	for _, edgeReads := range []bool{true, false} {
 		name := "direct gets"
 		if edgeReads {
 			name = "edge stream message reads"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			options := []bus.ConnectOption{bus.WithReplicas(1)}
 			if edgeReads {
 				options = append(options, bus.WithStreamMessageReads())
@@ -296,6 +301,7 @@ func lostToAReplicatingWrite() error {
 //   - a non-CAS failure of that server-written delete now answers EntryUnanswered; the old code
 //     retried it and answered EntryKeptAfterLostRace.
 func TestSessionRegistryDeleteIf_Q6ChangedOutcomes(t *testing.T) {
+	t.Parallel()
 	// A wrong last sequence that errors.Is(nats.ErrKeyExists) does not match and bus.IsCASConflict
 	// does: the case Q6's predicate catches and the old one missed.
 	rawWrongLastSeq := lostToAReplicatingWrite()
@@ -334,6 +340,7 @@ func TestSessionRegistryDeleteIf_Q6ChangedOutcomes(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			client := setupNATS(t)
 			r := openBindingRegistry(t, client)
 			ctx := context.Background()
@@ -374,6 +381,7 @@ func TestSessionRegistryDeleteIf_Q6ChangedOutcomes(t *testing.T) {
 // switch: with that case put back to errors.Is(err, nats.ErrKeyExists), the refusal falls through
 // to EntryUnanswered with an error.
 func TestSessionRegistryDeleteIf_AKeyThatBecameAMarkerReReadsAndAnswersDeleted(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx := context.Background()
@@ -435,6 +443,7 @@ func (kv *raceOnFirstUpdate) Update(key string, value []byte, last uint64) (uint
 // whose write landed, not the first pass's. Control: the retry clears the mark whatever landed, and
 // the record ends with none.
 func TestPutClearingGapKeepsAWritersGapMarkThatLandsOnALostRace(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	other := openBindingRegistry(t, client)
@@ -483,6 +492,7 @@ func TestPutClearingGapKeepsAWritersGapMarkThatLandsOnALostRace(t *testing.T) {
 // it, before its write: the client instance cmd/listener's roleSetHandler falls back to. Control:
 // the fast cache path, or a keep of only the gap mark and Delivery, drops the rest.
 func TestPutClearingGapKeepsTheStandingWritersRecordWhenTheCacheHasCaughtUp(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	other := openBindingRegistry(t, client)
@@ -570,6 +580,7 @@ func requireNoOwnRecord(t *testing.T, prior SessionEntry, own bool, what string)
 // key test loosened from `found && stored.SessionID == sessionID` to `found` keeps the foreign
 // record's fields.
 func TestPutClearingGapKeepsNothingFromAWritersRecordNamingAnotherSession(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -603,6 +614,7 @@ func TestPutClearingGapKeepsNothingFromAWritersRecordNamingAnotherSession(t *tes
 // of the session's own. Control: the clearing arm mutates an entry that lives across passes, so the
 // second pass writes the first pass's delivery.
 func TestPutClearingGapDecidesFromEachPassRecord(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -648,6 +660,7 @@ func TestPutClearingGapDecidesFromEachPassRecord(t *testing.T) {
 // record and true; the no-key case copying the record whole, its unknown keys with it, stores
 // forged_key.
 func TestPutClearingGapAnswersNoRecordOverNoneAndOverOneNamingNoKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -689,6 +702,7 @@ func TestPutClearingGapAnswersNoRecordOverNoneAndOverOneNamingNoKey(t *testing.T
 // loses (losingUpdateKV) over the session's own registration, which already carries the change.
 // Control: with that read removed, the refresh answers ErrWriteConflict.
 func TestPutClearingGapThatLosesEveryWriteAnswersTheOwnRecordCarryingTheChange(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -713,6 +727,7 @@ func TestPutClearingGapThatLosesEveryWriteAnswersTheOwnRecordCarryingTheChange(t
 // so the next PutWithin reads it by direct get at its true sequence and would otherwise carry its
 // mark. Control: a record that names its own key carries its mark, as designed.
 func TestPutWithinCarriesNoMarkFromARecordDecodeEntryRefuses(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

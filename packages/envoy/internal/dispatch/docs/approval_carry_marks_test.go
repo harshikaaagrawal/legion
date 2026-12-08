@@ -182,8 +182,8 @@ func checkMarksChainReason(from, to int) string {
 // names a version after the other change, which carries the carried approval by the other case
 // alone, and its reason says that change is the whole change since the version the first carry
 // wrote, which it names beside hers (carriedChainReasonEnd): said to be the whole change since
-// hers, as it was, the reason was false. The reason still opens on her version, which
-// CarriedFromVersion reads.
+// hers, as it was, the reason was false. The reason still opens on her version, and the carried
+// review records that version (carries_version).
 func TestACarriedApprovalCarriedAgainNamesTheVersionItWasCarriedTo(t *testing.T) {
 	t.Parallel()
 	gainMarks := func(t *testing.T, service *Service, artifactID string) {
@@ -250,8 +250,17 @@ func TestACarriedApprovalCarriedAgainNamesTheVersionItWasCarriedTo(t *testing.T)
 			if reason != want {
 				t.Fatalf("the review carried to version %d reads %q, want %q", approved+2, reason, want)
 			}
-			if from, carried := CarriedFromVersion(reason); !carried || from != approved {
-				t.Fatalf("CarriedFromVersion(%q) = %d, %v; want version %d, the one alice approved", reason, from, carried, approved)
+			var carries *int
+			if err := database.Pool.QueryRow(context.Background(), `
+				select carries_version from artifact_reviews where artifact_id = $1 and version = $2 and state = 'approved'
+			`, artifactID, approved+2).Scan(&carries); err != nil {
+				t.Fatalf("read the carry of version %d: %v", approved+2, err)
+			}
+			if carries == nil {
+				t.Fatalf("the review carried to version %d records no carries_version, want version %d, the one alice approved", approved+2, approved)
+			}
+			if *carries != approved {
+				t.Fatalf("the review carried to version %d records carries_version %d, want version %d, the one alice approved", approved+2, *carries, approved)
 			}
 		})
 	}

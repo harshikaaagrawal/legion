@@ -114,7 +114,12 @@ import type { CodeHighlighter } from "./code-highlighting";
 import { codeHighlightingPlugin } from "./code-highlighting-plugin";
 import { collabCursorPlugin } from "./collab-cursor-plugin";
 import type { ProofEditorAccess } from "./dispatch-action-bar";
-import { commentOnSelection, dispatchActionBarPlugin, setAccess } from "./dispatch-action-bar";
+import {
+  commentOnSelection,
+  defineSelection,
+  dispatchActionBarPlugin,
+  setAccess,
+} from "./dispatch-action-bar";
 import { configureDispatchLinks } from "./dispatch-links";
 import { dispatchMarkEventsPlugin } from "./dispatch-mark-events";
 import type { MarkAction, RecordMarkPlacement, SelectionBarActionKind } from "./dispatch-marks";
@@ -316,6 +321,10 @@ export interface CreateProofEditorOptions {
    *  local mutation is applied for these — the host's server is expected to
    *  mutate and the change arrives back through the shared Y.Doc). */
   onMarkAction?: (action: MarkAction) => void | Promise<void>;
+  /** Offers Define on the selection bar, on every access, for a selection that holds text, and
+   *  is called when the reader presses it (or `defineSelection`). It writes nothing: the host
+   *  reads the selected words and their place on screen from the selection itself. */
+  onDefine?: () => void;
   /** Margin mode: report clicks and hover on mark spans and register neither
    *  the mark popover nor the arrow-comment plugin; the host renders threads
    *  itself. */
@@ -445,6 +454,11 @@ export interface ProofEditorHandle extends TypedBlockCommands {
    *  while the document is read-only and takes no comments, where the bar offers no Comment, and
    *  in an editor built with `proofMarks: false`, which has no bar. */
   commentOnSelection(): boolean;
+  /** Defines the current selection exactly as the selection bar's Define button does, `onDefine`
+   *  included, and answers whether it did: false for a selection that holds no text, for an
+   *  editor given no `onDefine`, and in an editor built with `proofMarks: false`, which has no
+   *  bar. */
+  defineSelection(): boolean;
   /** Scrolls a mark's anchor into view and pulses it. Works for both the
    *  unified marks system and dispatchAsk marks: both render `data-id`. */
   focusMark(markId: string): void;
@@ -848,11 +862,17 @@ async function theConstruction(
   } else if (proofMarks) {
     builder.use(markPopoverPlugin).use(arrowCommentPlugin);
   }
-  // This library's own Comment/Suggest/Ask bar replaces upstream's
+  // This library's own Comment/Suggest/Ask/Define bar replaces upstream's
   // markSelectionBarPlugin, which has no extension point for Ask or a hook
   // for Comment/Suggest.
   if (proofMarks)
-    builder.use(dispatchActionBarPlugin({ by: opts.user.name, onMarkAction: opts.onMarkAction }));
+    builder.use(
+      dispatchActionBarPlugin({
+        by: opts.user.name,
+        onMarkAction: opts.onMarkAction,
+        onDefine: opts.onDefine,
+      })
+    );
 
   const editor = await builder
     .use(findHighlightsPlugin)
@@ -1083,6 +1103,10 @@ async function theConstruction(
     commentOnSelection(): boolean {
       if (view.isDestroyed) return false;
       return commentOnSelection(view);
+    },
+    defineSelection(): boolean {
+      if (view.isDestroyed) return false;
+      return defineSelection(view);
     },
     focusMark(markId: string): void {
       const escaped = cssEscapeAttrValue(markId);

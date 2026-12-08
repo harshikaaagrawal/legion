@@ -303,6 +303,10 @@ CHECK_RUN_UNREADABLE 503 # #4184, a CI run's token writes its project's results 
 COMMIT_NOT_THE_RUNS 403 # #4184, a CI run's token writes its project's results and nothing else
 CONSTRAINT_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/constraints
 DECISIONS_ARE_NODES 409 # #4173, decisions and the readings under them are nodes of the spec, and no decisions document is written
+DEFINE_NO_MODEL 503 # a person's Define needs the model group of Rewrite and Define
+DEFINITION_ANSWER_LATE 409 # a definition takes the asking session's answer within the side question's wait
+DEFINITION_INPUT 400 # a person's Define names the words and where they are
+DEFINITION_NOT_FOUND 404 # a definition is kept for the person who asked for it alone
 DELETE_CONTENDED 409 # #3512, the author of a comment or an issue message can correct or delete it
 DEPLOY_COMMIT_UNKNOWN 400 # #5416, a deploy names a commit its repository holds
 DEPLOY_INPUT 400 # #5416, record a program's deployed build
@@ -342,12 +346,14 @@ POINTER_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/nodes/{id}
 POST_DELETED 409 # #3512, the author of a comment or an issue message can correct or delete it
 PRIORITY_CHANGED 409 # #4316, a priority write refuses one whose expected title or description is no longer stored
 QUEUED_ON_BUS 404 # #4088, a message to a session the listener knows nothing about is queued
+READER_WORDS_FORBIDDEN 403 # a person reads their own recorded words alone
 READ_ONLY_TOKEN 403 # #4113, mint a read-only Dispatch token and serve it on the read list alone
 REFERENCES_TIMEOUT 503 # #4554, an issue's reference closure walk runs under a 2 s statement_timeout
 REPLACE_FIELDS 400 # #4610, a doc-edit replace with no with, or a member it does not take, is refused
 REPOSITORY_NOT_THE_PROJECTS 403 # #4184, a CI run's token writes its project's results and nothing else
 RESULTS_ONLY_TOKEN 403 # #4184, a CI run's token writes its project's results and nothing else
 RESULTS_SCOPE_REQUIRED 403 # #4184, a CI run's token writes its project's results and nothing else
+REWRITE_NO_MODEL 503 # a person's Rewrite needs the model group of Rewrite and Define
 RISK_INPUT 400 # #4193, invalid input to POST /api/v1/issues/{key}/risks
 ROLE_HOLDER_FORBIDDEN 403 # #4228, the Legion daemon publishes the session of each role of an issue
 ROLE_HOLDER_NOT_PROVEN 403 # #4725, a project's proven-sessions setting takes a role-holder publication only on a credential that proves the daemon's session
@@ -369,6 +375,7 @@ STEP_INPUT 400 # #4400, record each phase of an issue as a step
 STEP_OTHER_ISSUE 409 # #4400, record each phase of an issue as a step
 STEP_WRITER 403 # #4400, record each phase of an issue as a step
 SUPERTAG_NOT_HELD 409 # #4193, a node of a type the store holds no supertag row of
+TEST_MODEL_REFUSED 400 # a request names a test model only on a server with its test hooks
 VERSION_NOT_FOUND 404 # #4179, refuse an approval request that breaks the form of The Spec
 VISIBILITY_NOT_ADMITTED 400 # #4193, author-only visibility on a kind that does not admit it
 VISIBILITY_WIDER_THAN_PARENT 400 # #4193, a wider-visibility node under or on an author-only parent

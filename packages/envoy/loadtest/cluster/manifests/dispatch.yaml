@@ -146,11 +146,11 @@ spec:
                 secretKeyRef:
                   name: listener-credentials
                   key: ENVOY_API_TOKEN
-            # Dispatch's identity at the listener, the one it takes a send's role mark from: the
-            # token cluster.sh up minted for the namespace's default ServiceAccount, for the
-            # listener's audience and the copy's own issuer (manifests/oidc-issuer.yaml), mounted
-            # below from the run's Secret. Without it Dispatch refuses every send for a role
-            # route, which the replay's role-routed issues make.
+            # Dispatch's identity at the listener, the one it takes a send's source dispatch and
+            # role mark from: the token cluster.sh up minted for the namespace's default
+            # ServiceAccount, for the listener's audience and the copy's own issuer
+            # (manifests/oidc-issuer.yaml), mounted below from the run's Secret. Without it
+            # Dispatch refuses every send the replay's issues make, to a session or a role route.
             - name: ENVOY_ACCOUNT_TOKEN_FILE
               value: /var/run/secrets/envoy-listener/token
           ports:

@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // The background retry holds repairMu through each of its attempts (retryRepair), and an attempt's
@@ -18,8 +19,11 @@ import (
 // a run that ends first returns at once, so it holds no other hook of the run behind it. That
 // holds for a store whose watcher is open, whose move (repairOnce) answers the run's error, and for
 // one whose bucket never opened, which only wakes the retry and arms it (armRepairWithin) and
-// answers nil. The test holds repairMu as the retry's attempt would.
+// answers nil. The test holds repairMu as the retry's attempt would, until its cleanup, after
+// Rewatch has answered: a Rewatch that waits for the lock never answers, and the wait for its
+// answer fails naming it at the test binary's deadline.
 func TestTheHooksMoveDoesNotWaitOutTheRetrysAttempt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// open is the store and the connection its Rewatch is handed.
@@ -74,6 +78,7 @@ func TestTheHooksMoveDoesNotWaitOutTheRetrysAttempt(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			known, conn := tc.open(t)
 			known.repairMu.Lock()
 			var unlocked bool
@@ -91,16 +96,12 @@ func TestTheHooksMoveDoesNotWaitOutTheRetrysAttempt(t *testing.T) {
 			started := time.Now()
 			rewatched := make(chan error, 1)
 			go func() { rewatched <- known.Rewatch(ctx, conn) }()
-			select {
-			case err := <-rewatched:
-				elapsed := time.Since(started)
-				if want := tc.returns(ctx); !errors.Is(err, want) {
-					t.Fatalf("Rewatch returned %v after %s, want %v", err, elapsed, want)
-				}
-				t.Logf("Rewatch returned %v %s after it began, with the retry's lock held", err, elapsed)
-			case <-time.After(time.Second + 100*time.Millisecond):
-				t.Fatal("Rewatch did not return within 1s of its run's end: it waited for the lock the retry's attempt holds")
+			err := testwait.Receive(t, "Rewatch to return once its run ended, with the retry's lock held", rewatched)
+			elapsed := time.Since(started)
+			if want := tc.returns(ctx); !errors.Is(err, want) {
+				t.Fatalf("Rewatch returned %v after %s, want %v", err, elapsed, want)
 			}
+			t.Logf("Rewatch returned %v %s after it began, with the retry's lock held", err, elapsed)
 		})
 	}
 }

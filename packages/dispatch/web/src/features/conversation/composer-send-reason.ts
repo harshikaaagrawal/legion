@@ -1,5 +1,6 @@
 import { ApiError } from "../../api/client";
 import { postDeletion } from "../refs/post-marks";
+import { ownWords } from "../threads/quote-reply";
 import { SendStoppedError } from "../writes/keyed-write";
 import type { ComposerKind, ReplyListing, ReplyParent, ReplyTarget } from "./composer-model";
 import { COMPOSER_WORDS, type ComposerWords, DISCARD_DRAFT_LABEL } from "./composer-words";
@@ -31,7 +32,10 @@ function draftRefusal(
   if (kind === "suggestion") {
     return replacement.trim() === "" ? "Type the replacement text first." : undefined;
   }
-  if (body.trim() === "") return kind === "ask" ? refusals.emptyQuestion : refusals.empty;
+  // A quote (`> ` lines, Quote reply's) is the words the reply answers, not the reader's own.
+  if (ownWords(body).trim() === "") {
+    return kind === "ask" ? refusals.emptyQuestion : refusals.empty;
+  }
   return kind === "comment"
     ? commandWithoutTextRefusal(outbound, refusals.afterCommand)
     : undefined;

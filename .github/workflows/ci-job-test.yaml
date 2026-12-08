@@ -499,9 +499,10 @@ jobs:
       # check the production command, baseline comparisons and date exclusions (quality_outcome_test).
       # The gate tests check both modes, thresholds, rank losses and record history (quality_gate_test).
       # The candidate tests check reading search records, filtering, row shape and uploading part (c) candidates (quality_candidates_test).
+      # The client tests check reads through a dispatch proxy socket with no bearer, and with a bearer to any other server or when the caller names a token (dispatch_read_test).
       # Stand-ins answer for psql, Dispatch and the model gateway, so the tests need no Postgres or external network.
       - name: Test the search-measure helpers
-        run: python3 -m unittest -v pg_test stream_test measure_test quality_set_test quality_run_test quality_score_test quality_judge_test quality_outcome_test quality_gate_test quality_candidates_test
+        run: python3 -m unittest -v pg_test stream_test measure_test quality_set_test quality_run_test quality_score_test quality_judge_test quality_outcome_test quality_gate_test quality_candidates_test dispatch_read_test
         working-directory: scripts/search-measure
 
       # Go, but no Actions cache: the go-daemon entry holds what compiling packages/daemon

@@ -1,0 +1,10 @@
+kind: Fixed
+body: |-
+  A concurrent start now waits for another start's notification stream to reach the member that answers its read.
+  Previously, that read could return "stream not found" after the other start created the stream.
+  The start reads the stream again every 25 ms only while the answer is "stream not found", until another answer arrives or its context ends.
+  The caller's context and the existing startup guard still bound the wait.
+  The start keeps the stream's existing ID and logs the first missing-stream answer at WARN.
+time: 2026-12-07T23:09:39Z
+custom:
+    Issue: pr7970

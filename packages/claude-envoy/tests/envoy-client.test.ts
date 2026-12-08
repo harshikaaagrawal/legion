@@ -9,6 +9,7 @@ import { EnvoySendUnconfirmedError, type KeyTakenResult } from "@legion/envoy-cl
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret"
 import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories"
 import { type SentEnvoyMessage, sendEnvoyMessage } from "../src/envoy-client"
+import { shellWord } from "../src/send-arguments"
 import { NO_TRANSPILER_CACHE } from "./transpiler-cache"
 
 /** What one send reached the stand-in listener with. */
@@ -542,8 +543,9 @@ test("an unconfirmed envoy-send exits 75 and prints the command that resends it 
   const key = String(requests[0]?.body["idempotency_key"])
   expect(key).toMatch(MINTED_KEY)
   const resend = mustResend(first.stderr)
+  const script = resolve(import.meta.dir, "../bin/envoy-send.ts")
   expect(resend).toBe(
-    `cd ${scratch} && ENVOY_CONFIG_FILE=${first.file} bun ${resolve(import.meta.dir, "../bin/envoy-send.ts")} --idempotency-key ${key} ses_receiver 'it may have landed'`,
+    `cd ${shellWord(scratch)} && ENVOY_CONFIG_FILE=${shellWord(first.file)} bun ${shellWord(script)} --idempotency-key ${key} ses_receiver 'it may have landed'`,
   )
 
   const again = await runEnvoySend([], { command: resend })

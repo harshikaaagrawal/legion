@@ -4188,6 +4188,19 @@ type Store interface {
 	// StepStarts is the count of starts of place on issue with the agent, the moment, the run and
 	// the start totals of the latest, unchanged: the zero StepStart where the place has no row.
 	StepStarts(ctx context.Context, tx pgx.Tx, issue string, place StepPlace) (StepStart, error)
+	// MarkSignedOff records the owner's sign-off of issue at generation on the row of its
+	// acceptance's place, in the sign-off's transaction: the obligation the task's first move into
+	// merging at that generation takes (TakeSignOff). It ends a sign-off the backfill could not
+	// prove there. The place's next start clears both.
+	MarkSignedOff(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, generation uint64) error
+	// TakeSignOff consumes what place holds of a sign-off, in the transaction of the move into
+	// merging, and answers what it held of generation (SignOffTaken): a sign-off owed, one the
+	// backfill could not prove, or nothing. One of another generation is cleared and answers
+	// nothing.
+	TakeSignOff(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, generation uint64) (SignOffTaken, error)
+	// UnprovedSignOffs is how many issues of project stand at their generation on a sign-off the
+	// backfill could not prove (SignOffTaken.Unproved).
+	UnprovedSignOffs(ctx context.Context, tx pgx.Tx, project string) (int64, error)
 	// OpenStep is the open run of a step of issue whose start wrote the latest moment, of the
 	// several an issue can have open (Postgres.OpenStep), and the zero StepEntry where none is open.
 	OpenStep(ctx context.Context, tx pgx.Tx, issue string) (StepEntry, error)
@@ -4751,6 +4764,27 @@ type Store interface {
 	// DeleteHandoverAt deletes issue's fence only while it is the one tree and linger generation
 	// name: a newer linger's fence on the same issue belongs to its own outbox row.
 	DeleteHandoverAt(ctx context.Context, tx pgx.Tx, issue, tree string, generation uint64) error
+	// PutStatusWriteAttempt keeps the attempt of the identity of a next change's status write,
+	// made at the row's first attempt and moved to the attempt's read sequence at a later one,
+	// only while leaseToken holds the row, and answers false, writing nothing, where it does not
+	// (status_write_ids.go).
+	PutStatusWriteAttempt(ctx context.Context, tx pgx.Tx, id StatusWriteID, leaseToken string) (bool, error)
+	// StatusWriteOfRow is the identity outbox row row kept, nil for none.
+	StatusWriteOfRow(ctx context.Context, tx pgx.Tx, row int64) (*StatusWriteID, error)
+	// StatusWriteByID is the identity whose UUID writeID names, nil for none.
+	StatusWriteByID(ctx context.Context, tx pgx.Tx, writeID string) (*StatusWriteID, error)
+	// MatchStatusWrite records seq, the sequence of the write's event the consumer met, on the
+	// identity writeID names where it has none.
+	MatchStatusWrite(ctx context.Context, tx pgx.Tx, writeID string, seq int64) error
+	// BumpStatusWriteKey adds one to the key round of outbox row row's identity while leaseToken
+	// holds the row, and answers whether it did.
+	BumpStatusWriteKey(ctx context.Context, tx pgx.Tx, row int64, leaseToken string) (bool, error)
+	// OpenStatusWrites is whether issue has an identity the consumer has not matched whose read
+	// sequence is at or above seq, the record's.
+	OpenStatusWrites(ctx context.Context, tx pgx.Tx, issue string, seq int64) (bool, error)
+	// SweepStatusWrites deletes each identity of project's issues whose outbox row is gone and
+	// whose read sequence is below its issue's record's, and answers how many it deleted.
+	SweepStatusWrites(ctx context.Context, tx pgx.Tx, project string) (int64, error)
 	ReleaseRetry(ctx context.Context, tx pgx.Tx, issue string) (*ReleaseRetry, error)
 	PutReleaseRetry(ctx context.Context, tx pgx.Tx, retry ReleaseRetry) error
 	DeleteReleaseRetry(ctx context.Context, tx pgx.Tx, issue string) error

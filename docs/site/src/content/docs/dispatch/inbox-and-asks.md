@@ -119,7 +119,8 @@ are kept for your browser instead.
 
 The split follows whose turn it is, not who wrote last. In the drawer, where a row holds its own
 card, the row shows a chip such as `Planner replied` when an agent wrote last and the turn is
-still yours. Each card also says `Waiting on you` or `Waiting on <agent>` on its status line.
+still yours.
+A card says whose turn it is only where the turn is not yours: `Waiting on <agent>`, or `Waiting on <person>` for a question that waits on another person.
 
 ### The switch and Filter
 
@@ -187,13 +188,10 @@ every project names a default assignee. Choosing it makes the issue yours, so th
 own list, and your counts, from then on. An ask on a project document belongs to no issue and
 never has one.
 
-Every open ask carries **Asked of**, a badge naming the person it waits on and a picker that hands
-it to somebody else. The badge names a person on every ask: an ask nobody was handed shows the
-issue's assignee, and one on an issue nobody holds, or on a project document, shows the project's
-default assignee. It is on the card wherever the question is drawn: the Inbox, the issue page
-and a document's margin. Hand a question on and it leaves your list and joins theirs, wherever its
-issue goes after that; hand it back to the issue's assignee and it follows the issue again. Under
-the badge the card says who handed it on and when.
+To hand an open question to somebody else, choose **Hand this question to…** in the card's menu, or press `a`, and pick the person.
+Hand a question on and it leaves your list and joins theirs, wherever its issue goes after that; hand it back to the issue's assignee and it follows the issue again.
+The card works the same wherever the question is drawn: the Inbox, the issue page and a document's margin.
+Once the question waits on somebody else, the line under it reads, for example, `Waiting on bruno, handed on by dana 20 minutes ago`.
 
 The filter is part of the page's address: one `?assignee=` value per person, each a login or the
 word `unassigned`, so a link carries the list you are looking at. `?assignee=everyone` is the
@@ -395,8 +393,10 @@ row.
 1. Read the question. The line above it shows the kind of ask, who asked, and when, and the
    question uses the full width of the card. The copy button at the end of that line copies the
    ask's `dispatch://` reference.
+   Where the turn is not yours, a line under the question says whose it is.
 2. Pick an option. When the ask allows more than one, the options are checkboxes. To answer in your
    own words, pick **Other** and type your answer; Other needs text.
+   `1` to `9` pick an option too.
 3. Add a note if you want. You can type context beside any option.
 4. Choose **Answer**, or press `Ctrl+Enter` (`⌘Enter` on a Mac). `Enter` alone starts a new line.
 
@@ -406,6 +406,54 @@ the issue's Conversation tab.
 If the agent edits the question while you are answering, the card loads the new wording, keeps your
 text, and clears your pick. Pick again so your answer matches the question you read. If someone
 answered or closed the ask before you, the card says so and offers no retry.
+
+### The card's other actions
+
+**Answer** is the left half of one button.
+The chevron on its right half opens every other action of the card, each with its key:
+
+- **Rewrite** (`r`) asks Dispatch to rewrite the question for you ([Rewrite](#rewrite)).
+
+- **Ask back** (`b`) turns the answer box into a question back to the agent ([Ask back](#ask-back)).
+
+- **Hand this question to…** (`a`) hands the question to another person ([Whose asks you see](#whose-asks-you-see)).
+
+- **Decline to answer** (`n`) closes the question with no answer, and the agent that asked decides without one.
+  A note is optional.
+
+- **Define selected words** (`d`) says what the words you selected in the question mean ([Define](#define)).
+
+An approval request offers no Rewrite and no Decline.
+The keys work while the card holds the focus, or while its row is selected in the Inbox.
+Inside the answer box they type text.
+
+### Rewrite
+
+**Rewrite** asks Dispatch to write an open question again, for you, from what Dispatch holds on its issue.
+When the session that asked has not ended and its host takes side questions, Dispatch first asks it one side question and waits up to a minute for the answer.
+A badge under who asked reads **Rewriting…** while Dispatch works, then **Rewritten** once the new wording is in place.
+Press the badge, or `w`, to see the agent's own wording in place; the badge then reads **Original**, and a second press shows the rewrite again.
+
+Dispatch keeps the agent's wording whenever a rewrite would lose what the question needs: its options, their order, a link, a picture or more than two thirds of its words.
+It keeps it too when the agent changed, answered or closed the question meanwhile.
+The badge then reads **Rewrite failed** and says why in its tooltip, and `r` tries again.
+Rewrite and Define work only where the deployment gives them a model ([Running Dispatch](/legion/dispatch/running-dispatch/#rewrite-and-define)).
+
+### Define
+
+Select words of the question, or of a document, and choose **Define** on the bar that appears over them, or press `d`.
+Dispatch shows what the words mean there, beside them, read from what it holds on the issue, with links to where it read it.
+For words in a question, it also asks the agent that asked, where that agent is running and its host takes side questions.
+The agent's answer appears beside the definition when it comes within a minute.
+
+A definition changes nothing on the issue, and nobody else sees it.
+Dispatch records it as your question about those words.
+
+### Quote reply
+
+Select words of a question, a comment, a reply or a message, and choose **Quote reply** on the bar that appears over them, or press `q`.
+The words go into the box that answers them as a quote, with the cursor on the line under it.
+The box's checks read only your own lines: a quote alone is no answer.
 
 ### Changing your answer
 
@@ -434,8 +482,12 @@ and the card stays open with both answers.
 
 ### Ask back
 
-When you cannot answer yet, type what you need to know and choose **Ask back**. Your question is
-posted as a reply on the ask. The ask stays open and waits on the agent until it replies.
+When you cannot answer yet, choose **Ask back** in the card's menu, or press `b`.
+The answer box becomes a question back and keeps what you typed, and the button reads **Ask back**.
+Type what you need to know and choose **Ask back**, or press `Ctrl+Enter`.
+Your question is posted as a reply on the ask.
+The ask stays open and waits on the agent until it replies.
+`Escape` in the box turns it back into an answer.
 
 If you type a question and choose **Answer** with no option picked, Dispatch checks first. It
 offers **Ask back instead** and **Answer with it anyway**.
@@ -478,9 +530,9 @@ with Dispatch's reason filled in. Otherwise, the reason appears in the column.
 Where you approved the document before, every block that changed since the version you approved is
 marked, and **Next change** moves the column to the next one.
 
-Where there is no second column the request is a card. The card reads **Approval requested**,
-and its question is `Approve <document> (version N)?`, followed by the agent's summary of what
-that version proposes. The card offers two fixed choices and no Other row:
+Where there is no second column the request is a card.
+Its question is `Approve <document> (version N)?`, followed by the agent's summary of what that version proposes.
+The card offers two fixed choices and no Other row:
 
 - **Approve** approves that version.
 - **Request changes** needs a reason, which goes back to the agent.
@@ -504,8 +556,9 @@ a later version does to an approval.
 
 ## How an ask reaches its agents
 
-Under the answer form, a folded **Reaches N** line lists every agent session that receives this
-ask's answer and replies. Open it to see two groups:
+The asking agent's name, at the end of the question's first line, opens a panel.
+The panel copies the session's ID, and its title and tmux target where it has them.
+It also holds **Reaches N**: every agent session that receives this ask's answer and replies, in two groups:
 
 - **Followers.** The session that opened the ask, every session that replied to it, and any session
   someone added. Each follower receives the answer, edits, resolution, and every reply directly.
@@ -566,15 +619,12 @@ Each row says who wrote, what it is about and what they wrote: a question names 
 first line and shows the first two lines of the question under its issue or document, and a
 thread shows its subject and, under its issue, who replied.
 
-Tap a row to open it. One strip, 44 px tall, lies over the top of the item: **←** back to the
-list, the item's title on one line, the question's urgency, **‹** and **›** to the previous and
-the next item, and **⋯** (More), which opens the item's controls over it: **Open page**,
-**Priority**, **Assign to me**, **Snooze**, the copy button, **Dismiss**, and **Approve** and
-**Request changes** for an approval. The strip slides away as
-you scroll the item down and comes back as you scroll up, or as you move the focus into it; it
-stays while **⋯** is open. The item's words start right under the strip, also while the keyboard
-is up. The keys reach the controls under **⋯**: `h` and `y` open it first, and `f` opens the
-search box.
+Tap a row to open it.
+One strip, 44 px tall, lies over the top of the item: **←** back to the list, the item's title on one line, a settled ask record's urgency when it is blocking or high, **‹** and **›** to the previous and the next item, and **⋯** (More), which opens the item's controls over it: **Open page**, **Priority**, **Assign to me**, **Snooze**, the copy button, **Dismiss**, and **Approve** and **Request changes** for an approval.
+An open question's card shows its urgency on its coloured edge alone, with no label in the strip.
+The strip slides away as you scroll the item down and comes back as you scroll up, or as you move the focus into it; it stays while **⋯** is open.
+The item's words start right under the strip, also while the keyboard is up.
+The keys reach the controls under **⋯**: `h` and `y` open it first, and `f` opens the search box.
 
 Under the question of an opened approval, the item shows the name and version of the one
 document known to await you, or a count if several documents wait.

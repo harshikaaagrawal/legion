@@ -1,5 +1,5 @@
 import { act, type RenderResult } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { MemoryRouter } from "react-router-dom";
 
 import { fakeDocumentRuntime } from "../../__tests__/document-runtime";
@@ -12,13 +12,27 @@ import type {
   ArtifactApproval,
   Ask,
   AskRead,
+  Definition,
   Priorities,
   PriorityRow,
 } from "../../api/types";
-import { PAGE_COLORS, THEME_COLORS, THEME_TINTS } from "../../theme/classes";
+import { PeoplePicker } from "../../components/PeoplePicker";
+import {
+  focusBorder,
+  focusRing,
+  groupFocusVisibleRing,
+  hasFocusVisibleRing,
+  PAGE_COLORS,
+  pageField,
+  THEME_COLORS,
+  THEME_TINTS,
+} from "../../theme/classes";
 import { COLOR_FAMILIES, isRawColorUtility } from "../../theme/raw-color-pattern";
+import { focusVisibleRing } from "../../theme/shell-classes";
 import { ProofDocument } from "../doc/ProofDocument";
 import { DocumentRuntime } from "../doc/runtime";
+import { DefinePopover } from "../inbox/DefinePopover";
+import { RewriteBadge } from "../inbox/RewriteBadge";
 import { issuePriority } from "../issue/issue-priority";
 import type { IssuePriorityWrite } from "../issue/useIssuePriority";
 import { MarginProvider } from "../margin/margin-context";
@@ -86,10 +100,33 @@ export function holdsItsLine(element: Element): string[] {
     : held;
 }
 
-/** The variants of a focus indicator, kept inside `NoTooltips`: `focusVisibleRing`,
- *  `hasFocusVisibleRing` and `main`'s focus rule on a field stay, since the page's palette holds
- *  no focus colour and the application has one focus indicator. */
-export const FOCUS_VARIANTS: readonly string[] = ["focus", "focus-visible", "has-focus-visible"];
+/** The variants under which a utility draws a focus indicator. */
+export const FOCUS_VARIANTS: readonly string[] = [
+  "focus",
+  "focus-visible",
+  "group-focus-visible",
+  "has-focus-visible",
+];
+
+/** The focus indicators kept inside `NoTooltips`, token by token: `main`'s focus indicator - a
+ *  focus rule, a ring or an outline drawn under a focus variant - and the page's field rule
+ *  (`pageField`, the ink while the field holds the caret). Any other colour of a focus indicator
+ *  there is an offender. */
+const KEPT_FOCUS_TOKENS: ReadonlySet<string> = new Set(
+  [
+    focusBorder,
+    focusRing,
+    focusVisibleRing,
+    groupFocusVisibleRing,
+    hasFocusVisibleRing,
+    ...tokens(pageField).filter((token) => token.startsWith("focus:")),
+  ].flatMap(tokens)
+);
+
+/** The utilities that draw a focus indicator under a focus variant: a border, a ring or an
+ *  outline. What else a focus variant draws - the page's mark behind a menu row the keyboard is on
+ *  - is a colour of the page like any other. */
+const FOCUS_INDICATOR = /^(?:border(?:-[xytrblse])?|ring(?:-offset)?|outline)-/;
 
 /** The CSS system colours (CSS Color 4). Under forced colours the system draws every colour, so
  *  a `forced-colors:` utility whose value is one of these is no colour off the page's palette;
@@ -190,9 +227,10 @@ export function colourOf(utility: string): string | undefined {
 }
 
 /** What `elements` draw that is no colour of the page: each token the palette guard reads as
- *  raw, and each colour `PAGE_COLORS` does not name, focus indicators and a system colour under
- *  forced colours (`forcedSystemColour`) skipped. Each offender names the element it is on after
- *  `name`, what the elements are of. */
+ *  raw, each colour `PAGE_COLORS` does not name, and each colour of a focus indicator that is
+ *  neither `main`'s nor the page's field's (`KEPT_FOCUS_TOKENS`), which is kept whole; a system
+ *  colour under forced colours (`forcedSystemColour`) is skipped. Each offender names the element
+ *  it is on after `name`, what the elements are of. */
 export function offPageColours(
   name: string,
   elements: readonly Element[]
@@ -204,7 +242,14 @@ export function offPageColours(
     const where = `${name}: <${element.tagName.toLowerCase()}${testId === null ? "" : ` data-testid="${testId}"`}>`;
     for (const token of classOf(element)) {
       const { utility, variants } = splitToken(token);
-      if (variants.some((variant) => FOCUS_VARIANTS.includes(variant))) continue;
+      const focused = variants.some((variant) => FOCUS_VARIANTS.includes(variant));
+      if (focused && KEPT_FOCUS_TOKENS.has(token)) continue;
+      if (focused && FOCUS_INDICATOR.test(utility) && colourOf(utility) !== undefined) {
+        offenders.push(
+          `${where} ${token}: a focus indicator that is neither main's nor the page's`
+        );
+        continue;
+      }
       if (forcedSystemColour(variants, utility)) continue;
       if (isRawColorUtility(utility)) {
         offenders.push(`${where} ${token}: a raw colour`);
@@ -308,8 +353,12 @@ export const architecture: ArchitectureTree = {
 export const SPEC_ID = "artifact-spec";
 export const VERIFICATION_ID = "artifact-verification";
 
+/** An approval as a case writes it for `doc`, which gives it `carries_version` null: the latest
+ *  review of no document these cases draw is a carry. */
+export type UncarriedApproval = Omit<ArtifactApproval, "carries_version">;
+
 /** A document of the issue (`ApprovalSteps.test.tsx`'s `doc`). */
-export function doc(id: string, name: string, approval?: ArtifactApproval): Artifact {
+export function doc(id: string, name: string, approval?: UncarriedApproval): Artifact {
   return {
     created_at: "2026-09-09T00:00:00Z",
     created_by: { id: "alice", kind: "user" },
@@ -323,7 +372,7 @@ export function doc(id: string, name: string, approval?: ArtifactApproval): Arti
     session_id: null,
     slug: name.replace(".", "-"),
     versions: [],
-    ...(approval === undefined ? {} : { approval }),
+    ...(approval === undefined ? {} : { approval: { ...approval, carries_version: null } }),
   };
 }
 
@@ -429,3 +478,96 @@ export const minutesFromNow = (minutes: number) =>
 
 /** The instant the claims of a case were made at. */
 export const CLAIMED_AT = "2026-09-24T06:00:00Z";
+
+/** Why the failed rewrite `rewriteBadges` draws was not applied, as Dispatch says it. */
+export const REWRITE_FAILED_REASON = "The rewrite left out a fact the question needs.";
+
+/** The ask card's rewrite badge (`RewriteBadge`) in each state it draws, as the card draws it
+ *  with its key `w`: a rewrite running, one in place, the original wording shown in its place,
+ *  and one Dispatch did not apply, which a press tries again. */
+export function rewriteBadges(): ReactNode {
+  const none = () => undefined;
+  return (
+    <>
+      <RewriteBadge onToggle={none} rewrite={{ state: "rewriting" }} showingOriginal={false} />
+      <RewriteBadge
+        onToggle={none}
+        rewrite={{ state: "rewritten" }}
+        showingOriginal={false}
+        toggleKey="w"
+      />
+      <RewriteBadge
+        onToggle={none}
+        rewrite={{ state: "rewritten" }}
+        showingOriginal
+        toggleKey="w"
+      />
+      <RewriteBadge
+        onRetry={none}
+        onToggle={none}
+        rewrite={{ reason: REWRITE_FAILED_REASON, state: "failed" }}
+        showingOriginal={false}
+      />
+    </>
+  );
+}
+
+/** The ask card's hand-on picker (`components/PeoplePicker.tsx`), open under an anchor of its own as the card
+ *  opens it under its split button: the people `GET /api/v1/users` lists, the issue's assignee
+ *  first, and the person the question waits on now ticked. */
+export function HandOnPickerOpen({
+  assignee,
+  waitingOn,
+}: {
+  assignee: string;
+  waitingOn: string;
+}): ReactNode {
+  const anchor = useRef<HTMLSpanElement>(null);
+  return (
+    <>
+      <span ref={anchor} />
+      <PeoplePicker
+        anchorRef={anchor}
+        assignee={assignee}
+        label="Hand this question to"
+        onClose={() => undefined}
+        onPick={() => undefined}
+        waitingOn={waitingOn}
+      />
+    </>
+  );
+}
+
+/** A definition of `words` in the open ask, as `POST /api/v1/definitions` answers it: the
+ *  record's meaning with no link, and no side question to the asking session. */
+export function definitionOf(words: string, overrides: Partial<Definition> = {}): Definition {
+  return {
+    agent: { state: "none" },
+    artifact_id: null,
+    ask_id: "ask-1",
+    calls: null,
+    created_at: "2026-10-08T00:00:00Z",
+    definitions: [{ links: null, meaning: `What ${words} means here.`, words }],
+    id: `definition-${words}`,
+    inputs: null,
+    person: "alice",
+    version: null,
+    words: [words],
+    ...overrides,
+  };
+}
+
+/** The ask card's Define (`DefinePopover`) of `words` in the open ask, open beside them. */
+export function definePopover(words: string): ReactNode {
+  return (
+    <DefinePopover
+      column={{ left: 0, right: 800 }}
+      onClose={() => undefined}
+      place={{ ask_id: "ask-1" }}
+      range={document.createRange()}
+      rect={new DOMRect(16, 16, 80, 20)}
+      retryKey="d"
+      words={words}
+    />
+  );
+}

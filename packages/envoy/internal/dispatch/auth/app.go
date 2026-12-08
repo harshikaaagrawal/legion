@@ -110,17 +110,9 @@ func LoadAppFromEnv(getenv func(string) string) (*AppConfig, error) {
 
 	pem := ""
 	if value := getenv("DISPATCH_APP_PEM_B64"); value != "" {
-		form := "plain PEM"
-		pem = value
-		if !strings.Contains(value, "-----BEGIN") {
-			decoded, err := base64.StdEncoding.DecodeString(value)
-			if err != nil {
-				return nil, fmt.Errorf("DISPATCH_APP_PEM_B64: %w", err)
-			}
-			form, pem = "base64 of a PEM", string(decoded)
-		}
-		if _, err := githubappjwt.ParseKey(pem); err != nil {
-			return nil, fmt.Errorf("DISPATCH_APP_PEM_B64: %s: %w", form, err)
+		var err error
+		if pem, err = AppKey("DISPATCH_APP_PEM_B64", value); err != nil {
+			return nil, err
 		}
 	}
 	var appID int64
@@ -138,4 +130,24 @@ func LoadAppFromEnv(getenv func(string) string) (*AppConfig, error) {
 		ClientID: clientID,
 		PEM:      pem,
 	}, nil
+}
+
+// AppKey is the PEM of the App private key value, the value of variable: a value holding
+// "-----BEGIN" is the PEM as is, so GKE Secret Sync's copy of a Secret Manager PEM works unchanged,
+// and any other is base64-decoded. The key must parse (githubappjwt.ParseKey); a refusal names
+// variable and the form the value came in, never quoting it. LoadAppFromEnv reads
+// DISPATCH_APP_PEM_B64 through it, and cmd/dispatch the merge-group cancel App's key.
+func AppKey(variable, value string) (string, error) {
+	form, pem := "plain PEM", value
+	if !strings.Contains(value, "-----BEGIN") {
+		decoded, err := base64.StdEncoding.DecodeString(value)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", variable, err)
+		}
+		form, pem = "base64 of a PEM", string(decoded)
+	}
+	if _, err := githubappjwt.ParseKey(pem); err != nil {
+		return "", fmt.Errorf("%s: %s: %w", variable, form, err)
+	}
+	return pem, nil
 }

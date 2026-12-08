@@ -28,7 +28,7 @@ const (
 // priorities page and a priority's own page send it, which runs the unpaged statement; the same
 // list of open work alone (`&open=true`), which runs the unpaged statement too; the list's first
 // page of 50, which runs the paged one; and that first page as GET /api/v2/issues answers it
-// (v2), which runs the paged statement of /api/v2 (listIssuesV2PageQuery), a text no /api/v1
+// (v2), which runs the paged statement of /api/v2 (listingTextsV2.walk.paged), a text no /api/v1
 // request sends, and answers its page in the /api/v2 envelope.
 type priorityListRequest struct {
 	name  string

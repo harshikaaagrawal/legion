@@ -32,7 +32,7 @@ export async function answersCommand(
   if (!sessionId) throw new Error("host session id is required for dispatch answers");
   const cut = reading.cut;
   const response = await dispatchClient()
-    .sessionAnswers(sessionId, {}, cut)
+    .sessionAnswers(sessionId, { commandOutcomes: true }, cut)
     .catch((error: unknown) => {
       if (isNoAnswersRoute(error)) {
         throw new Error(

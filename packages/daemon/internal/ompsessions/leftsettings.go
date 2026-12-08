@@ -467,7 +467,8 @@ var LeftSettings = []LeftSetting{
 		"no statement of the client sets a password.", "off").on(PostgreSQL18AndLater),
 	setConfig("transaction_timeout", "It ends the session when a transaction of the client runs longer than this. "+
 		"BEGIN starts its timer with the session's value, and a new value stops a running timer only at 0, so the "+
-		"openings set it to 0 just before the set_config statement sets it back.", "'100ms'", PostgreSQL17AndLater),
+		"openings set it to 0 right after their search_path, restrict_nonsystem_relation_kind and row_security "+
+		"pins, before the other resets, and the set_config statement sets it back.", "'100ms'", PostgreSQL17AndLater),
 	exempt("vacuum_max_eager_freeze_failure_rate", vacuumOnly, "0").on(PostgreSQL18AndLater),
 	exempt("vacuum_truncate", vacuumOnly, "off").on(PostgreSQL18AndLater),
 

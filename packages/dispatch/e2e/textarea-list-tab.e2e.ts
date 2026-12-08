@@ -3,6 +3,7 @@
  * preserves native insertText undo and focus. */
 import { getSentMessages } from "./agents";
 import { getAsk, listComments } from "./api";
+import { pressMenuItem } from "./ask-card";
 import { barAction, openSpec, selectEditorText } from "./editor";
 import { askCard } from "./inbox-pane";
 import { withIssuePage } from "./issue-page-option";
@@ -39,7 +40,8 @@ async function openBox(page: Page, world: BoxWorld, box: Box) {
     await page.goto("/");
     scope = await askCard(page, world.ask);
     if (box === "decline note") {
-      await scope.getByRole("button", { exact: true, name: "Decline to answer" }).click();
+      // The card offers Decline to answer in the menu its split button's chevron opens.
+      await pressMenuItem(scope, "decline");
       scope = page.getByRole("dialog", { name: "Decline to answer" });
       field = scope.getByRole("textbox", { name: "Note (optional)" });
     } else field = scope.locator("[data-ask-answer]");

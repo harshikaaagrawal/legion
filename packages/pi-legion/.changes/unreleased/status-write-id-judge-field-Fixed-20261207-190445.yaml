@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+    The controller-p0 scorer classifies `write_id` as a caller UUID, not person-written prose,
+    on Dispatch's marked status writes (`POST /api/v1/issues/{key}/status-writes` and its
+    `/api/v2` route). The exclusion covers those two routes alone. Other routes still report
+    an unclassified `write_id` field.
+time: 2026-12-07T19:04:45Z
+custom:
+    Issue: status-write-id-judge-field

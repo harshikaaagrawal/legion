@@ -199,6 +199,8 @@ option '--warning'
 caller 'dpkg-deb -x' '-x -p -f - --warning=no-timestamp' 'scripts/e2e/pack-memory-probe.sh'
 # shellcheck disable=SC3044 # caller is this script's function, not bash's builtin
 caller 'dpkg-deb -x' '-x -p -f - --warning=no-timestamp' 'docs/site/media/broker/README.md'
+# shellcheck disable=SC3044 # caller is this script's function, not bash's builtin
+caller 'dpkg-deb -x' '-x -p -f - --warning=no-timestamp' 'packages/daemon/internal/ompsessions/testdata/pg16-statement-log.jsonl'
 future=$(($(date +%s) + 400 * 86400))
 t --mtime="@$future" -cf future.tar -C src a.txt || fail "tar --mtime=@$future -cf exited $?"
 mkdir quiet loud

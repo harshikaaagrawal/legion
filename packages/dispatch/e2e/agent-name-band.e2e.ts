@@ -12,10 +12,10 @@ import { resetDatabase } from "./seed";
 import { withAlice } from "./users";
 
 /**
- * The Inbox's Agent row names its session by the title that session stamped, and not by its id
- * (dispatch://INFRA-1368). The server answers the name (`nameAgentSessions`,
- * `api/replies_agent.go`) out of the newest title the session stamped on anything it wrote
- * (`delivery.ResolveSessionTitles`), and the band draws that name as plain text
+ * The Inbox's Agent row names its session by the title that session stamped, and not by its id.
+ * The server answers the name (`readMyReplies`, `api/replies.go`) out of
+ * the newest title the session stamped on anything it wrote (`delivery.QueueSessionTitles`, the
+ * batched form of `delivery.ResolveSessionTitles`), and the band draws that name as plain text
  * (`ThreadOwnerLine`, `web/src/features/inbox/AskOwnerLink.tsx`), so what a reader sees in the
  * list is the whole of what that read decided.
  *

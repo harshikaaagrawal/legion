@@ -189,8 +189,8 @@ need_dsn() {
 
 # serving: the DSN works — a server answers on the port it names and the role and the database it
 # names are there. This is what `ensure` reports and what start-locked tests. A port test is not
-# enough: start() has the postmaster up before it makes the role, `vector` in template1 and the
-# DSN's database, so any failure after that leaves a server answering the port with no usable DSN,
+# enough: start() has the postmaster up before it makes the role, the extensions in template1
+# and the DSN's database, so any failure after that leaves a server answering the port with no usable DSN,
 # and a port test would call that served for the pod's whole life. -w never prompts for a password
 # (the DSN carries none and pg_hba trusts loopback, so a prompt would mean something is wrong, not
 # something to wait on) and PGCONNECT_TIMEOUT bounds the connect, so a half-open port costs one
@@ -382,7 +382,7 @@ start() {
 		# of log per connection over 4241 connections.
 		# shellcheck disable=SC2094 # pg_ctl writes $log through --log and this append; it reads none
 		"$bin/pg_ctl" --pgdata "$data" --log "$log" --wait --timeout 120 \
-			--options "-p $port -k $sockets -c listen_addresses=127.0.0.1 -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c max_connections=$max_connections -c max_prepared_transactions=10 -c shared_buffers=256MB -c huge_pages=off -c dynamic_shared_memory_type=mmap -c jit=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c min_wal_size=64MB -c wal_keep_size=0 -c log_connections=all -c log_disconnections=on" \
+			--options "-p $port -k $sockets -c listen_addresses=127.0.0.1 -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c max_connections=$max_connections -c max_prepared_transactions=10 -c shared_buffers=256MB -c shared_preload_libraries=pg_textsearch -c huge_pages=off -c dynamic_shared_memory_type=mmap -c jit=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=512MB -c min_wal_size=64MB -c wal_keep_size=0 -c log_connections=all -c log_disconnections=on" \
 			start >> "$log" 2>&1 ||
 			die "pg_ctl start failed; $log holds its output"
 	fi
@@ -391,6 +391,11 @@ start() {
 	# `create extension if not exists vector` of its own is a no-op the DSN's role may run.
 	super -d template1 -c 'create extension if not exists vector' >> "$log" 2>&1 ||
 		die "create extension vector in template1 failed; $log holds its output"
+	# pg_textsearch is not trusted: only the superuser can install it. Putting it in
+	# template1 lets every database made from it run a migration's `create extension
+	# if not exists pg_textsearch` as the DSN's non-superuser without installing it again.
+	super -d template1 -c 'create extension if not exists pg_textsearch' >> "$log" 2>&1 ||
+		die "create extension pg_textsearch in template1 failed; $log holds its output"
 	# The DSN's role: it may log in, make databases and make roles, and it is no superuser, so
 	# nothing that holds the DSN can `copy … to program` as the server's own process. CREATEROLE
 	# is what lets a suite that creates its own login role run here as it does in CI; on 18 it
@@ -612,7 +617,7 @@ reset_locked() {
 		mv -- "$data" "$aside" || die "reset: moving $data aside to $aside failed"
 	fi
 	# start runs initdb, since no PG_VERSION is there, renames its cluster into place, writes the
-	# hba file, starts the server and makes the DSN's role, vector in template1 and the DSN's
+	# hba file, starts the server and makes the DSN's role, vector and pg_textsearch in template1 and the DSN's
 	# database, as at a pod's first start.
 	start
 	rm -rf -- "$aside" ||
@@ -654,13 +659,17 @@ check)
 	bin=$(bindir)
 	"$bin/postgres" --version
 	"$bin/initdb" --version
-	# The extension is the selected server's, so its share directory is read from that server's own
+	# Both extensions are the selected server's, so their share directory is read from that server's own
 	# pg_config: the pg_config first on PATH is postgresql-common's, which answers for the newest
 	# client installed, and a client of another major would name a share directory this server
 	# never reads.
-	control=$("$bin/pg_config" --sharedir)/extension/vector.control
+	sharedir=$("$bin/pg_config" --sharedir)
+	control=$sharedir/extension/vector.control
 	[ -f "$control" ] || die "no pgvector: $control is missing"
 	echo "pgvector $(sed -n "s/^default_version = '\(.*\)'/\1/p" "$control")"
+	control=$sharedir/extension/pg_textsearch.control
+	[ -f "$control" ] || die "no pg_textsearch: $control is missing"
+	echo "pg_textsearch $(sed -n "s/^default_version = '\(.*\)'/\1/p" "$control")"
 	;;
 *)
 	die "usage: $name ensure|reset|check|stop"

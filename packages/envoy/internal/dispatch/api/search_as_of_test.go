@@ -29,8 +29,10 @@ import (
 	"github.com/sjawhar/envoy/internal/testwait"
 )
 
-// searchAtCutQuery is a query no text of these tests holds a word of; the stand-in embedder maps
-// it to queryVector(), so only the meaning arms can find anything for it.
+// searchAtCutQuery is a query whose word no text of these tests holds but one: the message
+// cutReadsCrossingFixture writes, whose keyword hit cutControlDegradedPage's fallback answers. The
+// stand-in embedder maps it to queryVector(), so elsewhere only the meaning arms find anything for
+// it.
 const searchAtCutQuery = "wibbleflorp"
 
 // fillTextVersions runs the keyword table's fill once, up to the event horizon

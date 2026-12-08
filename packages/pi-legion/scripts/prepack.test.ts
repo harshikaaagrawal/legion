@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { daemonContract, type PluginManifest } from "@legion/contracts/daemon-contract";
 import { stageSkills } from "@legion/pi-shared/test/skills-guard";
@@ -7,6 +7,7 @@ import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories"
 
 const PACKAGE_ROOT = path.resolve(import.meta.dir, "..");
 const REPO_ROOT = path.resolve(PACKAGE_ROOT, "../..");
+const PACK_SCRIPT = "scripts/e2e/lib/pack-plugin.sh";
 const manifest: {
   readonly name: string;
   readonly omp?: {
@@ -62,7 +63,7 @@ describe("omp.skills / prepack manifest contract", () => {
 });
 
 describe("the e2e pack (scripts/e2e/lib/pack-plugin.sh)", () => {
-  const work = temporaryDirectory("pi-legion-pack");
+  const work = temporaryDirectory("pi-legion-pack", { real: true });
   // Catches: a pack that writes this checkout's manifest, even for the seconds it runs. A test of
   // this checkout that reads the committed manifest while a pack runs beside it (a skill-scenario
   // rig row builds a profile from this checkout under `bun test --parallel`) read the rewrite:
@@ -76,10 +77,9 @@ describe("the e2e pack (scripts/e2e/lib/pack-plugin.sh)", () => {
     const file = path.join(PACKAGE_ROOT, "package.json");
     const before = { bytes: readFileSync(file, "utf8"), ctime: statSync(file).ctimeMs };
     const out = path.join(work, "out");
-    const pack = Bun.spawnSync(
-      ["bash", path.join(REPO_ROOT, "scripts/e2e/lib/pack-plugin.sh"), "pi-legion", out],
-      { stderr: "pipe" }
-    );
+    const pack = Bun.spawnSync(["bash", path.join(REPO_ROOT, PACK_SCRIPT), "pi-legion", out], {
+      stderr: "pipe",
+    });
     expect({
       exit: pack.exitCode,
       stderr: pack.exitCode === 0 ? "" : pack.stderr.toString(),
@@ -99,4 +99,49 @@ describe("the e2e pack (scripts/e2e/lib/pack-plugin.sh)", () => {
     expect(listing.stdout.toString().split("\n")).toContain("package/preload/not-dumpable.ts");
     expect({ bytes: readFileSync(file, "utf8"), ctime: statSync(file).ctimeMs }).toEqual(before);
   }, 120_000);
+
+  // Catches: a pack from a checkout `bun install --frozen-lockfile` never ran in (a new worktree)
+  // that stages it and fails in the prepack's build, on each import it cannot resolve. The script
+  // finds the checkout from its own path, so each case runs a copy of it in a checkout of the case's
+  // own, which holds the script, packages/pi-legion/ and in one case the root's node_modules. Its
+  // TMPDIR does not exist, so the mktemp that makes the stage would fail: a refusal made after the
+  // staging would never be reached, and the run would end on mktemp's error with status 1.
+  test("refuses a checkout missing the root's or the package's node_modules, naming it and the install, before it stages anything", () => {
+    const cases: { checkout: string; present: string[]; missing: string }[] = [
+      { checkout: path.join(work, "no-install", "checkout"), present: [], missing: "node_modules" },
+      {
+        checkout: path.join(work, "no-package-modules", "checkout"),
+        present: ["node_modules"],
+        missing: "packages/pi-legion/node_modules",
+      },
+    ];
+    const runs = cases.map(({ checkout, present, missing }) => {
+      const script = path.join(checkout, PACK_SCRIPT);
+      mkdirSync(path.dirname(script), { recursive: true });
+      copyFileSync(path.join(REPO_ROOT, PACK_SCRIPT), script);
+      mkdirSync(path.join(checkout, "packages/pi-legion"), { recursive: true });
+      for (const dir of present) mkdirSync(path.join(checkout, dir));
+      const pack = Bun.spawnSync(["bash", script, "pi-legion", path.join(checkout, "..", "out")], {
+        env: { ...process.env, TMPDIR: path.join(checkout, "..", "no-tmp") },
+        stderr: "pipe",
+      });
+      return {
+        got: {
+          exit: pack.exitCode,
+          stdout: pack.stdout.toString(),
+          stderr: pack.stderr.toString(),
+        },
+        want: {
+          exit: 2,
+          stdout: "",
+          stderr: [
+            `pack-plugin: ${path.join(checkout, missing)} is missing: run \`bun install --frozen-lockfile\` at the checkout's root ${checkout}, then pack again`,
+            `usage: ${script} <pi-envoy|pi-legion> <out dir>`,
+            "",
+          ].join("\n"),
+        },
+      };
+    });
+    expect(runs.map(({ got }) => got)).toEqual(runs.map(({ want }) => want));
+  });
 });

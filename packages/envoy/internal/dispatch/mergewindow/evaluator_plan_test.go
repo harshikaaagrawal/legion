@@ -99,10 +99,14 @@ func TestEvaluatorPlansThePostOrder(t *testing.T) {
 // order (installationOrder), with no GitHub and no database: comparePosts' order across both, the
 // repository's name breaking a tie before the head. o/r is the pass's first repository and o/q its
 // second. Every failure of either comes before a success of either, a merge group's commit before
-// a pull request's head, and the higher delivery rank first whichever repository it is of; two
-// posts of one rank in the two repositories go by the repository, though o/q's head sorts after
-// o/r's, and so do the two repositories' merge groups at one head. A patch is no create of this
-// order.
+// a pull request's head, a group at a smaller positive queue position before one at a larger
+// (o/r's z-front-group at 1 before either g-group at 2, though its head sorts last), and among
+// pull requests' heads the higher delivery rank first whichever repository it is of; two posts of
+// one rank in the two repositories go by the repository, though o/q's head sorts after o/r's, and
+// so do the two repositories' merge groups at one head and position. A patch is no create of this
+// order. Its rows hold the group order alone, with the queue and the publications read forward and
+// reversed: a smaller position whatever the repository and head, a group's smallest positive
+// position, placed groups before unplaced ones, and equal or no positions by repository then head.
 // Negative control: making each repository's plan in turn puts o/r's successes before o/q's
 // failures, and the test fails.
 func TestEvaluatorPlansThePostOrderOfAnInstallation(t *testing.T) {
@@ -122,6 +126,7 @@ func TestEvaluatorPlansThePostOrderOfAnInstallation(t *testing.T) {
 		patched,
 		verdict("c-p2", "success", plannedRank(2, "ACME", "M")),
 		mergeGroupVerdict("g-group"),
+		mergeGroupVerdict("z-front-group"),
 	)
 	second := planOf("o/q", nil,
 		verdict("d-p2", "success", plannedRank(2, "ACME", "M")),
@@ -130,6 +135,8 @@ func TestEvaluatorPlansThePostOrderOfAnInstallation(t *testing.T) {
 		verdict("h-held", "failure", plannedRank(3, "ACME", "A")),
 		verdict("i-unread", "failure", DeliveryRank{Unread: "the Dispatch issue of #9"}),
 	)
+	first.snapshot.Queue = []QueueEntry{{Group: "g-group", Position: 2}, {Group: "z-front-group", Position: 1}}
+	second.snapshot.Queue = []QueueEntry{{Group: "g-group", Position: 2}}
 
 	var got []string
 	for _, p := range installationOrder([]*publication{first, second}) {
@@ -138,6 +145,7 @@ func TestEvaluatorPlansThePostOrderOfAnInstallation(t *testing.T) {
 	want := []string{
 		"create failure o/q h-held",
 		"create failure o/q i-unread",
+		"create success o/r z-front-group",
 		"create success o/q g-group",
 		"create success o/r g-group",
 		"create success o/q e-p1",
@@ -147,6 +155,72 @@ func TestEvaluatorPlansThePostOrderOfAnInstallation(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the installation's order is\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+
+	type group struct {
+		repo, head string
+		positions  []int
+	}
+	for _, row := range []struct {
+		name   string
+		groups []group
+		want   []string
+	}{
+		{
+			name:   "queue_position_defeats_head_and_repository_order",
+			groups: []group{{"o/a", "a-back", []int{2}}, {"o/z", "z-front", []int{1}}},
+			want:   []string{"o/z z-front", "o/a a-back"},
+		},
+		{
+			name:   "smallest_positive_position",
+			groups: []group{{"o/r", "z-front", []int{9, 0, -1, 1}}, {"o/q", "a-back", []int{2}}},
+			want:   []string{"o/r z-front", "o/q a-back"},
+		},
+		{
+			name:   "placed_before_unplaced",
+			groups: []group{{"o/a", "a-unplaced", []int{0, -1}}, {"o/z", "z-placed", []int{7}}},
+			want:   []string{"o/z z-placed", "o/a a-unplaced"},
+		},
+		{
+			name:   "equal_positions_use_repository_then_head",
+			groups: []group{{"o/z", "a", []int{3}}, {"o/a", "z", []int{3}}, {"o/a", "a", []int{3}}},
+			want:   []string{"o/a a", "o/a z", "o/z a"},
+		},
+		{
+			name:   "unplaced_use_repository_then_head",
+			groups: []group{{"o/z", "a", nil}, {"o/a", "z", []int{0}}, {"o/a", "a", nil}},
+			want:   []string{"o/a a", "o/a z", "o/z a"},
+		},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			for _, input := range []string{"forward_input", "reversed_input"} {
+				t.Run(input, func(t *testing.T) {
+					var pubs []*publication
+					for _, g := range row.groups {
+						p := planOf(g.repo, nil, mergeGroupVerdict(g.head))
+						// An unrelated entry's smaller position never places this group.
+						p.snapshot.Queue = []QueueEntry{{Group: "another-group", Position: 1}}
+						for _, position := range g.positions {
+							p.snapshot.Queue = append(p.snapshot.Queue, QueueEntry{Group: g.head, Position: position})
+						}
+						if input == "reversed_input" {
+							slices.Reverse(p.snapshot.Queue)
+						}
+						pubs = append(pubs, p)
+					}
+					if input == "reversed_input" {
+						slices.Reverse(pubs)
+					}
+					var got []string
+					for _, post := range installationOrder(pubs) {
+						got = append(got, post.publication.repo+" "+post.create.verdict.Head)
+					}
+					if !slices.Equal(got, row.want) {
+						t.Fatalf("the groups posted in order %q, want %q", got, row.want)
+					}
+				})
+			}
+		})
 	}
 }
 

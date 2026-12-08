@@ -93,13 +93,13 @@ trap cleanup EXIT
 # dev-postgres.sh reuses it) or, with DEV_BROKER_TEST_PG_IMAGE_ID set, on that other image (so
 # dev-postgres.sh refuses it), answers every "exec ... pg_isready"/"exec ... psql -c ..." with
 # success, answers dev-postgres.sh's read of the reused server's shared_preload_libraries with
-# pg_stat_statements (the preload it requires to reuse a container), and records the exact
+# pg_stat_statements,pg_textsearch (the libraries it requires to reuse a container), and records the exact
 # command line of every invocation to the caller's own DEV_BROKER_TEST_DOCKER_CALL_FILE (each
 # instance below gets its own, so two concurrent instances' calls never interleave in one file). ---
 cat >"${fake_bin_dir}/docker" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${DEV_BROKER_TEST_DOCKER_CALL_FILE:?}"
-pinned_id="sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11"
+pinned_id="sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2"
 case "$1 $2" in
   # dev-broker.sh no longer calls `ps`; this answer keeps the stale-image case red on a
   # dev-broker.sh that goes back to finding dispatch-pg with `docker ps` and reusing it unchecked.
@@ -115,7 +115,7 @@ case "$1 $2" in
   "image inspect") printf '%s\n' "$pinned_id" ;;
   "exec dispatch-pg")
     case "$*" in
-      *" psql -h 127.0.0.1 -U postgres -Atc show shared_preload_libraries") printf 'pg_stat_statements\n' ;;
+      *" psql -h 127.0.0.1 -U postgres -Atc show shared_preload_libraries") printf 'pg_stat_statements,pg_textsearch\n' ;;
     esac
     ;;
 esac

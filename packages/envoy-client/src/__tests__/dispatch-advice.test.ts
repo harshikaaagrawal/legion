@@ -1255,7 +1255,7 @@ describe("dispatch_ask's standing review", () => {
     );
   });
 
-  test("a carried review names the version its carry reason gives, the carry's own time, and no reason", async () => {
+  test("a carried review names the version Dispatch recorded on the carry (its carries_version), the carry's own time, and no reason", async () => {
     const result = await askWithReview({
       by: "alice",
       at: "2026-09-14T09:05:00Z",
@@ -1264,8 +1264,9 @@ describe("dispatch_ask's standing review", () => {
       // The stored reason is Dispatch's carry sentence, which the line never prints.
       reason:
         "Carried forward from the approval of version 5: the answer to a decision block was the whole change since it.",
-      // The version the carry names is what says the review is one, with no second field to
-      // disagree with it.
+      // The line names `carried_from_version`, the version Dispatch recorded on the carry (the
+      // person's approval), whatever version the stored reason names. Only a carried review has
+      // the field, so it is what says the review is one.
       carried_from_version: 5,
     });
     const lines = result.text.split("\n");

@@ -52,6 +52,7 @@ func storedSession(t *testing.T, reg *SessionRegistry, sessionID string) map[str
 // heartbeat, merged onto B's stale copy, would drop it. The write is a compare-and-set on the
 // revision the bucket holds, so it merges onto what that pod wrote instead.
 func TestAStoredFieldThisBuildDoesNotKnowSurvivesAHeartbeatOnAPodWhoseCacheTrails(t *testing.T) {
+	t.Parallel()
 	a, b := podRegistries(t)
 	const sessionID = "ses_contended"
 	if err := b.Put(sessionID, SessionEntry{MachineID: "box-a", Dir: "/work"}); err != nil {
@@ -100,6 +101,7 @@ func (kv *conflictingSessionKV) Update(key string, value []byte, last uint64) (u
 // entryWriteLosses attempts with ErrWriteConflict, which the listener answers as a 503 to retry,
 // rather than looping or overwriting the other writer.
 func TestASessionWriteThatLosesEveryRaceIsAConflict(t *testing.T) {
+	t.Parallel()
 	a, _ := podRegistries(t)
 	const sessionID = "ses_raced"
 	if err := a.Put(sessionID, SessionEntry{Port: 7, MachineID: "box-a"}); err != nil {
@@ -120,6 +122,7 @@ func TestASessionWriteThatLosesEveryRaceIsAConflict(t *testing.T) {
 // build, is kept across a heartbeat through this one rather than flapping away every 90 s during a
 // roll.
 func TestAHeartbeatKeepsARegistrationFieldThisBuildDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	a, _ := podRegistries(t)
 	const sessionID = "ses_newer_build"
 	if _, err := a.watcher.KV().Put(sessionID, fmt.Appendf(nil, `{"session_id":%q,"port":4242,"machine_id":"box-a","dir":"/work","updated_at":%d,"projects":null,"future_field":{"kept":true}}`, sessionID, time.Now().UnixMilli())); err != nil {

@@ -44,6 +44,7 @@ func awaitSessionChange(t *testing.T, changes <-chan sessionChange, want func(se
 }
 
 func TestOnChangeReportsWritesDeletesAndAnotherListenersWrites(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	writer, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1), WithSessionTTL(time.Minute))
 	if err != nil {
@@ -108,6 +109,7 @@ func TestOnChangeReportsWritesDeletesAndAnotherListenersWrites(t *testing.T) {
 // that deadline afterwards, so PruneLapsed is what finds the lapse and nothing can have swept it
 // before OnChange was registered.
 func TestOnChangeReportsALapseOncePruneLapsedFindsIt(t *testing.T) {
+	t.Parallel()
 	moved := &clock{}
 	r := newTestRegistry(5 * time.Minute)
 	r.now = moved.Now

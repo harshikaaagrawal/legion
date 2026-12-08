@@ -52,6 +52,7 @@ const BODY = exclusions(
     "components.mode delivery kind kind.[] phase priority.[] role route state status type urgency urgency.[] visibility",
     "state or routing tags",
   ],
+  ["command_outcome", "terminal-outcome enum metadata, not person-written prose"],
   [
     "design_gates.[].step gated_steps.[] gates.[].step result source steps.[]",
     "enum choices for workflow steps, results or plan source",
@@ -99,6 +100,16 @@ const SCOPED_BODY = [
     fields: exclusions([
       "due_date",
       "calendar date (YYYY-MM-DD) or null, not person-written prose",
+    ]),
+  },
+  {
+    match: routes([
+      ["POST", "/api/v1/issues/{key}/status-writes"],
+      ["POST", "/api/v2/issues/{key}/status-writes"],
+    ]),
+    fields: exclusions([
+      "write_id",
+      "the marked status write's machine UUID, not person-written prose",
     ]),
   },
   {
@@ -238,6 +249,22 @@ const SCOPED_BODY = [
       ["POST", "/api/v2/_test/writes/slow"],
     ]),
     fields: exclusions(["method path", "test-only control input"]),
+  },
+  {
+    match: routes([
+      ["POST", "/api/v1/definitions"],
+      ["POST", "/api/v2/definitions"],
+    ]),
+    fields: exclusions(
+      [
+        "document",
+        "reference to the document the defined words are in (or ask_id), not person-written prose",
+      ],
+      [
+        "words.[]",
+        "the person's selection of words already in that ask or document, addressing the passage to define",
+      ]
+    ),
   },
 ];
 

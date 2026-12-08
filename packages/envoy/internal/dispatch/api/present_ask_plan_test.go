@@ -16,9 +16,12 @@ import (
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
 
-// TestPresentAskReadsDoNotUseEventsAskState holds the plans of the three present reads of an
-// ask's events to not reading the index for cuts. Its predicate includes created_at is not null
-// because a comparison with a cut implies it but a present lookup by ask id does not.
+const askPayloadIndex = "events_ask_payload_id"
+
+// TestPresentAskReadsDoNotUseEventsAskState checks that present ask routes do not use the
+// index for cuts. Its predicate includes created_at is not null because a comparison
+// with a cut implies it but a present lookup by ask ID does not. The single-ask route
+// must use the ask-ID-keyed payload index for its opening ID, edits, and answer history.
 // The control adds the same index with only the type predicate: at least one of the same
 // statements must take it, so a fixture too small to prefer it cannot pass the test.
 func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
@@ -64,9 +67,10 @@ func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
 	}
 
 	answers := "/api/v1/agents/" + asOfAgentSession + "/answers"
+	const singleAskRoute = "GET /api/v1/asks/{id}"
 	routes := []asOfProbeRead{
 		{route: "GET /api/v1/issues/{key}/asks", target: list + "?state=all&thread=1", caller: "alice"},
-		{route: "GET /api/v1/asks/{id}", target: one, caller: "alice"},
+		{route: singleAskRoute, target: one, caller: "alice"},
 		{route: "GET /api/v1/agents/{session_id}/answers", target: answers, caller: "alice"},
 	}
 	for _, read := range routes {
@@ -85,7 +89,7 @@ func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
 		}
 	}
 	statements := probe.recorded()
-	explain := func(q explaintest.Queryer, index string) int {
+	explain := func(q explaintest.Queryer, index string, payloadKeys *explaintest.IndexKeys) int {
 		t.Helper()
 		readEvents := map[string]int{}
 		indexUses := 0
@@ -113,12 +117,19 @@ func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
 			}
 			if scansEvents {
 				readEvents[s.read.route]++
+				if payloadKeys != nil && s.read.route == singleAskRoute {
+					payloadKeys.RequireIndexKeyed(t, plan, askPayloadIndex, s.read.route+": "+s.sql, explaintest.CondRequired)
+				}
 			}
 		}
 		for _, read := range routes {
 			if readEvents[read.route] == 0 {
 				t.Errorf("%s: no recorded statement planned an events read", read.route)
 			}
+		}
+		// The trace must include the opening ID, edits, and answer history.
+		if payloadKeys != nil && readEvents[singleAskRoute] < 3 {
+			t.Errorf("%s: %d statements read events, want at least 3", singleAskRoute, readEvents[singleAskRoute])
 		}
 		return indexUses
 	}
@@ -132,14 +143,14 @@ func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	explain(tx, "events_ask_state")
+	explain(tx, "events_ask_state", explaintest.NewIndexKeys(tx))
 	if _, err := tx.Exec(ctx, `drop index events_ask_payload_id`); err != nil {
 		t.Fatalf("remove the competing index for both control plans: %v", err)
 	}
 	if _, err := tx.Exec(ctx, `set local enable_seqscan = off`); err != nil {
 		t.Fatal(err)
 	}
-	if explain(tx, "events_ask_state") != 0 {
+	if explain(tx, "events_ask_state", nil) != 0 {
 		return // Report the changed predicate's failure before adding its equivalent twin.
 	}
 	literals := make([]string, len(types))
@@ -150,7 +161,7 @@ func TestPresentAskReadsDoNotUseEventsAskState(t *testing.T) {
 		include (created_at) where type in (`+strings.Join(literals, ", ")+")"); err != nil {
 		t.Fatalf("build the type-list-only control index: %v", err)
 	}
-	if explain(tx, twin) == 0 {
+	if explain(tx, twin, nil) == 0 {
 		t.Fatalf("none of the present ask statements chose %s", twin)
 	}
 }

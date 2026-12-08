@@ -259,6 +259,12 @@ type outbox struct {
 	// (overrides.beforeOutboxStatusWrite), on the lane's goroutine, so the row waits for it to
 	// return; nil in production and in every outbox a test builds by hand, which tells no one.
 	beforeStatusWrite func(record.OutboxRow)
+	// failFinish answers whether this outbox's finish of a row fails (finish): an error is the
+	// finish's failure, before its transaction, so the row is left leased and runs again once its
+	// lease lapses, as after a finish whose transaction did not commit (settle). A test's seam alone
+	// (overrides.failOutboxFinish); nil in production and in every outbox a test builds by hand,
+	// which fails nothing.
+	failFinish func(record.OutboxRow) error
 	// issueLocks is the daemon's one coordination of the writers of an issue's Dispatch status
 	// (issuelock.Locks), which the API's sign_off and close_root hold from their read of Dispatch
 	// until their fact commits: each status row takes its issue's lock around its reads and its
@@ -384,7 +390,8 @@ func newOutbox(pool *store.Pool, records record.Store, client dispatch.Client, p
 			return workspace.CheckedOut(ctx, workspace.NewRunner(procgroup.NoReaper, workspace.CommandTimeout, tools), working)
 		},
 		provisionReview: func(ctx context.Context, request workspace.ReviewRequest) error {
-			return workspace.ProvisionReviewClone(ctx, workspace.NewRunner(procgroup.NoReaper, workspace.CommandTimeout, tools), request)
+			_, err := workspace.ProvisionReviewClone(ctx, workspace.NewRunner(procgroup.NoReaper, workspace.CommandTimeout, tools), request)
+			return err
 		},
 	}
 }
@@ -610,6 +617,11 @@ func (r *outbox) noteLimit(row record.OutboxRow, err error) {
 // finish deletes row under its lease. An owner-step row's finish also ends its notice, in the same
 // transaction and only where the delete removed the row (finishOwnerStep).
 func (r *outbox) finish(ctx context.Context, row record.OutboxRow) error {
+	if r.failFinish != nil {
+		if err := r.failFinish(row); err != nil {
+			return fmt.Errorf("finish outbox row %d: %w", row.ID, err)
+		}
+	}
 	step := ownerStepOfRow(row)
 	if err := store.Transact(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if step != nil {
@@ -1408,7 +1420,17 @@ const statusWriteReads = 3
 // anything was written. It is resolved there rather than here, at the refusal that first asks
 // for it, so a kind nobody gave a rule fails its row before the first write and reaches Dispatch
 // with nothing, whichever path brought the row here.
+//
+// Every kind's request is the PATCH (patchStatus) but the todo that starts a next change
+// (record.NextChangeStatusRow), whose requests go marked with the row's UUID (nextChangeWrite), each
+// after the "already at its status" return below, so no identity is kept for a write never sent.
+// Its requests answer the same question to this loop: whether the issue changed under the request,
+// which this loop then reads and judges by the row's rule as for every kind.
 func (r *outbox) writeStatus(ctx context.Context, row record.OutboxRow, payload record.StatusWrite, rule statusRowRule, read dispatch.Issue) error {
+	send := r.patchStatus
+	if payload.Kind == record.NextChangeStatusRow {
+		send = (&nextChangeWrite{r: r, rule: rule}).send
+	}
 	for range statusWriteReads {
 		// A status Dispatch already shows is this row's work, done: the write is not made again,
 		// and the row counts as written. The repair queues a row on every turn while the record's
@@ -1419,13 +1441,9 @@ func (r *outbox) writeStatus(ctx context.Context, row record.OutboxRow, payload 
 				"row", row.ID, "issue", row.Issue, "status", payload.Status)
 			return nil
 		}
-		_, err := r.dispatch.SetStatusAt(ctx, read, payload.Status)
-		if err == nil {
-			return nil
-		}
-		var refusal *dispatch.Error
-		if !errors.As(err, &refusal) || refusal.Code != "ISSUE_CHANGED" {
-			return fmt.Errorf("set Dispatch issue %s to %s: %w", row.Issue, payload.Status, err)
+		changed, err := send(ctx, row, payload, read)
+		if err != nil || !changed {
+			return err
 		}
 		if read, err = r.dispatch.IssueRow(ctx, row.Issue); err != nil {
 			return fmt.Errorf("read Dispatch issue %s again after it changed under the status write: %w", row.Issue, err)
@@ -1447,6 +1465,24 @@ func (r *outbox) writeStatus(ctx context.Context, row record.OutboxRow, payload 
 	}
 	return fmt.Errorf("set Dispatch issue %s to %s: it changed under each of the %d reads this attempt made",
 		row.Issue, payload.Status, statusWriteReads)
+}
+
+// patchStatus makes one request of a status row: payload's status on the sequence of read
+// (dispatch.Client.SetStatusAt), with no UUID, the request of every kind but a next change's todo,
+// and of that todo too once a Dispatch that does not serve the marked write has answered it
+// (nextChangeWrite.patch). It says the issue changed under the request where Dispatch refused it at
+// that sequence (ISSUE_CHANGED), which writeStatus reads the issue again for, and answers every
+// other failure as the write's.
+func (r *outbox) patchStatus(ctx context.Context, row record.OutboxRow, payload record.StatusWrite, read dispatch.Issue) (bool, error) {
+	_, err := r.dispatch.SetStatusAt(ctx, read, payload.Status)
+	if err == nil {
+		return false, nil
+	}
+	var refusal *dispatch.Error
+	if !errors.As(err, &refusal) || refusal.Code != "ISSUE_CHANGED" {
+		return false, fmt.Errorf("set Dispatch issue %s to %s: %w", row.Issue, payload.Status, err)
+	}
+	return true, nil
 }
 
 // statusRowRule is what one kind of status row (record.StatusRowKind) does: what its first
@@ -1508,6 +1544,8 @@ func ruleFor(kind record.StatusRowKind) (statusRowRule, error) {
 		return handOverRule{}, nil
 	case record.CloseStatusRow:
 		return closeRule{}, nil
+	case record.NextChangeStatusRow:
+		return nextChangeRule{}, nil
 	default:
 		return nil, fmt.Errorf("status row kind %q has no rule", kind)
 	}
@@ -1520,7 +1558,8 @@ func statusMoved(payload record.StatusWrite, issue dispatch.Issue) bool {
 	return issue.Status != payload.ObservedStatus && issue.Status != payload.Status
 }
 
-// overAcceptance says whether row, an ordinary or a re-assert status row, would take Dispatch off
+// overAcceptance says whether row, an ordinary, a re-assert or a next change's status row (whose
+// todo is a move inside the workflow, as an ordinary row's), would take Dispatch off
 // an acceptance or a close the daemon records: Dispatch shows the issue at retro, the status of
 // its accepted phases, and the record holds it accepted (record.Accepted: in retro or merging, or
 // held from one of them); or Dispatch shows it done and the record holds it done; and the row
@@ -1533,7 +1572,8 @@ func statusMoved(payload record.StatusWrite, issue dispatch.Issue) bool {
 // read under the issue's lock (status), which an acceptance or a close holds until its fact
 // commits, so it is the record that fact left.
 func (r *outbox) overAcceptance(ctx context.Context, row record.OutboxRow, payload record.StatusWrite, shown dispatch.Issue) (bool, error) {
-	if payload.Kind != record.OrdinaryStatusRow && payload.Kind != record.ReassertStatusRow || payload.Status == shown.Status {
+	if payload.Kind != record.OrdinaryStatusRow && payload.Kind != record.ReassertStatusRow && payload.Kind != record.NextChangeStatusRow ||
+		payload.Status == shown.Status {
 		return false, nil
 	}
 	var holds func(record.Issue) bool
@@ -2381,7 +2421,7 @@ func (r *outbox) wakeRan(row record.OutboxRow, notice record.Notice) {
 	}
 	fields := append([]any{"claim", string(architect)},
 		supervise.WakeRanFields(supervise.WakeCatchUp, true, waitedFor,
-			wakepace.Let{At: notice.PacedAt, Queue: wakepace.Second, Turns: notice.PacedTurns, Late: notice.PacedLate}, false, pace.Rate, pace.Burst,
+			wakepace.Let{At: notice.PacedAt, Queue: wakepace.Second, Turns: notice.PacedTurns, Late: notice.PacedLate}, "", false, pace.Rate, pace.Burst,
 			supervise.WakeWait{DueAtJoin: notice.PacedDue, PassedBy: notice.PacedPassedBy, LeftAhead: notice.PacedLeftAhead, RanAt: r.now()})...)
 	r.log.Info(supervise.WakeRanMessage, fields...)
 }
@@ -4021,6 +4061,16 @@ func (r *outbox) supervise(ctx context.Context, row record.OutboxRow, payload re
 		}
 		found := machine.Claim()
 		state := found.State
+		// The sign-off mark goes on the claim here, before the state switch, whose decision may
+		// launch (markSignOff). A pause's start that carries the marked start's launch on is that
+		// start's merging work, whatever phase the pause's row names.
+		carriesSignOff, err := r.markSignOff(ctx, machine, token, row, payload, issue.Key, found)
+		if err != nil {
+			return err
+		}
+		if carriesSignOff {
+			work.Phase = phase.Merging
+		}
 		// A start a person's re-admission produced names it (record.SuperviseRequest.Readmission),
 		// and every decision below that brings the claim back hands it on (readmissionOf): the claim
 		// takes it once, which starts the hour of its failed launches over for that re-admission
@@ -4134,6 +4184,11 @@ func (r *outbox) supervise(ctx context.Context, row record.OutboxRow, payload re
 			}
 		}
 		if errors.Is(brought, supervise.ErrStartLeft) {
+			if payload.AfterSignOff {
+				if err := machine.EndSignOffMark(ctx, row.ID); err != nil {
+					return fmt.Errorf("end the sign-off mark of claim %s for the start its issue left: %w", token, err)
+				}
+			}
 			r.log.Info("outbox start serves a phase or a run the issue left before its claim was brought back; it starts no process for it", "row", row.ID,
 				"issue", issue.Key, "phase", payload.Phase, "role", payload.Role, "readmissionTaken", payload.Readmission != nil, "error", brought)
 			return nil
@@ -6795,6 +6850,73 @@ func (r *outbox) phaseRow(ctx context.Context, issue string, role claim.Role) (r
 		return record.PhaseRow{}, fmt.Errorf("read the phase entry of %s's %s: %w", issue, role, err)
 	}
 	return row, nil
+}
+
+// markSignOff writes the mark of a start row that carries the owner's sign-off
+// (record.SuperviseRequest.AfterSignOff) on claim token, held being the claim before the mark, and
+// is whether row is a pause's start that carries the merging work of the marked start it carries
+// on (signOffCarriedOn). The caller marks before its state switch, in every state, a retired claim
+// among them: a free token launches within the decision that brings the claim back, so a later mark
+// would miss the launch's place. The machine is told the mark the store holds, an ended one too,
+// since its own record of the row can be ahead of the store's. A pause's start keeps the mark only
+// while the work of the start it carries on stands, and ends it otherwise; where that work stands,
+// the caller brings the claim back for it, so the machine judges it again at admission and where
+// the park ends (workflowRuntime.phaseHolds).
+func (r *outbox) markSignOff(ctx context.Context, machine *supervise.Machine, token claim.Token, row record.OutboxRow,
+	payload record.SuperviseRequest, issue string, held supervise.Claim) (bool, error) {
+	if !payload.AfterSignOff {
+		return false, nil
+	}
+	entry, carried := payload.Entry, false
+	if payload.WakeKind == pods.WakePause {
+		entry = held.SignOffMarkEntry
+		var err error
+		if carried, err = r.signOffCarriedOn(ctx, issue, payload.Generation, held); err != nil {
+			return false, err
+		}
+		if !carried {
+			if err := machine.EndSignOffMark(ctx, row.ID); err != nil {
+				return false, fmt.Errorf("end the sign-off mark of claim %s for a pause's start of work the issue left: %w", token, err)
+			}
+			r.log.Info("outbox pause start of the merger carries no sign-off mark: the issue left the work of the start it carries on",
+				"row", row.ID, "issue", issue, "entry", entry)
+			return false, nil
+		}
+	}
+	mark, err := store.MarkClaimSignOff(ctx, r.pool, token, row.ID, row.CreatedAt.UTC(), entry)
+	if err != nil {
+		return false, err
+	}
+	if mark.Row != 0 {
+		if err := machine.Handle(ctx, mark); err != nil {
+			return false, fmt.Errorf("mark claim %s for the merger's start after the owner's sign-off: %w", token, err)
+		}
+	}
+	return carried, nil
+}
+
+// signOffCarriedOn is whether a pause's start of the merger carries on the launch of the marked
+// start the pause stopped (workflow.PauseWakeRow), read on held, the merger's claim before this row
+// marks it: the claim's mark has not ended, and the issue, read afresh with its phases rows in one
+// transaction, stands in merging at generation with the merger on the entry that start was of
+// (signOffEntryHolds). The machine judges the same work again where the launch is admitted and
+// where its park ends (workflowRuntime.phaseHolds).
+func (r *outbox) signOffCarriedOn(ctx context.Context, key string, generation uint64, held supervise.Claim) (bool, error) {
+	if held.SignOffMarkAt.IsZero() {
+		return false, nil
+	}
+	var carried bool
+	if err := store.TransactWith(ctx, r.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(ctx context.Context, tx pgx.Tx) error {
+		issue, err := r.records.Issue(ctx, tx, key)
+		if err != nil || issue == nil || !record.PhaseHolds(issue, phase.Merging, generation) {
+			return err
+		}
+		carried, err = signOffEntryHolds(ctx, r.records, tx, *issue, held.SignOffMarkEntry)
+		return err
+	}); err != nil {
+		return false, fmt.Errorf("read %s for the work of the merger's start a pause carries on: %w", key, err)
+	}
+	return carried, nil
 }
 
 // issueBranch creates the issue's branch, legion/<KEY>, on GitHub at the repository's default

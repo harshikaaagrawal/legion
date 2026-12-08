@@ -268,6 +268,7 @@ so does an issue whose work started before its owner gave it a plan, until the o
 task with `stop_task` and gives a plan whose one task replaces it.
 Set `default_steps` only once every daemon that reads the file runs a release that knows it: an
 earlier daemon refuses the whole file (`Unknown key "projects.<KEY>.default_steps"`).
+A version of `plan.md` that Dispatch serves as a stored file's bytes, one the document keeps from the file it was before a Markdown upload under `plan.md` made it the plan, is no plan: `register_plan` refuses it `409 PLAN_VERSION_STORED_FILE`, which names the version and asks for a version of the plan written as Markdown, and records nothing, never a plan with no tasks.
 An issue that leaves its tree, as an orphan admitted again as a root of its own does, takes no plan
 its earlier owner gave: at its first step Legion deletes that plan, logs
 `workflow: a plan of an earlier owner is not taken`, and tells the issue's architect once, in a

@@ -58,11 +58,12 @@ func (l CheckLook) newerThan(other CheckLook) bool {
 // number the start row that delivers the retro's task carries. A claim serves it as it serves a
 // production check's look (Claim.ServingRetro, beside ServingCheck), so a completion from the
 // claim that names no check (api/handoff.go, checkOpenedAt) is the retro's report and not a phase
-// completion. The zero value is a task, or a claim, of no such retro: every phase task, a look's,
-// an operator's own, a resume. It is comparable, so the one rule that picks what a claim is
-// serving reads it as it reads the run, the entry and the look (serving). Machine.queue copies it
-// from the request onto the delivery, and the retire of a confirmed delivery leaves it on the
-// claim (Claim.ServingRetroRun), as it leaves the look.
+// completion, but for one that carries no rating once the record holds that retro's own report,
+// which is no report of that retro. The zero value is a task, or a claim, of no such retro: every
+// phase task, a look's, an operator's own, a resume. It is comparable, so the one rule that picks
+// what a claim is serving reads it as it reads the run, the entry and the look (serving).
+// Machine.queue copies it from the request onto the delivery, and the retire of a confirmed
+// delivery leaves it on the claim (Claim.ServingRetroRun), as it leaves the look.
 type RetroRun uint64
 
 // retroWakeTaskPrefix starts the delivery id of the task of a retro's wake of a tree root's
@@ -148,9 +149,10 @@ type Delivery struct {
 	LookID string
 	// RetroRun is the run of the retro of no phase, after the close or beside the merge, this task
 	// is of, from the start row that queued it (record.SuperviseRequest.RetroRun). It says a turn's
-	// completion that names no check is that retro's report: the API routes on the run the claim's
-	// worker took (Claim.ServingRetro). The zero value is a task of no retro: every phase task, a
-	// look's, an operator's own, a resume.
+	// completion that names no check is that retro's report, but for one that carries no rating
+	// once the record holds that retro's own report: the API routes on the run the claim's worker
+	// took (Claim.ServingRetro). The zero value is a task of no retro: every phase task, a look's,
+	// an operator's own, a resume.
 	RetroRun RetroRun
 	// PlanTask is the id of the plan task whose step this task starts, or whose retro beside the
 	// merge it is, from the start row that queued it (RequestDeliver.PlanTask,

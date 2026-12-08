@@ -1,9 +1,14 @@
-import type { DispatchDelivery } from "@legion/envoy-client/delivery"
 import type { DispatchClient } from "@legion/envoy-client/dispatch-http"
 import { messageFor } from "@legion/envoy-client/errors"
 import { acceptUserTurn } from "@legion/pi-shared/accept-user-turn"
 import { typedInputReply } from "@legion/pi-shared/dispatch-user-turn"
-import { acceptLanded, answerBtw, replyWarning, type UserTurnRouter } from "../user-turn-router"
+import {
+  acceptLanded,
+  answerBtw,
+  replyWarning,
+  type UserTurnRouter,
+  type UserTurnRouterOptions,
+} from "../user-turn-router"
 import type { UserTurnState } from "../user-turn-state"
 import type { CodexInboxItem } from "./codex-inbox"
 
@@ -31,10 +36,7 @@ export interface CodexUserTurnOptions {
   /** The session's Dispatch for one request, with `ms` to answer; undefined when Dispatch is not
    *  configured, and a rejection when its configuration cannot be read. */
   readonly dispatch: (ms: number) => Promise<DispatchClient | undefined>
-  readonly reply: (
-    delivery: DispatchDelivery,
-    result: { readonly body?: string; readonly error?: string },
-  ) => Promise<void>
+  readonly reply: UserTurnRouterOptions["reply"]
   readonly deliver: (item: CodexInboxItem) => Promise<void>
   /** Answers a side question in a throwaway copy of the session's conversation. */
   readonly ask: (question: string) => Promise<string>
@@ -62,8 +64,9 @@ export function createCodexUserTurnRouter(options: CodexUserTurnOptions): UserTu
           },
         }
       }
+      const acceptingSessionId = options.sessionId()
       const accepted = await acceptUserTurn({
-        actorId: options.sessionId(),
+        actorId: acceptingSessionId,
         checkRecipient,
         dispatch: () => options.dispatch(ACCEPT_TIMEOUT_MS),
         frame,
@@ -88,9 +91,11 @@ export function createCodexUserTurnRouter(options: CodexUserTurnOptions): UserTu
           handoff: () => {
             const said = typedInputReply(turn.body, { error: CODEX_COMMAND_REFUSAL })
             if (said !== undefined) {
-              void options.reply(delivery, { body: said }).catch((error: unknown) => {
-                warn(replyWarning(delivery.id, error))
-              })
+              void options
+                .reply(delivery, { body: said, command_outcome: "refused" }, acceptingSessionId)
+                .catch((error: unknown) => {
+                  warn(replyWarning(delivery.id, error))
+                })
             }
           },
         }

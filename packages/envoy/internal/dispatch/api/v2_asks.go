@@ -319,11 +319,12 @@ func (s *server) askV2Rows(ctx context.Context, q queryer, read askV2Read, page 
 }
 
 // completeAsksV2 fills in what every row of rows a read of asks lists carries beyond its read
-// (askV2Rows): its identity event, its backlink count and its part ids (prepareAsksV2), its address
-// and its trees (finishAsksV2), its anchor's block position on the read of one ask (single) alone,
-// and the thread where include asks for it, read with the rows' texts through one reader, so the
-// texts are one query and one store. It reads them as who, the caller's credential as a read of
-// the graph takes it (actingReader, requestReader), which its caller resolves rather than this.
+// (askV2Rows): its identity event, its backlink count, its part ids and its rewrite
+// (prepareAsksV2), its address and its trees (finishAsksV2), its anchor's block position on the
+// read of one ask (single) alone, and the thread where include asks for it, read with the rows'
+// texts through one reader, so the texts are one query and one store. It reads them as who, the
+// caller's credential as a read of the graph takes it (actingReader, requestReader), which its
+// caller resolves rather than this.
 func (s *server) completeAsksV2(ctx context.Context, r *http.Request, who model.Actor, rows []askV2, thread, single bool) error {
 	if err := s.prepareAsksV2(ctx, who, rows, single); err != nil {
 		return err
@@ -379,11 +380,11 @@ func (s *server) completeWrittenAskV2(ctx context.Context, r *http.Request, rows
 	return rows[0].askWriteV2, nil
 }
 
-// prepareAsksV2 fills in the identity event, the inbound backlink count and the part ids a
-// list of asks batches (loadAskDetails), and the anchor's block position on the read of one ask
-// (single).
+// prepareAsksV2 fills in the identity event, the inbound backlink count, the part ids and the
+// rewrite a list of asks batches (loadAskReadDetails), and the anchor's block position on the read
+// of one ask (single).
 func (s *server) prepareAsksV2(ctx context.Context, who model.Actor, rows []askV2, single bool) error {
-	if err := loadAskDetails(ctx, s.deps.Store.Pool, who, askV2Pointers(rows)); err != nil {
+	if err := loadAskReadDetails(ctx, s.deps.Store.Pool, who, askV2Pointers(rows)); err != nil {
 		return err
 	}
 	if single {
@@ -392,7 +393,8 @@ func (s *server) prepareAsksV2(ctx context.Context, who model.Actor, rows []askV
 	return nil
 }
 
-// askV2Pointers addresses each row's ask in place, which loadAskDetails fills.
+// askV2Pointers addresses each row's ask in place, which loadAskDetails or loadAskReadDetails
+// fills.
 func askV2Pointers(rows []askV2) []*model.Ask {
 	pointers := make([]*model.Ask, len(rows))
 	for index := range rows {

@@ -41,6 +41,7 @@ func (kv losingUpdateKV) Update(string, []byte, uint64) (uint64, error) {
 // (writeEntryAt's stop rule before this row), each write loses until the bucket ends its context,
 // a thousand updates in, and the row fails.
 func TestAnEntryWriteStopsAfterABoundOfLostWrites(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	registry, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1))
 	if err != nil {
@@ -98,6 +99,7 @@ func (kv staleGetKV) Get(key string) (nats.KeyValueEntry, error) {
 // (readLatest answering GetLatest whatever fromLeader asks), each write reads the stale entry
 // again until it has lost 32 writes, and the row fails.
 func TestAnEntryWriteReadsTheLeaderAfterALostWrite(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	registry, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1))
 	if err != nil {
@@ -155,6 +157,7 @@ func TestAnEntryWriteReadsTheLeaderAfterALostWrite(t *testing.T) {
 // Control: with the entry written unconditionally as given (PutWithin before this row), the first
 // write loses the mark and the row fails.
 func TestAnEntryWriteCarriesTheGapMarkOfTheEntryItReplaces(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	writer, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1))
 	if err != nil {
@@ -237,6 +240,7 @@ func TestAnEntryWriteCarriesTheGapMarkOfTheEntryItReplaces(t *testing.T) {
 // (ClearRepositoryGap before this row), the first clear removes the other relay's mark and the
 // row fails.
 func TestAGapMarkClearLeavesAMarkAnotherRelaySetSince(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	ctx := t.Context()
 	relays := make([]*SessionRegistry, 2)
@@ -296,6 +300,7 @@ func TestAGapMarkClearLeavesAMarkAnotherRelaySetSince(t *testing.T) {
 // written as the outage renewal was before this row (a read, then PutWithin over it), the other
 // listener's registration is overwritten and the row fails.
 func TestARenewalLeavesAnEntryWrittenSinceItsRead(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	ctx := t.Context()
 	edge, err := OpenSessionRegistry(ctx, client.Conn, WithSessionReplicas(1))

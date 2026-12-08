@@ -64,9 +64,9 @@
 # and trixie's python3 with PyYAML (python3-yaml), curl, wget, jq, openssh-client (ssh-keygen),
 # util-linux (flock), postgresql-client-18 (psql), redis-tools (redis-cli), sqlite3,
 # netcat-openbsd (nc), bind9-dnsutils (dig) and chromium (the browser Oh My Pi finds on PATH);
-# the PostgreSQL 18 server with pgvector and /usr/local/bin/legion-testpg, the pod's own test
-# database on a pod-lifetime emptyDir, or on a pod-lifetime disk of its own where
-# runtime.kubernetes.test_postgres_disk sizes one (the runtime-base stage says why);
+# the PostgreSQL 18 server with pgvector and pg_textsearch 1.3.1, and /usr/local/bin/legion-testpg
+# for the pod's own test database on a pod-lifetime emptyDir, or on a pod-lifetime disk of its own
+# where runtime.kubernetes.test_postgres_disk sizes one (the runtime-base stage says why);
 # and a generic toolchain for the
 # repositories the workers work, specific to none of them: uv and uvx, Node LTS with npm and
 # corepack's pnpm and yarn, the AWS CLI v2, the Google Cloud SDK at /opt/google-cloud-sdk with its
@@ -292,9 +292,10 @@ ARG AZURE_CLI_PYTHON_VERSION=3.13.17
 # is no answer there: read on 2026-10-30, the trixie-pgdg index carries the last three point releases
 # of a major and no more (postgresql-18 at 18.6, 18.4 and 18.3; postgresql-17 at 17.11, 17.10 and
 # 17.9, with 17.0 through 17.8 gone), so `postgresql-18=18.6-1.pgdg13+2` would stop resolving at the
-# next point release. What is pinned is the repository's signing key: the runtime-base RUN fetches its
-# armored export from https://www.postgresql.org/media/keys/ACCC4CF8.asc — RSA-4096 key
-# B97B 0AFC AA1A 47F0 44F2 44A0 7FCC 7D46 ACCC 4CF8, uid "PostgreSQL Debian Repository" — and checks
+# next point release. What is pinned is the repository's signing key: the runtime-base and
+# textsearch-build stages fetch its armored export from
+# https://www.postgresql.org/media/keys/ACCC4CF8.asc — RSA-4096 key
+# B97B 0AFC AA1A 47F0 44F2 44A0 7FCC 7D46 ACCC 4CF8, uid "PostgreSQL Debian Repository" — and check
 # it against this SHA-256 before apt reads one index signed by it, so a rotated or re-exported key
 # fails the build and gets read by a person instead of being trusted.
 ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
@@ -972,6 +973,42 @@ RUN --mount=type=bind,source=packages/daemon/docker/azure-cli/requirements.txt,t
 COPY --chmod=0755 packages/daemon/docker/azure-cli/az /opt/azure-cli/bin/az
 
 # ------------------------------------------------------------------------------------------------
+# textsearch-build: build against trixie-pgdg like the runtime server. A separate stage keeps
+# the headers, build tools and source out of runtime-base and its Debian package notices.
+# ghcr.io/cybermonklabs/legion/ci, the copy of debian:trixie-slim (.github/ci-images.yaml)
+FROM ghcr.io/cybermonklabs/legion/ci@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 AS textsearch-build
+ARG PGDG_KEY_SHA256
+# timescale/pg_textsearch tag v1.3.1, the version Cloud SQL offers.
+# .github/docker/browser.Dockerfile and .github/pgvector-textsearch/pgvector-textsearch.Dockerfile
+# hold this commit as a literal. Update all three together when the version changes.
+ARG PG_TEXTSEARCH_COMMIT=578ff529894992fb9e67cae4c69424e65c84868e
+# Check the key and keep non-PostgreSQL packages on Debian, as in runtime-base below.
+# postgresql-server-dev-18 needs libpq-dev >= 18, which only PGDG provides in this stage.
+# hadolint ignore=DL3008
+RUN install -d -m 0755 /etc/apt/keyrings \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && curl -fsSL -o /etc/apt/keyrings/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && printf '%s  %s\n' "$PGDG_KEY_SHA256" /etc/apt/keyrings/pgdg.asc > /tmp/pgdg-key.sha256 \
+    && sha256sum --check --strict /tmp/pgdg-key.sha256 \
+    && rm -f /tmp/pgdg-key.sha256 \
+    && echo 'deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
+      > /etc/apt/sources.list.d/pgdg.list \
+    && printf '%s\n' 'Package: *' 'Pin: origin apt.postgresql.org' 'Pin-Priority: 100' '' \
+      'Package: postgresql* libpq5 libpq-dev' 'Pin: origin apt.postgresql.org' 'Pin-Priority: 600' \
+      > /etc/apt/preferences.d/pgdg \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends build-essential postgresql-server-dev-18 git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src/pg_textsearch
+# v1.3.1. Fetch the commit, not a movable tag, and skip PGXS's LLVM bitcode.
+RUN git init \
+    && git fetch --depth 1 https://github.com/timescale/pg_textsearch.git "$PG_TEXTSEARCH_COMMIT" \
+    && git checkout --detach FETCH_HEAD \
+    && make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config with_llvm=no \
+    && make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config with_llvm=no install DESTDIR=/install
+
+# ------------------------------------------------------------------------------------------------
 # tar: GNU tar for the runtime stage's /usr/bin/tar, built statically on musl from Ubuntu's tar
 # source package (ARG TAR_VERSION; the note above the ARGs says where its pins come from and how
 # they move). trixie's tar, 1.35+dfsg-3.1, follows a link that one archive extracted and writes
@@ -1263,8 +1300,8 @@ FROM ghcr.io/cybermonklabs/legion/ci@sha256:f6b08b09a05725f9431502d3b5714f5c4576
 # the list, updates again and then installs the whole set. The client is postgresql-client-18, named
 # by its major: the unversioned postgresql-client follows apt.postgresql.org's newest major, which
 # became 19 on 2026-11-19, and pulled postgresql-client-19 beside the server's 18.
-# The extension goes into template1 at start, so every database a test makes from it carries pgvector
-# and the Dispatch suite needs no step of its own. The RUN below deletes the cluster
+# legion-testpg puts vector and pg_textsearch in template1, so every database a test makes
+# from it already has both extensions. The RUN below deletes the cluster
 # `pg_createcluster` makes from the package's postinst (/var/lib/postgresql, /etc/postgresql): no pod
 # runs it, since a pod's cluster is initdb's under LEGION_TESTPG_DIR, under the runtime user. The
 # server programs stay off PATH — postgresql-common wraps the client programs alone — so
@@ -1532,6 +1569,7 @@ ARG TAR_DEBIAN_SHA256
 COPY packages/daemon/docker/azure-cli/requirements.in packages/daemon/docker/azure-cli/requirements.txt /in/azure-cli/
 COPY scripts/assemble-third-party-notices.sh /usr/local/bin/
 COPY --from=debian-packages /debian-packages /in/debian-packages
+COPY --from=textsearch-build /src/pg_textsearch/LICENSE /in/pg_textsearch-LICENSE
 COPY --from=go-notices /out/go-notices-legion /in/go-notices-legion
 COPY --from=go-notices /out/go-notices-agent-secrets /in/go-notices-agent-secrets
 COPY --from=plugin /out/pi-envoy/dist/THIRD_PARTY_NOTICES /in/pi-envoy-notices
@@ -1570,6 +1608,7 @@ RUN set -eu; mkdir -p /out; . /in/tags.env; \
       "GNU tar ${TAR_VERSION}, /usr/bin/tar, in place of the binary of the Debian package tar: where its source is, then the COPYING of that source" /in/tar-source \
       "libacl ${acl_version%-r*}, linked statically into /usr/bin/tar: the COPYING.LGPL of Alpine's acl-doc ${acl_version}" "$acl_license" \
       "musl ${musl_version%-r*}, linked statically into /usr/bin/tar (Alpine's musl-dev ${musl_version}), and the musl of /usr/local/bin/jj, the jj release's x86_64 musl build: COPYRIGHT of musl's ${musl_version%-r*} release, https://musl.libc.org/releases/musl-${musl_version%-r*}.tar.gz (the tar stage checks the archive against ARG MUSL_SHA256)" "$musl_license" \
+      "pg_textsearch for PostgreSQL 18: upstream LICENSE from the source built in textsearch-build" /in/pg_textsearch-LICENSE \
       "Go modules compiled into /opt/legion/bin/legion" /in/go-notices-legion \
       "Go modules compiled into /opt/legion/bin/agent-secrets" /in/go-notices-agent-secrets \
       "npm packages inlined into the pi-envoy plugin, /opt/legion/pi-envoy (also its dist/THIRD_PARTY_NOTICES)" /in/pi-envoy-notices \
@@ -1734,7 +1773,15 @@ RUN --mount=type=bind,from=tar,source=/out/openat2-enosys,target=/tmp/tar/openat
 # runtime: the final stage, the image itself, on runtime-base.
 FROM runtime-base AS runtime
 LABEL org.opencontainers.image.source=https://github.com/cybermonklabs/legion
-# The toolchain goes in first, on runtime-base. A layer is reused only while every layer before it is,
+# initdb copies this sample into each cluster, including the browser harness's own cluster
+# (DISPATCH_E2E_PG_BIN). Copy only the installed extension files from the build stage.
+COPY --from=textsearch-build --chown=0:0 --chmod=0644 /install/usr/lib/postgresql/18/lib/pg_textsearch.so /usr/lib/postgresql/18/lib/
+COPY --from=textsearch-build --chown=0:0 --chmod=0644 /install/usr/share/postgresql/18/extension/pg_textsearch.control /install/usr/share/postgresql/18/extension/pg_textsearch--*.sql /usr/share/postgresql/18/extension/
+RUN set -eu; \
+    sharedir=$(/usr/lib/postgresql/18/bin/pg_config --sharedir); \
+    printf "\nshared_preload_libraries = 'pg_textsearch'\n" >> "$sharedir/postgresql.conf.sample"
+
+# The rest of this stage copies the toolchain first. A layer is reused only while every layer before it is,
 # so this stage copies in the order its inputs change, least often first (main commits in the 30
 # days to 2026-11-22): the toolchain pins and gopls (at most two each), GNU tar and the tar gate
 # (tar's pins and patches move only with an Ubuntu fix, the gate's checks with the tar options this
@@ -2036,10 +2083,15 @@ ENV AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt COREPACK_DEFAULT_TO_LATEST=
 # text `config set` was given and `config get-value` prints that text back, so the step compares
 # the `true` the toolchain stage set (measured with SDK 594.0.0: `true` prints `true`, `True`
 # prints `True`).
+# The PostgreSQL sample config must preload pg_textsearch: initdb copies it into every cluster that
+# names no preload of its own, the browser harness's own included (DISPATCH_E2E_PG_BIN in an issue
+# pod), and legion-testpg below passes the preload on its command line, so its run would pass
+# without the sample's line.
 # legion-testpg runs here for real, not as a version print: it initdbs a cluster in the scratch
-# directory as the runtime user, starts it, makes a database from template1 and reads pgvector back
-# out of it, then stops it with `legion-testpg stop`, a fast shutdown it waits for — a postmaster
-# killed instead would leave its shutdown checkpoint running and the `rm -rf` below would race it.
+# directory as the runtime user and starts it. As the DSN's non-superuser, it makes a database
+# from template1, checks both extensions and the preload setting, and repeats pg_textsearch's
+# CREATE EXTENSION IF NOT EXISTS as a migration would. It stops the server with `legion-testpg
+# stop`, a fast shutdown it waits for before later steps use or remove the data directory.
 # It then makes the server's log mode 000, as a role that remounts its view of the bound log
 # read-write can, and runs `ensure` again over the stopped cluster: the restart must put the log
 # back to mode 600 and serve the DSN, where a start that wrote the log as it found it would fail at
@@ -2081,12 +2133,17 @@ RUN --mount=type=bind,source=packages/daemon/docker/retry-fetch.sh,target=/tmp/r
     flock --version; \
     psql --version; redis-cli --version; sqlite3 --version; nc -h; dig -v; unzip -v; \
     xz --version; pigz --version; zstd --version; bzip2 --version 2> "$scratch/bzip2-version" || { cat "$scratch/bzip2-version" >&2; exit 1; }; sed -n 1p "$scratch/bzip2-version"; \
+    grep -Fx "shared_preload_libraries = 'pg_textsearch'" "$(/usr/lib/postgresql/18/bin/pg_config --sharedir)/postgresql.conf.sample"; \
     legion-testpg check; \
     probe_dsn='postgres://legion_test@127.0.0.1:5433/legion_test?sslmode=disable'; \
     LEGION_TESTPG_DIR="$scratch/testpg" LEGION_TEST_PG_DSN="$probe_dsn" legion-testpg ensure; \
     psql -X -q "$probe_dsn" -c 'set session_replication_role = replica'; \
     psql -X -q "$probe_dsn" -c 'create database probe'; \
-    psql -X -tAq 'postgres://legion_test@127.0.0.1:5433/probe?sslmode=disable' -c "select extname from pg_extension where extname = 'vector'" | grep -qx vector; \
+    probe_db_dsn='postgres://legion_test@127.0.0.1:5433/probe?sslmode=disable'; \
+    psql -X -tAq "$probe_db_dsn" -c "select extname from pg_extension where extname = 'vector'" | grep -qx vector; \
+    test "$(psql -X -tAq "$probe_db_dsn" -c 'show shared_preload_libraries')" = pg_textsearch; \
+    test "$(psql -X -tAq "$probe_db_dsn" -c "select extversion from pg_extension where extname = 'pg_textsearch'")" = 1.3.1; \
+    psql -X -q -v ON_ERROR_STOP=1 "$probe_db_dsn" -c 'create extension if not exists pg_textsearch'; \
     psql -X -q "$probe_dsn" -c 'drop database probe with (force)'; \
     LEGION_TESTPG_DIR="$scratch/testpg" legion-testpg stop; \
     chmod 000 "$scratch/testpg/server.log"; \
@@ -2361,6 +2418,10 @@ RUN --mount=type=bind,source=packages/pi-envoy/package.json,target=/tmp/source/p
     done; \
     testpg_log="$(stat -c '%u:%g %a %s' /var/run/legion/testpg.log)"; echo "/var/run/legion/testpg.log: $testpg_log"; \
     test "$testpg_log" = "0:0 444 0"; \
+    for file in /usr/lib/postgresql/18/lib/pg_textsearch.so \
+      /usr/share/postgresql/18/extension/pg_textsearch.control /usr/share/postgresql/18/extension/pg_textsearch--*.sql; do \
+      owner="$(stat -c '%u:%g %a' "$file")"; echo "$file: $owner"; test "$owner" = "0:0 644"; \
+    done; \
     plugins="$(find /opt/legion/pi-envoy /opt/legion/pi-legion /opt/legion/claude-envoy /opt/legion/gh-extensions \( ! -user 0 -o ! -group 0 -o -perm /022 \) -print)"; \
     echo "plugin and gh extension files not root's alone: ${plugins:-none}"; test -z "$plugins"; \
     stat -c '%a %n' /usr/lib/openssh/ssh-keysign /usr/bin/ssh-agent; \

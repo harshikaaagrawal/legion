@@ -30,6 +30,8 @@ import (
 //
 // The other two freeze a keyed client for 15 s, as a client whose event loop blocks, and then let
 // it go on.
+//
+// Each of the four builds a rig of its own (newCalloutRig), so the four run beside each other.
 
 const (
 	// calloutQueue is the queue group both replicas answer authorization requests in.
@@ -86,15 +88,9 @@ type hangOutcome struct {
 func hangAReplica(t *testing.T, rig *calloutRig, config string) hangOutcome {
 	t.Helper()
 	uri, monitor := startHubOn(t, config)
-	replica := func(server, name string) {
-		conn := connectWhenUp(t, server, rig.serviceSeed, natsgo.Name(name))
-		_, err := conn.QueueSubscribe("$SYS.REQ.USER.AUTH", calloutQueue, func(m *natsgo.Msg) { rig.answer(m, t.Errorf) })
-		require.NoError(t, err)
-		require.NoError(t, conn.Flush())
-	}
-	replica(uri, "example-replica-b")
+	rig.connectService(t, uri, calloutQueue, 0, natsgo.Name("example-replica-b"))
 	proxy := testnats.StartProxy(t, uri)
-	replica(proxy.URL(), replicaA)
+	rig.connectService(t, proxy.URL(), calloutQueue, 0, natsgo.Name(replicaA))
 	_, listed := connection(t, monitor, "open", replicaA)
 	require.True(t, listed, "the server does not list replica A before the hang")
 
@@ -102,6 +98,7 @@ func hangAReplica(t *testing.T, rig *calloutRig, config string) hangOutcome {
 	hung := time.Now()
 	outcome := hangOutcome{stillConnected: true}
 	for outcome.stillConnected && time.Since(hung) < hungReplicaDeadline {
+		// A wait for an outside server: nats-server's own ping timer in its container, whose 81 s bound is the test's subject.
 		time.Sleep(250 * time.Millisecond)
 		_, outcome.stillConnected = connection(t, monitor, "open", replicaA)
 	}
@@ -124,7 +121,7 @@ func hangAReplica(t *testing.T, rig *calloutRig, config string) hangOutcome {
 		admitted++
 		conn.Close()
 	}
-	require.GreaterOrEqual(t, rig.awaitAnswers(before+admitted), before+admitted, "replica B answered each client the server admitted")
+	rig.awaitAnswers(t, before+admitted, "replica B answered each client the server admitted")
 	return outcome
 }
 
@@ -150,6 +147,7 @@ func stallAClient(t *testing.T, rig *calloutRig, config string) stallOutcome {
 	require.True(t, listed, "the server does not list the client before the stall")
 
 	proxy.Freeze()
+	// A span of time that is the test's subject: the 15 s stall against the rendered ping tolerance.
 	time.Sleep(clientStall)
 	proxy.Restore()
 	err = conn.FlushTimeout(5 * time.Second)

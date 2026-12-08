@@ -156,7 +156,7 @@ function recordHeader(options: { anchored: boolean; notched: boolean }): Drawn {
       label: "[data-ask-state-label]",
       time: "[data-ask-record-row] time",
       ...(options.notched ? { urgency: "[data-ask-urgency-notch]" } : {}),
-      ...(options.anchored ? { anchor: ":scope > blockquote" } : {}),
+      ...(options.anchored ? { anchor: ":scope > [data-ask-anchor] > blockquote" } : {}),
     },
     row: "[data-ask-record-row]",
   };

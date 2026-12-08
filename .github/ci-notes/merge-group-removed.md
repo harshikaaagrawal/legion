@@ -38,7 +38,7 @@ The alternatives, and why each was not taken:
 | `pull_request` with `types: [dequeued]` | GitHub runs no `pull_request` workflow for a pull request that has a merge conflict, which is the case to cover, and it runs the pull request's own copy of the workflow. |
 | `merge_group` with `types: [destroyed]` | Actions supports only `checks_requested` for `merge_group`. |
 | `workflow_run` of `CI` | No run starts at a removal, so it becomes a sweep on every CI run, with a delay bounded only by the next run. |
-| A webhook the Legion daemon or Envoy receives | The repository's own CI would then depend on one deployment of Legion, and the listener drops GitHub's reason for a removal. |
+| A webhook a service of the deployment receives, in place of this workflow | The repository's own CI would then depend on one deployment of Legion. A deployment can enable a service that receives GitHub's `merge_group` webhook to cancel a removed group's run first, on the `destroyed` event, whose `reason` the listener publishes; this workflow stays as the independent fallback either way, so the repository's CI depends on no deployment. |
 | A watcher job inside every merge-group run | It holds a runner for the whole of every group run (a median of 31 minutes) and polls to learn that its sibling jobs ended. |
 
 What the act holds to, the rules dispatch://INFRA-6468's spec sets for any canceller of a merge

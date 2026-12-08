@@ -830,6 +830,9 @@ func TestSendNotesARequestGitHubDidNotAnswerUnlessItsCallerEnded(t *testing.T) {
 	})
 }
 
+// Each attempt is observed once, redirects and an attempt with no answer included, with the App's
+// ID and the rate-limit headers its answer carried: a header that is there is read, a zero among
+// them, and one that is absent or holds no count stays absent, never zero.
 func TestRequestObserverReportsRedirectsAndUnansweredAttempts(t *testing.T) {
 	const rules = "/repos/acme/web/rules/branches/feature%2Ftopic?per_page=100&page=2"
 	const pull = "/repos/acme/web/pulls/17"
@@ -837,9 +840,17 @@ func TestRequestObserverReportsRedirectsAndUnansweredAttempts(t *testing.T) {
 	base := githubtest.Server(t, githubtest.Spec{Handle: func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/api/v3/repos/acme/web/rules/branches/feature%2Ftopic":
+			w.Header().Set("X-RateLimit-Resource", "core")
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "4999")
+			w.Header().Set("X-RateLimit-Used", "1")
+			w.Header().Set("X-RateLimit-Reset", "1765000000")
 			w.Header().Set("Location", "/api/v3"+pull)
 			w.WriteHeader(http.StatusMovedPermanently)
 		case "/api/v3" + pull:
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Used", "many")
+			w.Header().Set("X-RateLimit-Resource", "Core budget")
 			fmt.Fprint(w, `{"oversize":true}`)
 		case "/api/v3/repos/acme/web/pulls/18":
 			w.Header().Set("Location", refused)
@@ -849,7 +860,7 @@ func TestRequestObserverReportsRedirectsAndUnansweredAttempts(t *testing.T) {
 		}
 	}})
 	_, pemText := testKeyPEM(t)
-	client, err := New(&auth.AppConfig{ClientID: "Iv1.testclient", PEM: pemText}, base+"/api/v3")
+	client, err := New(&auth.AppConfig{ID: 42, ClientID: "Iv1.testclient", PEM: pemText}, base+"/api/v3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,10 +874,13 @@ func TestRequestObserverReportsRedirectsAndUnansweredAttempts(t *testing.T) {
 	}
 	const pullTemplate = "/repos/{owner}/{repo}/pulls/{number}"
 	want := []RequestAnswer{
-		{Method: "GET", PathTemplate: "/repos/{owner}/{repo}/rules/branches/{branch}", Answer: 301},
-		{Method: "GET", PathTemplate: pullTemplate, Answer: 200},
-		{Method: "GET", PathTemplate: pullTemplate, Answer: 307},
-		{Method: "GET", PathTemplate: pullTemplate, Answer: 0},
+		{Method: "GET", PathTemplate: "/repos/{owner}/{repo}/rules/branches/{branch}", Answer: 301, AppID: 42, Rate: RateHeaders{
+			Resource: "core", Limit: 5000, Remaining: 4999, Used: 1, Reset: 1765000000,
+			HasResource: true, HasLimit: true, HasRemaining: true, HasUsed: true, HasReset: true,
+		}},
+		{Method: "GET", PathTemplate: pullTemplate, Answer: 200, AppID: 42, Rate: RateHeaders{HasRemaining: true}},
+		{Method: "GET", PathTemplate: pullTemplate, Answer: 307, AppID: 42},
+		{Method: "GET", PathTemplate: pullTemplate, Answer: 0, AppID: 42},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("observed %+v, want %+v", got, want)

@@ -22,6 +22,7 @@ import {
 import {
   createDeliveryDedupe,
   type DeliveryClaim,
+  type DeliveryReplyArgs,
   type DispatchDelivery,
   inboundTimestamp,
   postDeliveryReply,
@@ -664,15 +665,17 @@ class UnsupportedEnvoyToolError extends Error {
  * Answer a targeted Dispatch delivery, on the sender's behalf: the reply this session has for it,
  * or the error that stopped it, so the sender sees the attempt fail instead of waiting on a reply
  * that never comes. `followUp` asks Dispatch to post an answer to an attempt its first reply
- * already settled, which every answer after the first needs (`postDeliveryReply`). `userAgent`
- * names the program that answers.
+ * already settled, which every answer after the first needs (`postDeliveryReply`). If the host
+ * has moved, only the original session could report a command outcome. The ordinary reply can
+ * still go out as the live session. `userAgent` names the program that answers.
  */
 export async function postDispatchReply(
   identity: Pick<SessionIdentity, "id" | "directory">,
   configFile: SessionConfigFile,
   delivery: DispatchDelivery,
-  result: { readonly body?: string; readonly error?: string; readonly followUp?: boolean },
+  result: DeliveryReplyArgs,
   userAgent: string,
+  acceptingSessionId?: string,
 ): Promise<void> {
   const config = (
     await sessionDispatchSettings(configFile, process.env, {
@@ -681,7 +684,13 @@ export async function postDispatchReply(
     })
   ).dispatch
   if (!config.enabled) throw new Error(config.error ?? config.notice)
-  await postDeliveryReply(config, identity.id, delivery, result, userAgent)
+  const replySessionId = identity.id
+  if (result.command_outcome !== undefined && replySessionId !== acceptingSessionId) {
+    const { command_outcome: _, ...ordinaryReply } = result
+    await postDeliveryReply(config, replySessionId, delivery, ordinaryReply, userAgent)
+    return
+  }
+  await postDeliveryReply(config, replySessionId, delivery, result, userAgent)
 }
 
 /** How the delivery queue's stderr line for a frame whose delivery failed begins; the failure's
@@ -958,7 +967,7 @@ export function createChannelDelivery(input: {
   /** A second POST for this attempt returns the stored reply. It never asks for a follow-up. */
   const movedReply = async (
     target: DispatchDelivery,
-    result: { readonly body?: string; readonly error?: string },
+    result: DeliveryReplyArgs,
     recipient: string,
   ): Promise<boolean> => {
     try {
@@ -978,7 +987,14 @@ export function createChannelDelivery(input: {
   ): Promise<RelaySettlement> => {
     try {
       const posted = await state.settleCommand(key, () =>
-        movedReply(target, { body: MOVED_COMMAND_REFUSAL }, recipient),
+        movedReply(
+          target,
+          {
+            body: MOVED_COMMAND_REFUSAL,
+            command_outcome: "not_sent",
+          },
+          recipient,
+        ),
       )
       return posted ? "done" : "nak"
     } catch (error) {
@@ -1402,8 +1418,8 @@ export async function startChannelSession(options: ChannelSessionOptions): Promi
   let routing: UserTurnRouting | undefined
   /** The program these replies name, and how the router answers a frame it handed off. */
   const userAgent = options.userAgent ?? CLAUDE_ENVOY_USER_AGENT
-  const reply: UserTurnRouterOptions["reply"] = (target, result) =>
-    postDispatchReply(identity, options.configFile, target, result, userAgent)
+  const reply: UserTurnRouterOptions["reply"] = (target, result, acceptingSessionId) =>
+    postDispatchReply(identity, options.configFile, target, result, userAgent, acceptingSessionId)
   const userTopics = new Set<string>()
   let heldRole: string | undefined
   // Whether this session's stop has begun (R24 of dispatch://INFRA-3589): from the server's
@@ -1436,6 +1452,7 @@ export async function startChannelSession(options: ChannelSessionOptions): Promi
         target,
         result,
         userAgent,
+        recipient,
       ),
     routing: () => routing,
     bridgeQueue: options.claudeStop !== undefined && bridgeSupportsStop(options.claudeStop),

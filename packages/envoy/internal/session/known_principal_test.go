@@ -50,6 +50,7 @@ func register(t *testing.T, known *KnownSessions, record KnownSession) error {
 // included, since it is the principal of the credential that session last registered on
 // (RecordRegistrationWithin).
 func TestKnownSessionsKeepThePrincipalAWriteDoesNotCarry(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID = "ses_principal"
 		person    = "ada@example.com"
@@ -147,6 +148,7 @@ func TestKnownSessionsKeepThePrincipalAWriteDoesNotCarry(t *testing.T) {
 // has not applied another listener's registration yet does not write the principal that
 // registration replaced back over it.
 func TestKnownSessionsReadThePrincipalTheBucketHolds(t *testing.T) {
+	t.Parallel()
 	const (
 		person  = "ada@example.com"
 		service = "example-fleet"
@@ -322,6 +324,7 @@ func behindCopy(t *testing.T, known *KnownSessions, sessionID string, topics []s
 // decides on its copy alone; each control is the same write where the copy is not behind, or the
 // leader answers, or confirms the registration's own principal or none.
 func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
+	t.Parallel()
 	const (
 		person  = "ada@example.com"
 		service = "example-fleet"
@@ -338,6 +341,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 	}
 
 	t.Run("case: a registration the copy holds unchanged is written where the admission cleared the leader's record of another principal", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		const sessionID = "ses_confirm_registration_behind"
 		topics := []string{"notifications.team.confirm"}
@@ -350,6 +354,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 		}
 	})
 	t.Run("control: a registration the copy and the leader hold unchanged is not written", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		const sessionID = "ses_confirm_registration_current"
 		topics := []string{"notifications.team.confirm"}
@@ -362,6 +367,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 		}
 	})
 	t.Run("case: a registration the copy holds unchanged is refused where another listener recorded another principal since its admission", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		const sessionID = "ses_confirm_registration_moved"
 		topics := []string{"notifications.team.confirm"}
@@ -382,6 +388,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 		}
 	})
 	t.Run("case: a registration the copy holds unchanged is refused where the leader does not answer", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		useKnownKV(t, known, leaderSilent{known.watch().KV().Legacy()})
 		const sessionID = "ses_confirm_registration_silent"
@@ -397,6 +404,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 	})
 
 	t.Run("case: a keep whose leader read does not answer writes nothing", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		useKnownKV(t, known, leaderSilent{known.watch().KV().Legacy()})
 		const sessionID = "ses_confirm_keep_silent"
@@ -409,6 +417,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 		}
 	})
 	t.Run("control: a keep whose leader read answers writes the leader's principal", func(t *testing.T) {
+		t.Parallel()
 		known := openKnown(t, now)
 		const sessionID = "ses_confirm_keep_answered"
 		behindCopy(t, known, sessionID, []string{"notifications.team.keep"}, clock.UnixMilli(), service, person)
@@ -443,6 +452,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 			person, "", func(kv nats.KeyValue) nats.KeyValue { return writesRefused{kv} }, false, false, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			known := openKnown(t, now)
 			sessionID := row.sessionID
 			if err := register(t, known, KnownSession{SessionID: sessionID, Topics: []string{"notifications.team.first"}, Principal: service}); err != nil {
@@ -498,6 +508,7 @@ func TestKnownSessionsWriteNoPrincipalTheLeaderDidNotConfirm(t *testing.T) {
 // registration, which answer nil; and a registration through a nil store, which answers nil as
 // each of its writes does.
 func TestKnownSessionsARegistrationThroughAStoreNotOpenRecordsNoPrincipal(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID = "ses_registration_not_open"
 		person    = "ada@example.com"
@@ -592,6 +603,7 @@ func TestKnownSessionsARegistrationThroughAStoreNotOpenRecordsNoPrincipal(t *tes
 // record naming the registration's own principal, one whose principal no registration of this
 // build recorded, and none at all - are admitted with the record as it was, at its revision.
 func TestKnownSessionsAdmitARegistrationOnlyOnceNoRecordNamesAnotherPrincipal(t *testing.T) {
+	t.Parallel()
 	const (
 		person  = "ada@example.com"
 		service = "example-fleet"
@@ -630,6 +642,7 @@ func TestKnownSessionsAdmitARegistrationOnlyOnceNoRecordNamesAnotherPrincipal(t 
 		{name: "control: no record at all"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			known := openKnown(t, now)
 			const sessionID = "ses_admit"
 			var before uint64
@@ -686,6 +699,7 @@ func TestKnownSessionsAdmitARegistrationOnlyOnceNoRecordNamesAnotherPrincipal(t 
 // every topic it held; and one whose chunks are gone, which no reader can join, written whole
 // from its manifest's view. Each row fails where the admission deletes the record instead.
 func TestKnownSessionsAnAdmissionKeepsAStoppedSessionsRecord(t *testing.T) {
+	t.Parallel()
 	const (
 		person  = "ada@example.com"
 		service = "example-fleet"
@@ -701,6 +715,7 @@ func TestKnownSessionsAnAdmissionKeepsAStoppedSessionsRecord(t *testing.T) {
 		{name: "a record whose chunks are gone", sessionID: "ses_stopped_damaged", topics: 400, damaged: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			conn := kvchunktest.SmallPayloadNATS(t)
 			stoppedAt := time.Now()
 			// The store's watcher reads the clock on its own goroutine for each chunk it applies
@@ -788,6 +803,7 @@ func TestKnownSessionsAnAdmissionKeepsAStoppedSessionsRecord(t *testing.T) {
 // writes the service's record, and the person's own write after the refused one, which records
 // the person at its admission's revision.
 func TestKnownSessionsARegistrationWritesNothingOverARecordWrittenSinceItsAdmission(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID = "ses_fenced_registration"
 		person    = "ada@example.com"
@@ -807,6 +823,7 @@ func TestKnownSessionsARegistrationWritesNothingOverARecordWrittenSinceItsAdmiss
 		{name: "control: nothing registers the session between the admission and the write"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			known := openKnown(t, time.Now)
 			if err := register(t, known, KnownSession{SessionID: sessionID, Title: "the service's first registration", Principal: service}); err != nil {
 				t.Fatalf("the service's first registration answered %v; want nil", err)

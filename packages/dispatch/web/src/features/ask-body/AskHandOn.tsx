@@ -29,10 +29,10 @@ import { authored, type TextMarks } from "./ask-text";
 const NOBODY = Object.freeze({ label: ASK_HAND_ON_WORDS.nobody, value: "" });
 
 /**
- * Who an open ask waits on, and the one control that hands it to somebody else. It sits in the
- * card rather than in the Inbox, so every surface that draws an open ask has it: the Inbox row
- * and its reading pane, the issue page, a document's margin, a document's ask block and
- * `ThreadBody`.
+ * Who an open ask waits on, and a control that hands it to somebody else, where a host draws it
+ * beside the card: a focused ask's facts on the new issue page (`FocusedNodeFacts`), and an Inbox
+ * row whose hand-on is out or refused. The card itself hands its ask on from its menu
+ * (`useAskCardMenu`'s Hand this question to…, which opens `PeoplePicker`).
  *
  * The badge is the server's own answer (`waiting_on_person`: whoever the ask was handed to,
  * else the assignee of its issue, else the default assignee of its project, which every project

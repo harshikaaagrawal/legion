@@ -1,0 +1,22 @@
+kind: Fixed
+body: >-
+  The `todo` that starts an issue's next change no longer starts a second run of the issue when its
+  Dispatch event comes back after the record has moved on (admission's promotion, a read of the
+  checks that ended the change, a stop that held the root, or a later change). The write is a
+  status row of its own kind, `next-change-todo`: the outbox commits a UUID for it to the new table
+  `status_write_ids` before it sends it on Dispatch's marked status write
+  (`POST /api/v2/issues/{key}/status-writes`), which stores the UUID on the write's own event, and
+  the consumer takes that event with no move. A request whose answer was lost is settled by the
+  events after its read sequence before the row sends again. A Dispatch that does not serve the route
+  answers its router's 404, and the row then writes on PATCH as before, without waiting. The boot
+  listing reads whose write the status it shows is; a read of that log that Dispatch answers with a
+  5xx, or that it cannot read, leaves that one issue out of the listing, and a retry after the boot
+  reads it again until the listing's summary goes through admission. Dispatch stores a UUID on
+  one event at most, and where it refuses the row's write for a UUID an event already carries
+  (`409 WRITE_ID_TAKEN`) the row reads the issue's whole log: the event that carries the UUID is its
+  write, and with none the row ends refused. The status repair retires the identities the record has
+  passed. Migration `20261207052802_status_write_ids` has a way back:
+  `docs/rollbacks/20261207052802_status_write_ids.md`.
+time: 2026-12-07T07:57:20Z
+custom:
+    Issue: next-change-todo-marked

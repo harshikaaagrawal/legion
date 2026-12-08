@@ -161,7 +161,7 @@ func newRoleRouteRig(t *testing.T) *roleRouteRig {
 		issuer:      issuer, listener: listener, url: server.URL, sends: sends,
 		broker: broker, caller: ciphertokentest.NewCaller(t), nats: testnats.URL(t),
 	}
-	tokenFile := rig.accountTokenFile(t, issuer.token(t, rigDispatchPrincipal))
+	tokenFile := accountTokenFile(t, issuer.token(t, rigDispatchPrincipal))
 	rig.dispatch, rig.resume = roleRouteDispatchMux(t, rig.database, server.URL, warm.client, func(input *dispatchapi.DepsInput) {
 		presentAccountToken(input, tokenFile)
 	})
@@ -193,7 +193,7 @@ func (rig *roleRouteRig) register(t *testing.T, sessionID, title string) *rigSes
 
 // accountTokenFile writes token into a file of its own, as the kubelet projects Dispatch's
 // service-account token, and returns its path.
-func (rig *roleRouteRig) accountTokenFile(t *testing.T, token string) string {
+func accountTokenFile(t *testing.T, token string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "dispatch-account-token")
 	rotateAccountToken(t, path, token)
@@ -492,11 +492,7 @@ func listenerSend(handler http.Handler, target, role, key, authorize string, con
 // refusedForRole fails the test unless response is the 403 naming the field role.
 func refusedForRole(t *testing.T, what string, response *httptest.ResponseRecorder) {
 	t.Helper()
-	var refusal listenerwire.APIError
-	_ = json.Unmarshal(response.Body.Bytes(), &refusal)
-	if response.Code != http.StatusForbidden || len(refusal.Expected) != 1 || refusal.Expected[0] != "role" {
-		t.Fatalf("%s: status %d body %s, want 403 naming the field role", what, response.Code, response.Body.String())
-	}
+	requireRefusalNaming(t, what, response.Code, response.Body.String(), http.StatusForbidden, "role")
 }
 
 // Dispatch sends a mention and a message for a route to role R whose holder is past the live
@@ -619,7 +615,7 @@ func TestADispatchMessageForARoleReachesTheSessionThatTakesTheRole(t *testing.T)
 		claims := rig.issuer.issuer.Claims(rigDispatchPrincipal, listenerTestAudience)
 		expiry := time.Unix(claims["exp"].(int64), 0)
 		firstToken := rig.issuer.issuer.Mint(t, rig.issuer.key, claims)
-		tokenFile := rig.accountTokenFile(t, firstToken)
+		tokenFile := accountTokenFile(t, firstToken)
 		refreshing, _ := roleRouteDispatchMux(t, rig.database, server.URL, rig.warm.client, func(input *dispatchapi.DepsInput) {
 			presentAccountToken(input, tokenFile)
 		})

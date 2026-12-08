@@ -103,7 +103,7 @@ var storeWriteCallSites = map[string]string{
 	// carries a run alone, its node as PlanChangedForRun plans it (QueueNodes), its own event, and
 	// what the node states with its changed_by_run under that event (QueueCaused). api's
 	// TestEveryApiStoreWriterTakesTheStoreLockOrder holds each to those steps.
-	"api/asks.go#rewordAsk":                "api#TestEveryApiStoreWriterTakesTheStoreLockOrder",
+	"api/asks.go#writeAskEdit":             "api#TestEveryApiStoreWriterTakesTheStoreLockOrder",
 	"api/comment_actions.go#editCommentAs": "api#TestEveryApiStoreWriterTakesTheStoreLockOrder",
 	// An edit or a delete of an issue message and a delete of a comment made for a run
 	// (api/message_corrections.go, api/comment_delete.go), which names the message or the comment

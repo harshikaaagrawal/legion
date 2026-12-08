@@ -1,0 +1,5 @@
+kind: Changed
+body: Record a bounded per-consumer sample of intake preparation, turn waiting, lock waiting, transaction work, commit and post-commit latency.
+time: 2026-12-08T04:53:25.498438545Z
+custom:
+    Issue: pr7901

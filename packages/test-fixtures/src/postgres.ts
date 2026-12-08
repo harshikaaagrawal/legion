@@ -36,6 +36,13 @@ export function available(variable: ServerVariable = "LEGION_TEST_PG_DSN"): bool
  * naming `prefix` where that is not a lowercase letter followed by at most 29 lowercase letters,
  * digits and underscores: the name goes into the statement unquoted and must fit PostgreSQL's 63
  * bytes. Neither refusal prints the server's URL, which carries its password.
+ *
+ * If creation fails, even while closing the administrative connection after CREATE committed,
+ * it attempts to drop that exact owned name before rejecting with the original error. If that
+ * cleanup also fails, it rejects with an AggregateError whose `cause` and first error are the
+ * original error. Its second error names the database, says its drop failed, and has the drop's
+ * error as its `cause`, so Bun's renderer, which prints the member errors and not the aggregate's
+ * own message, still names the database.
  */
 export async function ownDatabase(
   prefix: string,
@@ -65,11 +72,30 @@ export async function ownDatabase(
   }
   const name = `${prefix}_${randomUUID().replaceAll("-", "")}`;
   url.pathname = `/${name}`;
-  await onServer(server, `create database ${name} strategy file_copy`);
+  const drop = () => onServer(server, `drop database if exists ${name} with (force)`);
+  try {
+    await onServer(server, `create database ${name} strategy file_copy`);
+  } catch (acquisitionError) {
+    try {
+      await drop();
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [
+          acquisitionError,
+          new Error(`Dropping owned database ${name} failed after its creation failed`, {
+            cause: rollbackError,
+          }),
+        ],
+        `Failed to clean up owned database ${name} after its acquisition failed`,
+        { cause: acquisitionError }
+      );
+    }
+    throw acquisitionError;
+  }
   return {
     name,
     url: url.toString(),
-    drop: () => onServer(server, `drop database if exists ${name} with (force)`),
+    drop,
   };
 }
 

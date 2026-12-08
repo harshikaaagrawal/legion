@@ -153,13 +153,14 @@ func TestAskAdviceCutsTheReviewsReasonAt500Characters(t *testing.T) {
 }
 
 // A review Dispatch carried forward to the version the document is at now counts, and the line
-// names the version the carry's own reason gives rather than the version the row is pinned to. A
-// carry can follow a carry, so this drives two in a row: alice approves version 1, the agent
-// changes the spec and undoes the change, which carries her approval to version 3 naming version
-// 1, and does it again, which carries that carry to version 5. The newest carry's reason names
-// version 1, the version alice approved, and then version 3, whose text version 5 holds
-// (docs' restoreCarriedReason), and the version it names first is what the advice must carry.
-func TestAskAdviceNamesACarriedReviewAndTheVersionItsReasonGives(t *testing.T) {
+// names the version the carry recorded (carries_version), the version the person approved, rather
+// than the version the row is pinned to. A carry can follow a carry, so this drives two in a row:
+// alice approves version 1, the agent changes the spec and undoes the change, which carries her
+// approval to version 3 from version 1, and does it again, which carries that carry to version 5.
+// The newest carry records version 1, the version alice approved, which its reason names first,
+// before version 3, whose text version 5 holds (docs' restoreCarriedReason), and version 1 is what
+// the advice must carry.
+func TestAskAdviceNamesACarriedReviewAndTheVersionThePersonApproved(t *testing.T) {
 	t.Parallel()
 	handler := approvalCarryHandler(t)
 	issue := createInteractionIssue(t, handler, "STANDCARRY", "Carried twice", restoreSpec)
@@ -177,7 +178,7 @@ func TestAskAdviceNamesACarriedReviewAndTheVersionItsReasonGives(t *testing.T) {
 		t.Fatal("the question's advice named no review; want the approval carried to version 5")
 	}
 	if review.CarriedFromVersion != 1 {
-		t.Fatalf("standing review = %#v, want a carry naming version 1, the version the newest carry's reason gives first", review)
+		t.Fatalf("standing review = %#v, want a carry naming version 1, the version alice approved, which the newest carry records", review)
 	}
 	if review.By != "alice" || review.State != "approved" || review.Version != 5 {
 		t.Fatalf("standing review = %#v, want alice's approval pinned to version 5", review)
@@ -258,6 +259,56 @@ func TestAskAdviceNamesTheApprovalAnAnchorsSnapshotCarries(t *testing.T) {
 	if review.At.IsZero() || !review.At.Equal(stored[0].CreatedAt) {
 		t.Fatalf("standing review at = %s, want the stored carry's own time %s", review.At, stored[0].CreatedAt)
 	}
+}
+
+// The advice tells a carry by the carry Dispatch stored on the review (carries_version), never by
+// the review's reason. A person's own approval whose reason is a carry's sentence whole, naming a
+// version she approved, is her own review: the advice names no carried_from_version and shows her
+// reason. Dispatch's carry of her approval names the version it carried, and shows no reason.
+func TestTheStandingReviewAdviceReadsTheStoredCarry(t *testing.T) {
+	t.Parallel()
+	t.Run("a person's own approval whose reason is a carry's sentence", func(t *testing.T) {
+		t.Parallel()
+		handler := approvalCarryHandler(t)
+		issue := createInteractionIssue(t, handler, "STANDOWN", "A person's carry sentence", restoreSpec)
+		reviewDocument(t, handler, issue.PrimaryArtifactID, "alice", "approved", "")
+		agentEdit(t, handler, issue.PrimaryArtifactID, 2, replaceOp("behind a flag.", "behind a flag and a canary."))
+		written := reviewDocument(t, handler, issue.PrimaryArtifactID, "alice", "approved", restoreSentence(1))
+		if written.Version != 2 {
+			t.Fatalf("review = %#v, want alice's approval of version 2", written)
+		}
+
+		review := askStandingReview(t, handler, issue.Key)
+		if review == nil || review.By != "alice" || review.State != "approved" || review.Version != 2 {
+			t.Fatalf("standing review = %#v, want alice's own approval of version 2", review)
+		}
+		if review.CarriedFromVersion != 0 {
+			t.Fatalf("standing review = %#v, want no carried_from_version: alice approved this version herself", review)
+		}
+		if review.Reason != restoreSentence(1) {
+			t.Fatalf("standing review reason = %q, want alice's own reason %q", review.Reason, restoreSentence(1))
+		}
+	})
+	t.Run("Dispatch's carry", func(t *testing.T) {
+		t.Parallel()
+		handler := approvalCarryHandler(t)
+		issue := createInteractionIssue(t, handler, "STANDDISP", "Dispatch's carry", restoreSpec)
+		reviewDocument(t, handler, issue.PrimaryArtifactID, "alice", "approved", standingReviewReason)
+		agentEdit(t, handler, issue.PrimaryArtifactID, 2, replaceOp("behind a flag.", "behind a flag and a canary."))
+		agentEdit(t, handler, issue.PrimaryArtifactID, 3, replaceOp("behind a flag and a canary.", "behind a flag."))
+		requireReviewCarriedWith(t, handler, issue.PrimaryArtifactID, 3, 1, restoreSentence(1), nil)
+
+		review := askStandingReview(t, handler, issue.Key)
+		if review == nil || review.By != "alice" || review.State != "approved" || review.Version != 3 {
+			t.Fatalf("standing review = %#v, want alice's approval carried to version 3", review)
+		}
+		if review.CarriedFromVersion != 1 {
+			t.Fatalf("standing review = %#v, want carried_from_version 1, the version Dispatch carried", review)
+		}
+		if review.Reason != "" {
+			t.Fatalf("standing review reason = %q, want none on a carry: that reason is Dispatch's own sentence", review.Reason)
+		}
+	})
 }
 
 // The cases that name no review. Each writes a question on an issue and reads the advice back,

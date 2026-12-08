@@ -15,20 +15,39 @@ type indexStatement struct {
 	Concurrent  bool
 	IfNotExists bool
 	Unique      bool
-	Drop        bool
 	Relation    struct {
 		Relname    string
 		Schemaname string
 	}
 }
 
-// concurrentIndex accepts one idempotent concurrent index build or drop. A UNIQUE build
-// validates existing rows and must not receive this mode's census size exception. Idempotency
-// permits retry when the statement succeeds but its separate version record fails.
-func concurrentIndex(sql string) (indexStatement, error) {
+// concurrentStatement is the one statement of a non-transactional migration, as concurrentIndexOf
+// admits it: a concurrent build of one index, whose index, table and flags Build holds, or a
+// concurrent drop of one index, for which Drop is true and Build is the zero indexStatement.
+// ExecNonTransactional runs a drop as it stands, so the drop's names are read nowhere.
+type concurrentStatement struct {
+	Build indexStatement
+	Drop  bool
+}
+
+// The two statement shapes a non-transactional migration may hold, as concurrentIndexOf's
+// refusals name them.
+const (
+	buildShape = "CREATE INDEX CONCURRENTLY IF NOT EXISTS"
+	dropShape  = "DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+)
+
+// concurrentIndex accepts exactly one idempotent concurrent index statement: a non-unique build of
+// one index, or a drop of one index. A UNIQUE build validates existing rows and must not receive
+// this mode's census size exception. Keeping this mode idempotent makes a successful statement
+// safe to repeat if recording its version fails: unlike a transactional migration, the statement
+// and version cannot commit atomically. The build's IF NOT EXISTS skips an index already built,
+// and the drop's IF EXISTS skips an index already dropped. Load and ExecNonTransactional call it,
+// so the two admit and refuse the same texts.
+func concurrentIndex(sql string) (concurrentStatement, error) {
 	tree, err := parseTree(sql)
 	if err != nil {
-		return indexStatement{}, concurrentIndexParseError(err)
+		return concurrentStatement{}, concurrentIndexParseError(err)
 	}
 	// An unreadable tree gives nil statements, which concurrentIndexOf refuses.
 	statements, _ := statementsOf(sql, tree)
@@ -42,37 +61,26 @@ func concurrentIndexParseError(err error) error {
 	return fmt.Errorf("parse non-transactional migration: %w", err)
 }
 
-// concurrentIndexOf reads one concurrent index operation from already-parsed statements.
-// Builds must be non-unique and have IF NOT EXISTS. Drops require IF EXISTS, one index name
-// and RESTRICT semantics. Every other statement or multi-statement file is refused.
-func concurrentIndexOf(statements []statement) (indexStatement, error) {
-	var index indexStatement
+// concurrentIndexOf reads the one statement of a non-transactional migration from its
+// already-parsed statements, which the census parsed once for the whole migration. It refuses, in
+// this order: a count other than one, and a statement that is neither an IndexStmt nor a DropStmt,
+// each naming both shapes; for a build, a UNIQUE index, refused before the flags, keeping the
+// fields read, and a build without CONCURRENTLY, without IF NOT EXISTS, or with no index name or no
+// table name; for a drop, a drop of anything but an index, a drop of two or more indexes, a drop
+// with CASCADE, and a drop without CONCURRENTLY or without IF EXISTS.
+func concurrentIndexOf(statements []statement) (concurrentStatement, error) {
+	var admitted concurrentStatement
 	if len(statements) != 1 {
-		return index, errors.New("non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement")
+		return admitted, errors.New("non-transactional migration must contain exactly one statement, " + buildShape + " or " + dropShape)
 	}
 	if drop := statements[0].tree.GetDropStmt(); drop != nil {
-		if drop.GetRemoveType() != pg_query.ObjectType_OBJECT_INDEX || !drop.GetConcurrent() ||
-			!drop.GetMissingOk() || drop.GetBehavior() != pg_query.DropBehavior_DROP_RESTRICT || len(drop.GetObjects()) != 1 {
-			return index, errors.New("non-transactional drop must be DROP INDEX CONCURRENTLY IF EXISTS with one index and no CASCADE")
-		}
-		parts := drop.GetObjects()[0].GetList().GetItems()
-		if len(parts) < 1 || len(parts) > 2 {
-			return index, errors.New("non-transactional drop must name one index, optionally schema-qualified")
-		}
-		index.Idxname = parts[len(parts)-1].GetString_().GetSval()
-		if len(parts) == 2 {
-			index.Relation.Schemaname = parts[0].GetString_().GetSval()
-		}
-		if index.Idxname == "" {
-			return index, errors.New("non-transactional drop must name one index")
-		}
-		index.Drop, index.Concurrent = true, true
-		return index, nil
+		return concurrentStatement{Drop: true}, concurrentDropRefusal(drop)
 	}
 	build := statements[0].tree.GetIndexStmt()
 	if build == nil {
-		return index, errors.New("non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS")
+		return admitted, errors.New("non-transactional migration must be " + buildShape + " or " + dropShape)
 	}
+	index := &admitted.Build
 	index.Idxname = build.GetIdxname()
 	index.Concurrent = build.GetConcurrent()
 	index.IfNotExists = build.GetIfNotExists()
@@ -80,48 +88,76 @@ func concurrentIndexOf(statements []statement) (indexStatement, error) {
 	index.Relation.Relname = build.GetRelation().GetRelname()
 	index.Relation.Schemaname = build.GetRelation().GetSchemaname()
 	if index.Unique {
-		return index, errors.New("non-transactional migration must create a non-unique index; UNIQUE builds cannot bypass the census size limit")
+		return admitted, errors.New("non-transactional migration must create a non-unique index; UNIQUE builds cannot bypass the census size limit")
 	}
 	if !index.Concurrent || !index.IfNotExists || index.Idxname == "" || index.Relation.Relname == "" {
-		return index, errors.New("non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS")
+		return admitted, errors.New("non-transactional migration must be " + buildShape)
 	}
-	return index, nil
+	return admitted, nil
 }
 
-// ExecNonTransactional is the zero Locking's ExecNonTransactional, production's: the build's and
-// the drop's lock waits bounded by IndexBuildLockTimeout, and the runner's timers on the wall
-// clock.
+// concurrentDropRefusal is why a non-transactional migration may not hold drop, nil for a
+// concurrent drop of one index with RESTRICT, which IF EXISTS makes idempotent. CASCADE drops
+// objects the statement does not name. Postgres refuses CASCADE and a second object beside
+// CONCURRENTLY too, but only when the statement runs, so the loader refuses them first.
+func concurrentDropRefusal(drop *pg_query.DropStmt) error {
+	switch {
+	case drop.GetRemoveType() != pg_query.ObjectType_OBJECT_INDEX:
+		return errors.New("non-transactional migration may drop nothing but an index, as " + dropShape)
+	case len(drop.GetObjects()) != 1:
+		return errors.New("non-transactional migration must drop exactly one index, as " + dropShape)
+	case drop.GetBehavior() != pg_query.DropBehavior_DROP_RESTRICT:
+		return errors.New("non-transactional migration must drop with RESTRICT, the default, as " + dropShape + "; CASCADE drops objects the statement does not name")
+	case !drop.GetConcurrent() || !drop.GetMissingOk():
+		return errors.New("non-transactional migration must be " + dropShape)
+	}
+	return nil
+}
+
+// ExecNonTransactional is the zero Locking's ExecNonTransactional, production's: the statement's
+// lock waits, and those of the drop of a build's leftover, bounded by IndexBuildLockTimeout, and
+// the runner's timers on the wall clock.
 func ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migration Migration, signIn func(context.Context, *pgx.ConnConfig) error) error {
 	return Locking{}.ExecNonTransactional(ctx, conn, migration, signIn)
 }
 
-// ExecNonTransactional runs one marked concurrent index build or drop on an idle connection.
-// It takes no first lock: neither operation can run inside a transaction that holds one.
-// Both operations use l's IndexBuildTimeout and the session settings below. The caller holds
-// its session-level advisory lock until the separate version record commits, then closes
-// the connection. A build's own INVALID leftover is dropped before rebuilding; a concurrent
-// drop instead repeats its idempotent statement, which also finishes dropping an INVALID
-// index left by an interrupted drop.
-// A build refuses a relation of its name that is not an index on its target table, because the
+// ExecNonTransactional runs a marked migration's one statement on an idle connection: a
+// concurrent index build, or a concurrent drop of one index (concurrentIndex).
+// It takes no first lock: neither statement can run inside a transaction that holds one.
+// Its own lock waits, and those of the drop of a build's leftover below, run under l's
+// IndexBuildTimeout (IndexBuildLockTimeout says why), which it sets for the session once the
+// session is pinned (PinSession).
+// Its caller must hold the runner's session-level advisory lock until the version is recorded,
+// then close the connection: the statement and that record cannot be one transaction. A build that
+// failed, or one still running, leaves an INVALID index of the migration's own name on the
+// migration's own table; the next attempt drops that leftover with DROP INDEX CONCURRENTLY and
+// builds the index again, so a timed-out or killed build does not stop every later boot. A
+// relation of that name that is not an index on the target table is refused instead, because the
 // runner did not build it and IF NOT EXISTS would skip over it.
+// A drop needs no such step, since it is idempotent as it stands. Its IF EXISTS makes a repeat
+// after a failed version record a no-op. A drop that failed part-way, after Postgres committed the
+// index's INVALID state in a transaction of its own, leaves the index standing, INVALID, and the
+// next attempt's drop finishes it: Postgres lets a DROP INDEX CONCURRENTLY run again over an index
+// that an earlier one left so (index_set_state_flags).
 // The session takes the settings that Pin gives Exec's transaction (PinSession): lock_timeout at
-// l's Timeout, which the build's own lock_timeout then replaces, the text settings
-// (textSettings), so Postgres reads the build as the census read it, and session_authorization,
-// role and search_path at the values that RESET gives them (resetSettings), so the build resolves
-// its names as the census did. The build itself runs with maintenance_work_mem at
-// IndexBuildMaintenanceWorkMem or the session's own, whichever is larger, and with
-// max_parallel_maintenance_workers at 0 (indexBuildMemory), which IndexBuildMaintenanceWorkMem
-// says why. Each takes its value whatever the session, a connection option or a database default
-// set. Each changed setting is read first and given its
-// value back on return, under diagnosisCleanupTimeout on l's Clock, so a caller that pinned the
-// session before it (PinSession) has the pinned values on return too, lock_timeout at l's Timeout
-// among them, whatever the build's own code set. The same lock watch diagnoses failures, the
-// drop's as well as the build's, reading every watchInterval of l's IndexBuildTimeout, and a
-// timed-out wait of either comes back as a *LockTimeoutError naming that bound. signIn has
-// Exec's meaning.
+// l's Timeout, which the statement's own lock_timeout then replaces, the text settings
+// (textSettings), so Postgres reads the statement as the census read it, and
+// session_authorization, role and search_path at the values that RESET gives them
+// (resetSettings), so the statement resolves its names as the census did. A build runs with
+// maintenance_work_mem at IndexBuildMaintenanceWorkMem or the session's own, whichever is larger,
+// and with max_parallel_maintenance_workers at 0 (indexBuildMemory), which
+// IndexBuildMaintenanceWorkMem says why; a drop builds nothing and leaves both as the session has
+// them. Each takes its value whatever the session, a connection option or a database default set.
+// Each setting it sets, nine for a build and seven for a drop, is read first and given its value
+// back on return, under diagnosisCleanupTimeout on l's Clock, so a caller that pinned the session
+// before it (PinSession) has the pinned values on return too, lock_timeout at l's Timeout among
+// them, whatever code the statement ran set. The same lock watch diagnoses failures, the
+// leftover's drop's as well as the statement's, reading every watchInterval of l's
+// IndexBuildTimeout, and a timed-out wait of either comes back as a *LockTimeoutError naming that
+// bound, which RetryLockTimeouts finds and tries again. signIn has Exec's meaning.
 // A Timeout or IndexBuildTimeout that Postgres cannot take (timeoutRefusal) is refused first,
 // before the settings are read, the session is pinned, a leftover is dropped or a watch starts, so
-// the session is left as it was found and nothing is built.
+// the session is left as it was found and nothing is built or dropped.
 func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migration Migration, signIn func(context.Context, *pgx.ConnConfig) error) (err error) {
 	if err := l.timeoutRefusal(); err != nil {
 		return fmt.Errorf("migration %s: %w", migration.Name, err)
@@ -132,7 +168,7 @@ func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migra
 	if conn.PgConn().TxStatus() != 'I' {
 		return fmt.Errorf("migration %s must run outside a transaction", migration.Name)
 	}
-	index, err := concurrentIndex(migration.SQL)
+	statement, err := concurrentIndex(migration.SQL)
 	if err != nil {
 		return fmt.Errorf("migration %s: %w", migration.Name, err)
 	}
@@ -144,7 +180,7 @@ func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migra
 	for _, s := range pinned {
 		names = append(names, s.name)
 	}
-	if !index.Drop {
+	if !statement.Drop {
 		names = append(names, "maintenance_work_mem", "max_parallel_maintenance_workers")
 	}
 	// The restore below picks session_authorization and role out by name and gives each back as its
@@ -185,20 +221,26 @@ func (l Locking) ExecNonTransactional(ctx context.Context, conn *pgx.Conn, migra
 	// Session-local, as PinSession's lock_timeout is, which this replaces, and as the build's
 	// maintenance memory and workers are (indexBuildMemory): the deferred restore above gives the
 	// caller's values back.
-	build, args := setConfig(false, []setting{{"lock_timeout", l.indexBuildTimeoutSetting()}})
-	if _, err := conn.Exec(ctx, build, args...); err != nil {
-		return fmt.Errorf("migration %s: set concurrent index lock_timeout: %w", migration.Name, err)
+	bound, args := setConfig(false, []setting{{"lock_timeout", l.indexBuildTimeoutSetting()}})
+	if _, err := conn.Exec(ctx, bound, args...); err != nil {
+		return fmt.Errorf("migration %s: set the statement's lock_timeout: %w", migration.Name, err)
 	}
-	if index.Drop {
-		return l.execWatched(ctx, conn, migration, signIn)
+	if !statement.Drop {
+		if _, err := conn.Exec(ctx, indexBuildMemory, IndexBuildMaintenanceWorkMem); err != nil {
+			return fmt.Errorf("migration %s: set the index build's maintenance_work_mem and workers: %w", migration.Name, err)
+		}
+		if err := l.dropOwnLeftover(ctx, conn, migration, statement.Build, signIn); err != nil {
+			return err
+		}
 	}
-	if _, err := conn.Exec(ctx, indexBuildMemory, IndexBuildMaintenanceWorkMem); err != nil {
-		return fmt.Errorf("migration %s: set the index build's maintenance_work_mem and workers: %w", migration.Name, err)
+	execErr := l.execWatched(ctx, conn, migration, signIn)
+	// execWatched knows the migration and not its statement, so a drop's timed-out wait is marked
+	// here, and LockTimeoutError names its bound as the concurrent drop's.
+	var timedOut *LockTimeoutError
+	if statement.Drop && errors.As(execErr, &timedOut) {
+		timedOut.Drop = true
 	}
-	if err := l.dropOwnLeftover(ctx, conn, migration, index, signIn); err != nil {
-		return err
-	}
-	return l.execWatched(ctx, conn, migration, signIn)
+	return execErr
 }
 
 // dropOwnLeftover reads the one relation of the index's name in the target table's schema and

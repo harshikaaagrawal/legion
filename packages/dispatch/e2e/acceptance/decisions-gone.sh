@@ -219,7 +219,7 @@ kept_class() {
   case "$1" in
     "$catalog_migration") printf 'catalog-only-migration' ;;
     */CHANGELOG.md | CHANGELOG.md | */.changes/*) printf 'changelog' ;;
-    *_test.go | *.test.ts | *.test.tsx | */testdata/* | packages/dispatch/e2e/acceptance/*) printf 'test-material' ;;
+    *_test.go | *.test.ts | *.test.tsx | */testdata/* | packages/dispatch/e2e/acceptance/* | packages/dispatch/e2e/fixtures/*) printf 'test-material' ;;
   esac
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -140,6 +141,34 @@ func sendHeld(t *testing.T, d *daemon, path string, body any) <-chan routeAnswer
 		answered <- routeAnswer{status: response.StatusCode, body: read, err: err}
 	}()
 	return answered
+}
+
+// heldAfterReads waits until the registration sendHeld sent is held after its Dispatch reads
+// (reached), and fails t if it answered first. Its one bound is the request's own
+// (testwait.Context, 30 s before the test binary's deadline): a registration never held answers
+// that context's end, so the wait never races a second bound that ends at the same moment.
+func heldAfterReads(t *testing.T, reached <-chan struct{}, answered <-chan routeAnswer) {
+	t.Helper()
+	select {
+	case <-reached:
+	case answer := <-answered:
+		if errors.Is(answer.err, context.DeadlineExceeded) {
+			t.Fatalf("the registration was never held after its Dispatch reads before its request's bound (testwait.Context, 30 s before the test binary's deadline) ended: %v", answer.err)
+		}
+		t.Fatalf("the registration answered %d %s before it was held: %v", answer.status, answer.body, answer.err)
+	}
+}
+
+// releasedAnswer waits for the answer of the registration sendHeld sent once the test released
+// it, and returns it. Its one bound is the request's own (testwait.Context, 30 s before the test
+// binary's deadline), so the wait never races a second bound that ends at the same moment.
+func releasedAnswer(t *testing.T, answered <-chan routeAnswer) routeAnswer {
+	t.Helper()
+	answer := <-answered
+	if errors.Is(answer.err, context.DeadlineExceeded) {
+		t.Fatalf("the released registration never answered before its request's bound (testwait.Context, 30 s before the test binary's deadline) ended: %v", answer.err)
+	}
+	return answer
 }
 
 // registerApprovedGate registers artifactID, key's primary document a person approved at version,
@@ -743,7 +772,7 @@ func insertAtEnd(markdown string) map[string]string {
 // (internal/api): the rig runs no pod and no caller of it states a contract below this daemon's
 // own, so no caller here is narrowed.
 func TestBasisGateOpensOnAnAncestorApproval(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	pause, held := &callHold{}, &outboxHold{}
 	r := newPersonHandoverRig(t, 8)
 	r.tune = func(o *overrides) {
@@ -801,25 +830,14 @@ func TestBasisGateOpensOnAnAncestorApproval(t *testing.T) {
 	held.hold(root.Key, record.OutboxKindGateSeed)
 	reached, release := pause.arm(t, root.Key)
 	answered := sendHeld(t, r.d, "/legion/v1/gates/register", basisCall(rootGrant(), root, 1, parent.PrimaryArtifactID, approval.Version, reason))
-	select {
-	case <-reached:
-	case answer := <-answered:
-		t.Fatalf("the registration answered %d %s before it was held: %v", answer.status, answer.body, answer.err)
-	case <-time.After(time.Minute):
-		t.Fatal("the registration was never held after its Dispatch reads")
-	}
+	heldAfterReads(t, reached, answered)
 	state, body = settled(t, r.d, "answer its state while the registration is held", func(api.State) bool { return true })
 	if step := stepOf(state, root.Key); step.Status != api.GatedStepUnregistered || r.gateFacts(root.Key) != 0 {
 		t.Fatalf("while the registration is held after its reads, %s's spec step = %+v with %d gate facts, want unregistered and none\nstate %s",
 			root.Key, step, r.gateFacts(root.Key), body)
 	}
 	release()
-	var answer routeAnswer
-	select {
-	case answer = <-answered:
-	case <-time.After(time.Minute):
-		t.Fatal("the released registration never answered")
-	}
+	answer := releasedAnswer(t, answered)
 	if answer.err != nil || answer.status != http.StatusOK {
 		t.Fatalf("R's registration on P's approved version %d = %d %s (%v), want 200", approval.Version, answer.status, answer.body, answer.err)
 	}
@@ -1033,7 +1051,7 @@ func onBasis(issue string, version int, served ...string) func(record.DesignGate
 // version reaches the daemon as an event it drops, and the registration's own read carries that
 // approval, opening the step on it and recording no basis.
 func TestBasisGateRefusals(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	drop := &consumerDrop{}
 	r := newPersonHandoverRig(t, 3)
 	r.tune = func(o *overrides) { o.dropConsumedEvent = drop.drops }
@@ -1416,7 +1434,7 @@ func statusWriteOf(row record.OutboxRow) (record.StatusWrite, bool) {
 // event would record the retro Dispatch shows, and the fact would then queue no retro row at all,
 // which is no window but no seam either. Dropped, the fact always queues the row the seam holds.
 func TestRegistrationIsRefusedOnceAnotherProjectsDaemonAcceptsTheAncestor(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	for _, seam := range []string{"afterSignOffStatusWrite", "beforeOutboxStatusWrite"} {
 		t.Run(seam, func(t *testing.T) {
 			legion, other := crossProjectRigs(t, 2)
@@ -1460,7 +1478,7 @@ func TestRegistrationIsRefusedOnceAnotherProjectsDaemonAcceptsTheAncestor(t *tes
 
 			grant := rootGrant()
 			act.arm(parent.Key, func() seamAnswer {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				ctx, cancel := replyContext(t)
 				defer cancel()
 				if err := legion.linkAcross(ctx, root.Key, parent.Key); err != nil {
 					return seamAnswer{err: err}
@@ -1526,7 +1544,7 @@ func TestRegistrationIsRefusedOnceAnotherProjectsDaemonAcceptsTheAncestor(t *tes
 // (beforeOutboxStatusWrite) until then, so the proof reads Dispatch as the acceptance left it, and
 // not as a later row repaired it.
 func TestARepairTickDuringASignOffWritesNothingOverItsAcceptance(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	legion, other := crossProjectRigs(t, 2)
 	ticks := make(chan time.Time)
 	written := &seamAct{}
@@ -1556,11 +1574,14 @@ func TestARepairTickDuringASignOffWritesNothingOverItsAcceptance(t *testing.T) {
 	legion.writeDocument(root.Key, "verification.md", checksMarkdown(verificationCheck{id: "k1", serves: []string{specBlock(parent.Key, "o1")}}))
 	legion.mustLinkAcross(root.Key, "")
 
+	// The act's waits give up where a wait of the test's own does; it reads that moment here, since
+	// testwait.Remaining fails t and so runs on the test's goroutine.
+	giveUp := time.Now().Add(testwait.Remaining(t))
 	// The act runs on the sign-off route's goroutine (afterSignOffStatusWrite), where t.Fatalf
 	// would end that goroutine and not the test (the file's linkAcross rule), so it fails nothing
 	// itself: it answers what went wrong, which the test reports on its own goroutine.
 	written.arm(parent.Key, func() seamAnswer {
-		return seamAnswer{err: repairTickInsideSignOff(other, ticks, parent.Key)}
+		return seamAnswer{err: repairTickInsideSignOff(other, ticks, parent.Key, giveUp)}
 	})
 	if status, refusal := other.architectCall("/legion/v1/signoff", map[string]any{"grantId": parentGrant(), "issue": parent.Key}); status != http.StatusOK {
 		t.Fatalf("the sign-off of %s = %d %+v, want 200", parent.Key, status, refusal)
@@ -1613,13 +1634,16 @@ func TestARepairTickDuringASignOffWritesNothingOverItsAcceptance(t *testing.T) {
 // the seam after key's sign-off wrote retro and before its fact: it waits for r's record of key to
 // hold that write's event while key stands in accepting, runs one controller tick through ticks
 // and waits until the daemon applied it, and answers an error naming what failed where the tick
-// queued a status write of key off retro or Dispatch no longer shows retro. It reads and waits
-// with no testing.T, since it runs on the route's goroutine.
-func repairTickInsideSignOff(r *personHandoverRig, ticks chan<- time.Time, key string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+// queued a status write of key off retro or Dispatch no longer shows retro. It runs on the route's
+// goroutine, so it fails nothing itself: each of its two waits gives up at giveUp, the moment a
+// wait of the test's own gives up, which the test read on its own goroutine. Its reads run under
+// replyContext, which ends after giveUp, so the question each wait asks once more as it gives up
+// is still answered, and the wait answers its own error.
+func repairTickInsideSignOff(r *personHandoverRig, ticks chan<- time.Time, key string, giveUp time.Time) error {
+	ctx, cancel := replyContext(r.t)
 	defer cancel()
 	var readErr error
-	held := testwait.Holds(time.Minute, testwait.Poll, func() bool {
+	held := testwait.Holds(time.Until(giveUp), testwait.Poll, func() bool {
 		var shown *record.Issue
 		readErr = store.Transact(ctx, r.pool, func(ctx context.Context, tx pgx.Tx) error {
 			var err error
@@ -1649,7 +1673,7 @@ func repairTickInsideSignOff(r *personHandoverRig, ticks chan<- time.Time, key s
 	case <-ctx.Done():
 		return fmt.Errorf("hand OTHR's daemon the controller tick: %w", ctx.Err())
 	}
-	if !testwait.Holds(time.Minute, testwait.Poll, func() bool {
+	if !testwait.Holds(time.Until(giveUp), testwait.Poll, func() bool {
 		now, err := ticked()
 		readErr = err
 		return err == nil && now > applied
@@ -1697,7 +1721,7 @@ func repairTickInsideSignOff(r *personHandoverRig, ticks chan<- time.Time, key s
 // naming that child, which TestACloseRootRefusedByTheParentStatusRuleNamesTheChildrenThatHoldIt
 // (internal/api) holds.
 func TestSignOffAndCloseRootRefuseAChildOfAnotherProjectFiledAfterTheTick(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	ticks := make(chan time.Time)
 	natsURL := testnats.URL(t)
 	r := newProjectRigOn(t, startScratchDispatchOn(t, scratchDispatchOptions{natsURL: natsURL}), natsURL, "LEGION", "acme/widgets", 2)
@@ -1788,7 +1812,7 @@ func TestSignOffAndCloseRootRefuseAChildOfAnotherProjectFiledAfterTheTick(t *tes
 // person's done would be reopened as retro, and the close's event, once applied, would take the
 // record out of the workflow while Dispatch kept the retro.
 func TestAnAcceptanceWritesNothingOverAPersonsMoveTheConsumerHasNotApplied(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	drop := &consumerDrop{}
 	natsURL := testnats.URL(t)
 	r := newProjectRigOn(t, startScratchDispatchOn(t, scratchDispatchOptions{natsURL: natsURL}), natsURL, "LEGION", "acme/widgets", 2)
@@ -1850,7 +1874,7 @@ func TestAnAcceptanceWritesNothingOverAPersonsMoveTheConsumerHasNotApplied(t *te
 // OTHR-1's tree. That half can fail only where the daemon records OTHR-1, which this rig's daemon
 // never does; TestAGateSeedTellsNoArchitectOfAnotherProject holds the case where it does.
 func TestPendingBasisOnAnotherProjectOpensAtTheTick(t *testing.T) {
-	// Not parallel: the scratch-Dispatch rig holds its boot (1 min), Dispatch's readiness (2 min) and each reply (10 s) to fixed spans, which rigs beside it can push it past; its five callers already parallel carry that risk until the rig waits on the events instead (#5735).
+	t.Parallel()
 	ticks := make(chan time.Time)
 	natsURL := testnats.URL(t)
 	r := newProjectRigOn(t, startScratchDispatchOn(t, scratchDispatchOptions{natsURL: natsURL}), natsURL, "LEGION", "acme/widgets", 2)

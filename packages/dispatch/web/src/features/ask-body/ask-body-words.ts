@@ -36,7 +36,7 @@ export const ASK_CARD_WORDS = Object.freeze({
 } as const);
 
 /** The body's first line and the line under it: the kind of every ask, the urgency word a
- *  caller that sets `urgencyWord` has drawn beside it, who asked, the label of where the ask
+ *  caller that sets `kindWords` has drawn beside it, who asked, the label of where the ask
  *  stands, and whose turn it is. The header draws the same asker and label on a record and on a
  *  decision block's own header (`AskHeader.tsx`). */
 export const ASK_LINE_WORDS = Object.freeze({
@@ -66,8 +66,6 @@ export const ASK_LINE_WORDS = Object.freeze({
     high: URGENCY_LABELS.high,
   } as const),
   waiting_on: "Waiting on",
-  /** Whom the ask waits on, where that is the reader. */
-  you: "you",
 } as const);
 
 /** An approval request's words: its mark, its document's link, and the approval it follows. */
@@ -105,8 +103,10 @@ export const ASK_FORM_WORDS = Object.freeze({
   other: "Other",
   placeholder: Object.freeze({
     add_note: "Add a note (optional)",
+    /** The box's placeholder while the reader asks a question back (the menu's Ask back). */
+    ask_back: "Ask a question back",
     note: "Note (optional)",
-    own_words: "Answer in your own words, or ask a question back",
+    own_words: "Answer in your own words",
     why: "Why?",
   } as const),
   /** Under Answer while the option picked needs a reason: "Add a reason to send Request
@@ -152,6 +152,22 @@ export const ASK_HAND_ON_WORDS = Object.freeze({
   handing_on: "Handing on…",
   /** The row that heads the people, which no pick takes. */
   nobody: "Nobody",
+} as const);
+
+/** The card's split button: its menu, which holds every action of the card but the one the
+ *  button itself presses, each item's key, and why an item cannot run now. */
+export const ASK_MENU_WORDS = Object.freeze({
+  /** The Ask back item while the reader asks a question back: back to answering. */
+  answer_instead: "Answer instead",
+  ask_back: "Ask back",
+  decline: "Decline to answer",
+  define: "Define selected words",
+  /** Why Define cannot run: no words of the question are selected. */
+  define_refused: "Select words in the question first",
+  hand_on: "Hand this question to…",
+  rewrite: "Rewrite",
+  /** Why Rewrite cannot run: one is running. */
+  rewrite_refused: "A rewrite is running",
 } as const);
 
 /** Decline to answer, and the dialog it opens. */

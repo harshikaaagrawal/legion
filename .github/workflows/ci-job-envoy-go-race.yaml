@@ -58,17 +58,19 @@ jobs:
     # detector again, up to 5 minutes, and runs under forced-order.sh's -timeout of 10 minutes, 15
     # each, so 81. The first two of them also compile cmd/listener, the heaviest package of the
     # race step, against their hooked server, which took 58 s of the first step's 70 s on a dev
-    # box: 5 minutes more each for the runner, so 91. The script's own test compiles two more
-    # hooked builds, up to 5 minutes each. One fixture has one test that skips. The other has one
-    # passing, one failing and one skipping test. The tests in each fixture finish at once, so 101.
-    # The connections report's own minute makes 102 in all, under 105. "Test forced-order.sh's
-    # refusals" took 6 s at head d3598391 in run 46117989670 (job 140896159680), against 3 s at
-    # main c1ab2b6f in run 46117567959.
-    timeout-minutes: 105
+    # box: 5 minutes more each for the runner, so 91. The first also compiles
+    # internal/dispatch/legion, the Dispatch server's Legion intake, against its hooked server, and
+    # runs that package's two forced-order rows: 5 minutes more, as for cmd/listener, so 96. The
+    # script's own test compiles two more hooked builds, up to 5 minutes each. One fixture has one
+    # test that skips. The other has one passing, one failing and one skipping test. The tests in
+    # each fixture finish at once, so 106. The connections report's own minute makes 107 in all,
+    # under 110. "Test forced-order.sh's refusals" took 6 s at head d3598391 in run 46117989670
+    # (job 140896159680), against 3 s at main c1ab2b6f in run 46117567959.
+    timeout-minutes: 110
     services:
       postgres:
-        # ghcr.io/cybermonklabs/legion/ci, the copy of pgvector/pgvector (.github/ci-images.yaml)
-        image: ghcr.io/cybermonklabs/legion/ci@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+        # pgvector with pg_textsearch 1.3.1 preloaded (.github/ci-images.yaml's pgvector-textsearch row).
+        image: ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
         env:
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]
@@ -86,7 +88,7 @@ jobs:
     # (internal/cipher/natscallout), which read the broker's hold row from Postgres and skip
     # without it; a unit leg of envoy-go runs the package again to count those skips.
     env:
-      JOB_TIMEOUT_MINUTES: 105 # this job's timeout-minutes, for gh-read.sh's wait (check-workflow-files.sh holds the two equal)
+      JOB_TIMEOUT_MINUTES: 110 # this job's timeout-minutes, for gh-read.sh's wait (check-workflow-files.sh holds the two equal)
       DISPATCH_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres?sslmode=disable
       BROKER_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres?sslmode=disable
     steps:
@@ -182,16 +184,19 @@ jobs:
       # where a stream update has re-armed its purge of remembered duplicate ids and not stored the
       # new window yet (dedupe.reset), a point v2.15.1 and v2.15.3 hook and v2.10.29 has not
       # (internal/testnats/hooks.go's missing), where the row would skip and leave the third step
-      # with a package whose every forced-order test skipped. No step sets an environment
-      # variable: check-ci-filters.sh reduces no go command of a job one of whose steps sets a GO*
-      # name.
+      # with a package whose every forced-order test skipped. internal/dispatch/legion's two rows,
+      # which hold a stored message before its stream signals the intake's durable of it
+      # (stream.signal) to show that the rig's quiet and judgedOrWaiting wait for it, run in the
+      # first step alone, on the nats-server the package's unit legs link. No step sets an
+      # environment variable: check-ci-filters.sh reduces no go command of a job one of whose steps
+      # sets a GO* name.
       - name: Test forced-order.sh's refusals
         if: matrix.leg == 6
         run: scripts/forced-order.test.sh
         working-directory: packages/envoy
       - name: Forced-order tests on the hooked nats-server the module links
         if: matrix.leg == 6
-        run: scripts/forced-order.sh ./internal/testnats/hooktest/ ./cmd/listener/
+        run: scripts/forced-order.sh ./internal/testnats/hooktest/ ./cmd/listener/ ./internal/dispatch/legion/
         working-directory: packages/envoy
       - name: Forced-order tests on the hooked nats-server v2.15.3
         if: matrix.leg == 6

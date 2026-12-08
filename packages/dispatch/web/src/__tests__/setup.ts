@@ -22,6 +22,7 @@ import { resetPinState } from "../features/issue/pin-write";
 import { resetRowReferenceReadings } from "../features/issue-page/row-references";
 import { resetTimestampTick } from "../features/refs/Timestamp";
 import { resetOpenedHits } from "../features/search/opened-hits";
+import { resetQuotes } from "../features/threads/quote-reply";
 import { resetWriteStorage } from "../features/writes/write-storage";
 import { type Writes, watchWriteStores } from "../features/writes/write-store";
 import { themeTokenDeclarations } from "../theme/built-css-tokens";
@@ -293,6 +294,10 @@ afterEach(resetTimestampTick);
 // the page holds only while it is mounted - the reader's scroll and press - is let go by that part
 // as it unmounts, and needs nothing here.
 afterEach(resetWhereThePageLeftIt);
+// A quote no reply box has taken yet (`quote-reply.ts`) is kept by the name of the box's send,
+// which a thread's id names. Rows draw their threads under the same ids, so a quote one row handed
+// to a box that never mounted would land in the next row's box of that name.
+afterEach(resetQuotes);
 // Each text a row reads is kept in one module-level cache (`row-references.ts`), and so is the id of
 // each list of keys it was read against. A rerun of the file keeps both with the module: a row that
 // counts the readings it makes found its texts read by the run before and counted fewer reads than

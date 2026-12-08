@@ -636,6 +636,23 @@ type Claim struct {
 	// message an hour and then drops it, and a wake that waited behind a restart's backlog woke
 	// its role to nothing (dispatch://INFRA-5682 R1).
 	MessageMarkAt time.Time
+	// SignOffMarkRow and SignOffMarkAt are the sign-off mark: the outbox start row of the merger's
+	// start that the move into merging owes after the owner's sign-off, and that row's own creation
+	// time, and 0 and the zero time for none. A row with the zero time is a mark that has ended
+	// (endSignOffMark), which no retry of that row marks again. The store holds both
+	// (claims.sign_off_mark_row, claims.sign_off_mark_at): the daemon stores the mark before it runs
+	// that row and then tells this machine the mark the store holds (SignOffMarked), and the only
+	// write of this package's that reaches them is the end of a mark (the store's PutClaim). A paced
+	// wake of a claim whose mark stands (Claim.SignOffMarked) waits in the pacing's first queue
+	// (WakeQueue), because the owner's sign-off is meant to start the merger at once, and a merger
+	// that waited behind a restart's backlog waited half an hour.
+	SignOffMarkRow int64
+	SignOffMarkAt  time.Time
+	// SignOffMarkEntry is the merger's phase entry the marked start was of
+	// (claims.sign_off_mark_entry), the fence a pause's start that carries the mark on is held to:
+	// it marks the claim only while the issue stands in merging on that entry (internal/daemon's
+	// outbox), so a pause's start never puts work the issue has left or entered again ahead.
+	SignOffMarkEntry int64
 	// AwaitsPod is the live pod this claim's launch waits on, and nil for none: the claim's last
 	// launch try was refused because that pod waits for its update round
 	// (runtime.AwaitingPodRound: a pod built before the exchange identity, or before the
@@ -1004,6 +1021,41 @@ func (c Claim) OpenTurn() (start time.Time, open bool) {
 // reads it (WakeQueue), and so does the line a message wake writes as it runs (wakeRan).
 func (c Claim) MessageMarked() bool {
 	return !c.MessageMarkAt.IsZero() && c.MessageMarkAt.After(c.LastTurnStart)
+}
+
+// SignOffMarked is whether the claim's sign-off mark stands (Claim.SignOffMarkRow): it has not
+// ended, the row that wrote it is still the newest start row run against the claim (LastStartRow),
+// and the merger's session has been neither ready nor in a turn since the row was made. The next
+// start of the merger, a held merge's retry or an unsigned re-entry into merging, runs a row of its
+// own, which must not read that mark. A relaunch of the same launch runs no row, the boot's or the
+// release of a launch a pause held, so it keeps the mark; a launch that failed or whose work the
+// issue left ends it (endSignOffMark).
+func (c Claim) SignOffMarked() bool {
+	return c.SignOffMarkRow != 0 && !c.SignOffMarkAt.IsZero() && c.SignOffMarkRow == c.LastStartRow &&
+		c.SignOffMarkAt.After(c.LastReady) && c.SignOffMarkAt.After(c.LastTurnStart)
+}
+
+// endSignOffMark ends the claim's sign-off mark and keeps its row as the tombstone that holds a
+// retry of that row from marking the claim again (markSignOff, the store's MarkClaimSignOff). The
+// claim's next write ends it in the store too, and only where the store still holds that row.
+func (c *Claim) endSignOffMark() {
+	c.SignOffMarkAt = time.Time{}
+}
+
+// EndSignOffMark ends the sign-off mark of start row row (endSignOffMark) where the claim holds
+// it, and writes the claim: the outbox's end of a start whose work the issue left before the
+// claim was brought back, which reaches no decision that ends it (startLeft).
+func (m *Machine) EndSignOffMark(ctx context.Context, row int64) error {
+	m.mu.Lock()
+	defer m.unlock()
+	if err := m.rereadWait(); err != nil {
+		return err
+	}
+	if row == 0 || m.claim.SignOffMarkRow != row || m.claim.SignOffMarkAt.IsZero() {
+		return nil
+	}
+	m.claim.endSignOffMark()
+	return m.persist(ctx)
 }
 
 // RuleMayResume says whether the rule may resume this suspended claim: every suspension but one
@@ -3477,11 +3529,12 @@ func (c Claim) ServingCheck() CheckLook {
 // ServingRetro is the run of the retro of no phase, after an issue's close or beside its merge,
 // that the task this claim's worker took is of, and 0 for a claim that has taken none that carried
 // one. It is what says a turn's completion that names no check is that retro's report
-// (api/handoff.go): no field of the completion names the retro, so this accessor, unlike
-// ServingCheck, decides which call it is. It reads the same three sources in the same order
-// (serving), with the same older work: anything the claim has served at all (servedAnything),
-// since the agent of a retro of no phase is the issue's own worker, which served the run's phases
-// before it.
+// (api/handoff.go), but for one that carries no rating once the record holds that retro's own
+// report, which is no report of that retro: no field of the completion names the retro, so this
+// accessor, unlike ServingCheck, decides which call it is. It reads the same three sources in the
+// same order (serving), with the same older work: anything the claim has served at all
+// (servedAnything), since the agent of a retro of no phase is the issue's own worker, which served
+// the run's phases before it.
 //
 // Two tasks take the retro back once a turn has confirmed them: a task of a phase (a worker handed
 // phase work again is back in the workflow), and the task of a look (so a report from that look's
@@ -4465,6 +4518,7 @@ func (m *Machine) pendingWorkHolds(ctx context.Context) (bool, error) {
 func (m *Machine) startLeft(ctx context.Context, err error) error {
 	m.log.Info("supervise: the launch this start waited for is of work its issue has left; suspending the claim with no process started", "error", err)
 	m.claim.Start = StartWork{}
+	m.claim.endSignOffMark()
 	return errors.Join(err, m.suspended(ctx, SuspendedByDaemon, nil, stopOwed))
 }
 
@@ -6054,6 +6108,8 @@ func (m *Machine) fail(ctx context.Context, cause FailureCause, why string) erro
 	m.claim.State, m.claim.Failure = StateFailed, why
 	m.claim.FailureCause, m.claim.FailedAt = cause, m.deps.Clock.Now()
 	m.claim.PendingCause = ""
+	// Nothing relaunches a failed claim: a retry, even of the same start row, is a new decision.
+	m.claim.endSignOffMark()
 	m.log.Error("supervise: claim failed", "cause", string(cause), "why", why,
 		"launchFailures", m.claim.Budgets.LaunchFailures,
 		"deaths", m.claim.Budgets.Deaths, "promptFailures", m.claim.Budgets.PromptFailures,
@@ -6184,9 +6240,11 @@ func (m *Machine) retire(ctx context.Context, cause string, released bool) error
 			"round", m.claim.UpdateRound, "delivery", m.claim.Pending.ID)
 	}
 	m.clearUpdate()
-	// A retired claim holds no message mark (the store's PutClaim clears it with this write):
-	// nothing waits for it, and its token's next run is another run's.
+	// The move into retired ends the message mark and the sign-off mark (the store's PutClaim
+	// clears them with this write): nothing waits for the claim now, and its token's next run is
+	// another run's, which the start that brings it back marks afresh with a newer row.
 	m.claim.MessageMarkAt = time.Time{}
+	m.claim.endSignOffMark()
 	if drops {
 		if err := m.retirePending(ctx); err != nil {
 			return err
@@ -7420,6 +7478,8 @@ func claimOf(ev Event) claim.Token {
 	case ResumePause:
 		return ev.Claim
 	case MessageMarked:
+		return ev.Claim
+	case SignOffMarked:
 		return ev.Claim
 	}
 	return ""

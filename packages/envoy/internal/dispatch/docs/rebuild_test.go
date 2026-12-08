@@ -19,29 +19,38 @@ import (
 	"github.com/sjawhar/envoy/internal/testcleanup"
 )
 
-// rebuildUpdateItems is the number of paragraphs each update of oversizedHistory adds; eleven of
-// them exceed ygo's cap of 1<<20 items in one update.
+// rebuildUpdateItems is the number of items each update of oversizedHistory prepends to its
+// array; eleven updates of them exceed ygo's cap of 1<<20 items in one update.
 const rebuildUpdateItems = 100_000
 
+const oversizedArray = "oversized"
+
 // oversizedHistory is eleven updates one client made in turn, each prepending rebuildUpdateItems
-// empty paragraphs. Each is accepted on its own: AppendUpdate applies it to an empty document,
-// where the first integrates and each later one parks whole behind the clock gap the earlier ones
-// leave, within ygo's pending cap of 100,000 items. Merged, they are one client's 1.1 million
-// items, which ygo refuses from that client's header before it integrates any (sjawhar/ygo
-// v1.55.1-sami.2, crdt/update.go:831-842 decodeStructs), so the history cannot load and no load
-// of it walks a million items first. Each paragraph is prepended because ygo finds an insert
-// position by walking the fragment's children from its start (crdt/yxml.go leftChildAt):
-// appending takes quadratic time, about 30 s for 100,000.
+// items of one integer each to the array oversizedArray. Each update is accepted on its own:
+// AppendUpdate decodes it into an empty document (validateUpdate), where the first integrates and
+// each later one parks whole behind the clock gap the earlier ones leave, within the pending cap
+// that decode runs under (PgVersioned.maxPendingItems, maxUpdateItems). Merged, they are one
+// client's 1.1 million items, which ygo refuses from that client's header before it integrates
+// any (ygo's crdt/update.go decodeStructs, against maxV2Items), so the history cannot load and no
+// load of it walks a million items first.
+//
+// That cap counts structs of any kind, so each item holds one integer: the lightest struct a
+// client writes, where a paragraph is a whole shared type.
+//
+// Each item is prepended because ygo places an insert at index 0 without looking its position up:
+// YArray.Insert takes no left neighbour for it, as abstractType.leftNeighbourAt answers none for
+// index 0 before it consults a search marker or walks the array, and the new item's right origin
+// is the array's first item.
 func oversizedHistory(t *testing.T) [][]byte {
 	t.Helper()
 	doc := crdt.New()
-	fragment := doc.GetXmlFragment(fragmentName)
+	array := doc.GetArray(oversizedArray)
 	updates := make([][]byte, 11)
 	for index := range updates {
 		before := doc.StateVector()
 		doc.Transact(func(transaction *crdt.Transaction) {
 			for range rebuildUpdateItems {
-				fragment.InsertElement(transaction, 0, crdt.NewYXmlElement("paragraph"))
+				array.Insert(transaction, 0, []any{1})
 			}
 		})
 		updates[index] = crdt.EncodeStateAsUpdateV1(doc, before)
@@ -76,10 +85,11 @@ func rebuildDocument(t *testing.T, service *Service, artifactID string, markdown
 // Until the rebuild's transaction ends its room refuses loads and a second rebuild, which would
 // read the old history the transaction has not yet replaced; once it commits, the room opens.
 func TestRebuildDocumentRestoresDocumentThatCannotLoad(t *testing.T) {
-	// Not parallel: under the race detector this test grows the binary by about 1.3 GB
-	// (envoy-go-race-docs job 137302424274, whose memory sampler ran it alone), and beside
-	// the package's other tests that took the binary past the step's RACE_MEM_LIMIT_KB. It also
-	// lets the cold read's fold run past coldReadTimeout (letTheColdFoldFinish).
+	// Not parallel: it writes the package variable coldReadTimeout (letTheColdFoldFinish).
+	// It also adds hundreds of megabytes: its history and cold read are those of
+	// TestAnUndecodableHistoryLoadsAsDocumentUnloadable, which peaks at 543 MB of HeapInuse without
+	// the race detector; the detector multiplies that, and beside the package's other tests that
+	// would take the binary toward the step's RACE_MEM_LIMIT_KB.
 	database := storetest.Open(t)
 	artifactID := createDocument(t, database, "before\n")
 	persistence := NewPgVersioned(database)

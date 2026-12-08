@@ -17,6 +17,7 @@ import (
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/dispatch/accesslog"
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
+	"github.com/sjawhar/envoy/internal/dispatch/docs"
 	"github.com/sjawhar/envoy/internal/dispatch/events"
 	"github.com/sjawhar/envoy/internal/dispatch/graphstore"
 	"github.com/sjawhar/envoy/internal/dispatch/itemblocks"
@@ -308,13 +309,18 @@ func (s *server) rereadMessage(w http.ResponseWriter, r *http.Request, id string
 // rereadMessageReply is the keyedReread of POST /api/v1/messages/{id}/reply and POST
 // /api/v2/messages/{id}/replies, whose answer is the reply, not the message the path names: the
 // reply as it stands now, read for the caller the repeat answers (freshMessage), shaped as
-// answerMessageDelivery answers it (replyRead), its duplicate mark kept from the first answer.
+// answerMessageDelivery answers it (replyRead), its duplicate mark kept from the first answer. A
+// reply to a definition's side question is kept with the definition and no message row: its kept
+// answer names the definition, and is replayed as the key kept it (replayDefinitionAnswer).
 func (s *server) rereadMessageReply(w http.ResponseWriter, r *http.Request, id string, status int, stored []byte) {
 	who, ok := s.actingReader(w, r)
 	if !ok {
 		return
 	}
 	reply, err := s.freshMessage(r.Context(), who, id)
+	if errors.Is(err, pgx.ErrNoRows) && s.replayDefinitionAnswer(w, r, id, status, stored) {
+		return
+	}
 	if err != nil {
 		s.writeHandlerError(w, r, err)
 		return
@@ -551,16 +557,27 @@ func (s *server) createStoredMessage(
 			return model.Message{}, nil, err
 		}
 	}
-	// An issue message's blocks, the mentions each holds and its own references are indexed as
-	// one write (planPendingItem); a direct message, which writes no mention, has its blocks
-	// indexed alone and moves nothing. The message's insert is queued below, so the issue the
-	// row will name is handed over: it gives the document its `#id`s resolve against, its
-	// issue's spec, which no read of the row can answer yet.
-	referenceChanges, indexWrite, err := s.planPendingItem(
-		ctx, tx, actor, refs.ItemMessage, messageID, input.Body, refs.PendingSource{IssueKey: issueKey}, createdAt, issueKey != nil,
-	)
-	if err != nil {
-		return model.Message{}, nil, err
+	cites := issueKey != nil
+	var referenceChanges model.ReferenceChanges
+	var indexWrite docs.WriteStep
+	if !cites && input.InReplyTo == nil && chosenID == "" {
+		// This direct message has a fresh id and no mentions, so there is no index to read.
+		plan, err := refs.PlanNewItemIndex(refs.ItemMessage, input.Body, s.deps.Origins, nil)
+		if err != nil {
+			return model.Message{}, nil, err
+		}
+		indexWrite = func(b *store.WriteBatch) error {
+			plan.For(messageID, createdAt).Queue(b)
+			return nil
+		}
+	} else {
+		// The queued row's issue gives #ids their scope before there is a row to read.
+		referenceChanges, indexWrite, err = s.planPendingItem(
+			ctx, tx, actor, refs.ItemMessage, messageID, input.Body, refs.PendingSource{IssueKey: issueKey}, createdAt, cites,
+		)
+		if err != nil {
+			return model.Message{}, nil, err
+		}
 	}
 	// The message's node, in its issue's project or between its thread's parties, read here in
 	// the read phase; its write goes in before the row's insert, and what it states waits for the
@@ -633,9 +650,9 @@ func (s *server) createStoredMessage(
 		}
 		switch dismissal {
 		case dismissAgent:
-			b.Queue("dismiss the writer's Agent thread", ownAgentDismissal, login, actor.ID, nil, root, createdAt)
+			queueOwnAgentDismissal(ctx, b, login, actor.ID, root, createdAt)
 		case dismissReply:
-			b.Queue("dismiss the writer's Reply thread", ownReplyDismissal, login, root, createdAt)
+			queueOwnReplyDismissal(ctx, b, "dismiss the writer's Reply thread", login, root, createdAt)
 		}
 		if err := indexWrite(b); err != nil {
 			return err
@@ -683,7 +700,10 @@ func (s *server) createStoredMessage(
 		return model.Message{}, nil, err
 	}
 	s.publish(ctx, event)
-	s.storeBodyDisplayTrees(ctx, message.ID, input.Body)
+	// Publishing stores the event's body tree. Store the full body only if the event cut it.
+	if event.Payload.(model.MessageEventPayload).BodyTruncated {
+		s.storeBodyDisplayTrees(ctx, message.ID, input.Body)
+	}
 	if message.Target != nil {
 		// The send keeps the request's values (its transaction tracking) and drops its
 		// cancellation: a connection cut after the commit - a closed tab, a front door's pod

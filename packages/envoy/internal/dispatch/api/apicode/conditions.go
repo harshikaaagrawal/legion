@@ -20,8 +20,9 @@ type Refusal struct {
 }
 
 // The objects a v2 path names, each missing: the path's {key}, {id}, {block_id}, {number} or
-// {attempt} names a row Dispatch stores, and that row does not exist (dispatch://INFRA-4071/spec
-// R7).
+// {attempt} names a row Dispatch stores, and that row does not exist. VersionMissing is also the
+// version a Define body names (POST /api/v2/definitions's version) that its document does not
+// have, which the version routes answer the same way.
 var (
 	IssueMissing             = Condition{"issue missing"}
 	ProjectMissing           = Condition{"project missing"}
@@ -456,6 +457,15 @@ var (
 	ParentStatusRuleBroken     = Condition{"parent status would be out of line with child status"}
 	StatusChangeOptionsInvalid = Condition{"status change options or fields invalid"}
 	StatusCascadeNeedsBrowser  = Condition{"closing descendants requires a signed-in browser"}
+	// StatusWriteInputInvalid is a marked status write's body (POST
+	// /api/v2/issues/{key}/status-writes) without status or expected_sequence, or whose write_id
+	// is no UUID: the write stores write_id on its own event, so it writes nothing without the
+	// three.
+	StatusWriteInputInvalid = Condition{"marked status write without status, expected sequence or a uuid write id"}
+	// WriteIDCarried is a marked status write whose write_id an event already carries, on that
+	// issue or another: the unique key of event_write_ids, which the write's own transaction meets,
+	// refuses it, so the transaction writes no event.
+	WriteIDCarried = Condition{"marked status write whose uuid an event already carries"}
 	// RankInvalid is a rank a write refuses: an issue's rank, or a priority's, naming no neighbour
 	// or one it cannot land beside.
 	RankInvalid           = Condition{"rank invalid"}
@@ -721,6 +731,11 @@ var (
 	// of: GET /api/v2/artifacts/{id}/changes's version_from and version_to, each answered as GET
 	// /api/v1/artifacts/{id}/changes answers its from and to, since the path names no version.
 	QueryVersionMissing = Condition{"query version missing"}
+	// QueryVersionStoresFile is a version a request's query names that stores a file's bytes and
+	// no Markdown, one a document holds from before a Markdown upload made the file or the image
+	// it was that document: GET /api/v2/artifacts/{id}/changes's version_from and version_to,
+	// which compare two versions' Markdown.
+	QueryVersionStoresFile = Condition{"query version stores a file"}
 	// ArtifactNotDocument is an artifact a route reads as a document that is a file or an image.
 	ArtifactNotDocument = Condition{"artifact not a document"}
 	// QueryProjectMalformed is a project a request's query names that is no project key: the
@@ -747,9 +762,12 @@ var (
 var (
 	// NotTheAuthor is a write only the author of the post or the ask the path names may make,
 	// from a caller that is not that author: the edit and the delete of a comment and of an issue
-	// message (PATCH and DELETE /api/v2/comments/{id} and /api/v2/messages/{id}), and another
-	// session's reword of an ask (PATCH /api/v2/asks/{id}). Whether the caller wrote the post is
-	// read from the post's row, so the handler decides it, after the post is found.
+	// message (PATCH and DELETE /api/v2/comments/{id} and /api/v2/messages/{id}), another
+	// session's reword of an ask (PATCH /api/v2/asks/{id}), and another session's resolve or
+	// retraction of an approval request, from a credential without the person scope (POST
+	// /api/v1/asks/{id}/resolve, and PUT /api/v2/asks/{id}/state with resolved or retracted).
+	// Whether the caller wrote the post or the ask is read from its row, so the handler decides
+	// it, after the row is found.
 	NotTheAuthor = Condition{"caller not the author"}
 	// SearchRecordOfAnotherCaller is an opened hit of a search another caller made (POST
 	// /api/v2/search-records/{id}/opened-hits): the record's caller kind and id, as the search's
@@ -777,4 +795,35 @@ var (
 	// DeliveryUnconfigured is a request to a route that reads the deployment's delivery settings,
 	// on a Dispatch that holds none (no delivery_settings row).
 	DeliveryUnconfigured = Condition{"delivery settings unconfigured"}
+	// RewriteModelUnconfigured and DefineModelUnconfigured are a person's Rewrite and Define on a
+	// Dispatch that sets no model group for them (DISPATCH_REWRITE_DEFINE_MODEL_* unset): one
+	// condition for each route, since a Rewrite answers it RewriteNoModel and a Define DefineNoModel.
+	RewriteModelUnconfigured = Condition{"model group of Rewrite unconfigured"}
+	DefineModelUnconfigured  = Condition{"model group of Define unconfigured"}
+	// TestModelUnserved is a request whose Dispatch-Test-Model header names a test model, on a
+	// Dispatch that runs without its test hooks or that lists no test model of that name
+	// (DISPATCH_TEST_MODELS).
+	TestModelUnserved = Condition{"test model not served"}
+)
+
+// The conditions of a person's Define and of the words a person asked about.
+var (
+	// DefinitionInvalid is a Define body no definition can be made of: no words, too many
+	// selections or one too long, neither or both of an ask and a document, an id of neither, a
+	// document that holds no words of an issue or a project, or a version with an ask that is no
+	// decision block's.
+	DefinitionInvalid = Condition{"definition input invalid"}
+	// DefinitionMissing is a definition's {id} (GET /api/v2/definitions/{id}) that names none of
+	// the caller's own definitions: another person's reads as none.
+	DefinitionMissing = Condition{"definition missing"}
+	// DefinedAskMissing and DefinedDocumentMissing are the ask or the document a Define body
+	// names (ask_id, document) that Dispatch does not hold.
+	DefinedAskMissing      = Condition{"ask of a definition missing"}
+	DefinedDocumentMissing = Condition{"document of a definition missing"}
+	// ReaderUnnamed is a read of a reader's words that names no reader (GET /api/v2/words with
+	// no reader).
+	ReaderUnnamed = Condition{"reader unnamed"}
+	// ReaderWordsOfAnotherPerson is a person signed in at a browser who reads the recorded words
+	// of another person.
+	ReaderWordsOfAnotherPerson = Condition{"reader words of another person"}
 )

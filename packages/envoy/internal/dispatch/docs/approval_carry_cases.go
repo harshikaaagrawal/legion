@@ -392,7 +392,7 @@ func withoutReadings(tree *pmdoc.Node, answered map[string]bool) (*pmdoc.Node, b
 // reads as no words to write under the restored ask, where a paragraph left there would be
 // written as an empty reading. The write of the decisions document calls it too
 // (writeDecisionsDocument), for whether the document still holds an ask block once the dropped
-// blocks are out, and for the live document it writes without them.
+// blocks are out.
 func withoutBlocks(tree *pmdoc.Node, drop func(*pmdoc.Node) bool) (*pmdoc.Node, bool) {
 	return cutBlocks(tree, drop, false)
 }

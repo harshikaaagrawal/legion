@@ -49,8 +49,10 @@ var processDSN string
 // LEGION_NEWS_MODEL_SEED, LEGION_NEWS_MODEL_RUNS, LEGION_NEWS_MODEL_STEPS and
 // LEGION_NEWS_MODEL_TRACE, which prints each seed's steps. It
 // drops the migrated template testDSN and isolatedOutboxPool clone their databases from
-// (testpg.Main), removes the directory the tests' Envoy binaries were built into (testbuild.Main),
-// and removes the NATS container the package's tests share (testnats.Main).
+// (testpg.Main), drops the one template each scratch Dispatch of this process's build clones its
+// database from (scratchDispatchTemplateMain), removes the directory the tests' Envoy binaries
+// were built into (testbuild.Main), and removes the NATS container the package's tests share
+// (testnats.Main).
 //
 // It names one gh for every daemon the tests boot, LEGION_GH_PATH, this test binary: a boot
 // resolves gh from the process's environment (resolveTools), and the first gh on a machine's PATH
@@ -105,7 +107,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(testpg.Main("legion_daemon_test", func() int {
-		return testbuild.Main(func() int { return testnats.Main(m) })
+		return testbuild.Main(func() int {
+			return scratchDispatchTemplateMain(func() int { return testnats.Main(m) })
+		})
 	}))
 }
 

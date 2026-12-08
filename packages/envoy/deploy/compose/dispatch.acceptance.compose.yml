@@ -5,14 +5,17 @@ services:
   # one key for its process alone. ENVOY_URL derives from the harness port, and no Envoy token is
   # set, so this server reaches only the fake listener Playwright starts. It presents the suite's
   # stand-in identity token (packages/dispatch/e2e/fake-listener-account-token) to that listener,
-  # which checks no bearer: a Dispatch with no identity refuses every send for a role: route. The
-  # acceptance service builds its own image, so the recipe needs none of the production service's
-  # variables.
+  # which checks no bearer: a Dispatch with no identity refuses every send, to a session: route and
+  # to a role: route alike. The acceptance service builds its own image, so the recipe needs none
+  # of the production service's variables.
   postgres-acceptance:
-    image: mirror.gcr.io/pgvector/pgvector@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+    image: ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
     network_mode: host
+    # The old image left postgresql.conf without a preload line on dispatch-acceptance-pg18.
+    # The command-line setting applies to both new and existing volumes.
     command:
-      ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=${DISPATCH_ACCEPTANCE_PG_PORT:-55434}"]
+      ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=${DISPATCH_ACCEPTANCE_PG_PORT:-55434}",
+       "-c", "shared_preload_libraries=pg_textsearch"]
     environment:
       POSTGRES_PASSWORD: ${DISPATCH_ACCEPTANCE_PG_PASSWORD:-dispatch}
       POSTGRES_DB: dispatch_acceptance

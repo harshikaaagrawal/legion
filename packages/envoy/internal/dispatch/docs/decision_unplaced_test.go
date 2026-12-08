@@ -427,6 +427,43 @@ func TestTheConversionWritesNoReadingUnderAnAskBlockThatWasItsSectionsWholeBody(
 	issue.requireRetiredAndOwedNothing(decisions)
 }
 
+// A decisions document that holds no block outside its sections, whose first block is a section's
+// heading, converts whole: a section that cites no ask becomes a decision, and one that restates an
+// answered ask whose block the spec holds, its body the answer in other case and spacing, is
+// dropped. The pass takes every block of the document out, and still writes it and its version:
+// that version holds no section of it, each heading moves, the document retires and the step owes
+// nothing.
+func TestTheConversionRetiresADecisionsDocumentThatHoldsNothingButItsSections(t *testing.T) {
+	t.Parallel()
+	const (
+		decided   = "Files stay out of the corpus"
+		restating = "How a reading is written"
+		words     = "We write no file beside the database."
+		restated  = "one line  for each MEASUREMENT."
+	)
+	issue := newRestoreIssue(t, "# Spec\n\n:::requirement{#r1}\nThe store holds the corpus.\n:::\n\n"+
+		":::ask{#q-format urgency=\"med\" multiple=\"false\"}\nHow is a reading written?\n:::\n")
+	format := issue.answer(issue.spec, "q-format", "One line for each measurement.")
+	// The document holds no block outside its sections: it opens with the first one's heading.
+	decisions := issue.document("decisions-md", "decisions.md", false, "decisions",
+		"## "+decided+"\n\n"+words+"\n\n## "+restating+": dispatch://DOC-1/ask/"+format+"\n\n"+restated+"\n")
+
+	result := issue.run(true)
+	if len(result.Restored) != 0 || result.Decisions != 1 || result.Dropped != 1 || result.Readings != 0 || result.Left != 0 || !result.Retired {
+		t.Fatalf("the conversion did %+v, want one section a decision, the other dropped, none left, the document retired", result)
+	}
+	if moves := issue.movedTo(decisions); len(moves) != 2 {
+		t.Errorf("the conversion stated %d moves %v from the decisions document's headings, want one for each of its two sections", len(moves), moves)
+	}
+	if markdown := issue.latest(decisions); strings.Contains(markdown, "## ") || strings.Contains(markdown, words) || strings.Contains(markdown, restated) {
+		t.Errorf("the decisions document's newest version reads:\n%s\nwant no section of it", markdown)
+	}
+	if spec := issue.latest(issue.spec); !strings.Contains(spec, words) || strings.Contains(spec, restated) {
+		t.Errorf("the spec's newest version reads:\n%s\nwant the decision's words and none of the dropped section's", spec)
+	}
+	issue.requireRetiredAndOwedNothing(decisions)
+}
+
 // A copy no row names of an ask whose block the spec holds (the spec's R6 and R9) joins that
 // block: the conversion writes no second block of it into the spec, so the spec's next settlement
 // opens no new ask beside the one it copies, and the copy's old address takes its one moved_to to

@@ -340,8 +340,8 @@ func TestThePriorityMembersFieldsMigrationsApplyBesideIssueWrites(t *testing.T) 
 	}
 }
 
-// inFlightIndexVersion is 20261206010103_issues_in_flight, the concurrent build of the partial index
-// of the open issues in flight that the priorities read over the stored fields reads.
+// inFlightIndexVersion is 20261206010103_issues_in_flight, the concurrent build of a partial index
+// on issues.
 const inFlightIndexVersion = 20261206010103
 
 // aboveShareUpdateExclusive are the table lock modes stronger than SHARE UPDATE EXCLUSIVE, the mode

@@ -1058,10 +1058,10 @@ func githubEnvelopeData(t *testing.T, topic, payload string) []byte {
 	return data
 }
 
-// intakeKeyWithoutWindow is intakeKey of an intake with the merge window off, for a test that
-// hands a durable its key function.
+// intakeKeyWithoutWindow is intakeKey of an intake with the merge window and the merge-group
+// cancel off, for a test that hands a durable its key function.
 func intakeKeyWithoutWindow(msg *natsgo.Msg) (string, *contracts.Envelope, bool) {
-	return intakeKey(msg, nil)
+	return intakeKey(msg, nil, nil)
 }
 
 // The repository a message's subject names decides whether the intake wants it: the one the
@@ -1072,9 +1072,11 @@ func intakeKeyWithoutWindow(msg *natsgo.Msg) (string, *contracts.Envelope, bool)
 // cannot be judged, and a pull request or a workflow run is keyed as it was keyed before the rule.
 // A push of a branch is wanted under its subject's repository, whether or not its envelope
 // decodes, and a push of a tag is not wanted at all. A pull request's review and checks are keyed
-// with the pull request, and a merge group by its repository, for a repository of the merge
-// window's alone: with the window off, or for another repository, those subjects are not wanted,
-// and hold none of the intake's in-flight slots. A mention is not wanted.
+// with the pull request, for a repository of the merge window's alone, and a merge group by its
+// repository, for a repository of the merge window's or of a merge-group cancel entry's
+// (TestMergeGroupCancelIntake holds the latter; no row here names a cancel entry): with the window
+// off, or for another repository, those subjects are not wanted, and hold none of the intake's
+// in-flight slots. A mention is not wanted.
 func TestIntakeKeyWantsOnlyTheSubjectOfTheRepositoryThePayloadNames(t *testing.T) {
 	t.Parallel()
 	const (
@@ -1218,7 +1220,7 @@ func TestIntakeKeyWantsOnlyTheSubjectOfTheRepositoryThePayloadNames(t *testing.T
 			if tc.windowOff {
 				repos = nil
 			}
-			key, envelope, wanted := intakeKey(&natsgo.Msg{Subject: tc.subject, Data: data}, repos)
+			key, envelope, wanted := intakeKey(&natsgo.Msg{Subject: tc.subject, Data: data}, repos, nil)
 			if wanted != tc.wanted || key != tc.key {
 				t.Fatalf("intakeKey(%s) = key %q, wanted %t; want key %q, wanted %t", tc.subject, key, wanted, tc.key, tc.wanted)
 			}
@@ -1269,7 +1271,7 @@ func TestTheCopyUnderARepositorysFormerNameRunsNoSecondHandler(t *testing.T) {
 		if err != nil {
 			t.Fatalf("encode the envelope of %s: %v", item.Topic, err)
 		}
-		if key, _, wanted := intakeKey(&natsgo.Msg{Subject: item.Topic, Data: data}, nil); wanted {
+		if key, _, wanted := intakeKey(&natsgo.Msg{Subject: item.Topic, Data: data}, nil, nil); wanted {
 			keys[key]++
 		}
 	}

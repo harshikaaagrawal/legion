@@ -110,10 +110,11 @@ func (c itemRowLockCase) writer() string { return c.file + " " + c.function }
 // lock. Every writer the census names that takes its owner lock in a transaction of its own is
 // here - the five comment routes, the comment delete's clear, the four ask routes, the two
 // approval-request writers, the three message writers and the anchor-block backfill - and such a
-// writer added to the census is added here too, as a row of its own. Those that write inside a
-// transaction their caller opened rest on that caller's lock, which no row here drives; the gap
-// map (itemRowLockNoRow) names each with why, and TestTheLockTablePlacesEveryWriterTheCensusNames
-// keeps the two lists one.
+// writer added to the census is added here too, as a row of its own. A route's row names the
+// function that writes its row, which the route's handler runs (writeComment, writeAskEdit).
+// Those that write inside a transaction their caller opened rest on that caller's lock, which no
+// row here drives; the gap map (itemRowLockNoRow) names each with why, and
+// TestTheLockTablePlacesEveryWriterTheCensusNames keeps the two lists one.
 var itemRowLockTable = []itemRowLockCase{
 	{
 		name:     "the comment create route",
@@ -160,7 +161,7 @@ var itemRowLockTable = []itemRowLockCase{
 	{
 		name:     "the ask edit route",
 		file:     "internal/dispatch/api/asks.go",
-		function: "rewordAsk",
+		function: "writeAskEdit",
 		ready:    readyAskEdit,
 	},
 	{
@@ -612,7 +613,7 @@ func readyAskCreate(t *testing.T) lockedItemWrite {
 }
 
 // readyAskEdit drives PATCH /api/v1/asks/{id}, which rewords the ask row under the ask's owner
-// lock, taken before the document's (editAsk, requireOpenOwner).
+// lock, taken before the document's (rewordAsk, requireOpenOwner, then writeAskEdit).
 func readyAskEdit(t *testing.T) lockedItemWrite {
 	t.Helper()
 	fixture := newItemRowFixture(t, testServerOptions{}, "Ask edit", "A spec.\n")

@@ -1,4 +1,4 @@
-/** These rows read real code colours, the keyboard focus and clipboard text, document-room
+/** These rows read real code colours, the caret, keyboard focus and clipboard text, document-room
  * updates, indexed search hits and streamed agent turns. A stub cannot prove these
  * browser/process effects.
  * @stack real the document room's updates, the search index's hits and the agent stream's
@@ -25,6 +25,7 @@ import {
   SESSION_ID,
 } from "./reference-surfaces";
 import { type BrowserContext, expect, type Locator, type Page, test } from "./test";
+import { endSelectionHold, holdSelectionReads, keepDocumentView, readCarets } from "./unread-caret";
 import { asUser } from "./users";
 
 /** What `watchPlainWrites` counted on the page. */
@@ -49,21 +50,20 @@ const markdown = [
   "```mermaid\ngraph TD\n  Start --> Finish\n```",
 ].join("\n\n");
 
+/** The number of distinct computed foreground colours in the code's token spans. */
+function tokenColourCount(code: Locator): Promise<number> {
+  return code
+    .locator(".proof-code-token")
+    .evaluateAll((spans) => new Set(spans.map((span) => getComputedStyle(span).color)).size);
+}
+
 async function checkCode(page: Page, scope: Locator): Promise<void> {
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const [language, text] of samples) {
       const code = scope.locator(`pre[data-language="${language}"] > code`);
       await expect
-        .poll(
-          () =>
-            code
-              .locator(".proof-code-token")
-              .evaluateAll(
-                (spans) => new Set(spans.map((span) => getComputedStyle(span).color)).size
-              ),
-          `${language} in ${scheme}`
-        )
+        .poll(() => tokenColourCount(code), `${language} in ${scheme}`)
         .toBeGreaterThan(1);
       expect(await code.textContent()).toBe(text);
     }
@@ -355,6 +355,60 @@ async function holdHighlighterWorker(context: BrowserContext): Promise<() => voi
     await route.continue();
   });
   return releaseWorker;
+}
+
+for (const [key, offset] of [
+  ["End", 10],
+  ["ArrowRight", 1],
+  ["ArrowDown", 11],
+] as const) {
+  // SLOW(>=2s): opens an editor, releases held colours before selectionchange and reads the saved edit.
+  test(`code colours arriving before selectionchange keep the key's caret move (${key})`, async ({
+    page,
+    context,
+  }) => {
+    const releaseWorker = await holdHighlighterWorker(context);
+    try {
+      const text = "abcdef = 1\nghij = 2";
+      await createProject({ key: "CORE", name: "Core" });
+      const issue = await createIssue({
+        project: "CORE",
+        title: "Caret in code",
+        spec: `Intro words.\n\n\`\`\`python\n${text}\n\`\`\`\n`,
+      });
+      await openSpec(page, issue.key, "abcdef = 1");
+      const block = documentEditor(page).locator('pre[data-language="python"]');
+      const code = block.locator("code");
+      await expect(code).toHaveText(text);
+      await expect(code.locator(".proof-code-token")).toHaveCount(0);
+      await placeCaret(page, "before", "abcdef", block);
+      await keepDocumentView(page);
+      await holdSelectionReads(page);
+      await page.keyboard.press(key);
+      // The key has finished; the held selectionchange and worker keep this window open.
+      const moved = await readCarets(code);
+      expect(moved.browser, "the browser moved the caret").toBe(offset);
+      expect(moved.proseMirror, "ProseMirror has not read the move").toBe(0);
+      releaseWorker();
+      await expect(code.locator(".proof-code-token").first()).toBeAttached();
+      await expect.poll(() => tokenColourCount(code)).toBeGreaterThan(1);
+      await endSelectionHold(page);
+      await page.keyboard.type("X");
+      let stored = "";
+      await expect
+        .poll(async () => {
+          stored = (await getArtifactText(issue.primary_artifact_id)).markdown;
+          return stored.includes("X");
+        })
+        .toBe(true);
+      const storedCode = stored.split("```python\n")[1]?.split("\n```")[0];
+      expect(storedCode, "the character lands where the key moved the caret").toBe(
+        `${text.slice(0, offset)}X${text.slice(offset)}`
+      );
+    } finally {
+      releaseWorker();
+    }
+  });
 }
 
 // SLOW(>=2s): a document opened from a search, its colours held back until the term is marked.

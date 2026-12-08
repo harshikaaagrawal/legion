@@ -1,0 +1,49 @@
+-- pgmigrate:non-transactional
+-- 20261207080200_issues_in_flight_projects.up.sql
+--
+-- The partial index of the open issues in flight (closed_at is null and a status of
+-- model.IssueStatusesInFlight), keyed by key as issues_in_flight (20261206010103) is, with
+-- project_key included in each entry. The next migration (20261207080201) drops issues_in_flight,
+-- which this index replaces.
+--
+-- Why project_key is included. The priorities read and its summary (priorityReadQuery,
+-- prioritySummaryQuery, and the walking and issues forms beside them in
+-- internal/dispatch/api/priority_queries.go) narrow the issues in flight by the projects the
+-- request names, `(cardinality($2) = 0 or i.project_key = any($2))` (priorityProjectFilter). The
+-- summary's plan made for a request's own values knows whether $2 is empty, drops the filter where
+-- it is, and reads the keys from the index alone. The generic plan that a connection's prepared
+-- statement runs cannot drop it, so it tests project_key on each issue in flight, and with only key
+-- in the index it read every heap page that holds one. How many pages that is depends on how the
+-- table's rows lie, and issues' fillfactor (20261205093459) keeps an updated row on its own page,
+-- which spreads the issues in flight over more of them. With project_key in the entry, the
+-- summary's generic plan tests it in the index too, and reads the issues in flight by an index-only
+-- scan, whatever the heap's layout, as its plan made for its values does. The full read also
+-- selects updated_at, which the index does not hold, so both of its plans read the heap tuple of
+-- each issue in flight.
+-- TestThePrioritiesReadAnswersWithinItsBoundOnEveryPlan holds the two plans of each form to at most
+-- twice each other's shared buffers, and TestThePrioritiesReadKeepsItsPlansWithAProjectNamed holds
+-- them with a project named. An index-only scan still reads the heap page of an entry whose page
+-- the visibility map does not mark all-visible, so it never reads more than the bitmap heap scan it
+-- replaces.
+--
+-- Postgres uses a partial index only where the query's conditions imply its predicate, so the
+-- predicate is written as the reads write theirs, the statuses in model.IssueStatusesInFlight's
+-- order, and TestTheInFlightIndexHoldsTheStatusesInFlight holds the two equal: a change to that
+-- list needs a new index whose predicate holds the new list.
+--
+-- An issue enters the index and leaves it as its status or its close changes, and its entry is
+-- written again when it moves to another project while in flight. An event append's update of
+-- issues (events.Broker.QueueAppend) sets last_seq, last_event_at, last_event_at_seq and
+-- updated_at, and none of them is key, project_key or a column the predicate reads, so an append
+-- that Postgres writes as a heap-only tuple stays one.
+--
+-- It is built `concurrently`, outside the runner's transaction, because issues is the table every
+-- issue write, claim, route and status change writes: a plain build holds SHARE on it for one read
+-- of the table, which blocks every one of those writes until it ends, where a concurrent build
+-- takes SHARE UPDATE EXCLUSIVE, which no ordinary read or write waits on (20261117100010 gives the
+-- same reason). A failed build leaves an INVALID index of this name on issues, which the runner
+-- drops with DROP INDEX CONCURRENTLY and builds again on its next attempt or boot. The release
+-- before this one writes the same conditions, so while it still serves its planner proves this
+-- predicate as it proved issues_in_flight's.
+create index concurrently if not exists issues_in_flight_projects on issues (key) include (project_key)
+    where closed_at is null and status in ('in_progress', 'testing', 'needs_review', 'retro');

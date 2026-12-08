@@ -1,36 +1,32 @@
 #!/usr/bin/env bash
 # packages/envoy/scripts/dev-postgres.sh
 #
-# The local dev Postgres, `dispatch-pg` on 127.0.0.1:55432: created from the pinned image, pgvector
-# on PostgreSQL 18, when absent, started when stopped, and reused where its server preloads
-# pg_stat_statements. Prints the DATABASE_URL it serves.
+# The local dev Postgres, `dispatch-pg` on 127.0.0.1:55432: created from the pinned image when
+# absent, started when stopped, and reused where it preloads both pg_stat_statements and
+# pg_textsearch. Prints the DATABASE_URL it serves.
 #
-# The pinned image is pgvector on PostgreSQL 18, the version Dispatch's tests and dev databases
-# run; Dispatch's migrations need its `vector` extension. They also need `btree_gin`, a contrib
-# extension that PostgreSQL includes, and a migration creates each of the two extensions. A
+# The pinned image is pgvector on PostgreSQL 18 with pg_textsearch 1.3.1 preloaded
+# (.github/ci-images.yaml's pgvector-textsearch row). Dispatch's migrations create `vector` from
+# pgvector and `btree_gin` from PostgreSQL's contrib extensions. A
 # `dispatch-pg` running any other image (an older version of this script created it from
 # postgres:16, then from pgvector on PostgreSQL 16) is refused, naming both images and the commands
 # that dump every database in it, check the dump finished, and restore them into a new container
 # on the pinned image, which works from any image or major and needs no volume. A `dispatch-pg` on
-# the pinned image whose server does not preload pg_stat_statements is refused with the same
+# the pinned image whose server does not preload both extensions is refused with the same
 # commands, once it is started (when stopped) and its server read. This script never starts,
 # stops, renames, removes or recreates a stale container itself, beyond that start: the container
 # can hold other work's databases, and moving it is its owner's call.
 set -euo pipefail
 
 container="dispatch-pg"
-image="mirror.gcr.io/pgvector/pgvector@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11"
+image="ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2"
 # Two CPUs and 2 GiB, as every container on a shared devbox carries limits; a dev database's
 # working set fits, and its data stays on the volume, outside that memory.
 run_flags=(-d --name "$container" --cpus 2 --memory 2g -e POSTGRES_PASSWORD=dispatch -e POSTGRES_DB=dispatch -p 127.0.0.1:55432:5432)
-# The server's own arguments, after the image. It preloads pg_stat_statements: a server loads the
-# module only at its start, and the priorities read's bound test, which `go test
-# ./internal/dispatch/api` runs, reads each statement's database time from it and stops where the
-# server does not preload it (prioritiesReadQueryIDs in api/priority_read_harness_test.go). A
-# `dispatch-pg` created before this argument runs the pinned image and preloads nothing, so the
-# reuse below reads shared_preload_libraries from its server and refuses it where the module is
-# missing.
-server_args=(-c shared_preload_libraries=pg_stat_statements)
+# The priorities read's bound test reads statement times from pg_stat_statements
+# (prioritiesReadQueryIDs in api/priority_read_harness_test.go). Setting shared_preload_libraries
+# replaces the image's list, so name pg_textsearch too. Refuse reuse if either library is missing.
+server_args=(-c shared_preload_libraries=pg_stat_statements,pg_textsearch)
 database_url="postgres://postgres:dispatch@127.0.0.1:55432/dispatch?sslmode=disable"
 
 refuse() {
@@ -72,9 +68,7 @@ if [ "$container_image_id" = "$pinned_image_id" ]; then
     docker start "$container" >/dev/null
     running=true
   fi
-  # Whether the server preloads pg_stat_statements, read from the server as the bound test reads
-  # it, by the same substring. A server just started refuses connections for a moment, so it is
-  # waited for first, over TCP as the printed steps ask it.
+  # Read the server's preload list once it accepts TCP connections.
   for _ in $(seq 1 30); do
     if "${wait_ready[@]}" >/dev/null; then
       break
@@ -82,14 +76,15 @@ if [ "$container_image_id" = "$pinned_image_id" ]; then
     sleep 1
   done
   preload="$(docker exec "$container" psql -h 127.0.0.1 -U postgres -Atc 'show shared_preload_libraries')"
-  if [[ "$preload" == *pg_stat_statements* ]]; then
+  if [[ "$preload" =~ (^|,)[[:space:]]*pg_stat_statements[[:space:]]*(,|$) \
+     && "$preload" =~ (^|,)[[:space:]]*pg_textsearch[[:space:]]*(,|$) ]]; then
     printf '%s\n' "DATABASE_URL=$database_url"
     exit 0
   fi
-  reason="$container runs the pinned $image, but its server does not preload pg_stat_statements (shared_preload_libraries is '$preload'), which the priorities read's bound test, run by \`go test ./internal/dispatch/api\`, reads each statement's database time from. A server loads the module only at its start, from the arguments its container was created with, so $container must be created again."
+  reason="$container runs the pinned $image, but its server does not preload both pg_stat_statements and pg_textsearch (shared_preload_libraries is '$preload'). The priorities read's bound test needs pg_stat_statements, and Dispatch needs pg_textsearch. The server loads these libraries at startup from the arguments passed at container creation, so $container must be created again."
 else
   container_image="$(docker container inspect -f '{{.Config.Image}}' "$container")"
-  reason="$container runs $container_image (image $container_image_id), not the pinned $image, which is pgvector on PostgreSQL 18, the version Dispatch's tests and dev databases run."
+  reason="$container runs $container_image (image $container_image_id), not the pinned $image, which is pgvector on PostgreSQL 18 with pg_textsearch 1.3.1 preloaded."
 fi
 
 backup="$container-$(printf '%s' "${container_image_id#sha256:}" | cut -c1-12)"

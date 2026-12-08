@@ -11,6 +11,7 @@ import { postDeletion } from "../../refs/post-marks";
 import { Timestamp } from "../../refs/Timestamp";
 import { textSourceOf } from "../../refs/text-references";
 import type { DwellRef } from "../../shell/useDwell";
+import { QuotableText } from "../../threads/SelectedWordsBar";
 import { DeletedLine } from "../node-line";
 import { authorText, pageChrome } from "../page-structure";
 import { CONTROL_LABELS } from "../page-words";
@@ -54,7 +55,9 @@ export function ReadMarkFoot({ markRef }: { readonly markRef: DwellRef }): React
  *
  * The author is named as a row of Threads names one (`nameOf`, root R9), and the words of the
  * entry are the author's, so each stands inside `data-author-text`. The entry an address focuses
- * (`focusRef`) takes the focus from a script alone, so it adds no tab stop (R12).
+ * (`focusRef`) takes the focus from a script alone, so it adds no tab stop (R12). Its words are a
+ * text of Quote reply (`threads/quote-reply.ts`) where the record hands `onQuote`: the record
+ * says which box a quote of them goes to.
  */
 export function RecordEntry({
   author,
@@ -64,6 +67,7 @@ export function RecordEntry({
   kind,
   markRef,
   onEdit,
+  onQuote,
   onReply,
   post,
 }: {
@@ -79,6 +83,8 @@ export function RecordEntry({
   readonly markRef?: DwellRef;
   /** Opens the reader's own comment to edit; none where the entry takes no edit. */
   readonly onEdit?: () => void;
+  /** Quote reply on the entry's words; none while the box a quote goes to takes none. */
+  readonly onQuote?: (blocks: readonly string[]) => void;
   readonly onReply: () => void;
   readonly post: CommentWithTrees | MessageWithTrees;
 }): ReactNode {
@@ -102,14 +108,16 @@ export function RecordEntry({
         <DeletedLine deleted={deleted} />
       ) : (
         (edit ?? (
-          <div className={`text-sm ${pageInkText}`}>
-            <RowText
-              markdown={post.body}
-              source={textSourceOf(kind, post.id, post.issue_key)}
-              tabStops
-              tree={post.body_tree}
-            />
-          </div>
+          <QuotableText onQuote={onQuote}>
+            <div className={`text-sm ${pageInkText}`}>
+              <RowText
+                markdown={post.body}
+                source={textSourceOf(kind, post.id, post.issue_key)}
+                tabStops
+                tree={post.body_tree}
+              />
+            </div>
+          </QuotableText>
         ))
       )}
       {deleted !== null || edit !== undefined ? null : (

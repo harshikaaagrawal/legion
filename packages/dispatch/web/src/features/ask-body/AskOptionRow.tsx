@@ -16,8 +16,10 @@ import type { TextSource } from "../refs/text-references";
 import { ASK_RECORD_WORDS } from "./ask-body-words";
 import type { AskPalette, AskTextRenderer } from "./ask-text";
 
-/** The shape of an option's row, whichever palette draws it. */
-const ROW_SHAPE = "flex min-h-11 items-start gap-3 rounded-lg border px-3 py-2 text-sm";
+/** The shape of an option's row, whichever palette draws it. One line of `text-sm` (20 px) and
+ *  12 px above and below it is the 44 px tap target, so a one-line option sits centred in its
+ *  row; the mark beside it is centred on that first line. */
+const ROW_SHAPE = "flex min-h-11 items-start gap-3 rounded-lg border px-3 py-3 text-sm leading-5";
 
 /**
  * The colours of an option's row by the palette its host hands (`AskPalette`), as
@@ -130,6 +132,7 @@ export function AskChoiceRow({
   return (
     <label className={`${ROW_SHAPE} ${checked ? tones.chosen : tones.choice} ${className}`}>
       <input
+        className="mt-0.5 size-4 shrink-0"
         checked={checked}
         data-ask-option={hotkey ? "" : undefined}
         name={name}

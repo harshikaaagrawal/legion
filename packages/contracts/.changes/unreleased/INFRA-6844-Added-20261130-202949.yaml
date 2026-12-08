@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+  `ArtifactApprovalSchema` and the `artifact.approved` and `artifact.changes_requested` payload schemas take `carries_version`, the version of the person's approval that Dispatch carried to this one (the version the person approved, however many carries stand between), null on every other review, and absent from a Dispatch released before it. The `dispatch_resolve_ask` tool says that only the session that asked for an approval request, or a credential holding the person scope, closes it.
+time: 2026-11-30T20:29:49Z
+custom:
+    Issue: INFRA-6844

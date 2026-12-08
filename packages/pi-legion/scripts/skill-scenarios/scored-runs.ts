@@ -1747,7 +1747,7 @@ function groupedCells<Named extends { n: number }>(
     groups.set(id, group);
   }
   // A group's id is its label and cell, a tab between them; a tab sorts before any character of a
-  // name, so `ctl-D` comes before `ctl-D-strict`.
+  // name, so `ctl-D` comes before `ctl-D-two`.
   return [...groups.entries()]
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([, group]) => cellLine(scenario, group));

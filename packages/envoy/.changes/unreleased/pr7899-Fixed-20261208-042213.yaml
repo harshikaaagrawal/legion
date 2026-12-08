@@ -1,0 +1,5 @@
+kind: Fixed
+body: The callout cluster replication test waits for complete peer statistics before creating its three-copy stream, avoiding a placement refusal from a leader that lacks those statistics.
+time: 2026-12-08T04:22:13Z
+custom:
+    Issue: pr7899

@@ -946,6 +946,36 @@
                     "enableServiceLinks": false,
                     "initContainers": [
                       {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          },
+                          "requests": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      },
+                      {
                         "args": [
                           "--private-ip",
                           "--structured-logs",
@@ -1291,6 +1321,36 @@
                       }
                     ],
                     "enableServiceLinks": false,
+                    "initContainers": [
+                      {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          },
+                          "requests": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      }
+                    ],
                     "priorityClassName": "example-shared-infra",
                     "serviceAccountName": "example-dispatch-listener",
                     "terminationGracePeriodSeconds": 40,
@@ -4430,6 +4490,36 @@
                     "enableServiceLinks": false,
                     "initContainers": [
                       {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          },
+                          "requests": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      },
+                      {
                         "args": [
                           "--private-ip",
                           "--structured-logs",
@@ -4776,6 +4866,36 @@
                       }
                     ],
                     "enableServiceLinks": false,
+                    "initContainers": [
+                      {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          },
+                          "requests": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      }
+                    ],
                     "priorityClassName": "example-shared-infra",
                     "serviceAccountName": "example-dispatch-listener",
                     "terminationGracePeriodSeconds": 40,
@@ -7664,8 +7784,47 @@
                       }
                     ],
                     "enableServiceLinks": false,
+                    "initContainers": [
+                      {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:8888888888888888888888888888888888888888888888888888888888888888",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "500m",
+                            "memory": "1Gi"
+                          },
+                          "requests": {
+                            "cpu": "500m",
+                            "memory": "1Gi"
+                          }
+                        },
+                        "securityContext": {
+                          "allowPrivilegeEscalation": false,
+                          "capabilities": {
+                            "drop": [
+                              "ALL"
+                            ]
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      }
+                    ],
                     "priorityClassName": "example-shared-infra",
                     "securityContext": {
+                      "fsGroup": 999,
                       "runAsGroup": 999,
                       "runAsNonRoot": true,
                       "runAsUser": 999,
@@ -7679,6 +7838,7 @@
                       {
                         "name": "nats-seed",
                         "secret": {
+                          "defaultMode": 288,
                           "items": [
                             {
                               "key": "nats-seed",
@@ -10033,8 +10193,47 @@
                       }
                     ],
                     "enableServiceLinks": false,
+                    "initContainers": [
+                      {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:8888888888888888888888888888888888888888888888888888888888888888",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "500m",
+                            "memory": "1Gi"
+                          },
+                          "requests": {
+                            "cpu": "500m",
+                            "memory": "1Gi"
+                          }
+                        },
+                        "securityContext": {
+                          "allowPrivilegeEscalation": false,
+                          "capabilities": {
+                            "drop": [
+                              "ALL"
+                            ]
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      }
+                    ],
                     "priorityClassName": "example-shared-infra",
                     "securityContext": {
+                      "fsGroup": 999,
                       "runAsGroup": 999,
                       "runAsNonRoot": true,
                       "runAsUser": 999,
@@ -10048,6 +10247,7 @@
                       {
                         "name": "nats-seed",
                         "secret": {
+                          "defaultMode": 288,
                           "items": [
                             {
                               "key": "nats-seed",
@@ -12400,6 +12600,36 @@
                     "enableServiceLinks": false,
                     "initContainers": [
                       {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          },
+                          "requests": {
+                            "cpu": "8",
+                            "ephemeral-storage": "4Gi",
+                            "memory": "12Gi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      },
+                      {
                         "args": [
                           "--private-ip",
                           "--structured-logs",
@@ -12745,6 +12975,36 @@
                       }
                     ],
                     "enableServiceLinks": false,
+                    "initContainers": [
+                      {
+                        "command": [
+                          "/bin/sh",
+                          "-c",
+                          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2>/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+                          "seed-stat",
+                          "/var/run/secrets/envoy/nats-seed"
+                        ],
+                        "image": "example.invalid/envoy@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "name": "seed-stat",
+                        "resources": {
+                          "limits": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          },
+                          "requests": {
+                            "cpu": "500m",
+                            "memory": "512Mi"
+                          }
+                        },
+                        "volumeMounts": [
+                          {
+                            "mountPath": "/var/run/secrets/envoy",
+                            "name": "nats-seed",
+                            "readOnly": true
+                          }
+                        ]
+                      }
+                    ],
                     "priorityClassName": "example-shared-infra",
                     "serviceAccountName": "example-dispatch-listener",
                     "terminationGracePeriodSeconds": 40,

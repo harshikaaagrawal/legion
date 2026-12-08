@@ -295,35 +295,8 @@ func createBucket(ctx context.Context, conn *nats.Conn, js nats.JetStreamContext
 	return err
 }
 
-// awaitBucketApplied is read, a read of the bucket a start has just created, taken again every
-// bucketAppliedInterval while the member answering reports the bucket missing (missing) and ctx
-// lasts. It returns the first answer that is not that, and once ctx ends the last miss with ctx's
-// cause wrapped beside it, so its caller wraps one error however the wait ended: between two reads,
-// or during a read that ctx cut. Any other error, a refusal included, is returned at once: only a
-// member that has not caught up is waited out. The first miss is logged to logger, as
-// bindListenerDurable logs its first refusal, so a start that waited says which bucket it waited
-// for.
 func awaitBucketApplied[T any](ctx context.Context, logger *slog.Logger, bucket string, missing func(error) bool, read func() (T, error)) (T, error) {
-	var lastMiss error
-	for attempt := 1; ; attempt++ {
-		value, err := read()
-		if err != nil && !missing(err) && lastMiss != nil && ctx.Err() != nil {
-			return value, fmt.Errorf("%w; the member had not applied the bucket when the wait ended: %w", lastMiss, err)
-		}
-		if err == nil || !missing(err) {
-			return value, err
-		}
-		lastMiss = err
-		if attempt == 1 {
-			logger.Warn("envoy nats kv bucket not applied yet, waiting",
-				slog.String("bucket", bucket),
-				slog.String("error", err.Error()),
-				slog.String("retry_in", bucketAppliedInterval.String()))
-		}
-		if ended := pause(ctx, bucketAppliedInterval); ended != nil {
-			return value, fmt.Errorf("%w; the member had not applied the bucket when the wait ended: %w", err, ended)
-		}
-	}
+	return awaitApplied(ctx, logger, "the bucket", "envoy nats kv bucket not applied yet, waiting", slog.String("bucket", bucket), missing, read)
 }
 
 // BucketMissing reports whether err is an answer that the bucket's stream is not there, however
@@ -331,8 +304,11 @@ func awaitBucketApplied[T any](ctx context.Context, logger *slog.Logger, bucket 
 // of it gives (bucketAppliedInterval), and the answer to the lookup of a bucket nobody has created
 // yet (the listener's task relay, which never creates the bucket it opens).
 func BucketMissing(err error) bool {
-	return errors.Is(err, nats.ErrBucketNotFound) || errors.Is(err, jetstream.ErrBucketNotFound) ||
-		errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, jetstream.ErrStreamNotFound)
+	return errors.Is(err, nats.ErrBucketNotFound) || errors.Is(err, jetstream.ErrBucketNotFound) || streamNotFound(err)
+}
+
+func streamNotFound(err error) bool {
+	return errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, jetstream.ErrStreamNotFound)
 }
 
 // raiseReplicas raises the stream of the existing bucket to replicas copies when it has fewer, and

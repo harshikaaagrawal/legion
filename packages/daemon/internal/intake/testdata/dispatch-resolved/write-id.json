@@ -1,0 +1,91 @@
+[
+  {
+    "id": 3,
+    "issue_key": "ACME-1",
+    "artifact_id": null,
+    "project": "ACME",
+    "seq": 2,
+    "type": "issue.updated",
+    "actor": {
+      "kind": "user",
+      "id": "alice"
+    },
+    "notify": true,
+    "created_at": "2026-12-07T06:10:58.050071Z",
+    "payload": {
+      "key": "ACME-1",
+      "rank": "U",
+      "claim": null,
+      "labels": [],
+      "number": 1,
+      "parent": null,
+      "status": "todo",
+      "changed": ["status"],
+      "project": "ACME",
+      "last_seq": 2,
+      "priority": null,
+      "write_id": "d9e0bd5c-a681-40bf-9f41-f18232c0e366",
+      "ancestors": [],
+      "closed_at": null,
+      "blocked_by": [],
+      "created_at": "2026-12-07T06:10:48.752976Z",
+      "updated_at": "2026-12-07T06:10:58.058002Z",
+      "priority_from": null,
+      "resolved_priority": null
+    }
+  },
+  {
+    "id": 4,
+    "issue_key": "ACME-1",
+    "artifact_id": null,
+    "project": "ACME",
+    "seq": 3,
+    "type": "issue.updated",
+    "actor": {
+      "kind": "user",
+      "id": "alice"
+    },
+    "notify": true,
+    "created_at": "2026-12-07T06:10:58.112344Z",
+    "payload": {
+      "key": "ACME-1",
+      "rank": "U",
+      "claim": null,
+      "labels": [],
+      "number": 1,
+      "parent": null,
+      "status": "in_progress",
+      "changed": ["status"],
+      "project": "ACME",
+      "last_seq": 3,
+      "priority": null,
+      "ancestors": [],
+      "closed_at": null,
+      "blocked_by": [],
+      "created_at": "2026-12-07T06:10:48.752976Z",
+      "updated_at": "2026-12-07T06:10:58.119376Z",
+      "priority_from": null,
+      "resolved_priority": null
+    }
+  },
+  {
+    "id": 5,
+    "issue_key": "ACME-1",
+    "artifact_id": null,
+    "project": "ACME",
+    "seq": 4,
+    "type": "comment.created",
+    "actor": {
+      "kind": "user",
+      "id": "alice"
+    },
+    "notify": true,
+    "created_at": "2026-12-07T06:10:58.156573Z",
+    "payload": {
+      "id": "efc734fc-1fa5-445d-b5a3-d5d868b0a215",
+      "issue_key": "ACME-1",
+      "created_at": "2026-12-07T06:10:58.15861Z",
+      "artifact_id": null
+    }
+  }
+]

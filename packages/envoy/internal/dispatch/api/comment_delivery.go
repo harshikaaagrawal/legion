@@ -1243,8 +1243,16 @@ func commentEventOwner(comment model.Comment) (column, id string) {
 }
 
 // commentDeliveryColumns is the comment_deliveries select list scanCommentDelivery reads, in
-// scan order.
+// scan order. commentSideTablesQuery unions it with commentMentionColumns, which must change with
+// it.
 const commentDeliveryColumns = `comment_id::text, target, attempt, delivery, session_id, envelope_id, duplicate, state, error, resolve_error, reply_id::text, created_at`
+
+// commentMentionColumns is the comment_mentions select list that commentSideTablesQuery unions
+// with commentDeliveryColumns. It must list the same columns in the same order and types as
+// commentDeliveryColumns, a typed null where a mention has no value: a column it lacks fails the
+// union, and a column out of place is read as another. scanCommentSideTables reads a mention's
+// comment id, target, delivery and resolved session id by their places in this list.
+const commentMentionColumns = `comment_id::text, target, null::integer, delivery, resolved_session_id, null::text, null::boolean, null::text, null::text, null::text, null::text, null::timestamptz`
 
 // scanCommentDelivery decodes one commentDeliveryColumns row; extra receives any columns
 // selected after them.

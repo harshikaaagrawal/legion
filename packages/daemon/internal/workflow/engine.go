@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -255,6 +256,10 @@ type Engine struct {
 	// fact's transaction commits, and facts commit on each consumer's goroutine and the API's, so
 	// the set takes its own lock (intake.RecentKeys).
 	droppedSettlements *intake.RecentKeys[intake.SettlementIdentity]
+	// unprovedStarts counts the merger's starts since this engine was built that carry no sign-off
+	// mark because the backfill could not prove their sign-off (logUnprovedStart), each counted
+	// once its move has committed. The daemon builds one engine at each boot.
+	unprovedStarts atomic.Int64
 }
 
 var _ intake.Handler = (*Engine)(nil)
@@ -527,6 +532,17 @@ func (e *Engine) dispatchIssue(ctx context.Context, tx pgx.Tx, fact intake.Dispa
 			return intake.Result{}, err
 		}
 	}
+	// The event of a next change's own todo write, which the outbox marked with the write's UUID,
+	// moves nothing, however far the record has moved on since the change started
+	// (ownNextChangeWrite). It is taken before the hand-over's fence and the sequence fence. Of the
+	// events the record has already applied, only a redelivery of the matched event and one whose
+	// identity the sweep retired are consumed there, so they delete no fence and queue no
+	// re-assert; where the identity is not matched yet and the record has already passed the
+	// write's own event, that event takes row 5: not matched, it takes dispatchIssue's path, as a
+	// fact with no write id does.
+	if consumed, err := e.ownNextChangeWrite(ctx, tx, *issue, fact); err != nil || consumed {
+		return intake.Result{}, err
+	}
 	if consumed, err := e.rejectStaleHandover(ctx, tx, *issue, fact); err != nil || consumed {
 		return intake.Result{}, err
 	}
@@ -613,18 +629,8 @@ func (e *Engine) dispatchIssue(ctx context.Context, tx pgx.Tx, fact intake.Dispa
 			return intake.Result{}, err
 		}
 	}
-	// A change of what Dispatch shows of an issue, its status or its parent, changes what the close
-	// of each issue above it in verifying waits for, whoever wrote it: the echo of the daemon's own
-	// status write among them, since a read made before that write reached Dispatch saw the old
-	// status (D15). The read reads the children from Dispatch after the change.
-	recordedParent := ""
-	if issue.Parent != nil {
-		recordedParent = *issue.Parent
-	}
-	if fact.Status != issue.DispatchStatus || fact.Parent != recordedParent {
-		if err := e.askAncestorsRead(ctx, tx, *issue); err != nil {
-			return intake.Result{}, err
-		}
+	if err := e.askAncestorsReadOnShownChange(ctx, tx, *issue, fact); err != nil {
+		return intake.Result{}, err
 	}
 	// The engine reacts to a newer status alone: an event carrying the status the record holds is
 	// an edit, which it leaves to the observation admission records (admit's recordObservation).
@@ -985,6 +991,23 @@ func (e *Engine) keepStatus(ctx context.Context, tx pgx.Tx, issue record.Issue, 
 		return err
 	}
 	return e.WriteIssue(ctx, tx, observed)
+}
+
+// askAncestorsReadOnShownChange asks each issue above issue in verifying to read its checks
+// (askAncestorsRead) where fact changes what Dispatch shows of issue, its status or its parent. A
+// change of what Dispatch shows of an issue changes what the close of each issue above it in
+// verifying waits for, whoever wrote it: the echo of the daemon's own status write among them,
+// since a read made before that write reached Dispatch saw the old status. The read reads the
+// children from Dispatch after the change.
+func (e *Engine) askAncestorsReadOnShownChange(ctx context.Context, tx pgx.Tx, issue record.Issue, fact intake.DispatchIssue) error {
+	recordedParent := ""
+	if issue.Parent != nil {
+		recordedParent = *issue.Parent
+	}
+	if fact.Status != issue.DispatchStatus || fact.Parent != recordedParent {
+		return e.askAncestorsRead(ctx, tx, issue)
+	}
+	return nil
 }
 
 // rejectStaleHandover consumes a daemon-authored todo that was written for a closed tree but
@@ -3600,6 +3623,12 @@ func (e *Engine) signOff(ctx context.Context, tx pgx.Tx, fact intake.SignOff) (i
 			return intake.Result{}, err
 		}
 	}
+	// The move into merging this sign-off owes takes the obligation (followsSignOff), wherever it
+	// comes: the next move, one past later steps, or a held parent's release.
+	place, _ := w.PlaceOf(phase.Accepting)
+	if err := e.store.MarkSignedOff(ctx, tx, issue.Key, place.StepPlace(w.Task), issue.Generation); err != nil {
+		return intake.Result{}, err
+	}
 	return intake.Result{}, e.transition(ctx, tx, s, TriggerSignOff, record.TaskPlace{}, report, pr, "")
 }
 
@@ -3709,6 +3738,43 @@ func (e *Engine) signOffRefusal(ctx context.Context, tx pgx.Tx, issue record.Iss
 		return TaskScope{}, refusal.Refusal, nil
 	}
 	return s, nil, nil
+}
+
+// followsSignOff takes what the task's move into to finds of the owner's sign-off
+// (record.Store.TakeSignOff): only the first move into merging at the generation of the latest
+// sign-off takes it, and the take is undone with the move's transaction.
+func (e *Engine) followsSignOff(ctx context.Context, tx pgx.Tx, s TaskScope, to phase.Phase) (record.SignOffTaken, error) {
+	if to != phase.Merging {
+		return record.SignOffTaken{}, nil
+	}
+	place, ok := s.walk.PlaceOf(phase.Accepting)
+	if !ok {
+		return record.SignOffTaken{}, nil
+	}
+	return e.store.TakeSignOff(ctx, tx, s.issue.Key, place.StepPlace(s.walk.Task), s.issue.Generation)
+}
+
+// UnprovedStartLine is the line of a merger's start that carries no sign-off mark because the
+// backfill could prove neither that an earlier release's sign-off was owed nor that it was used.
+// The line does not say which queue the launch waits in: a waiting message or a charged death
+// still puts it first (supervise's WakeQueue).
+const UnprovedStartLine = "workflow: the merger's start has no proved sign-off priority: the records prove neither that an earlier release's sign-off is owed nor that a move into merging used it"
+
+// logUnprovedStart names, once its move has committed, the merger's start of s that carries no
+// sign-off mark for an unproved sign-off (record.SignOffTaken.Unproved): the issue, its generation,
+// the merger's claim, the reason and the count of such starts since this engine was built. The
+// take cleared the sign-off with the move, so no later move names it again.
+func (e *Engine) logUnprovedStart(ctx context.Context, s TaskScope, reason string) error {
+	merger, err := stepClaim(s.issue, s.issue.Key, claim.RoleMerger)
+	if err != nil {
+		return err
+	}
+	issue, generation := s.issue.Key, s.issue.Generation
+	store.OnCommit(ctx, func() {
+		e.log.Warn(UnprovedStartLine, "issue", issue, "generation", generation, "claim", string(merger), "reason", reason,
+			"sinceBoot", e.unprovedStarts.Add(1))
+	})
+	return nil
 }
 
 func (e *Engine) transition(ctx context.Context, tx pgx.Tx, s TaskScope, trigger TriggerKind, target record.TaskPlace, handoff record.PhaseRow, pr *record.PullRequest, reason string) error {
@@ -3972,7 +4038,10 @@ type moveStart struct {
 //     one of two a move starts that no phase worker's start begins, so it starts here under the
 //     agent its step names (startStandingStep), and its close ends it. Every other move starts
 //     what a move into its phase starts (start): the phase's worker, and for accepting, whose role
-//     is the architect, a child's failed architect started again and the accepting step.
+//     is the architect, a child's failed architect started again and the accepting step. The
+//     merger's start that the first move into merging after the owner's latest sign-off owes
+//     carries that sign-off's mark (followsSignOff); one whose earlier-release sign-off the
+//     backfill could not prove carries none, and the log names it (logUnprovedStart).
 //   - On the line of the retro beside the merge, a move into merging gives the implementer the
 //     retro of the run as a task of no phase beside the merger it started, or beside a merge GitHub
 //     already made, before the move takes that merge, so the retro goes on while the issue waits in
@@ -4000,12 +4069,22 @@ func (e *Engine) startMove(ctx context.Context, tx pgx.Tx, s TaskScope, pr *reco
 	if _, err := e.clearHandoff(ctx, tx, issue, w, move.role); err != nil {
 		return err
 	}
+	// Taken before the branch, so a merge GitHub already made consumes the sign-off too and leaves
+	// it to no later merger start.
+	taken, err := e.followsSignOff(ctx, tx, s, move.into)
+	if err != nil {
+		return err
+	}
 	if record.MergedInMerging(pr, move.into) {
 		if err := e.startStandingStep(ctx, tx, s); err != nil {
 			return err
 		}
-	} else if err := e.start(ctx, tx, s, move.role, move.start); err != nil {
+	} else if err := e.startWith(ctx, tx, s, move.role, move.start, startMarks{afterSignOff: taken.Owed}); err != nil {
 		return err
+	} else if taken.Unproved != "" && move.role == claim.RoleMerger {
+		if err := e.logUnprovedStart(ctx, s, taken.Unproved); err != nil {
+			return err
+		}
 	}
 	if w.RetroBesideMerge && move.into == phase.Merging {
 		if err := e.giveRetroBesideMerge(ctx, tx, s, pr); err != nil {

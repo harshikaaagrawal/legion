@@ -1,0 +1,9 @@
+# owner-cases, arm (E) of v-guidance-walk: "(E) is (N)
+# with the owner's sentences on the choice of an agent taken out." (N) is (H), the label's commit as
+# it is, run with no guidance file: E takes out the paragraph of go/architect-common.md on the
+# choice, the sentences of plan.md's task block on it, and the second line of plan.md's bullet "This
+# release gives each role one agent for each issue", which asks for the choice. The bullet's first
+# sentence says what Legion does, not the owner's choice, and stays (controls/patches/README.md).
+drop packages/daemon/internal/prompts/go/architect-common.md controls/drops/owner-walk-E-choice-paragraph.txt
+drop skills/legion-architect/references/plan.md controls/drops/owner-walk-E-choice-sentence.txt
+drop skills/legion-architect/references/plan.md controls/drops/owner-cases-E-choice-bullet.txt

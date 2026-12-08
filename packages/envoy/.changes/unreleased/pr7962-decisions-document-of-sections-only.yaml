@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+  The decisions step converts and retires a decisions document that holds nothing but its
+  sections, one whose first block is a section's heading. The pass takes every block of such a
+  document out, and the Proof schema refuses a document with no block, so its rewrite failed with
+  `outside Proof schema: doc requires block children` and the issue's pass rolled back on every
+  tick. The rewrite now leaves the document, and each container the pass empties, holding one
+  empty paragraph, which both parsers read an empty container as.
+time: 2026-12-08T05:42:31Z
+custom:
+    Issue: pr7962

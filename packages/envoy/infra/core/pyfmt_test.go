@@ -12,6 +12,7 @@ import (
 // Every want below is Python 3.12's own output for the same value: json.dumps with the options
 // named, or shlex.quote and shlex.join.
 func TestPyJSON(t *testing.T) {
+	t.Parallel()
 	// Built out of sorted order, so the sort_keys rows show the sort at every depth.
 	nested := core.Object{
 		{Key: "b", Value: core.Object{{Key: "z", Value: 1}, {Key: "a", Value: []any{"x", true, nil, -7}}}},
@@ -66,6 +67,7 @@ func TestPyJSON(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, c.want, core.PyJSON(c.in, c.opts))
 		})
 	}
@@ -74,6 +76,7 @@ func TestPyJSON(t *testing.T) {
 // A Go map has no key order, so it is no Python dict, and the refusal names the type that is one; a
 // float has no Go spelling that is always Python's repr. Both are the caller's error, not data.
 func TestPyJSONRefusesWhatItCannotSpellAsPython(t *testing.T) {
+	t.Parallel()
 	requirePanicNaming(t, "core.PyJSON: map[string]interface {} has no key order; build a core.Object",
 		func() { core.PyJSON(map[string]any{"a": 1}, core.PyJSONOptions{SortKeys: true}) })
 	requirePanicNaming(t, "core.PyJSON: map[string]int has no key order; build a core.Object",
@@ -85,6 +88,7 @@ func TestPyJSONRefusesWhatItCannotSpellAsPython(t *testing.T) {
 // sorted under SortKeys, as json.dumps writes a dict. Every want is Python 3.12's own output for the
 // dict with the same insertion order.
 func TestPyJSONObject(t *testing.T) {
+	t.Parallel()
 	ordered := core.Object{
 		{Key: "z", Value: 1},
 		{Key: "a", Value: []any{core.Object{{Key: "y", Value: "\u00e9"}, {Key: "b", Value: nil}}, true, []string{"x"}}},
@@ -122,6 +126,7 @@ func TestPyJSONObject(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, c.want, core.PyJSON(c.in, c.opts))
 		})
 	}
@@ -129,6 +134,7 @@ func TestPyJSONObject(t *testing.T) {
 
 // A dict holds each key once, so an Object naming a key twice has no Python counterpart.
 func TestPyJSONRefusesAnObjectWithARepeatedKey(t *testing.T) {
+	t.Parallel()
 	requirePanicNaming(t, `"name"`, func() {
 		core.PyJSON(core.Object{{Key: "name", Value: "a"}, {Key: "name", Value: "b"}}, core.PyJSONOptions{})
 	})
@@ -146,6 +152,7 @@ func requirePanicNaming(t *testing.T, want string, f func()) {
 }
 
 func TestShellQuote(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"", "''"},
 		{"a-b_c", "a-b_c"},
@@ -162,6 +169,7 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestShellJoin(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, `nats-server --config '/tmp/x y' -js ''`,
 		core.ShellJoin([]string{"nats-server", "--config", "/tmp/x y", "-js", ""}))
 }

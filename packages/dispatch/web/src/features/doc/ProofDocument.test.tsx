@@ -754,6 +754,54 @@ test("ProofDocument compares a selected version with the current settled text wh
   }
 });
 
+// A version the read answers with a stored file's bytes rather than text, a version a document
+// keeps from the file it was before a Markdown upload made it one, with the change view asked for:
+// that read is done, so the page draws `VersionView`'s failure for the version, never "Loading
+// version…" for good and never a change view against no text.
+test("ProofDocument shows the version failure, not a diff, when showDiff is true and the version is a stored file", async () => {
+  const document = {
+    ...artifact,
+    versions: [
+      {
+        authors: [{ id: "alice", kind: "user" as const }],
+        created_at: "2026-09-09T00:00:00Z",
+        named: false,
+        number: 1,
+        summary: null,
+      },
+    ],
+  };
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(["artifact", artifact.id, "text"], {
+    markdown: "Use Postgres",
+    version: 2,
+    unsettled: false,
+  });
+  queryClient.setQueryData(["whoami"], { kind: "user", login: "alice" });
+  const getArtifactVersion = spyOn(api, "getArtifactVersion").mockResolvedValue({
+    blob: new Blob(['{"markdown":"","number":1,"version":{"number":1},"blocks":[]}'], {
+      type: "application/json",
+    }),
+    mime: "application/json",
+    version: 1,
+  });
+  const { sync, view } = renderProofDocument({ document, queryClient, showDiff: true, version: 1 });
+
+  try {
+    await sync();
+    const version = await within(view.container).findByTestId("version-view");
+    expect(
+      await within(version).findByText("Could not load this document version.")
+    ).toBeInTheDocument();
+    expect(within(view.container).queryByText("Loading version…")).not.toBeInTheDocument();
+    expect(within(view.container).queryByTestId("change-view")).not.toBeInTheDocument();
+    expect(getArtifactVersion).toHaveBeenCalledWith(artifact.id, 1);
+  } finally {
+    view.unmount();
+    getArtifactVersion.mockRestore();
+  }
+});
+
 test("ProofDocument shows the current document when Version changes back to Current", async () => {
   const queryClient = createQueryClient();
   queryClient.setQueryData(["whoami"], { kind: "user", login: "alice" });

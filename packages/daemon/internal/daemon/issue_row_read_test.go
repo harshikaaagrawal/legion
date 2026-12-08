@@ -172,6 +172,10 @@ func (d *statusOverHTTP) SetStatusAt(ctx context.Context, issue dispatch.Issue, 
 	return d.fake.SetStatusAt(ctx, issue, status)
 }
 
+func (d *statusOverHTTP) SetStatusMarked(ctx context.Context, issue dispatch.Issue, status, _ string, _ int) (dispatch.Issue, error) {
+	return d.SetStatusAt(ctx, issue, status)
+}
+
 func (d *statusOverHTTP) PostMessage(ctx context.Context, key, body string) error {
 	return d.fake.PostMessage(ctx, key, body)
 }

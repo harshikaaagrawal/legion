@@ -40,7 +40,7 @@ const (
 // API caller (no `own`, with `open`), the second also as GET /api/v2/issues answers it, and the
 // largest priority's pinned issues of two projects updated before a bound, which only /api/v2 can
 // ask (a project named twice, updated_to). The /api/v2 two run the texts of GET /api/v2/issues a
-// request with no route_status sends (listIssuesV2PageQuery, listPinnedIssuesV2PageQuery), which
+// request with no route_status sends (listingTextsV2.walk.paged and .pinnedPaged), which
 // no /api/v1 request sends. The test writes nothing to the seeded database but what a test server
 // writes when it starts: its two people.
 //

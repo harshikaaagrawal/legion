@@ -33,6 +33,13 @@ var v1CodeExceptions = map[string]string{
 	"QUERY_KEY_UNKNOWN 400":       bothVersionRowCode,
 	"STATE_INVALID 400":           bothVersionRowCode,
 	"STEP_NOT_FOUND 404":          bothVersionRowCode,
+
+	// The marked status write's refusal of a body without status, expected_sequence or a UUID
+	// write_id (POST /api/v2/issues/{key}/status-writes).
+	"STATUS_WRITE_INPUT 400": bothVersionRowCode,
+	// The marked status write's refusal of a write_id an event already carries (POST
+	// /api/v2/issues/{key}/status-writes).
+	"WRITE_ID_TAKEN 409": bothVersionRowCode,
 }
 
 // bothVersionRowCode is why /api/v1 answers a code no route of c8a44f97 answered: the decoder's,

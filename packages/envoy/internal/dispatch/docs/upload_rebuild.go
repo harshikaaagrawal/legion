@@ -19,19 +19,19 @@ import (
 // reads only the close's code (DocumentSchemaCloseCode).
 const documentRebuiltCloseReason = "the document was rebuilt after this page loaded it"
 
-// rebuildUpload stores op, an upload whose live state refuseUndecodable refused, as a fresh history
-// of the document in place of an append: one seed update that holds what the upload left in the
-// fork - tree, the fork's tree with every block id and anchor mark, and the fork's margin records -
-// and none of the items the document's earlier versions deleted. Those deleted items are what take
-// the live state past the decode cap. Each version an upload writes deletes the items of the tree
-// before it and adds the items of its own, and the live state keeps both, so a document rewritten
-// often enough refuses its next version whatever its size: a 12 KB document of 4,096 paragraphs
-// does at its 127th version (TestAnUploadPastTheDecodeCapRebuildsTheDocument). The seed holds one
-// version's items, which fit wherever that version's text does, and RebuildTx refuses a seed that
-// does not as too large to store. It returns the seed and the version RebuildTx stores it at, which
-// the record keeps as the operation's update and version, so the write's version, its credit and
-// its publish follow as an append's do, and it seats the write on the fresh history
-// (liveWrite.reseatRebuilt).
+// rebuildUpload stores op as a fresh history of the document in place of an append when
+// refuseUndecodable refuses its live state and recordLiveOperation permits the rebuild: one seed
+// update that holds what the write left in the fork - tree, every block id and anchor mark, and
+// the fork's margin records - and none of the items the document's earlier versions deleted. Those
+// deleted items are what take the live state past the decode cap. Each version an upload writes
+// deletes the items of the tree before it and adds the items of its own, and the live state keeps
+// both, so a document rewritten often enough refuses its next version whatever its size: a 12 KB
+// document of 4,096 paragraphs does at its 127th version
+// (TestAnUploadPastTheDecodeCapRebuildsTheDocument). The seed holds one version's items, which fit
+// wherever that version's text does, and RebuildTx refuses a seed that does not as too large to
+// store. It returns the seed and the version RebuildTx stores it at, which the record keeps as
+// the operation's update and version, so the write's version, its credit and its publish follow
+// as an append's do, and it seats the write on the fresh history (liveWrite.reseatRebuilt).
 //
 // It is a rebuild, so it first takes what a person's rebuild takes (holdRoomForRebuild), with
 // roomHeld as its test of this process and every live process required to answer: a room
@@ -39,9 +39,9 @@ const documentRebuiltCloseReason = "the document was rebuilt after this page loa
 // could not ask or that did not answer, and a live process of another build each refuse it. A
 // rebuild under an open room would leave that room serving the replaced history, whose edits no
 // store would then take. Such a refusal is still the decode cap's, ErrDocumentTooLarge, and says
-// what works next (uploadRebuildRefused). holdRoomForRebuild names the cases it does not fence: a
-// room that starts to load elsewhere after its process answered, and a member that no longer
-// counts as live hiding a live process that is no member. A fork the write read warm is
+// what works next (liveOperation.rebuildRefused). holdRoomForRebuild names the cases it does not
+// fence: a room that starts to load elsewhere after its process answered, and a member that no
+// longer counts as live hiding a live process that is no member. A fork the write read warm is
 // refused first: a room stood when the write read, which roomHeld finds too unless it has closed
 // since, so the cold check is a second guard.
 //
@@ -52,24 +52,22 @@ const documentRebuiltCloseReason = "the document was rebuilt after this page loa
 // again after it cannot hand the old history back (refuseRetiredClients).
 //
 // A rebuild deletes the document's stored edit history, which on the rebuild route only a person
-// may ask for. An upload's rebuild needs no person: the history it deletes holds nothing the upload
-// keeps, since the upload replaces every word of the document, and every saved version stays, as
-// do the block ids, anchors and margin records an append would have kept. api's rebuildArtifact
-// says on what that rests.
+// may ask for. This automatic rebuild needs no person: every saved version stays, as do the tree's
+// block ids, anchors and margin records. api's rebuildArtifact says on what that rests.
 func (s *Service) rebuildUpload(ctx context.Context, op *liveOperation, tree *pmdoc.Node) ([]byte, persistence.Version, error) {
 	artifactID := op.write.artifactID
 	if !op.write.cold {
-		return nil, 0, uploadRebuildRefused(roomOpenHere)
+		return nil, 0, op.rebuildRefused(roomOpenHere)
 	}
 	cause, err := s.holdRoomForRebuild(ctx, op.tx, artifactID, s.roomHeld, true)
 	if errors.Is(err, ErrDocumentLive) {
-		return nil, 0, uploadRebuildRefused(roomRebuilding)
+		return nil, 0, op.rebuildRefused(roomRebuilding)
 	}
 	if err != nil {
 		return nil, 0, err
 	}
 	if cause != "" {
-		return nil, 0, uploadRebuildRefused(cause)
+		return nil, 0, op.rebuildRefused(cause)
 	}
 	retired := op.fork.StateVector()
 	seed, err := encodeDocumentTreeHolding(tree, tree, op.fork.GetMap(marksMapName).Entries())
@@ -101,6 +99,17 @@ func (s *Service) rebuildUpload(ctx context.Context, op *liveOperation, tree *pm
 		return nil, 0, err
 	}
 	op.fork = fork
+	// kept for one release: decisions-step
+	if op.decisionsStep {
+		// A later write of the step's pass can still roll this rebuild back, so the step logs it
+		// once the pass has committed, or ended as a dry run (DecisionIssue.Rebuilt).
+		ledger := ledgerFrom(ctx)
+		ledger.stepRebuilt = append(ledger.stepRebuilt, RebuiltDocument{
+			Artifact: artifactID, RemovedUpdates: report.RemovedUpdates, RemovedSnapshots: report.RemovedSnapshots,
+			Head: report.Head, ReplacedHistoryClients: len(retired),
+		})
+		return seed, persistence.Version(report.Head), nil
+	}
 	s.log().Info("dispatch: an upload past the decode cap rebuilt its document's history",
 		"room", artifactID, "removed_updates", report.RemovedUpdates, "removed_snapshots", report.RemovedSnapshots,
 		"head", report.Head, "replaced_history_clients", len(retired))

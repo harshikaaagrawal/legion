@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"net"
 	"slices"
 	"testing"
 	"time"
@@ -12,19 +13,41 @@ import (
 	"github.com/sjawhar/envoy/internal/testwait"
 )
 
-// A session that LISTENs and then stops reading its socket holds a transaction open, with a
-// snapshot, for as long as its client does not read: each NOTIFY wakes its idle backend, which
-// starts a transaction to deliver the notifications (ProcessIncomingNotify, async.c) and blocks
-// writing them to the full socket inside it. pg_stat_activity shows that session idle, its
-// transaction start dated from its last statement, and the transaction is real: a concurrent
-// index build in its database waits for it (WaitForOlderSnapshots). So the census lists it among
-// its long transactions, as the census did before it skipped every idle session; skipping it hides
-// a session that holds a concurrent build of a pending migration until its lock_timeout.
+// A LISTEN backend starts a transaction with a snapshot to deliver notifications
+// (ProcessIncomingNotify, async.c). It can block writing them while pg_stat_activity
+// shows it idle and dates its transaction from its last statement. The batch must
+// exceed what the connection can buffer to keep that transaction open through the census.
+// A concurrent index build witnesses the real transaction (WaitForOlderSnapshots).
+// The census must list it. Skipping every idle session hides a session that holds
+// a concurrent build of a pending migration until its lock_timeout.
 func TestCensusListsAnIdleSessionHeldInATransactionByNotificationsItDoesNotRead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	store, url := migratedToOne(t)
-	listener, err := pgx.Connect(ctx, url)
+	config, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("configure the listener: %v", err)
+	}
+	dial := config.DialFunc
+	config.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		// A unix-socket connection has no TCP receive buffer to bound; its capacity is the sender's.
+		if tcp, ok := conn.(*net.TCPConn); ok {
+			// Pin this socket's receive buffer at the kernel's minimum (the request of 1 is
+			// clamped up) before LISTEN. An explicit size also stops the kernel growing it, so a
+			// client that never reads cannot absorb the batch in its own receive queue. This does
+			// not bound the sender's buffer or any intermediary.
+			if err := tcp.SetReadBuffer(1); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+		}
+		return conn, nil
+	}
+	listener, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		t.Fatalf("connect the listener: %v", err)
 	}
@@ -33,7 +56,7 @@ func TestCensusListsAnIdleSessionHeldInATransactionByNotificationsItDoesNotRead(
 		t.Fatalf("listen: %v", err)
 	}
 	pid := listener.PgConn().PID()
-	// The listener's client never reads again, so the notifications fill its socket.
+	// The listener's client never reads again, so notification delivery can block.
 	if _, err := store.Pool.Exec(ctx, "select pg_notify('census_flood', repeat('x', 7900) || i) from generate_series(1, 3000) i"); err != nil {
 		t.Fatalf("notify: %v", err)
 	}

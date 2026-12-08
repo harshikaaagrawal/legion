@@ -1,8 +1,9 @@
 Dispatch issue event logs, each file one answer of GET /api/v1/issues/<KEY>/events as
 dispatch.Client.EventsAfter hands it to the daemon: a list of events, each of which
 intake.DecodeDispatchEvent takes, as the files of testdata/dispatch-events are. They are read by
-resolved_decode_test.go here and by TestTheDispatchShapeReachesTheRecordFromBytes and
-TestAnOlderDispatchsPayloadPromotesNothing (internal/admit).
+resolved_decode_test.go and write_id_test.go here and by
+TestTheDispatchShapeReachesTheRecordFromBytes and TestAnOlderDispatchsPayloadPromotesNothing
+(internal/admit).
 
   acme-1549-after-0.json  captured from a real Dispatch on 2026-11-25, a release that sends
                           `priority` and no `resolved_priority`: issue.created, issue.updated,
@@ -34,6 +35,13 @@ TestAnOlderDispatchsPayloadPromotesNothing (internal/admit).
                           to 0 (`changed` holds `resolved_priority`), then ACME-7 detached from
                           OTHER-5 (`changed` holds `resolved_priority` and `priority_from`, both
                           now null).
+  write-id.json           captured on 2026-12-07 from a Dispatch built from the change that adds
+                          the marked status write (POST /api/v2/issues/{key}/status-writes):
+                          the log of ACME-1 from its first write on, the
+                          marked write's issue.updated to todo, whose issue carries `write_id`, a
+                          PATCH's issue.updated to in_progress, which carries none, and a comment
+                          after them. The build, the commands and the filter are in the header of
+                          resolved_decode_test.go.
 
 testdata/dispatch/issue-updated-resolved-only.json is the Envoy envelope of such an update, of
 CAPTURE-12, in the form of the other files there, for TestDecodeCapturedProducerEnvelopes. Its

@@ -180,7 +180,7 @@ const TOKEN_COLORS: Readonly<Partial<Record<string, classes.ColorPair>>> = {
   ...classes.THEME_COLORS,
   ...classes.PAGE_COLORS,
 };
-/** The tints a class names (`THEME_TINTS`, a translucent scrim) and the colour keywords: no
+/** The tints a class names (`THEME_TINTS`) and the colour keywords: no
  * swatch to read, and nothing a text is measured on. */
 const SWATCHLESS_COLOURS: ReadonlySet<string> = new Set([
   ...classes.THEME_TINTS,

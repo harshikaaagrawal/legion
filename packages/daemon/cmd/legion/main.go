@@ -284,7 +284,9 @@ func pluginsLine(cfg config.Config) string {
 // check at a merge, one naming its `default_steps` (defaultStepsLine), so an operator reads back
 // the steps an issue runs when its owner gives no plan, and, for a project whose
 // `watched_workflows` names entries, one naming each entry with the events it resolved to
-// (watchedWorkflowsLine); a project that names none prints no such line. Then one line per role
+// (watchedWorkflowsLine); a project that names none prints no such line. After them, where the
+// file sets `plan_guidance`, one line naming the path boot reads the owners' guidance from and who
+// carries it (planGuidanceLine); a file that sets none prints no such line. Then one line per role
 // the deployment defines in `roles`, in the file's order (roleLine): its type, its model, the
 // GitHub App it names and its prompt file, which the check reads as boot does
 // (config.ReadRolePrompt, through daemon.CheckStart). After them, one line per configured
@@ -357,6 +359,9 @@ func checkConfig(configPath string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, line)
 		}
 	}
+	if line, ok := planGuidanceLine(cfg); ok {
+		fmt.Fprintln(stdout, line)
+	}
 	for _, role := range cfg.Roles {
 		fmt.Fprintln(stdout, roleLine(role))
 	}
@@ -391,6 +396,17 @@ func checkConfig(configPath string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, pluginsLine(cfg))
 	}
 	return 0
+}
+
+// planGuidanceLine is the line `legion config check` prints for the owners' plan guidance:
+// the path boot reads it from, resolved against the file's directory, and that it reaches each
+// owner's system prompt and binds no plan. ok is false, and there is no line, while the file sets
+// no `plan_guidance`.
+func planGuidanceLine(cfg config.Config) (string, bool) {
+	if cfg.PlanGuidancePath == "" {
+		return "", false
+	}
+	return "plan_guidance: " + cfg.PlanGuidancePath + " — each owner's system prompt carries this guidance after its addressing; Legion requires none of it", true
 }
 
 // designGateSteps is the deployment's design-gate steps as the OK line names them: the step

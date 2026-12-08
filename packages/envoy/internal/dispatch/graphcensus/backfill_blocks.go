@@ -35,6 +35,15 @@ type blockRow struct {
 // A row a version write deleted after its batch was read is not written either
 // (writeBlockBatch), and is counted nowhere: it is no row of the database any more. A row whose
 // document is between a party graphstore.PartiesValue refuses is skipped (partiesRefused).
+//
+// A row of a document retired before the walk selects it (refs.DocumentRetired) is neither
+// written nor counted, as skipped or as remaining: a retired document takes no new version (docs'
+// retiredWriteRefusal) and keeps its rows as they stood when it was retired, so a run that leaves
+// them naming no node reads complete. The walk's selection leaves them out (BlockRowsStatement),
+// and the batch's read again under the owner locks decides what is written
+// (HeldBlockRowsStatement), so the batch writes nothing of a document retired while the run walks
+// either; a row of such a document the selection read may still be counted skipped, where a party
+// refuses it (partiesRefused).
 func backfillBlocks(ctx context.Context, database *store.Store, rule int) (KindBackfill, error) {
 	done := KindBackfill{Kind: refs.BlockNodeKind}
 	// The documents the run marked, each once however many of its batches marked it.
@@ -80,8 +89,9 @@ func backfillBlocks(ctx context.Context, database *store.Store, rule int) (KindB
 	}
 	done.Owed = int64(len(documents))
 	if err := database.Pool.QueryRow(ctx, `
-		select count(*) from document_blocks
-		where node_kind is null and octet_length(node_id) <= `+addressBound).Scan(&done.Remaining); err != nil {
+		select count(*) from document_blocks d
+		where d.node_kind is null and octet_length(d.node_id) <= `+addressBound+`
+		  and not `+refs.DocumentRetired(`d.artifact_id`)).Scan(&done.Remaining); err != nil {
 		return done, fmt.Errorf("count the blocks still naming no node: %w", err)
 	}
 	done.Complete = done.Remaining == 0
@@ -111,13 +121,24 @@ func readBlockRows(ctx context.Context, database *store.Store, after string) ([]
 }
 
 // BlockRowsStatement is readBlockRows' selection: at most $2 of the block rows naming no node
-// whose address fits the store's bound, past the address $1, in address order, each with its
-// document's ref_key, when it was written, the event that recorded the version it was last
-// written at, or $3, the store's sentinel, where none is found, and its document's project and
-// its conversation's session. The documents of the rows it selects are the ones the block batch
-// marks (writeBlockBatch), so it is one of the statements that decide what this build marks, and
-// it is named so the test that holds the marking rule to them reads it
-// (refs.BlockIndexMarkingRule).
+// whose address fits the store's bound and whose document is not retired (refs.DocumentRetired),
+// past the address $1, in address order, each with its document's ref_key, when it was written,
+// the event that recorded the version it was last written at, or $3, the store's sentinel, where
+// none is found, and its document's project and its conversation's session. The documents of the
+// rows it selects are the ones the block batch marks (writeBlockBatch), so it is one of the
+// statements that decide what this build marks, and it is named so the test that holds the
+// marking rule to them reads it (refs.BlockIndexMarkingRule).
+//
+// It leaves a retired document's rows out because the batch writes nothing of them: a walk that
+// listed them would take their documents' owner locks on every run only to read them retired.
+// The filter only spares the walk those rows and decides nothing: the selection reads before the
+// batch holds any owner lock, so a retirement can commit after it, and the batch's read again
+// under the locks (HeldBlockRowsStatement) is the one that leaves out a document retired
+// meanwhile. The clause probes artifact_retirements' primary key by each row's document, so each
+// batch still reads document_blocks_naming_no_node in its order, from the address $1 on
+// (TestTheBackfillsWalksReadOnlyTheirBatch). The documents it selects are those it selected before
+// less the retired ones, which take no new version, so the marking rule stays, with its digest
+// recorded anew (docs' markingStatementDigests).
 //
 // Each batch reads document_blocks_naming_no_node (migration 20261119020900) from the address $1
 // on: that index holds the rows this walk reads, keyed in its order, and its predicate is the
@@ -143,7 +164,7 @@ var BlockRowsStatement = `
 			from document_blocks d
 			join artifacts a on a.id = d.artifact_id
 			where d.node_kind is null and octet_length(d.node_id) <= ` + addressBound + `
-			  and d.node_id > $1
+			  and d.node_id > $1 and not ` + refs.DocumentRetired(`d.artifact_id`) + `
 			order by d.node_id
 			limit $2
 		),
@@ -172,10 +193,10 @@ var BlockRowsStatement = `
 	`
 
 // writeBlockBatch writes the nodes and in_document tuples of the rows of one batch that are
-// still there and still name no node, and names those nodes on the rows, in one transaction. It
-// answers the rows it wrote and how many tuples that wrote. The nodes go in before the
-// projection columns: the foreign key on (node_kind, node_address) is checked inside the
-// statement that writes them.
+// still there, still name no node and are rows of a document that is not retired, and names
+// those nodes on the rows, in one transaction. It answers the rows it wrote and how many tuples
+// that wrote. The nodes go in before the projection columns: the foreign key on (node_kind,
+// node_address) is checked inside the statement that writes them.
 //
 // The batch was read outside this transaction, so a version write may have changed or deleted
 // one of its blocks since, and a version write that deletes a block states its node gone
@@ -185,6 +206,14 @@ var BlockRowsStatement = `
 // them (heldBlockRows). A row a version write reached in between is either gone or names its
 // node already, and only the rows left are written: a node written for a deleted row would bring
 // the block back as a live node with an in_document tuple and no projection row.
+//
+// The same read again leaves out every row of a document that is retired by then
+// (HeldBlockRowsStatement), and that read is the one that decides: a retired document keeps its
+// rows as they stood, and the batch writes no node, tuple, projection column or mark of it.
+// docs' RetireDocument takes the document's owner lock too (lockArtifactOwner), the lock
+// lockBlockDocuments holds by then, so a retirement that committed while the batch waited for that
+// lock is read there, and none commits until this transaction ends. The batch's own read, before
+// the locks, decides nothing (BlockRowsStatement).
 //
 // The same transaction marks each document it wrote a block of, which is how the block's parent
 // is reached (Backfill): store_owed_at, the column migration 20261116221539 adds, which only this
@@ -280,10 +309,11 @@ var BlockBatchMarkStatement = `
 `
 
 // heldBlockRows reads again, under the locks lockBlockDocuments took, which rows of the batch
-// are still there and still name no node, locks each of them `for update` in key order, and
-// answers them in the batch's own order (HeldBlockRowsStatement). The rest of a row is what the
-// batch read: a row that still names no node has been written by no version since, because a
-// version names the node of every block it indexes (refs.IndexBlocks).
+// are still there, still name no node and are rows of a document that is not retired, locks each
+// of them `for update` in key order, and answers them in the batch's own order
+// (HeldBlockRowsStatement). The rest of a row is what the batch read: a row that still names no
+// node has been written by no version since, because a version names the node of every block it
+// indexes (refs.IndexBlocks).
 func heldBlockRows(ctx context.Context, tx pgx.Tx, batch []blockRow) ([]blockRow, error) {
 	artifacts := make([]string, 0, len(batch))
 	blockIDs := make([]string, 0, len(batch))
@@ -317,16 +347,25 @@ func heldBlockRows(ctx context.Context, tx pgx.Tx, batch []blockRow) ([]blockRow
 }
 
 // HeldBlockRowsStatement is heldBlockRows' read of the rows of a batch, the document of $1 and the
-// block of $2 beside it, that still name no node, each locked `for update`, in key order. The
-// documents of the rows it answers are the ones the block batch marks (BlockBatchMarkStatement),
-// so it is one of the statements that decide what this build marks, and it is named so the test
-// that holds the marking rule to them reads it (refs.BlockIndexMarkingRule).
-const HeldBlockRowsStatement = `
+// block of $2 beside it, that still name no node and whose document is not retired
+// (refs.DocumentRetired), each locked `for update`, in key order. The documents of the rows it
+// answers are the ones the block batch marks (BlockBatchMarkStatement), so it is one of the
+// statements that decide what this build marks, and it is named so the test that holds the
+// marking rule to them reads it (refs.BlockIndexMarkingRule).
+//
+// It is the read that decides whether the batch writes a retired document's rows, and it writes
+// none of them: a retired document keeps its rows as they stood when it was retired. It runs after
+// lockBlockDocuments took the documents' owner locks, the lock docs' RetireDocument takes
+// (lockArtifactOwner), in a statement of its own, whose snapshot is taken once those locks are
+// held: a retirement that committed before it is read, and one that has not waits for the batch's
+// transaction to end. The selection's own filter (BlockRowsStatement) was read before the locks,
+// so a document retired since passes it, and this read is what leaves it out.
+var HeldBlockRowsStatement = `
 		select d.artifact_id::text, d.block_id
 		from document_blocks d
 		join unnest($1::text[], $2::text[]) as b (artifact_id, block_id)
 			on d.artifact_id = b.artifact_id::uuid and d.block_id = b.block_id
-		where d.node_kind is null
+		where d.node_kind is null and not ` + refs.DocumentRetired(`d.artifact_id`) + `
 		order by d.artifact_id, d.block_id
 		for update of d
 	`

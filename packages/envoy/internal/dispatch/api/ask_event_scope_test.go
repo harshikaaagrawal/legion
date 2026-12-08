@@ -25,6 +25,8 @@ import (
 
 	"github.com/sjawhar/envoy/internal/dispatch/docs"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/modeltest"
+	"github.com/sjawhar/envoy/internal/dispatch/reviewer"
 	"github.com/sjawhar/envoy/internal/dispatch/store"
 )
 
@@ -70,7 +72,14 @@ const anchorsText = "# Anchors\n\nThe quiet harbor keeps the boats.\n\nThe first
 
 func newAskScopeFixture(t *testing.T) *askScopeFixture {
 	t.Helper()
-	handler, database, documents := blockAskHandlerWithDocuments(t)
+	// Rewrite's model answers every ask with an option set none of them holds, so a press of
+	// Rewrite runs (ask.rewriting) and fails (ask.rewrite_failed) on each shape alike.
+	stand := modeltest.New(t, modeltest.Rule{
+		Contains: rewriteMarker, Reply: modeltest.Reply{Text: rewriteJSON(t, rewriteBody, false, option("Ship it", "Release it today."))},
+	})
+	handler, database, documents := blockAskHandlerWithDocuments(t, func(input *DepsInput) {
+		input.RewriteDefine = NewRewriteDefine(RewriteDefineConfig{Model: standInModel(stand.URL), Rules: reviewer.DefaultRules})
+	})
 	issue := createInteractionIssue(t, handler, "SCOPE", "Each ask event names its map", "# Spec\n\nThe spec.\n")
 	awaitSettled(t, database, issue.PrimaryArtifactID)
 	owner := "/api/v1/issues/" + issue.Key
@@ -431,6 +440,19 @@ var askScopeScenarios = map[string]askScopeScenario{
 		}
 		return asks
 	}},
+	"the rewrite route": {producer: "api/ask_rewrite.go startAskRewrite, writeAskRewriteFailure", run: func(t *testing.T, f *askScopeFixture) map[byte]scopedAsk {
+		asks := f.everyShape(t)
+		for _, shape := range scopeShapes {
+			pressed := dispatchRequest(t, f.handler, http.MethodPost, "/api/v1/asks/"+asks[shape].id+"/rewrites", nil, "alice")
+			if pressed.Code != http.StatusAccepted {
+				t.Fatalf("rewrite the ask of shape (%c): status=%d body=%s", shape, pressed.Code, pressed.Body.String())
+			}
+		}
+		for _, shape := range scopeShapes {
+			waitAskRewrite(t, f.database, asks[shape].id, model.RewriteFailed)
+		}
+		return asks
+	}},
 	"a version of the anchor's document moves its quote": {producer: "docs/anchor_refresh.go anchorRefreshEvent", run: func(t *testing.T, f *askScopeFixture) map[byte]scopedAsk {
 		anchored := f.shapeAnchored(t, "first lantern burns")
 		both, _, _ := f.shapeBoth(t)
@@ -514,6 +536,7 @@ var scenarioOrder = []string{
 	"settlement restores a retracted answered block ask",
 	"the hand-on route",
 	"the follower routes",
+	"the rewrite route",
 	"a version of the anchor's document moves its quote",
 	"an approval request on an issue's document",
 	"an approval request on a project document",
@@ -585,6 +608,12 @@ var askScopeTable = map[string][5]askScopeCell{
 	},
 	"ask.follower_removed": {
 		driven("the follower routes"), driven("the follower routes"), driven("the follower routes"), driven("the follower routes"), driven("the follower routes"),
+	},
+	"ask.rewriting": {
+		driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"),
+	},
+	"ask.rewrite_failed": {
+		driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"), driven("the rewrite route"),
 	},
 }
 

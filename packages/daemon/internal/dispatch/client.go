@@ -428,6 +428,30 @@ func (c *HTTPClient) SetAcceptanceStatus(ctx context.Context, write AcceptanceWr
 	return response.issue(), nil
 }
 
+// SetStatusMarked writes the issue's status as SetStatusAt does, marked with writeID, through POST
+// /api/v2/issues/{key}/status-writes with the body {status, expected_sequence, write_id, actor}:
+// Dispatch writes the status as its PATCH does, fenced on issue.LastSeq, and stores writeID on the
+// write's own issue event (issue.updated, or issue.closed for done) and on no other. It goes
+// through Dispatch's keyed layer as SetAcceptanceStatus does, under statusWriteKey(writeID,
+// issue.LastSeq, keyRound), so its error, nil included, reads as a Verdict (VerdictOf) and a 2xx
+// that names no key back is an *Error whose verdict is Unsettled. It calls the /api/v2 path
+// because there a Dispatch that does not serve the route answers its router's own 404 NO_ROUTE
+// (NoRouteAtV2), a code no handler answers; under /api/v1 the router's code, NOT_FOUND, is a
+// handler's too.
+func (c *HTTPClient) SetStatusMarked(ctx context.Context, issue Issue, status, writeID string, keyRound int) (Issue, error) {
+	var response issueResponse
+	if err := c.requestKeyed(ctx, http.MethodPost, "/api/v2/issues/"+url.PathEscape(issue.Key)+"/status-writes",
+		statusWriteKey(writeID, issue.LastSeq, keyRound), markedStatusWrite{
+			Status:           status,
+			ExpectedSequence: issue.LastSeq,
+			WriteID:          writeID,
+			Actor:            c.actor(issue.Key),
+		}, &response); err != nil {
+		return Issue{}, err
+	}
+	return response.issue(), nil
+}
+
 // ReleaseClaim clears the issue's Dispatch claim through DELETE /api/v1/issues/{key}/claim, as
 // the daemon's own session. The actor body is required, not an extra: Dispatch's route decodes
 // the request and refuses one that carries no Content-Type: application/json, which request sets
@@ -969,9 +993,8 @@ func (c *HTTPClient) Reviews(ctx context.Context, artifactID string) ([]Review, 
 
 // DocumentVersion reads GET /api/v1/artifacts/{id}/versions/{number} and returns the markdown that
 // version of the document holds, as Dispatch stored it. A version the document does not have is
-// Dispatch's 404 (Missing). It reads a document's version alone (Artifact.Document): Dispatch
-// answers a version of an image or a file with its bytes, which are no answer this reads, so such
-// a read is an error and never an empty document.
+// Dispatch's 404 (Missing). It reads a document's version alone (Artifact.Document): a stored
+// file's version answers ErrStoredFile, never an empty document.
 func (c *HTTPClient) DocumentVersion(ctx context.Context, artifactID string, version int) (string, error) {
 	var response struct {
 		Markdown *string `json:"markdown"`
@@ -992,6 +1015,7 @@ func (c *HTTPClient) DocumentVersion(ctx context.Context, artifactID string, ver
 // its opening line and its closing fence. A Dispatch that answers no blocks key predates that read
 // and gives ErrNoBlocks. An answer for another version, or a block whose range is not a fenced
 // block of its markdown, is an error naming it; a refusal of Dispatch's passes through (Missing).
+// A stored file's version answers ErrStoredFile, never a plan with no blocks.
 func (c *HTTPClient) PlanDocument(ctx context.Context, artifactID string, version int) (DocumentVersion, error) {
 	if version < 1 {
 		return DocumentVersion{}, fmt.Errorf("read Dispatch document %s at version %d: a version is 1 or more", artifactID, version)
@@ -1124,9 +1148,9 @@ func (c *HTTPClient) request(ctx context.Context, method, path string, body, int
 // requestKeyed is request under key (IdempotencyKeyHeader), "" for none. A keyed answer's *Error
 // says whether it named the key back (Error.Echoed) and was replayed (Error.Replayed), and a 2xx
 // that names no key back is no answer of Dispatch's keyed layer: it is answered as such an *Error,
-// not decoded.
+// not decoded. Where into is not nil, a stored file's bytes answer ErrStoredFile (callKeyed).
 func (c *HTTPClient) requestKeyed(ctx context.Context, method, path, key string, body, into any) error {
-	payload, err := c.callKeyed(ctx, method, path, key, body)
+	payload, err := c.callKeyed(ctx, method, path, key, body, into != nil)
 	if err != nil {
 		return err
 	}
@@ -1144,13 +1168,15 @@ func (c *HTTPClient) requestKeyed(ctx context.Context, method, path, key string,
 // own body beside it for a caller that reads more of it than its code (UploadArtifactOver), or a
 // failure of the transport, with no body.
 func (c *HTTPClient) call(ctx context.Context, method, path string, body any) ([]byte, error) {
-	return c.callKeyed(ctx, method, path, "", body)
+	return c.callKeyed(ctx, method, path, "", body, false)
 }
 
 // callKeyed is call under key (IdempotencyKeyHeader), "" for none. A refusal of a keyed request
 // says whether it named the key back (Error.Echoed) and was replayed (Error.Replayed), beside its
 // body as call answers it, and a 2xx that names no key back is answered as an *Error with no body.
-func (c *HTTPClient) callKeyed(ctx context.Context, method, path, key string, body any) ([]byte, error) {
+// decoded says the caller decodes a 2xx's body as Dispatch's JSON (requestKeyed): a stored file's
+// bytes then answer ErrStoredFile. call reads every 2xx as it came.
+func (c *HTTPClient) callKeyed(ctx context.Context, method, path, key string, body any, decoded bool) ([]byte, error) {
 	bounded, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
@@ -1185,12 +1211,19 @@ func (c *HTTPClient) callKeyed(ctx context.Context, method, path, key string, bo
 		return nil, fmt.Errorf("call Dispatch %s %s: %w", method, path, transportFailure(redact.RequestError(dispatchServer, route, err)))
 	}
 	defer response.Body.Close()
+	echoed := key != "" && response.Header.Get(IdempotencyKeyHeader) == key
+	replayed := strings.TrimSpace(response.Header.Get(IdempotencyReplayedHeader)) == "?1"
+	// Dispatch names every stored file version's bytes an attachment (serveFileVersion), whatever
+	// their type, and none of its JSON answers, so the header and never the body tells a file
+	// saved as JSON from Dispatch's answer. A keyed 2xx that names no key back keeps its own answer
+	// below, as it is decoded by nobody.
+	if decoded && response.StatusCode/100 == 2 && (key == "" || echoed) && attachment(response.Header) {
+		return nil, fmt.Errorf("read Dispatch %s %s (%s): %w", method, path, response.Status, ErrStoredFile)
+	}
 	payload, err := io.ReadAll(response.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read Dispatch %s %s: %w", method, path, transportFailure(redact.RequestError(dispatchServer, route, err)))
 	}
-	echoed := key != "" && response.Header.Get(IdempotencyKeyHeader) == key
-	replayed := strings.TrimSpace(response.Header.Get(IdempotencyReplayedHeader)) == "?1"
 	if response.StatusCode/100 != 2 {
 		refusal := dispatchError(response.StatusCode, response.Status, payload)
 		refusal.Echoed, refusal.Replayed = echoed, replayed
@@ -1200,6 +1233,22 @@ func (c *HTTPClient) callKeyed(ctx context.Context, method, path, key string, bo
 		return nil, &Error{Status: response.StatusCode, Message: fmt.Sprintf("Dispatch's %s answer named no key back, so it is no answer of the keyed layer", response.Status), Replayed: replayed}
 	}
 	return payload, nil
+}
+
+// ErrStoredFile is a read of Dispatch's JSON that Dispatch answered with a stored file's bytes: a
+// 2xx whose Content-Disposition names an attachment (callKeyed). Dispatch serves every version of a
+// file or an image that way, whatever its type, and so each version a document keeps from the file
+// it was before a Markdown upload under its name made it one. DocumentVersion and PlanDocument
+// answer it for such a version, never an empty document or a plan with no blocks. Reading the
+// version again answers it again: only a version written as Markdown holds a document's text.
+var ErrStoredFile = errors.New("the answer is a stored file's bytes (Content-Disposition: attachment), not Dispatch's JSON")
+
+// attachment reports whether header's Content-Disposition names the disposition type attachment,
+// with or without parameters and in any letter case (RFC 6266), as envoy-client's isAttachment
+// reads it.
+func attachment(header http.Header) bool {
+	disposition, _, _ := strings.Cut(header.Get("Content-Disposition"), ";")
+	return strings.EqualFold(strings.TrimSpace(disposition), "attachment")
 }
 
 // TransportRefusal reports whether err, anywhere in its chain, is a failure of Dispatch's transport

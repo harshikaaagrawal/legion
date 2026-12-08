@@ -1305,11 +1305,12 @@ func namedVersionByTheAgent(t *testing.T, service *Service, artifactID, summary 
 }
 
 // A carry names the version the approval it carries stands for only where that approval is itself
-// a carry in the shape Dispatch writes one (approvalOrigin): a reason in the carried opening,
-// naming a version before its own at which the same person approved the document. Alice approves
-// a version with a reason of her own that opens as a carried reason does, naming a version past
-// any the document holds, a version before hers that nobody approved, or one only bob approved;
-// the next version, which drops the answer's selection, carries her approval naming the version she
+// a carry, as its row records (carries_version, approvalOrigin), never by the words of its reason.
+// Alice approves a version with a reason of her own that opens as a carried reason does, naming a
+// version past any the document holds, a version before hers that nobody approved, or one only bob
+// approved, through an insert that names no carries_version, as the release before's does, so the
+// rule of migration 20261130181700 fills it, and none of these reasons is a carry by that rule; the
+// next version, which drops the answer's selection, carries her approval naming the version she
 // approved, not the one her words name.
 func TestACarriedReasonAPersonWroteNamesNoVersionTheyDidNotApprove(t *testing.T) {
 	t.Parallel()
@@ -1386,40 +1387,6 @@ func TestARestoreOfACarriedVersionNamesTheVersionWhoseTextItHolds(t *testing.T) 
 	want := fmt.Sprintf("Carried forward from the approval of version %d: this version's text is version %d's, unchanged, which that approval was carried to.", approved, dropped)
 	if reason := approvedReasonAt(t, service, artifactID, restored); reason != want {
 		t.Fatalf("the review carried to version %d reads %q, want %q", restored, reason, want)
-	}
-}
-
-// CarriedFromVersion reads the version out of the sentence each carry writes, over those very
-// sentences, and reports nothing for a reason a person wrote. It is driven from
-// carriedReasonPrefix, restoreReason and restoreCarriedReason themselves, so a change to any of
-// them that the parser no longer reads fails here rather than leaving every carried review to
-// read as a person's own.
-func TestCarriedFromVersionReadsTheVersionEachCarrysReasonNames(t *testing.T) {
-	t.Parallel()
-	carry := func(version int) string {
-		return fmt.Sprintf(carriedReasonPrefix, version) + readingCase.change + carriedReasonEnd
-	}
-	for _, test := range []struct {
-		name    string
-		reason  string
-		version int
-		carried bool
-	}{
-		{name: "a carry case's sentence", reason: carry(2), version: 2, carried: true},
-		{name: "the restore's sentence", reason: fmt.Sprintf(restoreReason, 11), version: 11, carried: true},
-		{name: "the restore of a carried version's sentence", reason: fmt.Sprintf(restoreCarriedReason, 3, 7), version: 3, carried: true},
-		{name: "a reviewer's own reason", reason: "The rollback path is named."},
-		{name: "no reason at all", reason: ""},
-		{name: "the prefix with no version after it", reason: CarriedReviewReasonPrefix + ": unchanged."},
-		{name: "the prefix later in the reason", reason: "Not " + carry(2)},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			version, carried := CarriedFromVersion(test.reason)
-			if carried != test.carried || version != test.version {
-				t.Fatalf("CarriedFromVersion(%q) = %d, %t; want %d, %t",
-					test.reason, version, carried, test.version, test.carried)
-			}
-		})
 	}
 }
 

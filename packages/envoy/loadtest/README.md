@@ -4051,7 +4051,11 @@ cluster's own token issuer is out of their reach. The copy has an issuer of its 
   A send that did not run (an API server error, kubectl's own time-out, curl's exit 7 or 28) is made
   again the same way. Any other answer stops `up` and names it: 401 is a token the listener did not
   verify, 403 is another principal. A listener whose Deployment names no
-  `ENVOY_DISPATCH_PRINCIPAL` takes no mark from anyone, and `up` says it checks nothing.
+  `ENVOY_DISPATCH_PRINCIPAL` takes a send's source dispatch from no one, so it refuses every send
+  Dispatch makes, and Dispatch sends no direct message through its send route; a message to a
+  session that no store of the listener knows still goes, since Dispatch publishes it on the
+  session's subject itself (`queueForUnknownSession`). `up` stops there, naming the setting and
+  why, and makes no send.
 - A run that a `cluster.sh` from before this issuer started keeps the cluster's https issuer in its
   `state.json`, and no `oidc_key` or account token, so its manifests no longer render. `db-size` and
   `redeploy` refuse it before they change anything; take it `down` and start it `up` again.

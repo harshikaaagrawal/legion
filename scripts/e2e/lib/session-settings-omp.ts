@@ -2,6 +2,7 @@
 // one process per `Omp`, its RPC requests by id, and what an `/effort` prompt prints.
 import { appendFileSync, readFileSync } from "node:fs";
 import type { FileSink, Subprocess } from "bun";
+import { ownGroup } from "./own-group";
 import { fail, type Rig, sleep, until } from "./session-settings-common";
 
 /** The run's mark, LEGION_E2E_RUN, which dispatch-session-settings.sh exports before it starts
@@ -122,7 +123,11 @@ export class Omp {
       PI_CODING_AGENT_DIR: rig.agentDir,
       TMPDIR: rig.tmp,
     };
-    this.#proc = Bun.spawn([rig.omp, ...argv], {
+    // A process group of its own (ownGroup, lib/own-group.ts): a check stops this process with
+    // SIGSTOP and the rig's cleanup stops it before it ends it, and a stopped member of the rig's
+    // own group hangs up the rig and its callers where that group is orphaned, as in a Legion pod.
+    // perl execs Oh My Pi in place, so the pid is Oh My Pi's own.
+    this.#proc = Bun.spawn(ownGroup([rig.omp, ...argv]), {
       cwd: rig.sessionCwd,
       env,
       stderr: Bun.file(`${rig.evidence}/logs/omp-${label}.stderr.log`),

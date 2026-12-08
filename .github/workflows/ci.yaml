@@ -84,12 +84,7 @@ jobs:
     if: ${{ !github.event.pull_request.draft && (github.event_name != 'merge_group' || github.run_attempt == '1') }}
     # why: .github/ci-notes/ci.md#why-changes-pr-title-cancel-started-and-ci-ok-run-on-arm64
     runs-on: ubuntu-24.04-arm
-    # Above the sum of its steps' own timeouts, 39 minutes: the filter generation's 9
-    # (ci-filters-generate.sh stops this tree's run at 300 s and kills it 15 s later, and bounds the
-    # base's fetch at 65 s and its install at 125 s, so it ends within 505 s), 3 each for the two
-    # cache restores, the checkout, the Go install, Bun's setup and install, the merge base, the
-    # upload and the paths filter, and 1 each for the ref, the scope and the statement of what
-    # decided each slow suite.
+    # why: .github/ci-notes/ci.md#the-changes-jobs-timeout
     timeout-minutes: 40
     outputs:
       # why, for each output below with a `lane:` term: .github/ci-notes/ci.md#how-a-slow-suite-is-held-back-on-a-pull-request
@@ -118,6 +113,8 @@ jobs:
       worker_image: ${{ steps.scope.outputs.every_job && 'true' || steps.filter.outputs.worker_image }}
       # why: .github/ci-notes/ci.md#why-the-browser-images-build-carries-no-label-term
       browser_image: ${{ steps.scope.outputs.every_job && 'true' || steps.filter.outputs.browser_image }}
+      # why: .github/ci-notes/ci.md#why-the-pgvector-textsearch-image-build-has-its-own-filter
+      pgvector_textsearch_image: ${{ steps.scope.outputs.every_job && 'true' || steps.filter.outputs.pgvector_textsearch_image }}
       # why: .github/ci-notes/ci.md#the-merge-window-workers-image-is-built-on-every-change-to-what-it-builds-from
       merge_window_image: ${{ steps.scope.outputs.every_job && 'true' || steps.filter.outputs.merge_window_image }}
       contracts: ${{ steps.scope.outputs.every_job && 'true' || steps.filter.outputs.contracts }}
@@ -985,9 +982,9 @@ jobs:
   browser-image:
     needs: changes
     if: needs.changes.outputs.browser_image == 'true' && (github.event_name != 'merge_group' || github.run_attempt == '1')
-    uses: ./.github/workflows/browser-image.yaml
+    uses: ./.github/workflows/ci-image-build.yaml
     # why: .github/ci-notes/ci.md#why-the-browser-image-job-grants-every-scope-the-called-workflow-declares
-    permissions:
+    permissions: &image-build
       contents: read
       packages: write
       actions: read
@@ -995,6 +992,22 @@ jobs:
       id-token: write
       attestations: write
     with:
+      dockerfile: .github/docker/browser.Dockerfile
+      context: .github/docker
+      job: browser-image
+      ci-ok-changes: ${{ toJSON(needs.changes) }}
+
+  # why: .github/ci-notes/ci.md#why-the-pgvector-textsearch-image-build-has-its-own-filter
+  pgvector-textsearch-image:
+    needs: changes
+    if: needs.changes.outputs.pgvector_textsearch_image == 'true' && (github.event_name != 'merge_group' || github.run_attempt == '1')
+    uses: ./.github/workflows/ci-image-build.yaml
+    # why: .github/ci-notes/ci.md#why-the-browser-image-job-grants-every-scope-the-called-workflow-declares
+    permissions: *image-build
+    with:
+      dockerfile: .github/pgvector-textsearch/pgvector-textsearch.Dockerfile
+      context: .github/pgvector-textsearch
+      job: pgvector-textsearch-image
       ci-ok-changes: ${{ toJSON(needs.changes) }}
 
   # why: .github/ci-notes/ci.md#the-merge-window-workers-image-is-built-on-every-change-to-what-it-builds-from
@@ -1173,6 +1186,7 @@ jobs:
       - proof-sdk-offline
       - worker-image
       - browser-image
+      - pgvector-textsearch-image
       - merge-window-image
     if: ${{ always() }}
     # arm64, as .github/ci-notes/ci.md#why-changes-pr-title-cancel-started-and-ci-ok-run-on-arm64 says.

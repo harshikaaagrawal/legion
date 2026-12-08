@@ -562,12 +562,12 @@ listener_up() {
 
 # start_listener starts dev-oidc-issuer, the stand-in for Dispatch's service-account token issuer,
 # then the listener verifying its tokens. Dispatch presents the token the issuer writes and keeps
-# fresh (ISSUER_TOKEN_FILE) as its identity at the listener, the one the listener takes a send's
-# role mark from (ENVOY_DISPATCH_PRINCIPAL): without it Dispatch refuses every send for a `role:`
-# route, which the replay's role-routed issues make. The issuer serves a port the kernel picks,
-# which only the listener reads, and is stopped and started with it (stack.sh stop listener stops
-# both); its key lives in its memory, so a listener verifies only the tokens of the issuer started
-# beside it, and Dispatch reads the token file at each call.
+# fresh (ISSUER_TOKEN_FILE) as its identity at the listener, the one the listener takes every
+# send's source dispatch and a send's role mark from (ENVOY_DISPATCH_PRINCIPAL): without it
+# Dispatch refuses every send before it calls the listener. The issuer serves a port the kernel
+# picks, which only the listener reads, and is stopped and started with it (stack.sh stop listener
+# stops both); its key lives in its memory, so a listener verifies only the tokens of the issuer
+# started beside it, and Dispatch reads the token file at each call.
 ISSUER_AUDIENCE=envoy-listener-loadtest
 ISSUER_PRINCIPAL=system:serviceaccount:loadtest:dispatch
 issuer_url() { grep -o 'issuer listening url=[^ ]*' "$LOGS/issuer.out" | tail -n1 | cut -d= -f2-; }

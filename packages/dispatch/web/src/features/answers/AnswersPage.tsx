@@ -28,8 +28,10 @@ import { EditedMark } from "../refs/PostMarks";
 import { postDeletion } from "../refs/post-marks";
 import { Timestamp } from "../refs/Timestamp";
 import { textSourceOf } from "../refs/text-references";
+import { useKeymapScope } from "../shell/keymap";
 import { focusOnDocument } from "../shell/roving";
 import { useDocumentTitle } from "../shell/useDocumentTitle";
+import { useSelectionBarKeys } from "../threads/quote-reply";
 
 const PAGE_SIZE = 50;
 
@@ -208,6 +210,10 @@ function AnswerRow({
  *  causes, which puts the new answer at the top and marks the old row "Changed since". */
 export function AnswersPage(): ReactNode {
   useDocumentTitle("Answered by you · Dispatch");
+  // The selection bar's keys over the card a Change answer opens, which offers Quote reply and
+  // Define on its question (`threads/quote-reply.ts`) wherever the focus is.
+  useKeymapScope("answers");
+  useSelectionBarKeys("answers");
   const [changing, setChanging] = useState<{ askId: string; takeFocus: () => boolean } | null>(
     null
   );

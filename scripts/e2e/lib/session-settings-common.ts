@@ -13,7 +13,6 @@ export interface Rig {
   /** The two models the caller's keys serve: the profile's default and fallback target first. */
   readonly models: readonly [string, string];
   readonly plugin: string;
-  readonly releasedPlugin: string;
   readonly home: string;
   readonly agentDir: string;
   readonly sessionCwd: string;

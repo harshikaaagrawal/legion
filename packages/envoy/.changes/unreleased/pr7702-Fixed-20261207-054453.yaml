@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  Document change sets no longer compare a stored file version as empty Markdown. Both requested
+  versions are checked for existence first. A byte version is refused as NOT_DOCUMENT, while a
+  version with no recorded text, bytes or hash keeps the numbered reader's missing-byte or
+  unconfigured-store refusal. A real empty Markdown version remains valid.
+time: 2026-12-07T05:44:53Z
+custom:
+  Issue: pr7702

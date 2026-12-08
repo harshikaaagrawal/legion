@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """The read-only Dispatch client the search-measure scripts share.
 
-Every call here is a GET. The server is DISPATCH_URL and the bearer is the trimmed contents of
-the file DISPATCH_TOKEN_FILE names (DISPATCH_TOKEN is read when the file is not set), so no URL
-and no token is ever written into this repository.
+Every call here is a GET, to the server the caller names or else DISPATCH_URL, by one of two
+routes, so no URL and no token is ever written into this repository:
+
+- Through `dispatch proxy` (`dispatch proxy --help`): where DISPATCH_PROXY_SOCKET is set, the
+  caller names no token, and the server is DISPATCH_URL, each GET goes to that unix socket with no
+  bearer, and the proxy sends it to the session's Dispatch with the session's broker token.
+- With a bearer, in every other case: the token the caller names, else the trimmed contents of
+  the file DISPATCH_TOKEN_FILE names (DISPATCH_TOKEN is read when the file is not set). A server
+  other than DISPATCH_URL is always read this way, since the proxy sends to the session's
+  Dispatch alone.
 """
 
+import http.client
+import io
 import json
 import os
 import queue
+import socket
 import sys
 import threading
 import time
@@ -53,14 +63,35 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
         return redirect
 
 
+class _ProxyConnection(http.client.HTTPConnection):
+    """A connection to `dispatch proxy`'s unix socket. The proxy reads no host, so the Host
+    header names "dispatch", as `dispatch proxy --help` writes it."""
+
+    def __init__(self, socket_path, timeout):
+        super().__init__("dispatch", timeout=timeout)
+        self.socket_path = socket_path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
 class ReadOnlyDispatch:
 
     def __init__(self, base=None, token=None, timeout=120.0, user_agent=None):
-        base = base or os.environ.get("DISPATCH_URL")
+        dispatch_url = os.environ.get("DISPATCH_URL")
+        base = base or dispatch_url
         if not base:
             raise RuntimeError("DISPATCH_URL is required")
         self.base = base.rstrip("/")
-        self.token = token or _token()
+        proxy_socket = os.environ.get("DISPATCH_PROXY_SOCKET")
+        if not token and proxy_socket and dispatch_url and self.base == dispatch_url.rstrip("/"):
+            # The proxy sends to the session's Dispatch alone, so any other server is read with a
+            # bearer, and so is this one when the caller names a token.
+            self.proxy_socket, self.token = proxy_socket, None
+        else:
+            self.proxy_socket, self.token = None, token or _token()
         self.timeout = timeout
         self.user_agent = user_agent
         self.opener = urllib.request.build_opener(_SameOriginRedirect())
@@ -72,20 +103,16 @@ class ReadOnlyDispatch:
         return self._get(path, tries, lambda answer: answer.read())
 
     def _get(self, path, tries, decode):
-        url = self.base + path
         last, status = None, None
         headers = {}
         if self.user_agent is not None:
             headers["User-Agent"] = self.user_agent
+        send = self._send_proxied if self.proxy_socket else self._send
         for attempt in range(tries):
             if attempt:
                 time.sleep(1.0 * attempt)
-            request = urllib.request.Request(url, headers=headers, method="GET")
-            # urllib does not copy unredirected headers into a new request.
-            request.add_unredirected_header("Authorization", "Bearer " + self.token)
             try:
-                with self.opener.open(request, timeout=self.timeout) as answer:
-                    return decode(answer)
+                return send(path, headers, decode)
             except DispatchRefused:
                 raise
             except urllib.error.HTTPError as error:
@@ -96,6 +123,32 @@ class ReadOnlyDispatch:
             except Exception as error:  # noqa: BLE001 - a transport error is worth another try
                 last, status = repr(error), None
         raise DispatchUnanswered(path, status, last)
+
+    def _send(self, path, headers, decode):
+        request = urllib.request.Request(self.base + path, headers=headers, method="GET")
+        # urllib does not copy unredirected headers into a new request.
+        request.add_unredirected_header("Authorization", "Bearer " + self.token)
+        with self.opener.open(request, timeout=self.timeout) as answer:
+            return decode(answer)
+
+    def _send_proxied(self, path, headers, decode):
+        """One GET through `dispatch proxy`'s socket, which adds the session's broker token.
+
+        The proxy follows no redirect, and a redirect is not a 200 answer. Any answer that is not
+        2xx raises as urllib's opener raises one, so both routes share _get's rule for what is
+        refused and what is tried again.
+        """
+        connection = _ProxyConnection(self.proxy_socket, self.timeout)
+        try:
+            connection.request("GET", path, headers=headers)
+            answer = connection.getresponse()
+            if 200 <= answer.status < 300:
+                return decode(answer)
+            body = answer.read()
+        finally:
+            connection.close()
+        raise urllib.error.HTTPError(self.base + path, answer.status, answer.reason, answer.headers,
+                                     io.BytesIO(body))
 
 
 class DispatchRefused(Exception):

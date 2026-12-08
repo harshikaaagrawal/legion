@@ -583,7 +583,7 @@ func TestTheRouteRecordsWindowFacts(t *testing.T) {
 			`{"kind":"checks","repo":"acme/widgets","number":"7","sha":"h1","failed":{"checks":["ci-ok"]}}`,
 			`{"kind":"merge_group","action":"checks_requested","repo":"acme/widgets","head_sha":"group","head_ref":"queue","base_sha":"base"}`,
 		} {
-			if handled, err := in.route(ctx, nil, payload); err != nil || handled {
+			if handled, err := in.route(ctx, nil, &contracts.Envelope{Payload: payload}); err != nil || handled {
 				t.Fatalf("route(%s) with window repositories %v = %t, %v; want not handled and no error", payload, repos, handled, err)
 			}
 		}
@@ -607,7 +607,7 @@ func TestAFailedWindowWriteIsLoggedNotReturned(t *testing.T) {
 	pool, ctx := deliveryTestPool(t)
 	logs := captureIntakeLogs(t)
 	in := &Intake{pool: pool, attributor: unrenamed(), windowRepos: []string{"acme/widgets"}, heldDurable: heldDurable{tuning: tuningFor(t)}}
-	if handled, err := in.route(ctx, nil, `{"kind":"review","action":"submitted","repo":"acme/widgets","number":"7","state":"approved","author":"alice"}`); err != nil || handled {
+	if handled, err := in.route(ctx, nil, &contracts.Envelope{Payload: `{"kind":"review","action":"submitted","repo":"acme/widgets","number":"7","state":"approved","author":"alice"}`}); err != nil || handled {
 		t.Fatalf("route of a review the window cannot record = %t, %v; want not handled and no error", handled, err)
 	}
 	var logged []map[string]any

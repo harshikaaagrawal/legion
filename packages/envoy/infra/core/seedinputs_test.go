@@ -30,6 +30,7 @@ func listenerEnv(c core.ListenerConfig, urls ...string) (string, error) {
 // or the environment a watchdog writes as root. Each row's clean value, in the same place, is
 // accepted and reaches that output.
 func TestASeedInAnInputIsRefusedUnechoed(t *testing.T) {
+	t.Parallel()
 	const path = "/tmp/nats-server.conf"
 	const url = "nats://127.0.0.1:4222"
 	render := func(edit func(*core.Authorization)) (string, error) {
@@ -163,6 +164,7 @@ func TestASeedInAnInputIsRefusedUnechoed(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			out, err := row.call(readmeSeed)
 			require.False(t, shown(out), "the seed was rendered")
 			if err != nil {

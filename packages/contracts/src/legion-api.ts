@@ -3012,9 +3012,11 @@ export function legionPlanRatingLoneField(
 /** `api.HandoffCompleteRequest`, the observation one worker reports to the workflow: a phase
  * completion, a production check's look report when `checkOpenedAt` names the check, or the
  * report of the retro Legion runs after an issue's close. `checkOpenedAt` selects the check
- * report; without it, the claim's retro takes its own route. Otherwise the call is a phase
- * completion, which the daemon refuses with `CHECK_LOOK_NOT_SERVED` in `done`, or in
- * `verifying` while the claim serves a look, even if the request includes a commit.
+ * report; without it, the claim's retro takes its own route, but for a call with no
+ * `planRating` and no `planReason` once that retro's report is recorded, which is no report of
+ * it. Otherwise the call is a phase completion, which the daemon refuses with
+ * `CHECK_LOOK_NOT_SERVED` in `done`, or in `verifying` while the claim serves a look, even if the
+ * request includes a commit.
  * A file-backed phase (planning, implementing, testing, reviewing) ends with a handoff record on
  * the Dispatch issue, which the worker writes with `dispatch handoff-write` under its own session;
  * its completion names it, `handoffId` and `handoffVersion`, which the daemon reads back from
@@ -3064,8 +3066,10 @@ export function legionPlanRatingLoneField(
  * issue stands in `merging` or is held from it, and a `commit`, `handoffId` and `handoffVersion`
  * in it, which a plugin of the release before sends, are taken and ignored. The daemon takes each
  * from the retro's own agent while that retro is open
- * (`RETRO_AGENT_MISMATCH`, `RETRO_NOT_OPEN`), and answers a completion of a `done` issue that
- * names no check with `checkOpenedAt` from a session working no retro after its close
+ * (`RETRO_AGENT_MISMATCH`, `RETRO_NOT_OPEN`), answers that agent's rated report sent again once
+ * its report is recorded `HANDOFF_ALREADY_RECORDED`, and answers a completion of a `done` issue
+ * that names no check with `checkOpenedAt` from a session working no retro after its close, or
+ * from the retro's agent with no rating once that retro's report is recorded,
  * `CHECK_LOOK_NOT_SERVED`. */
 export const LegionHandoffCompleteRequest = z
   .strictObject({

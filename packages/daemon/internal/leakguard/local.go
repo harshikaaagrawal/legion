@@ -422,10 +422,11 @@ var knownGitNames = []string{
 	"GIT_SSH_COMMAND", "GIT_SSH",
 	// Whether git checks an https server's certificate: on 2026-11-28 c10's tenth case set it for
 	// its https_proxy row, whose proxy answered with a certificate of the test's own (measured
-	// through the guard). It names no destination. The guard's gits that inherit it, the read of
-	// what the destination holds among them (heldReadInherits), check the server's certificate,
-	// or leave it unchecked, as the push does; the visibility read with no credential drops it
-	// (lsRemoteInherits), so that read always checks the certificate.
+	// through the guard). It names no destination. The guard's gits that inherit it check the
+	// server's certificate, or leave it unchecked, as the push does; the read of what the
+	// destination holds drops it with every trust store (heldReadInherits), and the visibility
+	// read with no credential drops it (lsRemoteInherits), so both reads always check the
+	// certificate.
 	"GIT_SSL_NO_VERIFY",
 }
 

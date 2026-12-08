@@ -318,7 +318,8 @@ test("on a phone an opened item's card body starts within 56 px of the top, unde
     await expect(view.getByRole("checkbox", { name: /^Select / })).toHaveCount(0);
     await assertPageFits(page);
 
-    // An urgent question's body starts as high, and its urgency appears in the strip.
+    // An urgent question's body starts as high. Its urgency is its card's coloured edge and the
+    // card's name, and no word in the strip.
     await selectRow(page, seed.longId);
     const longCard = view.getByTestId(`ask-${seed.longId}`);
     const longWords = longCard.getByText(seed.longFirstLine);
@@ -330,7 +331,9 @@ test("on a phone an opened item's card body starts within 56 px of the top, unde
     numbers.urgentQuestionBodyTop = await bodyTop(longCard);
     expect.soft(numbers.urgentQuestionBodyTop).toBeLessThanOrEqual(CONTENT_STARTS_BY);
     const strip = view.locator("[data-inbox-reading-bar]");
-    await expect(strip).toContainText("HIGH");
+    await expect(strip).toBeVisible();
+    await expect(strip).not.toContainText("HIGH");
+    await expect(view.getByTestId(`ask-${seed.longId}`)).toHaveAccessibleName("Urgency: High");
     const stripEdges = await edges(strip);
     numbers.stripHeight = stripEdges.bottom - stripEdges.top;
     expect(numbers.stripHeight).toBeLessThanOrEqual(FROZEN_AT_MOST);

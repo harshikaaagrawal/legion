@@ -45,7 +45,8 @@ func (m *metadataServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// sendStand is a listener stand-in recording each send's Authorization and role mark.
+// sendStand is a listener stand-in recording each call's route, Authorization and role mark. It
+// answers a send as one the stream stored, and a read (a GET) with the registry's record of s1.
 type sendStand struct {
 	mu    sync.Mutex
 	calls []identityCall
@@ -55,8 +56,12 @@ func (s *sendStand) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	s.mu.Lock()
-	s.calls = append(s.calls, identityCall{authorization: r.Header.Get("Authorization"), role: body["role"]})
+	s.calls = append(s.calls, identityCall{route: r.Method + " " + r.URL.Path, authorization: r.Header.Get("Authorization"), role: body["role"]})
 	s.mu.Unlock()
+	if r.Method == http.MethodGet {
+		_, _ = w.Write([]byte(`{"session_id":"s1","title":"worker","state":"live","last_seen":1}`))
+		return
+	}
 	_, _ = w.Write([]byte(`{"event_id":"envelope-1","recipient":"s1","state":"connected"}`))
 }
 
@@ -72,16 +77,15 @@ func (s *sendStand) taken() []identityCall {
 // metadata server mints an identity token for the listener's audience, which Dispatch keeps until
 // shortly before its own exp, and a send for a role is made on it, marked. A metadata server that
 // does not answer at a call fails that call as ErrAccountToken, which the delivery tries again,
-// never as ErrNoListenerIdentity and never on the shared token; a send with no role mark - the control -
-// is made on the shared token. Whether the machine has a metadata server at all is decided at
-// Dispatch's start (CheckGoogleIdentity): a machine with none refuses to start, naming the
-// setting, and one with a metadata server starts.
+// never as ErrNoListenerIdentity and never on the shared token; a read - the control - is made on
+// the shared token. Whether the machine has a metadata server at all is decided at Dispatch's start
+// (CheckGoogleIdentity): a machine with none refuses to start, naming the setting, and one with a
+// metadata server starts.
 func TestDispatchsGoogleIdentityMarksARoleSendAndFailsClosedWithoutOne(t *testing.T) {
 	stand := &sendStand{}
 	listener := httptest.NewServer(http.HandlerFunc(stand.serve))
 	defer listener.Close()
 	marked := SendInput{TargetSession: "s1", Message: "m", IdempotencyKey: "k", Role: "reviewer"}
-	unmarked := SendInput{TargetSession: "s1", Message: "m", IdempotencyKey: "k"}
 
 	t.Run("a machine with a metadata server: the send for a role is made on the minted token, marked, and the token is kept", func(t *testing.T) {
 		metadata := &metadataServer{token: accountToken(t, "dispatch@example-project.iam.gserviceaccount.com", time.Now().Add(time.Hour))}
@@ -117,11 +121,11 @@ func TestDispatchsGoogleIdentityMarksARoleSendAndFailsClosedWithoutOne(t *testin
 		if got := stand.taken(); len(got) != 0 {
 			t.Fatalf("the listener was called %+v for a send for a role with no token minted, want no call", got)
 		}
-		if _, err := client.Send(context.Background(), unmarked); err != nil {
-			t.Fatalf("control: a send with no role mark while the metadata server does not answer: %v", err)
+		if _, err := client.Session(context.Background(), "s1"); err != nil {
+			t.Fatalf("control: a read while the metadata server does not answer: %v", err)
 		}
-		if got := stand.taken(); len(got) != 1 || got[0].authorization != "Bearer shared" || got[0].role != nil {
-			t.Fatalf("control: the listener was called %+v, want one unmarked send on the shared token", got)
+		if got := stand.taken(); len(got) != 1 || got[0].authorization != "Bearer shared" || got[0].route != "GET /v1/registry/s1" {
+			t.Fatalf("control: the listener was called %+v, want one read on the shared token", got)
 		}
 	})
 

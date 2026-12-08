@@ -36,7 +36,8 @@ func dispatchServiceIdentityArgs() *gcp.DispatchArgs {
 // The app's pod with natsAudience, whole: the pod of dispatch-pod.golden but for its NATS
 // credential, the token's file in NATS_NKEY_SEED_FILE's place (NATS_SERVICE_TOKEN_FILE) and the
 // projected token of the pod's own ServiceAccount for natsAudience in the seed's CSI volume's place
-// (nats-token), mounted where the seed was.
+// (nats-token), mounted where the seed was, and for the seed-stat init container, which a pod that
+// mounts no seed does not run.
 func TestDispatchPodWithServiceIdentityMatchesGolden(t *testing.T) {
 	t.Parallel()
 	m, err := runDispatch(t, dispatchServiceIdentityArgs(), true)
@@ -45,7 +46,7 @@ func TestDispatchPodWithServiceIdentityMatchesGolden(t *testing.T) {
 }
 
 // The listener's pod with natsAudience, whole: the pod of dispatch-listener-pod.golden but for the
-// same three places.
+// same four places.
 func TestDispatchListenerPodWithServiceIdentityMatchesGolden(t *testing.T) {
 	t.Parallel()
 	m, err := runDispatch(t, dispatchServiceIdentityArgs(), true)

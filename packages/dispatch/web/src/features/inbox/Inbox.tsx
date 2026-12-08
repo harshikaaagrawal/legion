@@ -94,6 +94,7 @@ import {
 import { Timestamp } from "../refs/Timestamp";
 import { textSourceOf } from "../refs/text-references";
 import {
+  DIALOG_SCOPE,
   type KeyBinding,
   type KeymapScope,
   type ShortcutEffect,
@@ -104,6 +105,12 @@ import {
 import { closestMatching, focusedMatching, roveFocus, roveIndex } from "../shell/roving";
 import { PHONE_VIEWPORT_QUERY, READING_PANE_QUERY, useMediaQuery } from "../shell/useDialog";
 import { ViewportAnchor } from "../shell/ViewportAnchor";
+import {
+  defineSelectionKey,
+  quotableSelection,
+  quoteReplyKey,
+  quoteSelection,
+} from "../threads/quote-reply";
 import { THREAD_ORDER_LABELS, THREAD_ORDERS, useThreadOrder } from "../threads/thread-order";
 import { AskCard } from "./AskCard";
 import { InboxOwnerLink, ThreadOwnerLine } from "./AskOwnerLink";
@@ -116,6 +123,7 @@ import {
 } from "./AssignToMe";
 import { formatAskAge } from "./ask-age";
 import { outsideAskCard } from "./ask-card";
+import { ASKING_BACK_SELECTOR, askCardActions, useAskCardKeys } from "./ask-card-keys";
 import { type AskOrdinal, askOrdinals } from "./ask-name";
 import { askUrgency } from "./ask-urgency";
 import { useInboxWrites } from "./ask-writes";
@@ -2384,6 +2392,132 @@ function InboxBody({
   // has no row to fall back through - is one level out rather than a dead end.
   const pickerOrigin = useRef<string | null>(null);
   useKeymapScope(keymapScope);
+  // The selected question's card takes its keys first: the `ask` scope stands above the list's
+  // own. The drawer is a dialog, which consults its own scope alone, so there the card's keys
+  // go on the dialog's scope instead.
+  const cardScope: KeymapScope = keymapScope === DIALOG_SCOPE ? keymapScope : "ask";
+  useKeymapScope(cardScope === "ask" ? "ask" : null);
+  /** Whether the focus is in a dialog the list itself holds - a card's Decline to answer, drawn
+   *  in its row - which, as the innermost dialog, owns the keyboard: Escape closes it before
+   *  anything of the list under it. On the page a dialog's scope masks the list's keys already;
+   *  in the drawer both are the `dialog` scope's, so there the list's keys stand down for it. */
+  const inHeldDialog = () => {
+    const modal = closestMatching(document.activeElement, '[aria-modal="true"]');
+    return modal !== null && rowAround(modal) !== null;
+  };
+  /** The card the Inbox's card keys act on: the selected question's (`answerHand`), but none
+   *  while the focus is inside an ask card on a page that consults the `ask` scope, where that
+   *  card's own keys act on it (`AskBody`) - so one key never has two bindings acting at once.
+   *  In the drawer a card's own keys are never consulted, so the Inbox's act there, on the card
+   *  holding the focus, else on the focused row's. None while the compose dialog is open, whose
+   *  keys every key is (`listKeys`). */
+  const cardHand = () =>
+    composing
+      ? null
+      : cardScope === "ask"
+        ? outsideAskCard()
+          ? answerHand()
+          : null
+        : inHeldDialog()
+          ? null
+          : (closestMatching(document.activeElement, "[data-ask-card]") ?? answerHand());
+  /** Whether the card in hand is asking back, where Escape returns its box to answering
+   *  (`ask-card-keys.ts`) and the list's own Escape waits. */
+  const askingBackInHand = () => cardHand()?.querySelector(ASKING_BACK_SELECTOR) != null;
+  /** Where `back` takes the reader one level out: from inside a row to the row, from a row off
+   *  it, and from the reading column to the row it shows. Escape's order is inner first: a card
+   *  asking back, then this, then the selection the rows were marked with (`clear-selection`).
+   *  Below 1280 px a row's reading view hides the list, so there is no row to come back to:
+   *  `leave-reading` is that width's Escape, and this one stands down there. */
+  const backApplies = () =>
+    mode !== "reading" &&
+    !askingBackInHand() &&
+    (rowAround(document.activeElement) !== null ||
+      (mode === "columns" && focusInPane() && paneWayBack() !== null));
+  /** The list's own keys. While the compose dialog is open every key is the dialog's: in the
+   *  drawer this list's keys stand in the dialog scope beside the dialog's, where `j` or Escape
+   *  would act on the list under it, so the list lets its keys go until the dialog closes. In the
+   *  drawer they also stand down while a dialog the list holds is open. */
+  const listKeys = (bindings: readonly KeyBinding[]): KeyBinding[] =>
+    composing
+      ? []
+      : keymapScope === DIALOG_SCOPE
+        ? bindings.map((binding) => ({
+            ...binding,
+            when: () => !inHeldDialog() && binding.when?.() !== false,
+          }))
+        : [...bindings];
+  // The card's own `1`–`9` and Enter, which act on the card the reading column or the focused
+  // row shows. Below 1280 px with no row open the list's own `1`–`9` and Enter open the focused
+  // row instead (`open-option`, `open-row`), so these stand down there.
+  const cardLead: KeyBinding[] = [
+    {
+      effect: "moves nothing",
+      id: "option",
+      keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+      label: "Pick an option",
+      run: (event) => {
+        const options = cardHand()?.querySelectorAll<HTMLElement>("[data-ask-option]");
+        options?.[Number(event.key) - 1]?.click();
+      },
+      when: () => mode !== "list" && cardHand()?.querySelector("[data-ask-option]") != null,
+    },
+    {
+      effect: "moves the reader",
+      id: "answer",
+      keys: "Enter",
+      label: "Put the cursor in the answer box",
+      // The answer box stands in place in every ask body (`ask-body/AskBody.tsx`), the compact
+      // one a decision block hosts among them, so Enter puts the caret in it.
+      run: () => inAnswerHand("[data-ask-answer]")?.focus(),
+      // Enter is the list's key: it carries the reader from the row they are on into the
+      // column's answer box. Everywhere else the key belongs to the control that holds the
+      // focus - the card's own `Ask back instead` or an option inside the column, a row's owner
+      // link, a band's fold, the bulk-snooze bar, a filter control - and the registry's handler
+      // calls `preventDefault` for every binding that fires, so a binding that claimed the key
+      // there would press nothing. It fires from a row itself, with the focus on nothing
+      // (`document.body`), where a reader who has pressed no key yet stands, and from the
+      // column's own focus stop, where the column's hand-off puts a focus its question took with
+      // it, so the key opens the question shown next as it would from the body. `h` stands down
+      // inside an ask card for the same reason (`outsideAskCard`). Below 1280 px the row is
+      // hidden with the list once its view is open, and the view's scroller, where the pick
+      // left the focus, stands in for it: the Inbox control beside it keeps its own Enter.
+      when: () =>
+        mode !== "list" &&
+        (keysOnShownRow
+          ? (focusedRow() !== null ||
+              document.activeElement === document.body ||
+              document.activeElement === paneScroller()) &&
+            inAnswerHand("[data-ask-answer]") !== null
+          : inAnswerHand("[data-ask-answer]") !== null),
+    },
+  ];
+  // The lead goes in with the card's other keys, in the help's order.
+  useAskCardKeys(cardHand, cardLead, cardScope);
+  // Quote reply and Define on words of a thread the list or the column shows
+  // (`threads/quote-reply.ts`), the selection bar's two keys. The card in hand quotes and defines
+  // its own question's words with its own `q` and `d`, and these stand down while the card's apply
+  // (in the drawer all of them are the dialog's scope). An ask's card drawn in a thread row's body
+  // is the card in hand while the reading column is hidden (the drawer, a page too narrow for it)
+  // and the row itself holds the focus, where a press on the card's words leaves it. It is none
+  // with the column shown, which finds its card by the selected row's id, the thread's and never
+  // the ask's, and none with the focus off the row (the drawer's Close): there the bar's Define
+  // over its question needs its `d` here.
+  useKeymap(
+    keymapScope,
+    listKeys([
+      quoteReplyKey(
+        "Quote selected words in a reply",
+        quoteSelection,
+        () => askCardActions(cardHand())?.hasSelection() !== true && quotableSelection() !== null
+      ),
+      defineSelectionKey(
+        () =>
+          askCardActions(cardHand())?.canDefine() !== true &&
+          quotableSelection()?.define !== undefined
+      ),
+    ])
+  );
   const inboxKeys: KeyBinding[] = [
     // Movement is what the arrow keys are for; a palette row that moves the cursor helps nobody.
     // With the reading column on, movement is the selection's: the column follows it, and the
@@ -2415,64 +2549,29 @@ function InboxBody({
       when: arrowsMove,
     },
     {
-      effect: "moves the reader",
-      id: "answer",
-      keys: "Enter",
       // Below 1280 px with no row open, the focused row holds no answer box: Enter opens its
       // reading view, the keyboard's way to the pick a click makes, and the box is there.
-      label: mode === "list" ? "Open the focused row" : `Answer the ${acted} ask`,
-      run: (event) => {
-        if (mode === "list") {
-          openFocused(undefined, event);
-          return;
-        }
-        // The answer box stands in place in every ask body (`ask-body/AskBody.tsx`), the compact
-        // one a decision block hosts among them, so Enter puts the caret in it.
-        inAnswerHand("[data-ask-answer]")?.focus();
-      },
-      // Enter is the list's key: it carries the reader from the row they are on into the
-      // column's answer box. Everywhere else the key belongs to the control that holds the
-      // focus - the card's own `Ask back instead` or an option inside the column, a row's owner
-      // link, a band's fold, the bulk-snooze bar, a filter control - and the registry's handler
-      // calls `preventDefault` for every binding that fires, so a binding that claimed the key
-      // there would press nothing. It fires from a row itself, with the focus on nothing
-      // (`document.body`), where a reader who has pressed no key yet stands, and from the
-      // column's own focus stop, where the column's hand-off puts a focus its question took with
-      // it, so the key opens the question shown next as it would from the body. `h` stands down
-      // inside an ask card for the same reason (`outsideAskCard`). Below 1280 px the row is
-      // hidden with the list once its view is open, and the view's scroller, where the pick
-      // left the focus, stands in for it: the Inbox control beside it keeps its own Enter.
-      when: () =>
-        mode === "list"
-          ? focusedRow() !== null
-          : keysOnShownRow
-            ? (focusedRow() !== null ||
-                document.activeElement === document.body ||
-                document.activeElement === paneScroller()) &&
-              inAnswerHand("[data-ask-answer]") !== null
-            : inAnswerHand("[data-ask-answer]") !== null,
+      effect: "moves the reader",
+      id: "open-row",
+      keys: "Enter",
+      label: "Open the focused row",
+      run: (event) => openFocused(undefined, event),
+      when: () => mode === "list" && focusedRow() !== null,
     },
     {
-      // Ticks the option where it stands; the focus stays where it was. Below 1280 px with no
-      // row open the focused row draws no options, so the key opens the row's reading view in
-      // the list's place at that option (`openFocused`), which moves the reader.
-      effect: mode === "list" ? "moves the reader" : "moves nothing",
-      id: "option",
+      // Below 1280 px with no row open the focused row draws no options, so the key opens the
+      // row's reading view in the list's place at that option (`openFocused`), which moves the
+      // reader.
+      effect: "moves the reader",
+      id: "open-option",
       keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
       label: `Select option 1–9 of the ${acted} ask`,
       run: (event) => {
-        const index = Number(event.key) - 1;
-        if (mode === "list") {
-          if (focusedAskWithOptions() !== undefined) openFocused({ index, kind: "option" }, event);
-          return;
+        if (focusedAskWithOptions() !== undefined) {
+          openFocused({ index: Number(event.key) - 1, kind: "option" }, event);
         }
-        const options = answerHand()?.querySelectorAll<HTMLElement>("[data-ask-option]");
-        options?.[index]?.click();
       },
-      when: () =>
-        mode === "list"
-          ? focusedAskWithOptions() !== undefined
-          : inAnswerHand("[data-ask-option]") !== null,
+      when: () => mode === "list" && focusedAskWithOptions() !== undefined,
     },
     {
       effect: "moves the reader",
@@ -2521,12 +2620,15 @@ function InboxBody({
     },
     {
       // A message to one or more agents, from the page and from the drawer alike. In a text field
-      // the key types the letter, as every single-key binding does.
+      // the key types the letter, as every single-key binding does. The card in hand keeps its
+      // own `n`, Decline to answer: on the page its keys stand in the `ask` scope above this one,
+      // and in the drawer, where both stand in the dialog's scope, this one stands down for it.
       effect: "moves the reader",
       id: "compose",
       keys: "n",
       label: "Write a message to one or more agents",
       run: onCompose,
+      when: () => cardScope === "ask" || askCardActions(cardHand())?.decline === undefined,
     },
     {
       effect: "moves the reader",
@@ -2564,10 +2666,9 @@ function InboxBody({
       //
       // Below 1280 px a row's reading view hides the list, so there is no row to come back to:
       // `leave-reading` below is that width's Escape, and this one stands down there.
-      when: () =>
-        mode !== "reading" &&
-        (rowAround(document.activeElement) !== null ||
-          (mode === "columns" && focusInPane() && paneWayBack() !== null)),
+      // A card asking back takes Escape first, out of Ask back and into answering, and the
+      // reader stays in it.
+      when: backApplies,
     },
     {
       // Below 1280 px the reading view stands in the list's place, so one level out of it is
@@ -2789,8 +2890,11 @@ function InboxBody({
       palette: false,
       run: clearSelection,
       // A popover of the bar's takes Escape first: one press closes it, and dropping what the
-      // reader marked at the same time would be two undos for one key.
-      when: () => focusedRow() === null && bulkBarShown && !barOpen,
+      // reader marked at the same time would be two undos for one key. So does every step
+      // nearer the reader - a card asking back, `back` from anywhere in a row or the column - so
+      // one press never both leaves where the reader is and drops what they marked.
+      when: () =>
+        !askingBackInHand() && !backApplies() && focusedRow() === null && bulkBarShown && !barOpen,
     },
     {
       // The box is one key away from anywhere on the page, and `f` is not `inEditable`: inside
@@ -2817,8 +2921,8 @@ function InboxBody({
       // on the page, and the first row in the drawer, where nothing is selected. It is offered
       // only while the focus is in the box, so the three Escapes above are untouched - `back`
       // and `back-from-bulk` both answer false there, and `clear-selection` is not `inEditable`
-      // at all - and the drawer's own Close waits its turn, the Inbox's registration being the
-      // first of the scope to match (`keymap.ts`'s `resolve`).
+      // at all - and the drawer's own Close waits its turn, the scope's `fallback`
+      // (`useDialog`).
       effect: "moves the reader",
       id: "leave-search",
       inEditable: true,
@@ -2828,10 +2932,7 @@ function InboxBody({
       when: () => searchRef.current !== null && document.activeElement === searchRef.current,
     },
   ];
-  // While the compose dialog is open, every key is the dialog's: in the drawer this list's keys
-  // stand in the dialog scope beside the dialog's, where `j` or Escape would act on the list
-  // under it, so the list lets its keys go until the dialog closes.
-  useKeymap(keymapScope, composing ? [] : inboxKeys);
+  useKeymap(keymapScope, listKeys(inboxKeys));
 
   /** The rows a Snooze of this view is taking, by id, each with the reads the list drew while its
    *  write was out and the write that named it, the row's own or the bar's: from the pick until the

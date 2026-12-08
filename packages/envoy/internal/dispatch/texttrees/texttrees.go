@@ -19,11 +19,9 @@ package texttrees
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -220,11 +218,9 @@ func (t Table) StoreModeTrees(ctx context.Context, trees []ModeTree) error {
 	return nil
 }
 
-// ReadKeys is the stored tree of each of keys, by the key it is stored under, holding only the
-// keys the table answered for: a key with no row, or whose row was stored at another display
-// parser version, is simply absent, and its caller reads that text for display itself. The keys
-// may span more than one display mode and are read in one query, which asks for the union of
-// their modes and of their sums and filters the rows back to the exact pairs asked.
+// ReadKeys reads the stored trees for the exact keys in one statement. It looks up each
+// distinct (sum, mode) pair at the current display parser version. A key with no matching
+// row is absent from the result, so the caller reads that text for display itself.
 func (t Table) ReadKeys(ctx context.Context, keys []Key) (map[Key]json.RawMessage, error) {
 	if t.pool == nil {
 		return nil, errNoPool
@@ -232,31 +228,46 @@ func (t Table) ReadKeys(ctx context.Context, keys []Key) (map[Key]json.RawMessag
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	wanted := make(map[Key]struct{}, len(keys))
-	modes := make([]int16, 0, 2)
 	sums := make([][]byte, 0, len(keys))
-	seenSums := make(map[[32]byte]struct{}, len(keys))
+	modes := make([]int16, 0, len(keys))
+	seen := make(map[Key]struct{}, len(keys))
 	for index := range keys {
-		key := keys[index]
-		wanted[key] = struct{}{}
-		if mode := int16(key.Mode); !slices.Contains(modes, mode) {
-			modes = append(modes, mode)
+		key := &keys[index]
+		mode := int16(key.Mode)
+		// A mode outside the column's range has no row. Do not look up its truncated value.
+		if pmdoc.DisplayMode(mode) != key.Mode {
+			continue
 		}
-		if _, held := seenSums[key.Sum]; !held {
-			seenSums[key.Sum] = struct{}{}
-			sums = append(sums, keys[index].Sum[:])
+		if _, repeated := seen[*key]; repeated {
+			continue
 		}
+		seen[*key] = struct{}{}
+		sums = append(sums, key.Sum[:])
+		modes = append(modes, mode)
 	}
+	// OFFSET 0 keeps the scalar-array scan separate from the exact pair match, so PostgreSQL
+	// can use a bitmap scan rather than probing the table once per requested key.
 	rows, err := t.pool.Query(ctx, `
-		select sum, mode, tree from text_trees where version = $1 and mode = any($2) and sum = any($3)
-	`, pmdoc.DisplayTreeVersionNow(), modes, sums)
+		select candidate.sum, candidate.mode, candidate.tree
+		from (
+			select sum, mode, tree
+			from text_trees
+			where version = $1 and mode = any($3::smallint[]) and sum = any($2::bytea[])
+			offset 0
+		) as candidate
+		where exists (
+			select 1
+			from unnest($2::bytea[], $3::smallint[]) as requested (sum, mode)
+			where requested.sum = candidate.sum and requested.mode = candidate.mode
+		)
+	`, pmdoc.DisplayTreeVersionNow(), sums, modes)
 	if err != nil {
 		return nil, fmt.Errorf("read %d display trees: %w", len(keys), err)
 	}
 	defer rows.Close()
-	stored := make(map[Key]json.RawMessage, len(wanted))
+	stored := make(map[Key]json.RawMessage, len(seen))
 	for rows.Next() {
-		var sum []byte
+		var sum pgtype.DriverBytes
 		var mode int16
 		// The tree is scanned as the driver's own bytes, which are good only until the next row,
 		// and copied by append: an append's array is as long as the allocation the runtime rounds
@@ -267,15 +278,8 @@ func (t Table) ReadKeys(ctx context.Context, keys []Key) (map[Key]json.RawMessag
 		if err := rows.Scan(&sum, &mode, &tree); err != nil {
 			return nil, fmt.Errorf("read a stored display tree: %w", err)
 		}
-		// A row's sum is a key's own 32 bytes, so a row of any other width is a row this package
-		// did not write and no caller can look up.
-		if len(sum) != sha256.Size {
-			continue
-		}
+		// The match guarantees that the stored sum equals a 32-byte input sum.
 		key := Key{Sum: [32]byte(sum), Mode: pmdoc.DisplayMode(mode)}
-		if _, ask := wanted[key]; !ask {
-			continue
-		}
 		stored[key] = append(json.RawMessage(nil), tree...)
 	}
 	if err := rows.Err(); err != nil {

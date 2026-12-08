@@ -10,6 +10,7 @@ import {
   blockMarkDrawings,
 } from "./display-decorations";
 import { blockIdOf } from "./editor/schema/block-ids";
+import { canReadTheCaret, readThePage } from "./progressive-build";
 
 type HighlightTarget = "mark" | "block";
 
@@ -185,10 +186,19 @@ function mapsHighlights(transaction: Transaction, value: EditorHighlights): bool
   });
 }
 
+/**
+ * The redraw of the decorations this dispatch changes has ProseMirror write the selection it
+ * holds over the page's (`selectionToDOM`). A highlight change can arrive after a key moved the
+ * caret and before ProseMirror read the move: the pulse's end on its timer, a spec's marks once
+ * their reads answer, a margin card's hover, which takes no focus. So this has ProseMirror read
+ * the page first (`readThePage`), where `canReadTheCaret` says the page's caret may be read, and
+ * the redraw then writes the caret the page already shows.
+ */
 function dispatchHighlightChange(view: EditorView, change: HighlightChange): void {
   // A host writes its highlights from an effect, which can run after the effect that tore this
-  // editor down (INFRA-2409); the pulse's own timer reads the same flag.
+  // editor down; the pulse's own timer reads the same flag.
   if (view.isDestroyed) return;
+  if (canReadTheCaret(view)) readThePage(view);
   view.dispatch(view.state.tr.setMeta(highlightsKey, change).setMeta("addToHistory", false));
 }
 

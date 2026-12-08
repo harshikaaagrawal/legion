@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { createIssue, createProject, createProjectDocument, getAsk } from "./api";
 import { runDispatch } from "./dispatch-cli";
+import { handTo } from "./hand-on";
 import { expect, test } from "./test";
 import { asUser } from "./users";
 
@@ -132,22 +133,17 @@ test("open-asks names the person each ask waits on, before and after a hand-on",
     expect(printedCounts(project.stdout)).toEqual({ agent: 0, human: 2, total: 2 });
 
     // 3. Bob, who holds neither the issue nor the document, takes the first question himself
-    // with the control on its card on the issue page.
+    // with Hand this question to… in the menu of its card's split button on the issue page. Its
+    // card names whose turn it is while that is not bob's own: alice's, then nobody's.
     const page = await bob.newPage();
     await page.goto(`/issues/${issue.key}`);
     await page.getByRole("tab", { name: "Conversation" }).click();
     const card = page.locator("#issue-conversation-panel").getByTestId(`ask-${issueAsk}`);
-    await expect(card).toContainText("Asked of alice");
-    await card
-      .locator(`[data-ask-hand-on="${issueAsk}"]`)
-      .getByRole("button", { name: "Hand this question to" })
-      .click();
-    const bobOption = page
-      .getByRole("listbox", { name: "Hand this question to options" })
-      .getByRole("option", { exact: true, name: "bob" });
-    await expect(bobOption).toHaveCount(1);
-    await bobOption.click();
-    await expect(card).toContainText("Asked of bob");
+    const turn = card.getByTestId(`turn-${issueAsk}`);
+    await expect(turn).toContainText("Waiting on alice");
+    await handTo(card, "bob");
+    await expect(card.locator("[data-ask-handed-on]")).toContainText("handed on by bob");
+    await expect(turn).toHaveCount(0);
     await expect
       .poll(async () => (await getAsk(issueAsk, { login: "bob" })).ask.asked_of)
       .toBe("bob");

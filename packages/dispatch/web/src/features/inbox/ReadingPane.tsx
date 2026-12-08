@@ -1,24 +1,27 @@
-import { useQuery } from "@tanstack/react-query";
+import { type MutationKey, useQuery } from "@tanstack/react-query";
 import {
   type ReactNode,
   type RefObject,
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
-
 import { isText } from "../../api/artifact-version";
 import { api } from "../../api/client";
 import { whoAmIQuery } from "../../api/queries";
 import type { AskApproval, InboxRow } from "../../api/types";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
+import { useSending } from "../../hooks/useSending";
 import { borderDefault } from "../../theme/shell-classes";
 import { versionsNewestFirst } from "../artifacts/ArtifactHeader";
 import { type AskAnswered, getAskThread } from "../ask-body/ask-writes";
 import { ApprovalChip } from "../doc/ApprovalChip";
 import { CHANGED_BLOCK_CLASS } from "../doc/change-marks";
+import { documentPlace } from "../doc/document-define";
 import { liveTextQueryOptions, ownerAsksQueryOptions } from "../doc/ProofDocument";
 import { putTheBoxAt } from "../doc/readers-place";
 import { scrollElementToTop } from "../doc/scroll-block";
@@ -26,6 +29,7 @@ import { type ServedAsk, servedAskOfBlock } from "../doc/typed-block-drawing";
 import { VersionView } from "../doc/VersionView";
 import { MarkdownBody } from "../refs/MarkdownBody";
 import { textSourceOf } from "../refs/text-references";
+import { quoteInto, useQuoteTargetRef } from "../threads/quote-reply";
 import { useThreadOrder } from "../threads/thread-order";
 import {
   RequestAwaits,
@@ -174,6 +178,15 @@ export function ApprovalExchange({ ask }: { ask: InboxRow }): ReactNode {
   const [order] = useThreadOrder();
   const threadAsk = thread.data?.ask;
   const current = threadAsk !== undefined && threadAsk.state !== "open" ? threadAsk : ask;
+  const exchangeId = useId();
+  const quoteKey = useMemo<MutationKey>(
+    () => ["ask-reply-quote", current.id, exchangeId],
+    [current.id, exchangeId]
+  );
+  const { sending } = useSending(["ask-reply", current.id]);
+  const quoteRef = useQuoteTargetRef(
+    sending ? null : { quote: (blocks) => quoteInto(quoteKey, blocks) }
+  );
   return (
     // `flow-root`, so a margin inside the box stays inside it rather than collapsing out through
     // its top.
@@ -183,6 +196,7 @@ export function ApprovalExchange({ ask }: { ask: InboxRow }): ReactNode {
         embedded
         order={order}
         owner={ask.document}
+        quote={{ key: quoteKey, ref: quoteRef }}
         repliesWhileOpen
         thread={thread}
         uploadOwner={askUploadOwner(current, ask.document)}
@@ -499,8 +513,10 @@ function ApprovalBody({
                   (artifact.versions ?? []).find((version) => version.number === latestVersion)
                     ?.created_at
                 }
+                definePlace={documentPlace(artifact)}
                 highlight={undefined}
                 issueKey={artifact.issue_key}
+                keyScope="inbox"
                 owner={
                   artifact.issue_key === null
                     ? { project: artifact.project, slug: artifact.slug }

@@ -688,8 +688,8 @@ func (p *PgVersioned) PruneAfter(ctx context.Context, room string, target persis
 // RebuildTx replaces a room's durable history with one fresh update at the next version, inside
 // tx, which holds the room's lock until it ends. Its caller has already decided that the history,
 // as it stood at loaded, may be replaced: a person's rebuild (RebuildDocument) of a history ygo
-// cannot load, or an upload's (rebuildUpload) whose live state would pass the decode cap, with a
-// seed that holds the upload's whole result. This method never makes that destructive decision
+// cannot load, or an automatic rebuild (rebuildUpload) whose live state would pass the decode cap,
+// with a seed that holds the write's whole result. This method never makes that destructive decision
 // itself, and refuses with ErrDocumentLive, writing nothing, when the head it reads under the lock
 // is no longer loaded. Another rebuild committed since (on this process or another, which loaded the
 // same history and was let through the owner's lock first), or an append landed: either way the

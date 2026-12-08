@@ -3,6 +3,7 @@ package leakguard
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sjawhar/envoy/cipheraddr"
+	"github.com/sjawhar/legion/daemon/internal/fixtureenv"
 	"github.com/sjawhar/legion/daemon/internal/fixturegit"
+	"github.com/sjawhar/legion/daemon/internal/ghconfig"
 	"github.com/sjawhar/legion/daemon/internal/leakguard/leakguardtest"
 	"github.com/sjawhar/legion/daemon/internal/redact"
 	"github.com/sjawhar/legion/daemon/internal/workspace"
@@ -333,6 +337,173 @@ func TestTheReadOfWhatTheDestinationHoldsCarriesThePodsCredentialOnItsCommandLin
 		if read[entry.key] != entry.want {
 			t.Errorf("the read ran with %s %q, want %q", entry.variable, read[entry.key], entry.want)
 		}
+	}
+}
+
+// The held read selects the directory helper even under caller GH_TOKEN or GITHUB_TOKEN variables.
+// It applies TokenChildKeeps with DirectoryToken and an empty token, without reading the directory token.
+// See TokenChildKeeps for the transport policy. It excludes GIT_DIR and GIT_CONFIG* and preserves
+// variables outside the transport subset. The stand-in records argv and env without networking or
+// running the helper.
+func TestHeldReadTransportEnvironment(t *testing.T) {
+	airlock := "http://" + cipheraddr.AirlockProxyUser + ":placeholder@broker.internal.example:13381"
+	const (
+		directoryPlaceholder = cipheraddr.PlaceholderPrefix + "directory-not-a-secret"
+		callerPlaceholder    = cipheraddr.PlaceholderPrefix + "callers-not-a-secret"
+		httpsProxy           = "http://proxy.internal.example:3128"
+		httpsLower           = "http://proxy.internal.example:3129"
+		httpProxy            = "http://proxy.internal.example:3130"
+		httpLower            = "http://proxy.internal.example:3131"
+	)
+	proxyNames := []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
+	// proxies is the caller's proxy variables: HTTPS_PROXY, https_proxy, HTTP_PROXY and http_proxy
+	// as the arguments name them, and the same ALL_PROXY, all_proxy, NO_PROXY and no_proxy in
+	// every case.
+	proxies := func(https, httpsLowercase, http, httpLowercase string) map[string]string {
+		return map[string]string{
+			"HTTPS_PROXY": https, "https_proxy": httpsLowercase, "HTTP_PROXY": http, "http_proxy": httpLowercase,
+			"ALL_PROXY": "socks5://proxy.internal.example:1080", "all_proxy": "socks5://proxy.internal.example:1081",
+			"NO_PROXY": "localhost,.internal", "no_proxy": "localhost,.svc",
+		}
+	}
+	// trust is the trust stores, the switch of git's certificate check and the TLS key log, which
+	// no case keeps.
+	trust := []string{
+		"SSL_CERT_FILE=/invented/airlock-bundle.pem", "SSL_CERT_DIR=/invented/certs", "CURL_CA_BUNDLE=/invented/airlock-bundle.pem",
+		"GIT_SSL_CAINFO=/invented/airlock-bundle.pem", "GIT_SSL_CAPATH=/invented/certs", "GIT_SSL_NO_VERIFY=1",
+		"SSLKEYLOGFILE=/invented/keys",
+	}
+	// configuration is the GIT_CONFIG* entries, which no case keeps.
+	configuration := []string{
+		"GIT_CONFIG=/invented/config", "GIT_CONFIG_NOSYSTEM=0", "GIT_CONFIG_SYSTEM=/invented/gitconfig",
+		"GIT_CONFIG_GLOBAL=/invented/global", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=credential.https://github.com.helper", "GIT_CONFIG_VALUE_0=!invented git-credential",
+		"GIT_CONFIG_PARAMETERS=" + shQuote("credential.helper") + "=" + shQuote("!invented git-credential"),
+	}
+	for _, tc := range []struct {
+		name string
+		// proxies holds the caller's proxies. dropped names the ones git must not see.
+		// token is the caller's GH_TOKEN or GITHUB_TOKEN entry.
+		proxies map[string]string
+		dropped []string
+		token   string
+	}{
+		{name: "no proxy variable names the airlock", proxies: proxies(httpsProxy, httpsLower, httpProxy, httpLower)},
+		{
+			name: "HTTPS_PROXY names the airlock", proxies: proxies(airlock, httpsLower, airlock, httpLower),
+			dropped: []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "all_proxy"},
+		},
+		{
+			name: "https_proxy names the airlock", proxies: proxies(httpsProxy, airlock, httpProxy, airlock),
+			dropped: []string{"https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"},
+		},
+		{
+			name: "both name the airlock and the caller's GH_TOKEN is its placeholder", proxies: proxies(airlock, airlock, httpProxy, httpLower),
+			dropped: []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"}, token: "GH_TOKEN=" + callerPlaceholder,
+		},
+		{
+			name: "both name the airlock and the caller's GITHUB_TOKEN is its placeholder", proxies: proxies(airlock, airlock, httpProxy, httpLower),
+			dropped: []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"}, token: "GITHUB_TOKEN=" + callerPlaceholder,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin, records, owners, dir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			calls, argv, environ := filepath.Join(records, "calls"), filepath.Join(records, "argv"), filepath.Join(records, "environ")
+			writeProgram(t, bin, "git", "printf 'call\\n' >> "+shQuote(calls)+"\n"+
+				"printf '%s\\0' \"$@\" > "+shQuote(argv)+"\n"+
+				"env -0 > "+shQuote(environ)+"\n"+
+				cannotConnect)
+			gh := ghconfig.Dir(owners, "invented-org")
+			if _, err := ghconfig.Write(gh, ghconfig.Render(directoryPlaceholder, "implement", time.Time{})); err != nil {
+				t.Fatal(err)
+			}
+			kept := slices.Concat(fixtureenv.Home(t.TempDir()), []string{
+				"PATH=" + strings.Join([]string{bin, "/usr/bin", "/bin"}, string(os.PathListSeparator)),
+				"LANG=C.UTF-8", "LEGION_GH_OWNERS_DIR=" + owners, "GH_CONFIG_DIR=" + gh, "GIT_ALLOW_PROTOCOL=file",
+				"GIT_SSH_COMMAND=ssh -o BatchMode=yes", "SSH_AUTH_SOCK=/invented/ssh-agent.sock", "LEGION_TEST_HELD_READ=kept",
+			})
+			if tc.token != "" {
+				kept = append(kept, tc.token)
+			}
+			gone := slices.Concat(trust, []string{"GIT_DIR=" + filepath.Join(dir, ".git")})
+			for _, name := range proxyNames {
+				if entry := name + "=" + tc.proxies[name]; slices.Contains(tc.dropped, name) {
+					gone = append(gone, entry)
+				} else {
+					kept = append(kept, entry)
+				}
+			}
+			guard := New(Options{Env: slices.Concat(kept, gone, configuration)})
+			_, err := guard.destinationTips(bound(t), dir, theURL)
+			if err == nil || !strings.HasPrefix(err.Error(), "git ls-remote "+theURL+" exited 128: ") {
+				t.Fatalf("the read answered %v, want the stand-in git's exit 128", err)
+			}
+			if ran := countLines(t, calls); ran != 1 {
+				t.Fatalf("git ran %d times, want once", ran)
+			}
+			read := func(path string) string {
+				t.Helper()
+				content, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(content)
+			}
+			args := forkNULFields(read(argv))
+			var helpers []string
+			reset := false
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] != "-c" {
+					continue
+				}
+				i++
+				key, helper, _ := strings.Cut(args[i], "=")
+				if key != "credential.helper" && key != "credential.https://github.com.helper" {
+					continue
+				}
+				if helper == "" {
+					helpers = nil
+					reset = true
+				} else {
+					helpers = append(helpers, helper)
+				}
+			}
+			if !reset || !slices.Equal(helpers, []string{workspace.GitHubCredentialHelper}) {
+				t.Errorf("the read's helper overrides reset preceding values: %t, effective helpers %q, want only %q after a reset: %q",
+					reset, helpers, workspace.GitHubCredentialHelper, args)
+			}
+			env := map[string]string{}
+			for _, entry := range forkNULFields(read(environ)) {
+				name, value, _ := strings.Cut(entry, "=")
+				env[name] = value
+			}
+			for _, entry := range kept {
+				name, set, _ := strings.Cut(entry, "=")
+				if got, ok := env[name]; !ok || got != set {
+					t.Errorf("the read ran with %s=%q (set: %t), want %q as the caller set it", name, got, ok, set)
+				}
+			}
+			for _, entry := range gone {
+				name, _, _ := strings.Cut(entry, "=")
+				if got, ok := env[name]; ok {
+					t.Errorf("the read ran with %s=%q, want it unset", name, got)
+				}
+			}
+			for _, name := range proxyNames {
+				if got := env[name]; cipheraddr.NamesAirlockProxy(got) {
+					t.Errorf("the read ran with %s=%q, which names the airlock", name, got)
+				}
+			}
+			config := map[string]string{}
+			for name, value := range env {
+				if strings.HasPrefix(name, "GIT_CONFIG") {
+					config[name] = value
+				}
+			}
+			if own := map[string]string{"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}; !maps.Equal(config, own) {
+				t.Errorf("the read ran with the configuration %v, want its own alone, %v", config, own)
+			}
+		})
 	}
 }
 

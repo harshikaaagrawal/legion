@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { bunCacheOff } from "@legion/test-fixtures/bun-child-environment";
 import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories";
+import { dispatchCliEnvironment } from "./dispatch-child-environment";
 import { type DispatchStack, useDispatchStackDirectory } from "./dispatch-stack";
 
 // What every file that proves a clause of what the `dispatch` CLI prints over the whole path it is
@@ -196,16 +196,13 @@ export function dispatchCliLive(options: DispatchCliLiveOptions): DispatchCliLiv
     args: readonly string[]
   ): Promise<DispatchRun> => {
     const child = Bun.spawn([...COMMAND, command, ...args], {
-      env: {
-        ...bunCacheOff,
-        PATH: SHELL_PATH,
-        HOME: directories.state,
-        DISPATCH_STATE_DIR: directories.state,
-        DISPATCH_HOST: "omp",
-        DISPATCH_SESSION_ID: actingSession,
-        DISPATCH_URL: server().url,
-        DISPATCH_TOKEN: server().token,
-      },
+      env: dispatchCliEnvironment({
+        path: SHELL_PATH,
+        state: directories.state,
+        session: actingSession,
+        url: server().url,
+        token: server().token,
+      }),
       stdout: "pipe",
       stderr: "pipe",
     });

@@ -36,6 +36,7 @@ func (startup *startupState) openDatabase() {
 		slog.Error("dispatch: migrate database", "error", explainMigrateError(err))
 		os.Exit(1)
 	}
+	logExtensionVersions(ctx, database.Pool, slog.Default(), "pg_textsearch")
 
 	// A test process told to creates the elements its manifest stages for the next version. The
 	// switch is set before the first install and is apart from the manifest, so no reinstall

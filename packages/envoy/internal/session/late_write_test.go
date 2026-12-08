@@ -58,6 +58,7 @@ func (kv *lateSessionWrite) wrote(key string, write func() (uint64, error)) (uin
 // The row's write is one its caller abandons: a write its caller waits for, once refused, reads the
 // delete and writes its entry over it itself (write), so it cannot show the refusal.
 func TestALateSessionWriteIsRefusedOverADeleteMadeAfterItsRead(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	reg, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1), WithSessionTTL(10*time.Second))
 	if err != nil {

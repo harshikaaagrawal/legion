@@ -1,0 +1,40 @@
+kind: Fixed
+body: |-
+  The pre-deploy census admits a bounded insert into `graph_tuples` above the size limit beside
+  its three question-map triggers (`graph_tuples_question_revisions_inserted`, `_changed` and
+  `_deleted`), which are not on its reviewed list, where no row is a `copied_from` tuple to an ask:
+  the census proves that none of the three runs for such an insert. So
+  `20261203111020_graph_supertags_ask_waits_on_person`, whose one literal row is a
+  `waits_on_person` tuple, passes the census. The proof holds only where the triggers are defined
+  as `20261203165025` creates them, `kind` and `to_kind` compare by deterministic collations, and
+  each insert names both in its column list as bare string constants, so an insert of a
+  `copied_from` tuple to an ask, an update and a delete of `graph_tuples` stay refused.
+  Since the census reads no function or trigger body, every statement of the migration must be
+  such an insert, a bounded write of an ordinary table the database already holds (an insert of
+  literal rows, or an update by its primary key that sets no column of the key and none a foreign
+  key references, so it starts no `on update` action that writes another table), or a `set` or
+  `reset` of `lock_timeout` or `statement_timeout`; an operator other than the key's `=` or `in`,
+  a cast of a key column, a cast to a domain and a call of a function outside `pg_catalog` in such
+  a write are refused. An operator that the key's `=` resolves to, a cast function and a type
+  input function that the catalog holds outside `pg_catalog` are not read. Any other statement on
+  the census's keep-on list, a function, table, trigger or view the migration creates, a
+  `select`, a `drop` or an `alter table` among them, is refused and named by its place. A
+  `call`, a `do` block, a rule, a policy, an `alter domain`, an event trigger, a `prepare` or a
+  `set` of any other setting takes
+  every bounded-write admission away first, and that refusal names what the migration does but no
+  place. No earlier pending migration may name `graph_tuples` but in such an insert, name a
+  relation that a statement of the migration names but in a bounded write of it, create or
+  replace a view, function, procedure or trigger, or enable a trigger or rule: the refusal names
+  that migration and its statement, so a default, a check or a trigger an earlier migration gives
+  such a relation, or another table's foreign key `on update cascade` to it, refuses the
+  migration. An earlier statement off the keep-on list takes every admission away, as above.
+  The census reads each statement's parse tree for `graph_tuples` in any schema and spelling
+  (`public . graph_tuples`, `public."graph_tuples"`, the names a `drop` gives), where its reader
+  of touched tables reads only some spellings. A delete of `graph_tuples` is refused naming the
+  delete, which no proof covers, rather than on its size alone.
+  An insert value that is not a literal is now refused naming its row and column. The report of a
+  table admitted for bounded writes now names its triggers as `reviewed enabled triggers`: the
+  reviewed triggers the table holds, whether or not the writes run them.
+time: 2026-12-08T03:12:07Z
+custom:
+    Issue: LINUX-3113

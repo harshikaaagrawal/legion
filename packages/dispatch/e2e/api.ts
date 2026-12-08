@@ -824,11 +824,21 @@ export function answerAsk(
 }
 
 /** `PUT /api/v1/asks/{id}/asked-of`: hands the open ask `id` to `login`, as alice does from its
- *  card. */
-export async function handAskOn(id: string, login: string): Promise<void> {
+ *  card, or as the person `options` names. */
+export async function handAskOn(
+  id: string,
+  login: string,
+  options: ApiOptions = {}
+): Promise<void> {
   // The person it is handed to has signed in, which the route requires of them.
   await userHeaders(login);
-  await put("/api/v1/asks/{id}/asked-of", { body: { asked_of: login }, params: { id } });
+  await put("/api/v1/asks/{id}/asked-of", { body: { asked_of: login }, params: { id } }, options);
+}
+
+/** `POST /api/v1/asks/{id}/rewrites`: a person's Rewrite of an open question,
+ *  answered at once while the rewrite runs in the background. */
+export function rewriteAsk(id: string, options: ApiOptions = {}) {
+  return post("/api/v1/asks/{id}/rewrites", { params: { id } }, options);
 }
 
 export function resolveAsk(
@@ -945,6 +955,38 @@ export function replyToCommentBlock(
 
 export function getAsk(id: string, options: ApiOptions = {}) {
   return get("/api/v1/asks/{id}", { params: { id } }, options);
+}
+
+/** `GET /api/v1/me/definitions`: one page of the caller's own definitions, newest first
+ *  (`{items, total, limit, offset}`); no other person's. */
+export function listMyDefinitions(
+  query: Query<"/api/v1/me/definitions", "get"> = {},
+  options: ApiOptions = {}
+) {
+  return get("/api/v1/me/definitions", { query }, options);
+}
+
+/** `GET /api/v1/words?reader=<login>`: one page of the words `login` asked about, a Define use
+ *  among them, each once with how many records name it. A person reads their own alone, so the
+ *  call is `login`'s own unless `options` names another caller. */
+export function getReaderWords(
+  login: string,
+  query: Omit<Query<"/api/v1/words", "get">, "reader"> = {},
+  options: ApiOptions = {}
+) {
+  return get("/api/v1/words", { query: { ...query, reader: login } }, { login, ...options });
+}
+
+/** `GET /api/v1/events/log`: the whole event log by id, oldest first, the events after `after`. */
+export function getEventLog(
+  query: Query<"/api/v1/events/log", "get"> = {},
+  options: ApiOptions = {}
+): Promise<DispatchEvent[]> {
+  return getAnswering<DispatchEvent[], "/api/v1/events/log">(
+    "/api/v1/events/log",
+    { query },
+    options
+  );
 }
 
 export function listAskFollowers(id: string, options: ApiOptions = {}) {

@@ -550,7 +550,7 @@ func TestTheIntakesStoreNoEventWithoutTheAppTheReconcileReadsWith(t *testing.T) 
 	stop, err := startIntakes(t.Context(), tuningFor(t), func(string) (*bus.Client, error) {
 		connected = true
 		return nil, errors.New("an intake connected with no GitHub App client")
-	}, nil, IntakeLeases{}, nil, nil, nil, nil, unrenamed(), nil)
+	}, nil, IntakeLeases{}, nil, nil, nil, nil, unrenamed(), nil, nil)
 	if err != nil || connected {
 		t.Fatalf("startIntakes with no GitHub App client: connected %v, error %v; want it idle", connected, err)
 	}

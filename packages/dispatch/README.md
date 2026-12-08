@@ -57,6 +57,7 @@ Compact previews keep their inline-code surface and use a light or dark token pa
 The editor takes the host's optional `highlightCode` callback and applies token ranges as ProseMirror decorations.
 Without that callback it adds no colours, and highlighting writes no document text or collaboration updates.
 Existing editor colours stay mapped through edits until fresh tokens arrive.
+When colours arrive after a key moved the caret and before the editor read that move, the editor reads the move first, so the next character goes where the key put the caret.
 Read-only highlighting keeps search marks and retains unchanged coloured blocks during streaming.
 A read-only block keeps the keyboard focus it holds, its sideways scroll and the reader's selection when its colours arrive.
 Read-only code tokens inside search hits inherit the search mark's foreground colour.

@@ -1,0 +1,7 @@
+kind: Changed
+body: |-
+  The listener's `merge_group` payload now carries `reason` for a destroyed group, as GitHub
+  sends it: `dequeued`, `invalidated` or `merged`. A `checks_requested` payload carries none.
+time: 2026-12-05T19:11:38Z
+custom:
+    Issue: INFRA-7879

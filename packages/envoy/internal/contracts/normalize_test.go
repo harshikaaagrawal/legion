@@ -4138,6 +4138,7 @@ func TestFirstSkipsLeadingBlankLines(t *testing.T) {
 // flag and stack_read, and its stack where GitHub put one in the event; with none, stack_read
 // alone, which says the listener read no stack. A merge group asked checks of, and one
 // destroyed, is one envelope on the repository's merge_group topic; other actions publish nothing.
+// A destroyed group carries GitHub's top-level reason, and one asked checks of carries none.
 func TestGithubPayloadCarriesTheMergeWindowsFields(t *testing.T) {
 	t.Parallel()
 	repo := map[string]any{"full_name": "acme/widgets", "name": "widgets", "owner": map[string]any{"login": "acme"}}
@@ -4160,8 +4161,13 @@ func TestGithubPayloadCarriesTheMergeWindowsFields(t *testing.T) {
 		t.Errorf("a pull request in no stack: stack_read %q, draft %q; want true and false", p["stack_read"], p["draft"])
 	}
 	group := map[string]any{"head_sha": "group", "head_ref": "refs/heads/gh-readonly-queue/main/pr-7", "base_sha": "base", "base_ref": "refs/heads/main"}
-	for _, action := range []string{"checks_requested", "destroyed"} {
-		envelopes := GithubEnvelopes(GithubEnvelopeInput{Event: "merge_group", Body: map[string]any{"action": action, "repository": repo, "merge_group": group}}, "@legion")
+	for _, tc := range []struct{ action, reason string }{{"checks_requested", ""}, {"destroyed", "dequeued"}} {
+		action := tc.action
+		body := map[string]any{"action": action, "repository": repo, "merge_group": group}
+		if tc.reason != "" {
+			body["reason"] = tc.reason
+		}
+		envelopes := GithubEnvelopes(GithubEnvelopeInput{Event: "merge_group", Body: body}, "@legion")
 		if len(envelopes) != 1 || envelopes[0].Topic != "notifications.github.acme.widgets.merge_group" {
 			t.Fatalf("a merge group %s published %+v, want one envelope on notifications.github.acme.widgets.merge_group", action, envelopes)
 		}
@@ -4170,6 +4176,11 @@ func TestGithubPayloadCarriesTheMergeWindowsFields(t *testing.T) {
 			if p[k] != want {
 				t.Errorf("a merge group %s's %s = %q, want %q", action, k, p[k], want)
 			}
+		}
+		if reason, ok := p["reason"]; tc.reason == "" && ok {
+			t.Errorf("a merge group %s carries reason %q, want none", action, reason)
+		} else if reason != tc.reason {
+			t.Errorf("a merge group %s's reason = %q, want %q", action, reason, tc.reason)
 		}
 	}
 	if envelopes := GithubEnvelopes(GithubEnvelopeInput{Event: "merge_group", Body: map[string]any{"repository": repo, "merge_group": group}}, "@legion"); len(envelopes) != 0 {

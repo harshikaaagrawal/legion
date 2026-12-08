@@ -15,6 +15,7 @@ import (
 // start: case and surrounding whitespace count, and a list is no mode. A seed is refused first,
 // naming the path and never the value.
 func TestCheckConsumerNamesTakesTheTwoModesAndUnset(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"consumerNames", "listener.consumerNames", "tailnet.listener.consumerNames"} {
 		for _, value := range []string{"", "fixed", "fresh"} {
 			require.NoError(t, core.CheckConsumerNames(input, value), "%s %q", input, value)
@@ -34,6 +35,7 @@ func TestCheckConsumerNamesTakesTheTwoModesAndUnset(t *testing.T) {
 // Check refuses a consumer-name setting the creators refuse, under core's own name for it, and
 // Env, which runs Check, renders nothing then.
 func TestListenerConfigCheckRefusesAConsumerNameSettingTheListenerRefuses(t *testing.T) {
+	t.Parallel()
 	config := core.ListenerConfig{MachineID: "m", Port: 9020, ConsumerNames: "Fresh"}
 	want := `consumerNames "Fresh" must be "fixed" or "fresh"`
 	requireInputError(t, config.Check(), "consumerNames", want)
@@ -47,6 +49,7 @@ func TestListenerConfigCheckRefusesAConsumerNameSettingTheListenerRefuses(t *tes
 // byte for byte, and runs fixed. The name is written out here rather than taken from core, so a
 // rename is seen in what the listener reads.
 func TestListenerConfigEnvRendersTheConsumerNamesLast(t *testing.T) {
+	t.Parallel()
 	base := []string{"PORT=9020", "ENVOY_MACHINE_ID=m", "NATS_URLS=nats://127.0.0.1:4222"}
 	broker := core.ListenerConfig{
 		MachineID: "m", Port: 9020, SenderMessagesPerMinute: 4,
@@ -75,6 +78,7 @@ func TestListenerConfigEnvRendersTheConsumerNamesLast(t *testing.T) {
 		{"fresh comes after the broker check", withMode(broker, "fresh"), slices.Concat(brokerEnv, []string{"ENVOY_CONSUMER_NAMES=fresh"})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := c.in.Env([]string{"nats://127.0.0.1:4222"})
 			require.NoError(t, err)
 			require.Equal(t, c.want, got)

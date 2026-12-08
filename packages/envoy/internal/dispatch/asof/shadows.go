@@ -59,6 +59,12 @@ func ShadowedTables() []string {
 // change here. These writers change such a row after its insert, and the row as it stands is
 // right at the cut too:
 //   - artifact_reviews.event_seq: the transaction of the review's insert writes it (docs.QueueReview).
+//   - artifact_reviews.carries_version: the back-fill 20261130181734 writes it, with no event, into
+//     a review written before migration 20261130181700, which left it null. Every later review
+//     holds it from its insert, which names it (docs.QueueReview) or, an insert of the release
+//     before, which names none, takes it from that migration's insert trigger. Each writes the
+//     version the review's carry followed, or nothing, and a carry was a carry from its insert,
+//     so the row as it stands is right at every cut.
 //   - artifact_versions.accepted_from: the transaction that inserts the version writes it, the
 //     accept of a suggestion (api/comment_actions.go).
 //   - artifact_versions.summary and renamed_by_delete: the delete of a comment renames the version

@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction, useCallback, useSyncExternalStore } from "react";
 
 import { keyedListeners } from "../../lib/keyed-listeners";
+import { ownWords } from "../threads/quote-reply";
 import {
   entryNames,
   pageStorage,
@@ -14,11 +15,11 @@ import {
 export const EMPTY_DRAFT_REFUSAL = "Write something first.";
 
 /** Why a send that posts what the box holds refuses `text`, or `null` where it does not: the
- *  one rule, because the open card's Ask back and the answered ask's Reply are the same send. */
+ *  one rule, because the open card's Ask back and the answered ask's Reply are the same send.
+ *  A quote alone (`> ` lines) is the words the reply answers, not a reply (`ownWords`). */
 export function emptyDraftRefusal(text: string): string | null {
-  return text.trim() === "" ? EMPTY_DRAFT_REFUSAL : null;
+  return ownWords(text).trim() === "" ? EMPTY_DRAFT_REFUSAL : null;
 }
-
 /** One keyed store of unsent drafts, and the ways its callers reach it. Its drafts are `D`: text
  *  (`createDraftStore`), or the records a store's own `DraftKind` keeps (the reply drafts',
  *  `reply-drafts.ts`). */

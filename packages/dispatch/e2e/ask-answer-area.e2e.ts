@@ -7,6 +7,7 @@ import { type RelativeTimeForm, relativeTimeLabel } from "../web/src/features/re
 import { type FakeSession, getSentMessages, plannerMention, setLiveSessions } from "./agents";
 import { answerAsk, createAsk, createComment, createIssue, createProject, resolveAsk } from "./api";
 import { expectHosted } from "./ask-blocks-rows";
+import { pressMenuItem, startAskBack } from "./ask-card";
 import { recordClipboard } from "./clipboard";
 import { documentEditor, indexedBlockAsk } from "./editor";
 import { drawer } from "./inbox-drawer";
@@ -336,6 +337,7 @@ test("a session picked in an Inbox ask's answer area goes out on Ask back, and a
     await pickPlanner(field, "Ask ");
 
     // Ask back posts it as a comment that names the session, and the session gets it.
+    await startAskBack(card);
     await card.getByRole("button", { exact: true, name: "Ask back" }).click();
     await expect
       .poll(() => comments.map((write) => write.input))
@@ -384,6 +386,7 @@ test("a decision block's answer area picks a session the same way and asks back 
     const field = card.getByLabel("Your answer");
     await pickPlanner(field, "Ask ");
 
+    await startAskBack(card);
     await card.getByRole("button", { exact: true, name: "Ask back" }).click();
     await expect
       .poll(() => comments.map((write) => write.input))
@@ -413,6 +416,7 @@ test("the Conversation tab's copy of an ask, and the reply box under an answered
     // place under its options.
     const openCard = conversation.getByTestId(`ask-${ask.id}`);
     await pickPlanner(openCard.getByLabel("Your answer"), "Ask ");
+    await startAskBack(openCard);
     await openCard.getByRole("button", { exact: true, name: "Ask back" }).click();
     await expect
       .poll(() => comments.map((write) => write.input))
@@ -488,12 +492,7 @@ test("Answer, Ask back and Reply refuse an empty ask box in place, sending nothi
     const answers = watchWrites(page, "POST", `/api/v1/asks/${ask.id}/answer`);
     await page.goto("/");
     const card = await askCard(page, ask.id);
-    const answer = card.getByRole("button", { exact: true, name: "Answer" });
-    const askBack = card.getByRole("button", { exact: true, name: "Ask back" });
-    for (const [button, reason] of [
-      [answer, EMPTY_ANSWER_REFUSAL],
-      [askBack, EMPTY_DRAFT_REFUSAL],
-    ] as const) {
+    const expectRefused = async (button: Locator, reason: string) => {
       // A refused button keeps its place in the tab order, so the reader can reach and hold it;
       // pressing it anyway does nothing. The press is read after it as well as the reach before
       // it: a forced press lands on whatever the page leaves at that point, and the Reply half
@@ -513,13 +512,26 @@ test("Answer, Ask back and Reply refuse an empty ask box in place, sending nothi
       await expect(card.getByText(reason, { exact: true })).toBeVisible();
       await expect(card.getByText(reason, { exact: true })).not.toHaveClass(/\bsr-only\b/);
       await expect(button).toHaveAccessibleDescription(reason);
-    }
+    };
+    await expectRefused(
+      card.getByRole("button", { exact: true, name: "Answer" }),
+      EMPTY_ANSWER_REFUSAL
+    );
+    await startAskBack(card);
+    await expectRefused(
+      card.getByRole("button", { exact: true, name: "Ask back" }),
+      EMPTY_DRAFT_REFUSAL
+    );
     // Nothing being sent cannot be awaited: half a second is the window either press would have
     // reached the server in, and every write this row makes lands well inside it.
     await page.waitForTimeout(500);
     expect(answers).toEqual([]);
     expect(comments).toEqual([]);
 
+    // Leave Ask back through the split button's "Answer instead" item before answering below.
+    await pressMenuItem(card, "ask-back");
+    await expect(card.locator("[data-ask-answer]")).toHaveAttribute("data-asking-back", "false");
+    await expect(card.locator("[data-ask-action]")).toHaveText("Answer");
     // And the same card, given words, answers: `answers` is the list this page's answers land
     // in, so its empty read above is Answer's refusal and not a watch on an address the page
     // never posts to. The answer is waited for as well as its request, so the page below loads

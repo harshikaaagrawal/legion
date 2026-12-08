@@ -1119,8 +1119,8 @@ membytes() {
 # container_env ROLE: ROLE's environment, one NAME=value a line. Empty for a container that takes
 # none. Dispatch presents its machine's Google identity to the listener it calls (the
 # deployment's dispatch_service_account, an identity token for VM_LISTENER_AUDIENCE the metadata
-# server mints), the identity that listener takes a send's role mark from: without it Dispatch
-# refuses every send for a `role:` route, which the replay's role-routed issues make.
+# server mints), the identity that listener takes every send's source dispatch and a send's role
+# mark from: without it Dispatch refuses every send before it calls the listener.
 VM_LISTENER_AUDIENCE=envoy-listener-loadtest
 container_env() {
   local role=$1

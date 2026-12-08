@@ -1773,7 +1773,16 @@ type ArtifactReview struct {
 	// Kind is who gave the review: "person" for one a person gave, "plan_review" for a plan
 	// review's approval of a plan version. A review Dispatch carried forward to a later version
 	// keeps the kind of the review it carried.
-	Kind                string    `json:"kind"`
+	Kind string `json:"kind"`
+	// CarriesVersion is the version of the person's approval that Dispatch carried to this one:
+	// the version the person approved, however many carries stand between, so a carry of a
+	// carried approval records the version first approved. Its carry alone sets it
+	// (docs.writeCarriedReview), and that carry's reason names the same version
+	// (docs.approvalOrigin); a carry stored before the column can name a later version of its
+	// chain. It is nil on every other review, whatever its Reason says.
+	// The key is on every review, null included, so a reader tells a Dispatch that records the
+	// carry from one released before it.
+	CarriesVersion      *int      `json:"carries_version"`
 	Actor               Actor     `json:"actor"`
 	Reason              *string   `json:"reason"`
 	AskID               *string   `json:"ask_id"`
@@ -1813,6 +1822,9 @@ type ArtifactApproval struct {
 	// Kind is the latest review's Kind, so a reader can say an approval is a plan review's
 	// rather than a person's; empty while no review stands.
 	Kind string `json:"kind,omitempty"`
+	// CarriesVersion is the latest review's CarriesVersion, nil where that review is no carry
+	// or no review stands. The key is on every approval, null included, as on every review.
+	CarriesVersion *int `json:"carries_version"`
 	// Documents names every document the open request covers when it covers more than this
 	// one, each at the version the request names, this document included; empty otherwise. It
 	// is the request's own list (AskApprovalDocument), carried to the reader of a document
@@ -1828,12 +1840,14 @@ type ArtifactApproval struct {
 // ArtifactReviewEventPayload is the payload of artifact.approved and
 // artifact.changes_requested: the review pinned to its version, and the approval
 // ask it answered (nil when given from the document header with no request open at
-// that version).
+// that version). CarriesVersion is the review's own (ArtifactReview.CarriesVersion),
+// beside its Kind; a payload a release before it wrote holds no such key.
 type ArtifactReviewEventPayload struct {
 	ArtifactID          string  `json:"artifact_id"`
 	Name                string  `json:"name"`
 	Version             int     `json:"version"`
 	Kind                string  `json:"kind"`
+	CarriesVersion      *int    `json:"carries_version"`
 	Actor               Actor   `json:"actor"`
 	Reason              *string `json:"reason"`
 	AskID               *string `json:"ask_id"`
@@ -2776,6 +2790,10 @@ type Ask struct {
 	// person. Set on ask reads only (inbox rows, ask lists, the ask detail), never on the ask.*
 	// event payloads.
 	WaitingOnPerson string `json:"waiting_on_person,omitempty"`
+	// Rewrite is the ask's rewrite where one runs, was written or failed (TextRewrite). Set on
+	// ask reads only (api.loadAskReadDetails, api.loadAskEditsAndRewrite), never on the ask.* event
+	// payloads.
+	Rewrite *TextRewrite `json:"rewrite,omitempty"`
 }
 
 // AskAnchorArtifact is the document containing an ask's quoted anchor.
@@ -3020,6 +3038,11 @@ type IssueEventPayload struct {
 	Forced       *ForcedCreate `json:"forced,omitempty"`
 	// P0Role is present only on the main event of a write that needed the controller's authority.
 	P0Role string `json:"p0_role,omitempty"`
+	// WriteID is present only on the issue event of a marked status write (POST
+	// /api/v2/issues/{key}/status-writes): the UUID its caller sent, which names the one write
+	// that made the event. No other event of that write carries it, and no event of any other
+	// write does.
+	WriteID string `json:"write_id,omitempty"`
 }
 
 // ForcedCreate is IssueEventPayload.Forced: what the near-copy refusal named when a create went
@@ -3078,8 +3101,77 @@ type AskEditEventPayload struct {
 	// (events.Broker.Notify) and reaches no follower (the outbox's follower routes), while the
 	// event log and the event feed carry it as they carry every event. The first move after an
 	// opening or a hand-back is not quiet, even when a thread reply left the request waiting on its
-	// agent, unless it keeps the request waiting on the human.
+	// agent, unless it keeps the request waiting on the human. Every rewrite's edit (Rewrite set)
+	// is quiet too, so a rewrite starts no turn of any agent.
 	Quiet bool `json:"quiet,omitempty"`
+	// Rewrite is set on the ask.edited of a rewrite: whose rewrite it
+	// is, who asked for it and why, and whether it read the asking session's answer. Previous
+	// holds the original wording. Its actor and EditedBy are Dispatch itself.
+	// The key `rewrite` shadows the read-only Ask.Rewrite, which no payload carries.
+	Rewrite *AskRewriteEdit `json:"rewrite,omitempty"`
+	// ScopeArtifactID is the ask's scope at the write, as AskEventPayload.ScopeArtifactID.
+	ScopeArtifactID string `json:"scope_artifact_id,omitempty"`
+}
+
+// RewriteByPerson is the kind of a person's Rewrite (AskRewriteEdit.By, TextRewrite.By).
+const RewriteByPerson = "person"
+
+// AskRewriteEdit is the record of a rewrite an ask.edited carries: By is RewriteByPerson,
+// AskedBy who asked for it, and Reason why (a person's Rewrite gives none). AgentAnswer is
+// whether the rewrite read the asking session's answer to Dispatch's side question, and
+// QuestionMessage the message that keeps that question and its answer, on the asking session's
+// own conversation, absent where no side question was sent.
+type AskRewriteEdit struct {
+	By              string `json:"by"`
+	AskedBy         Actor  `json:"asked_by"`
+	Reason          string `json:"reason"`
+	AgentAnswer     bool   `json:"agent_answer"`
+	QuestionMessage string `json:"question_message,omitempty"`
+}
+
+// The states of a rewrite (TextRewrite.State).
+const (
+	// RewriteRewriting is a person's Rewrite that runs.
+	RewriteRewriting = "rewriting"
+	// RewriteRewritten is a text whose wording is a rewrite.
+	RewriteRewritten = "rewritten"
+	// RewriteFailed is a person's Rewrite that failed or was not applied; the text is as it was.
+	RewriteFailed = "failed"
+)
+
+// TextRewrite is what the read of an ask carries as `rewrite` where a rewrite of it runs, was
+// written or failed: its state (RewriteRewriting, RewriteRewritten,
+// RewriteFailed), whose rewrite it is (By: RewriteByPerson), when it started, was written or
+// failed, the wording before it (Original, in the kind's fields), and why a failed one failed. A
+// rewritten ask's comes from its ask.edited, and a run that goes on or failed from its
+// ask_rewrites row. Set on reads only, never on an event payload; absent where no rewrite touched
+// the text.
+type TextRewrite struct {
+	State    string      `json:"state"`
+	By       string      `json:"by"`
+	At       time.Time   `json:"at"`
+	Original TextWording `json:"original"`
+	Reason   string      `json:"reason,omitempty"`
+}
+
+// TextWording is a text's wording in its kind's fields: an issue's title and spec (Body), an
+// ask's question (Body), options and choice, and any other kind's body.
+type TextWording struct {
+	Title    string      `json:"title,omitempty"`
+	Body     string      `json:"body"`
+	Options  []AskOption `json:"options,omitempty"`
+	Multiple bool        `json:"multiple,omitempty"`
+}
+
+// AskRewriteEventPayload is the payload of ask.rewriting and ask.rewrite_failed: the ask (ID)
+// and its owner, its rewrite as a read now carries it (Rewrite), and its scope, as every ask.*
+// event names it (ScopeArtifactID). Both events are quiet (events.Quiet): they reach no session
+// as a card, and an open page follows the rewrite on them.
+type AskRewriteEventPayload struct {
+	ID         string      `json:"id"`
+	IssueKey   *string     `json:"issue_key"`
+	ArtifactID *string     `json:"artifact_id"`
+	Rewrite    TextRewrite `json:"rewrite"`
 	// ScopeArtifactID is the ask's scope at the write, as AskEventPayload.ScopeArtifactID.
 	ScopeArtifactID string `json:"scope_artifact_id,omitempty"`
 }
@@ -3387,7 +3479,39 @@ type SessionAnswerAsk struct {
 	Question string `json:"question"`
 }
 
-// SessionAnswer is one thing a person wrote that Dispatch delivered to a session, on
+// SessionAnswerCommandOutcome is the recorded outcome of a person's direct command.
+type SessionAnswerCommandOutcome string
+
+const (
+	SessionAnswerCommandRan      SessionAnswerCommandOutcome = "ran"
+	SessionAnswerCommandRefused  SessionAnswerCommandOutcome = "refused"
+	SessionAnswerCommandNotSent  SessionAnswerCommandOutcome = "not_sent"
+	SessionAnswerCommandNotKnown SessionAnswerCommandOutcome = "not_known"
+)
+
+// Terminal reports which outcomes a session can record. Not known is an answer read,
+// never a fact a session writes.
+func (o SessionAnswerCommandOutcome) Terminal() bool {
+	return o == SessionAnswerCommandRan || o == SessionAnswerCommandRefused || o == SessionAnswerCommandNotSent
+}
+
+// IsCommandLine reports whether the first character marks a slash or bang command.
+func IsCommandLine(body string) bool {
+	return len(body) != 0 && (body[0] == '/' || body[0] == '!')
+}
+
+// JavaScriptWhitespaceSQL is the content of a SQL U&'...' character class matching JavaScript's \s.
+const JavaScriptWhitespaceSQL = `\0009-\000D\0020\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF`
+
+// CommandHeadSQL reads a first-character / or ! line in body, a SQL expression, retaining
+// a named slash command's exact token. Whitespace follows JavaScript's \s.
+// The cheap prefix check keeps the regex off ordinary messages.
+func CommandHeadSQL(body string) string {
+	return `case when left(` + body + `, 1) in ('/', '!')
+		then substring(` + body + ` from U&'^(/[^` + JavaScriptWhitespaceSQL + `]*|!)') end`
+}
+
+// SessionAnswer is one thing a person wrote to a session, delivered or stopped as a command, on
 // GET /api/v1/agents/{session_id}/answers and GET /api/v2/agents/{session_id}/answers alike: an
 // ask's current answer, a comment at its current body, a message, or a person's decline of an ask,
 // each (Kind, ID) once. Author is always a user. Text is the person's own words in full ("" for an
@@ -3418,6 +3542,8 @@ type SessionAnswer struct {
 	Owner         *OpenAskOwner     `json:"owner"`
 	Ref           *string           `json:"ref"`
 	Href          string            `json:"href"`
+	// CommandOutcome marks a person's direct / or ! Send or Aside as command history.
+	CommandOutcome SessionAnswerCommandOutcome `json:"command_outcome,omitempty" enum:"ran,refused,not_sent,not_known"`
 }
 
 // SessionAnswersResponse is what people wrote to one session since Since, newest first by At,

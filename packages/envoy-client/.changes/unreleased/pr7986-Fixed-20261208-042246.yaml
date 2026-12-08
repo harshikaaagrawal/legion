@@ -1,0 +1,10 @@
+kind: Fixed
+body: |-
+  The `Left out at` line supports a pointer that names an array element by its index, such as
+  `/open_asks/0/options/1/id` or `/artifacts/2/versions/0/token`, and reads each index as `*`.
+  It describes such pointers as ask-option ids and document-version tokens, not block ids and block
+  tokens. Whole-pointer entries keep precedence, and an unknown field keeps its original JSON
+  Pointer.
+time: 2026-12-08T04:22:46Z
+custom:
+  Issue: pr7986

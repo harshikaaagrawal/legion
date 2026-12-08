@@ -1,0 +1,41 @@
+{
+  "total_count": 2500,
+  "workflow_runs": [
+    {
+      "id": 47606309389,
+      "name": "CI",
+      "head_branch": "gh-readonly-queue/main/pr-6882-0f44b3dd589f9e40f9c46e49c4853cf8fced11cd",
+      "head_sha": "785cf09de3711bbf043b03fc26e776177ecf157d",
+      "path": ".github/workflows/ci.yaml",
+      "display_title": "CI",
+      "run_number": 51807,
+      "event": "merge_group",
+      "status": "queued",
+      "conclusion": null,
+      "workflow_id": 397779729,
+      "url": "https://api.github.com/repos/acme/widgets/actions/runs/47606309389",
+      "html_url": "https://github.com/acme/widgets/actions/runs/47606309389",
+      "pull_requests": [],
+      "created_at": "2026-12-06T04:03:36Z",
+      "updated_at": "2026-12-06T04:03:36Z",
+      "actor": {
+        "login": "acme-queue[bot]",
+        "id": 1001,
+        "type": "Bot"
+      },
+      "run_attempt": 1,
+      "run_started_at": "2026-12-06T04:03:36Z",
+      "triggering_actor": {
+        "login": "acme-queue[bot]",
+        "id": 1001,
+        "type": "Bot"
+      },
+      "head_commit": {
+        "id": "785cf09de3711bbf043b03fc26e776177ecf157d",
+        "tree_id": "d5f8021f1540bf8af0c18a4cdf38fc72c6b1a68e",
+        "message": "fix(widgets): the queue's group commit (#6882)",
+        "timestamp": "2026-12-04T19:10:17Z"
+      }
+    }
+  ]
+}

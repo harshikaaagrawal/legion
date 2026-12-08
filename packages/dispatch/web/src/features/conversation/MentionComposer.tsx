@@ -73,6 +73,12 @@ import { postDeletion } from "../refs/post-marks";
 import type { RefPickerWords } from "../refs/ref-picker";
 import { textSourceOf } from "../refs/text-references";
 import {
+  useFieldTextarea,
+  useQuoteIntake,
+  useQuotePlacement,
+  withQuote,
+} from "../threads/quote-reply";
+import {
   retriesUnderItsKey,
   SendExpiredError,
   SendInterruptedError,
@@ -905,6 +911,25 @@ export function MentionComposer({
     followedBlocks.current = followEdit(followedBlocks.current, draft.body, undefined, undefined);
     setReplacement(draft.replacement ?? "");
   }, []);
+  /** A Quote reply's words (`threads/quote-reply.ts`), at the end of the draft, with the cursor on
+   *  the empty line under them once the field holds them (`useQuotePlacement`). */
+  const placeQuote = useQuotePlacement(useFieldTextarea(field), body);
+  const insertQuote = useCallback(
+    (blocks: readonly string[]) => {
+      const quoted = withQuote(previousBody.current, blocks);
+      if (quoted === null) return;
+      previousBody.current = quoted.text;
+      followedBlocks.current = followEdit(
+        followedBlocks.current,
+        quoted.text,
+        undefined,
+        undefined
+      );
+      setBody(quoted.text);
+      placeQuote(quoted);
+    },
+    [placeQuote]
+  );
   const [askOptions, setAskOptions] = useState<AskOptionDraft[]>(() => askOptionRows(initial.ask));
   const [multiple, setMultiple] = useState(initial.ask?.multiple === true);
   const [urgency, setUrgency] = useState<AskUrgency>(initial.ask?.urgency ?? "med");
@@ -998,6 +1023,7 @@ export function MentionComposer({
   /** Whether a send of this composer's holds its draft: out, or refused. */
   const holdsSend = outgoing.held !== undefined;
   useReplyPrefill({
+    composerName,
     field,
     holdsSend,
     mountedHeldRef: mountedHeld,
@@ -1010,6 +1036,9 @@ export function MentionComposer({
     replyTo,
     standing,
   });
+  // After the reply prefill above, which a Quote reply that names a new reply runs in the same
+  // commit: the quote goes at the end of what the prefill wrote.
+  useQuoteIntake(composerName, insertQuote);
 
   const { refusal } = outgoing;
   const inboxReadHeld = inInbox && outgoing.readHeld;

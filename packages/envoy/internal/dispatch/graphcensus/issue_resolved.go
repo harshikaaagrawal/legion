@@ -29,71 +29,40 @@ func (d IssueResolvedRow) censusFields() string {
 // chain, taken in one read-only repeatable-read transaction so both sides read one snapshot.
 type IssueResolvedReport = tableWalkReport[IssueResolvedRow]
 
-// issueResolvedWalkCTE computes what each issue resolves with the walks the listing climbs
-// (api/issue_queries.go's walking texts): one refs.IssueChainTerm up the chain of every issue,
-// refs.IssueRepoTermsOn and refs.IssuePriorityTermsOn over it, read by refs' own columns and join,
-// and the component owner as api's issueComponentsTermsOn reads it, the nearest row of the chain
-// whose every issue up from the subject is of the subject's project (in_project) and which holds an
-// issue_components row. Each is the walk's own text but the owner, which api spells over a term
-// this package cannot reach; its rule is refs.IssueChainTerm's in_project rows, nearest first.
-// Every walk is bounded by refs.IssueDepthCap (32).
-var issueResolvedWalkCTE = `
-with recursive ` + refs.IssueChainTerm("census_chain", "issues i") + `,
+// issueResolvedCensus is the census of issue_resolved against what each issue resolves by the
+// walks the listing climbs (api/issue_queries.go's walking texts), each by its own text over one
+// refs.IssueChainTerm up the chain of every issue: refs.IssueRepoTermsOn and
+// refs.IssuePriorityTermsOn, read by refs' own columns and join, and the component owner by refs'
+// one component-owner rule (refs.IssueComponentOwnerTerms over refs.IssueComponentChainOn), the
+// terms api's issueComponentsTermsOn splice. Every walk is bounded by refs.IssueDepthCap (32). Each
+// side's digest writes a null field as \N and reads the rows in issue_key order under collate "C".
+var issueResolvedCensus = tableWalkCensus{
+	table: "issue_resolved",
+	terms: refs.IssueChainTerm("census_chain", "issues i") + `,
 ` + refs.IssueRepoTermsOn("census_chain") + `,
 ` + refs.IssuePriorityTermsOn("census_chain") + `,
-census_owner as (
-	select distinct on (c.start) c.start, c.key as owner_key
-	from census_chain c
-	join issue_components ic on ic.issue_key = c.key
-	where c.in_project
-	order by c.start, c.depth
-),
-walk as materialized (
-	select i.key as issue_key,
+` + refs.IssueComponentOwnerTerms(refs.IssueComponentChainOn("census_chain"), false),
+	walk: `select i.key as issue_key,
 	       repo.owned as repo,
 	       ` + refs.IssueRepoTooDeep + ` as repo_too_deep,
 	       ` + refs.IssuePriorityResolved + ` as priority,
 	       ` + refs.IssuePrioritySource + ` as priority_source,
-	       census_owner.owner_key as component_owner
+	       comp_owner.owner_key as component_owner
 	from issues i
 	left join repo on repo.key = i.key
 	` + refs.IssuePriorityJoin + `
-	left join census_owner on census_owner.start = i.key
-)`
-
-// issueResolvedDifferenceTerms follow issueResolvedWalkCTE: `tbl` is issue_resolved read once,
-// and `only_tbl` and `only_walk` are the rows each side holds that the other does not hold with
-// the same values, each with its own side's values.
-const issueResolvedDifferenceTerms = `,
-tbl as materialized (
-	select issue_key, repo, repo_too_deep, priority, priority_source, component_owner from issue_resolved
-),
-only_tbl as (
-	select t.*
-	from tbl t
-	left join walk w on w.issue_key = t.issue_key
-	where w.issue_key is null
-	   or (t.repo, t.repo_too_deep, t.priority, t.priority_source, t.component_owner)
-	      is distinct from (w.repo, w.repo_too_deep, w.priority, w.priority_source, w.component_owner)
-),
-only_walk as (
-	select w.*
-	from walk w
-	left join tbl t on t.issue_key = w.issue_key
-	where t.issue_key is null
-	   or (w.repo, w.repo_too_deep, w.priority, w.priority_source, w.component_owner)
-	      is distinct from (t.repo, t.repo_too_deep, t.priority, t.priority_source, t.component_owner)
-)`
+	left join comp_owner on comp_owner.key = i.key`,
+	keys:   []string{"issue_key"},
+	values: []string{"repo", "repo_too_deep", "priority", "priority_source", "component_owner"},
+	digest: `issue_key, coalesce(repo, '\N'), repo_too_deep::text, coalesce(priority::text, '\N'),
+		       coalesce(priority_source, '\N'), coalesce(component_owner, '\N')`,
+	sample: `issue_key, coalesce(repo, ''), repo_too_deep, coalesce(priority::text, ''),
+		       coalesce(priority_source, ''), coalesce(component_owner, '')`,
+}
 
 // CensusIssueResolved compares issue_resolved against the walks up each issue's parent chain on
-// database, in one repeatable-read read-only transaction. Zero differences means the projection
-// equals its sources, counted and digested. Each side's digest writes a null field as \N and reads
-// the rows in issue_key order under collate "C".
+// database, in one repeatable-read read-only transaction (issueResolvedCensus). Zero differences
+// means the projection equals its sources, counted and digested.
 func CensusIssueResolved(ctx context.Context, database *store.Store) (*IssueResolvedReport, error) {
-	return censusTableWalk[IssueResolvedRow](ctx, database, "issue_resolved",
-		issueResolvedWalkCTE+issueResolvedDifferenceTerms,
-		`issue_key, coalesce(repo, '\N'), repo_too_deep::text, coalesce(priority::text, '\N'),
-		       coalesce(priority_source, '\N'), coalesce(component_owner, '\N')`,
-		`issue_key, coalesce(repo, ''), repo_too_deep, coalesce(priority::text, ''),
-		       coalesce(priority_source, ''), coalesce(component_owner, '')`, `issue_key collate "C"`)
+	return censusTableWalk[IssueResolvedRow](ctx, database, issueResolvedCensus)
 }

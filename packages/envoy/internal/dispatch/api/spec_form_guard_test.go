@@ -566,7 +566,7 @@ func TestOnlyTheFormGateOpensOrAnswersAPersonsApproval(t *testing.T) {
 		const planted = "../../../internal/dispatch/docs/planted.go"
 		file, err := parser.ParseFile(positions, planted, "package docs\n\n"+
 			"func (s *Service) QueueReview(b *store.WriteBatch, artifact model.Artifact, actor model.Actor) error {\n"+
-			"\treturn queueReview(s.logger, b, nil, artifact, 2, \"approved\", ReviewKindPerson, actor, nil, nil, nil)\n}\n", 0)
+			"\treturn queueReview(s.logger, b, nil, artifact, 2, \"approved\", ReviewKindPerson, actor, nil, nil, nil, nil)\n}\n", 0)
 		if err != nil {
 			t.Fatalf("parse the planted source: %v", err)
 		}

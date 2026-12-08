@@ -141,7 +141,7 @@
     },
     "/api/v1/agents/{session_id}/answers": {
       "get": {
-        "description": "What people wrote that Dispatch delivered to one session, newest first by at, then by id: each ask's current answer (replaced when it changed an earlier answer), each comment at its current body (edited_at when edited; a resolved comment stays), each message at its current body (edited_at when edited), a deleted comment or message in its place with deleted_at and deleted_by and an empty text, and each ask a person declined to answer, once however it arrived. It reads the ask.answered, comment.created, message.created, message.answered and ask.resolved events a person wrote whose published_destinations hold the session's own topic, the session's message deliveries the listener took (targeted and broadcast messages, handed to the running session or queued for it) and its comment deliveries (mentions) in those same two states; of an ask's resolutions it lists the decline alone, and it never lists an agent's or the system's words, a retraction, a withdrawal, another resolution, a hand-back, or a delivery to a role: route's topic. Each item names its relation to the session. A session owns an ask when it wrote the ask or follows it, and only an owner is told that an ask is its own: for a comment, replied_on_your_ask (a reply in the thread of an ask the session owns) over mentioned_you over replied_in_a_comment_thread over commented_on_a_document over commented_on_an_issue; for a message, replied_to_your_message over sent_you_a_message; for an answer, answered_your_ask for an owner and answered_an_ask for any other session; for a decline, declined_your_ask for an owner and declined_an_ask for any other session. A session that does not own the ask reads a reply in its thread by the reason that delivered it: the issue's route, its claim, a credit on its primary document, or a mention. Each item carries the ask and its whole question on an answer, on a decline and on a reply in an ask's thread, whoever asked it, and its owner, dispatch:// ref and href (null owner and ref, and /agents/\u003csession_id\u003e/live, for a direct message). A decline carries a kind of its own, declined, at the resolution's own time, its id the ask's, and its words in two parts: text, the person's own note, empty when they wrote none, and, on declined_your_ask alone, dispatch_words, the sentences Dispatch wrote for the asking agent; nobody chose an option, so it carries no selected. ?since= (RFC3339, default 72 hours ago; older than 7 days or in the future is 400 INVALID_QUERY) starts the window; ?max_chars= (1-100000, else 400 INVALID_QUERY) stops the list after the item whose words take the running sum past it, counting the UTF-16 units of text and, on a decline that carries them, of dispatch_words beside it, while total counts every item in the window; {session_id, since, total, items}. A session_id that is not a session id is 400 INVALID_SESSION_ID, as on the agent artifact routes. Not an authorization boundary: direct-message text already reaches every authenticated caller through GET /api/v1/events, and a person may read any session's list. At a cut the window counts from the cut: since defaults to 72 hours before the cut, a since more than 7 days before the cut is 400 INVALID_QUERY, and a since after the cut answers no items. Each item has its words at the cut. An event in the window counts as outbox delivery to the session only if published_at is at or before the cut. If a qualifying event names the session's topic but has no such publication time, the answer leaves out both items and total. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /items, /items/*/ask/question, /total. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "What people wrote that Dispatch delivered to one session, newest first by at, then by id: each ask's current answer (replaced when it changed an earlier answer), each comment at its current body (edited_at when edited; a resolved comment stays), each message at its current body (edited_at when edited), a deleted comment or message in its place with deleted_at and deleted_by and an empty text, and each ask a person declined to answer, once however it arrived. It reads the ask.answered, comment.created, message.created, message.answered and ask.resolved events a person wrote whose published_destinations hold the session's own topic, the session's message deliveries the listener took (targeted and broadcast messages, handed to the running session or queued for it) and its comment deliveries (mentions) in those same two states; of an ask's resolutions it lists the decline alone, and it never lists an agent's or the system's words, a retraction, a withdrawal, another resolution, a hand-back, or a delivery to a role: route's topic. Each item names its relation to the session. A session owns an ask when it wrote the ask or follows it, and only an owner is told that an ask is its own: for a comment, replied_on_your_ask (a reply in the thread of an ask the session owns) over mentioned_you over replied_in_a_comment_thread over commented_on_a_document over commented_on_an_issue; for a message, replied_to_your_message over sent_you_a_message; for an answer, answered_your_ask for an owner and answered_an_ask for any other session; for a decline, declined_your_ask for an owner and declined_an_ask for any other session. A session that does not own the ask reads a reply in its thread by the reason that delivered it: the issue's route, its claim, a credit on its primary document, or a mention. Each item carries the ask and its whole question on an answer, on a decline and on a reply in an ask's thread, whoever asked it, and its owner, dispatch:// ref and href (null owner and ref, and /agents/\u003csession_id\u003e/live, for a direct message). A decline carries a kind of its own, declined, at the resolution's own time, its id the ask's, and its words in two parts: text, the person's own note, empty when they wrote none, and, on declined_your_ask alone, dispatch_words, the sentences Dispatch wrote for the asking agent; nobody chose an option, so it carries no selected. ?since= (RFC3339, default 72 hours ago; older than 7 days or in the future is 400 INVALID_QUERY) starts the window; ?max_chars= (1-100000, else 400 INVALID_QUERY) stops the list after the item whose words take the running sum past it, counting the UTF-16 units of text and, on a decline that carries them, of dispatch_words beside it, while total counts every item in the window; {session_id, since, total, items}. A session_id that is not a session id is 400 INVALID_SESSION_ID, as on the agent artifact routes. Not an authorization boundary: direct-message text already reaches every authenticated caller through GET /api/v1/events, and a person may read any session's list. ?command_outcomes=true also includes failed accepted commands with a recorded outcome or a recognized stopped receipt. Without it, an accepted command whose attempt failed is left out unless its message reached the session another way. A value other than one true or false is 400 INVALID_QUERY. At a cut the window counts from the cut: since defaults to 72 hours before the cut, a since more than 7 days before the cut is 400 INVALID_QUERY, and a since after the cut answers no items. Each item has its words at the cut. An event in the window counts as outbox delivery to the session only if published_at is at or before the cut. If a qualifying event names the session's topic but has no such publication time, the answer leaves out both items and total. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /items, /items/*/ask/question, /total. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1AgentsBySessionIdAnswers",
         "parameters": [
           {
@@ -164,6 +164,13 @@
             "in": "query",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "command_outcomes",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1607,7 +1614,7 @@
     },
     "/api/v1/artifacts/{id}/asks": {
       "get": {
-        "description": "List a document's asks. At a cut the route lists the document's asks that existed then, each at its newest state event at or before the cut. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "List a document's asks. At a cut the route lists the document's asks that existed then, each at its newest state event at or before the cut. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/rewrite, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1ArtifactsByIdAsks",
         "parameters": [
           {
@@ -1914,7 +1921,7 @@
     },
     "/api/v1/artifacts/{id}/changes": {
       "get": {
-        "description": "What changed between two stored versions of one document, ?from=\u003cn\u003e\u0026to=\u003cm\u003e: {artifact_id, from, to, decision_only, unchanged, sections, blocks}, both versions read from their stored markdown with every ask block cut out, so the block index's deferred pass is never waited for. Exactly one of three holds: decision_only, true when the two stored texts differ and cut to the same text; unchanged, true when the two differ in nothing any section or block holds (the stored texts are the same, or the cut texts name nothing and are not decision-only); or sections and blocks name at least one item. sections and blocks are empty when decision_only or unchanged is true. sections is each top-level unit whose text differs, that moved, or that one version alone holds: a `##` section by heading and occurrence (the heading's text as a heading anchor reads it, without markdown's syntax and with a line break in it as a line feed; 0 for the first section of that heading, so a `##` heading with no words counts from occurrence 1), and a run of the text outside every `##` section (the title and what stands above the first `##`, or what follows a `#` heading up to the next `##`) under heading \"\" and occurrence 0 with its place: place before_first_section, or place after_section with after_heading and after_occurrence naming the `##` section directly before the run, in the later version for a changed, added or moved run and in the earlier for a removed one. A `#` or `##` heading that holds a line break, which is stored in setext form with no `#`, cuts the document as any heading of its level does. blocks is each typed block but an ask whose text or any attribute differs, by id and type. Each unit and block is marked changed, added or removed, and a unit whose text is the same is marked moved when its place among the document's top-level units is another: it stands outside one longest common subsequence of the two versions' orders of the units both hold, and of several that long the one kept holds the later version's earliest units, so of two units that swapped places the later version's second is moved. Both versions hold a run when both hold its text at the same place, and then, among the runs left in each version, the n-th run of one text in each is one run in both, so adding or removing one copy of a repeated run moves no other copy's match; a run the other version does not hold pairs with that version's unpaired run at the same place and is marked changed, and a run left unpaired is added or removed. A block is never marked moved. Each list holds the later version's items in its document order, a moved unit where the later version holds it, then what only the earlier holds, in its order. from and to must be positive, at most 2147483647 (the largest version number the store holds), and from below to (400 INVALID_VERSION); a version the document does not have is 404 NOT_FOUND, and a file or an image 400 NOT_DOCUMENT. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
+        "description": "What changed between two stored versions of one document, ?from=\u003cn\u003e\u0026to=\u003cm\u003e: {artifact_id, from, to, decision_only, unchanged, sections, blocks}, both versions read from their stored markdown with every ask block cut out, so the block index's deferred pass is never waited for. Exactly one of three holds: decision_only, true when the two stored texts differ and cut to the same text; unchanged, true when the two differ in nothing any section or block holds (the stored texts are the same, or the cut texts name nothing and are not decision-only); or sections and blocks name at least one item. sections and blocks are empty when decision_only or unchanged is true. sections is each top-level unit whose text differs, that moved, or that one version alone holds: a `##` section by heading and occurrence (the heading's text as a heading anchor reads it, without markdown's syntax and with a line break in it as a line feed; 0 for the first section of that heading, so a `##` heading with no words counts from occurrence 1), and a run of the text outside every `##` section (the title and what stands above the first `##`, or what follows a `#` heading up to the next `##`) under heading \"\" and occurrence 0 with its place: place before_first_section, or place after_section with after_heading and after_occurrence naming the `##` section directly before the run, in the later version for a changed, added or moved run and in the earlier for a removed one. A `#` or `##` heading that holds a line break, which is stored in setext form with no `#`, cuts the document as any heading of its level does. blocks is each typed block but an ask whose text or any attribute differs, by id and type. Each unit and block is marked changed, added or removed, and a unit whose text is the same is marked moved when its place among the document's top-level units is another: it stands outside one longest common subsequence of the two versions' orders of the units both hold, and of several that long the one kept holds the later version's earliest units, so of two units that swapped places the later version's second is moved. Both versions hold a run when both hold its text at the same place, and then, among the runs left in each version, the n-th run of one text in each is one run in both, so adding or removing one copy of a repeated run moves no other copy's match; a run the other version does not hold pairs with that version's unpaired run at the same place and is marked changed, and a run left unpaired is added or removed. A block is never marked moved. Each list holds the later version's items in its document order, a moved unit where the later version holds it, then what only the earlier holds, in its order. from and to must be positive, at most 2147483647 (the largest version number the store holds), and from below to (400 INVALID_VERSION); a version the document does not have is 404 NOT_FOUND, and a file or an image 400 NOT_DOCUMENT. Both version numbers are checked for existence first, from before to. Then each version, from before to, must store Markdown: recorded empty Markdown is valid; a version that stores a file is 400 NOT_DOCUMENT naming the version, without a file-store read. A version with no Markdown, no bytes and no hash answers as GET of that version does: 500 FILE_MISSING with a file store, or 503 FILE_STORE_UNAVAILABLE when no file store is configured. Neither non-Markdown row is compared as empty text. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
         "operationId": "getApiV1ArtifactsByIdChanges",
         "parameters": [
           {
@@ -2458,7 +2465,7 @@
     },
     "/api/v1/artifacts/{id}/reviews": {
       "get": {
-        "description": "List a document's approval reviews. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
+        "description": "List a document's approval reviews. Each holds carries_version, the version of the person's approval that Dispatch carried to it (the version the person approved, however many carries stand between), null on every review that is no carry, whatever its reason says. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
         "operationId": "getApiV1ArtifactsByIdReviews",
         "parameters": [
           {
@@ -3095,7 +3102,7 @@
     },
     "/api/v1/asks/{id}": {
       "get": {
-        "description": "Read one ask with its replies, edit history, answers and followers, plus claimant (the session holding its issue's claim) and route (its issue's route), whom a person's answer and replies also reach, and route_holder (the live session that route reaches now: the session itself or the role's holder); each is null when absent, route_holder also when nobody holds the route or the Envoy listener did not answer, and all are null on a project document's ask. At a cut the route reads the ask at its newest state event at or before the cut, with the replies, the edits, the answers and the followers that it had then. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /ask/referenced_by_count, /ask/revision, /ask/options/*/id, /ask/answer/id, /ask/waiting_on_person, /ask/approval/documents, /ask/anchor/block_id, /ask/question, /ask/options, /ask/multiple, /ask/urgency, /ask/question_tree, /route_status, /route_holder, /route_status_reason, /replies/*/body, /replies/*/reply_block/text, /replies/*/reply_block/removed, /replies/*/reply_block/text_tree, /replies/*/deliveries/*/state, /replies/*/deliveries/*/reply_id, /replies/*/deliveries/*/envelope_id, /replies/*/deliveries/*/resolve_error, /replies/*/deliveries/*/created_at, /replies/*/deliveries/*/delivery, /replies/*/deliveries/*/session_id, /replies/*/anchor/orphaned, /replies/*/anchor/block_id, /ask/anchor_block. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "Read one ask with its replies, edit history, answers and followers, plus claimant (the session holding its issue's claim) and route (its issue's route), whom a person's answer and replies also reach, and route_holder (the live session that route reaches now: the session itself or the role's holder); each is null when absent, route_holder also when nobody holds the route or the Envoy listener did not answer, and all are null on a project document's ask. At a cut the route reads the ask at its newest state event at or before the cut, with the replies, the edits, the answers and the followers that it had then. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /ask/referenced_by_count, /ask/revision, /ask/options/*/id, /ask/answer/id, /ask/waiting_on_person, /ask/approval/documents, /ask/anchor/block_id, /ask/rewrite, /ask/question, /ask/options, /ask/multiple, /ask/urgency, /ask/question_tree, /route_status, /route_holder, /route_status_reason, /replies/*/body, /replies/*/reply_block/text, /replies/*/reply_block/removed, /replies/*/reply_block/text_tree, /replies/*/deliveries/*/state, /replies/*/deliveries/*/reply_id, /replies/*/deliveries/*/envelope_id, /replies/*/deliveries/*/resolve_error, /replies/*/deliveries/*/created_at, /replies/*/deliveries/*/delivery, /replies/*/deliveries/*/session_id, /replies/*/anchor/orphaned, /replies/*/anchor/block_id, /ask/anchor_block. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1AsksById",
         "parameters": [
           {
@@ -3566,7 +3573,7 @@
     },
     "/api/v1/asks/{id}/resolve": {
       "post": {
-        "description": "Retract or resolve an ask without answering it (kind retracted or resolved; withdrawn is written only by an issue's close, and an ask on a closed issue is 409 ISSUE_CLOSED); a block ask's block records it too. On an issue Legion runs, a retraction or a resolution of a block ask whose block, or a copy of it, is in its spec or Verification document, by a session that is no person and no architect of the issue or of an issue above it, is 403 DOCUMENT_WRITER_NOT_ARCHITECT. A person who will not answer declines instead, on a route of their own, POST /api/v1/asks/{id}/decline.",
+        "description": "Retract or resolve an ask without answering it (kind retracted or resolved; withdrawn is written only by an issue's close, and an ask on a closed issue is 409 ISSUE_CLOSED); a block ask's block records it too. An approval request is closed only by the session that asked for it or a credential holding the person scope (any other session is 403 NOT_AUTHOR), and any other ask by any caller, a bearer naming its session in actor. On an issue Legion runs, a retraction or a resolution of a block ask whose block, or a copy of it, is in its spec or Verification document, by a session that is no person and no architect of the issue or of an issue above it, is 403 DOCUMENT_WRITER_NOT_ARCHITECT. A person who will not answer declines instead, on a route of their own, POST /api/v1/asks/{id}/decline.",
         "operationId": "postApiV1AsksByIdResolve",
         "parameters": [
           {
@@ -3619,6 +3626,74 @@
           }
         },
         "x-auth": "any",
+        "x-write-scope": "project"
+      }
+    },
+    "/api/v1/asks/{id}/rewrites": {
+      "post": {
+        "description": "Rewrite an open question for its reader: answers 202 at once with {ask_id, started, rewrite} and rewrites in the background. rewrite is {state, by, at, original, reason?} as every ask read carries it: rewriting while the rewrite runs. One rewrite of an ask runs at a time: a request while one runs starts none (started false) and gets that run's result. The rewrite reads Dispatch's record and, where the session that asked it is running or unresponsive and its host advertises btw, its answer to one side question Dispatch sends it as a message on its own conversation, waited for at most 60 s. A rewrite that changes an option's label, their number or order, the choice, a short first line, a `Ref: ` line, a picture line, a link or a decision block's option line is not applied, nor one written over a wording the asking agent changed meanwhile; the ask then stays as it was, and ask.rewrite_failed carries why. An applied rewrite keeps each option's id, and is a quiet ask.edited from Dispatch holding the old wording, who asked, and whether the agent's answer was read; ask.rewriting, ask.edited and ask.rewrite_failed reach no session as a card. Each request is recorded rewrite_requested. A question that is not open is 409 ASK_NOT_OPEN, an approval request 409 ASK_KIND_FIXED, an id no ask has 404 NOT_FOUND; it needs the person scope, and with no model group for Rewrite and Define (DISPATCH_REWRITE_DEFINE_MODEL_*) it is 503 REWRITE_NO_MODEL. A Dispatch-Test-Model header is 400 TEST_MODEL_REFUSED but on a server with its test hooks that lists the model it names (DISPATCH_TEST_MODELS).",
+        "operationId": "postApiV1AsksByIdRewrites",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskRewriteAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any",
+        "x-oauth-scopes": [
+          "person"
+        ],
         "x-write-scope": "project"
       }
     },
@@ -5076,6 +5151,143 @@
         "x-auth": "any"
       }
     },
+    "/api/v1/definitions": {
+      "post": {
+        "description": "Define words a person selected {ask_id?, document?, version?, words}: the words are in the ask ask_id names, a decision block's included, or in the document document names, of an issue or a project, read at version, else at its latest version; name one of the two (400 DEFINITION_INPUT for neither, both, a file or an image or an agent conversation's upload, words that name no words, a version outside 1 to 2147483647, or a version with an ask that is no decision block's; at most 20 selections of 500 characters each). version is the version of the document the page draws, a whole number from 1 to 2147483647 (the largest version number the store holds), set where it draws a past one; with a decision block's ask_id, the block's question and options are read at that version of its document. An ask_id no ask has is 404 NOT_FOUND, a document no document is 404 ARTIFACT_NOT_FOUND, and a version the document does not have is 404 VERSION_NOT_FOUND. Answers 201 at once with the definition read from Dispatch's record, of every selection: {id, person, ask_id, artifact_id, version, words, inputs, definitions, failure?, agent, calls, created_at}, definitions each {words, meaning, links} and failure why the model gave none. The selections the ask's own text holds also send the session that asked it one side question, what it means by those words, when Envoy reads that session live and its host advertises btw. That text is the ask's question and options, and a rewrite's original question and options, each as stored and as shown, a dispatch:// reference also as the card draws it (an issue's as its key), each run of white space read as one space; a decision block's is the block's own question and options, never the rest of its document. A selection that text does not hold gets the record's definition alone, and a Define none of whose selections it holds sends no side question. The side question is a frame from Dispatch whose message id is the definition's id, with no message row and no event; its answer comes within 60 s to POST /api/v1/messages/{id}/reply and GET /definitions/{id} reads it in agent {state: none, waiting, answered or unanswered, session?, question?, answer?, answered_at?, until?}. The definition changes nothing in the record, appends no event, is kept for the caller alone, and is recorded as the caller's question about those words (GET /words). It needs the person scope; with no model group for Rewrite and Define (DISPATCH_REWRITE_DEFINE_MODEL_*) it is 503 DEFINE_NO_MODEL. A Dispatch-Test-Model header is 400 TEST_MODEL_REFUSED but on a server with its test hooks that lists the model it names (DISPATCH_TEST_MODELS).",
+        "operationId": "postApiV1Definitions",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefineInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Definition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any",
+        "x-oauth-scopes": [
+          "person"
+        ],
+        "x-write-scope": "session"
+      }
+    },
+    "/api/v1/definitions/{id}": {
+      "get": {
+        "description": "One of the caller's own definitions (POST /definitions), the asking session's answer with it once it came. Another person's, or none, is 404 DEFINITION_NOT_FOUND. It needs the person scope.",
+        "operationId": "getApiV1DefinitionsById",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Definition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any",
+        "x-oauth-scopes": [
+          "person"
+        ]
+      }
+    },
     "/api/v1/delivery/measures": {
       "get": {
         "description": "The four delivery measures and the default KPI targets for [from, to) (default the last 7 days) and the same facets the timeline takes: deploys a day, lead time (merge, first commit and open to production; open to merge), change failure rate per PR and per deploy (flags_source says whether stored flags fed it), time to restore, rework share, deploy-run success, a per-UTC-day series, the open P0 issues with no owner, and whether each target is met; 404 DELIVERY_NOT_CONFIGURED without a delivery_settings row. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED. As a GET that writes, it refuses every read-only token with 403 READ_ONLY_TOKEN, a token that carries a cut too.",
@@ -6047,7 +6259,7 @@
     },
     "/api/v1/inbox": {
       "get": {
-        "description": "Open asks, ordered by the priority the ask's issue resolves to (its own, else that of the nearest issue above it that has one; none last), then by whose turn it is (the person's before the agent's), then by the latest activity, newest first; with no ?assignee= every open ask on an open issue or on a project document, of the projects the caller reads, whoever it waits on: the read filters by no caller unless ?assignee=me. ?project= and ?assignee=me|unassigned|\u003cemail\u003e filter on the person each ask waits on, which is three steps resolved as the ask is read: the person the question was handed to, then the issue's assignee, then the project's default assignee (unassigned is every ask nobody waits on; an email nobody has signed in with is 400 ASSIGNEE_NOT_ALLOWED). At a cut the route lists the asks open at the cut, on an issue open then or on a project document, that waited on the person at the cut by the same three steps. Snoozes keep no history, so the answer leaves out snoozed_until. An ask whose person is a project default that the records at the cut do not give matches no ?assignee=. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/snoozed_until, /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree, /*/thread/route_status, /*/thread/route_holder, /*/thread/route_status_reason, /*/thread/replies/*/body, /*/thread/replies/*/reply_block/text, /*/thread/replies/*/reply_block/removed, /*/thread/replies/*/reply_block/text_tree, /*/thread/replies/*/deliveries/*/state, /*/thread/replies/*/deliveries/*/reply_id, /*/thread/replies/*/deliveries/*/envelope_id, /*/thread/replies/*/deliveries/*/resolve_error, /*/thread/replies/*/deliveries/*/created_at, /*/thread/replies/*/deliveries/*/delivery, /*/thread/replies/*/deliveries/*/session_id, /*/thread/replies/*/anchor/orphaned, /*/thread/replies/*/anchor/block_id, /*/approval_gate/*/approval/documents, /*/approval_gate/*/approval/content_sha256, /*/approval_gate/*/approval/content_sha256_source. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "Open asks, ordered by the priority the ask's issue resolves to (its own, else that of the nearest issue above it that has one; none last), then by whose turn it is (the person's before the agent's), then by the latest activity, newest first; with no ?assignee= every open ask on an open issue or on a project document, of the projects the caller reads, whoever it waits on: the read filters by no caller unless ?assignee=me. ?project= and ?assignee=me|unassigned|\u003cemail\u003e filter on the person each ask waits on, which is three steps resolved as the ask is read: the person the question was handed to, then the issue's assignee, then the project's default assignee (unassigned is every ask nobody waits on; an email nobody has signed in with is 400 ASSIGNEE_NOT_ALLOWED). At a cut the route lists the asks open at the cut, on an issue open then or on a project document, that waited on the person at the cut by the same three steps. Snoozes keep no history, so the answer leaves out snoozed_until. An ask whose person is a project default that the records at the cut do not give matches no ?assignee=. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/snoozed_until, /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/rewrite, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree, /*/thread/route_status, /*/thread/route_holder, /*/thread/route_status_reason, /*/thread/replies/*/body, /*/thread/replies/*/reply_block/text, /*/thread/replies/*/reply_block/removed, /*/thread/replies/*/reply_block/text_tree, /*/thread/replies/*/deliveries/*/state, /*/thread/replies/*/deliveries/*/reply_id, /*/thread/replies/*/deliveries/*/envelope_id, /*/thread/replies/*/deliveries/*/resolve_error, /*/thread/replies/*/deliveries/*/created_at, /*/thread/replies/*/deliveries/*/delivery, /*/thread/replies/*/deliveries/*/session_id, /*/thread/replies/*/anchor/orphaned, /*/thread/replies/*/anchor/block_id, /*/approval_gate/*/approval/documents, /*/approval_gate/*/approval/content_sha256, /*/approval_gate/*/approval/content_sha256_source. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1Inbox",
         "parameters": [
           {
@@ -6436,7 +6648,7 @@
     },
     "/api/v1/issues/{key}": {
       "get": {
-        "description": "Read an issue with its open asks, primary document, children, and progress: {tasks, children}, its spec's task-list items (`- [ ]` / `- [x]`, nested lists included) and its direct children as {done, total}, each null when it has none. It carries priority, the issue's own, null where it sets none; resolved_priority, the priority it works at: its own, else that of the nearest issue above it on its parent chain that has one, in any project and within 32 links, else null; and priority_from, the key of the issue resolved_priority comes from, null where it is the issue's own or there is none. resolved_priority and priority_from are always present, null included. blocks is the keys of the issues whose blocked_by names this one, sorted, [] when none; GET /api/v1/issues lists no blocks. comment_count is how many comments GET /api/v1/issues/{key}/comments lists, left out when the issue holds none. At a cut the route reads the issue from its newest state event at or before the cut, with the asks, the documents and the children that existed then. progress.tasks counts the task items of the primary document's newest version at the cut. An issue made after the cut is 404. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /route_status, /route_holder, /route_status_reason, /holder_state, /last_seen, /takeable_at, /design_gates, /pull_request, /referenced_by_count, /open_asks/*/referenced_by_count, /components/ids, /components/unknown, /open_asks/*/revision, /open_asks/*/options/*/id, /open_asks/*/answer/id, /open_asks/*/waiting_on_person, /open_asks/*/approval/documents, /open_asks/*/anchor/block_id, /artifacts/*/approval/documents, /artifacts/*/approval/content_sha256, /artifacts/*/approval/content_sha256_source, /approval_gate/*/approval/documents, /approval_gate/*/approval/content_sha256, /approval_gate/*/approval/content_sha256_source, /open_asks/*/question, /open_asks/*/options, /open_asks/*/multiple, /open_asks/*/urgency, /open_asks/*/question_tree. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "Read an issue with its open asks, primary document, children, and progress: {tasks, children}, its spec's task-list items (`- [ ]` / `- [x]`, nested lists included) and its direct children as {done, total}, each null when it has none. It carries priority, the issue's own, null where it sets none; resolved_priority, the priority it works at: its own, else that of the nearest issue above it on its parent chain that has one, in any project and within 32 links, else null; and priority_from, the key of the issue resolved_priority comes from, null where it is the issue's own or there is none. resolved_priority and priority_from are always present, null included. blocks is the keys of the issues whose blocked_by names this one, sorted, [] when none; GET /api/v1/issues lists no blocks. comment_count is how many comments GET /api/v1/issues/{key}/comments lists, left out when the issue holds none. At a cut the route reads the issue from its newest state event at or before the cut, with the asks, the documents and the children that existed then. progress.tasks counts the task items of the primary document's newest version at the cut. An issue made after the cut is 404. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /route_status, /route_holder, /route_status_reason, /holder_state, /last_seen, /takeable_at, /design_gates, /pull_request, /referenced_by_count, /open_asks/*/referenced_by_count, /components/ids, /components/unknown, /open_asks/*/revision, /open_asks/*/options/*/id, /open_asks/*/answer/id, /open_asks/*/waiting_on_person, /open_asks/*/approval/documents, /open_asks/*/anchor/block_id, /open_asks/*/rewrite, /artifacts/*/approval/documents, /artifacts/*/approval/content_sha256, /artifacts/*/approval/content_sha256_source, /approval_gate/*/approval/documents, /approval_gate/*/approval/content_sha256, /approval_gate/*/approval/content_sha256_source, /open_asks/*/question, /open_asks/*/options, /open_asks/*/multiple, /open_asks/*/urgency, /open_asks/*/question_tree. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1IssuesByKey",
         "parameters": [
           {
@@ -7239,7 +7451,7 @@
     },
     "/api/v1/issues/{key}/asks": {
       "get": {
-        "description": "List an issue's asks, each with its newest reply; ?state= filters, and ?thread=1 adds each ask's thread (replies, rewordings, answers, followers, claimant, route, route_holder). ?order=activity answers one page of the issue's threads in place of the list, {threads, before, remaining}: the thread with the newest last activity first, and of two with the same last activity the one with the larger id first. An ask's thread is the ask, each comment whose ask_id names it, and the answer and the resolution the ask holds now (a person's decline among them), each written by its actor at its own at; an answer or a resolution a later one replaced is no entry. Its row is the list's row with last_activity_at, and ?state= and ?thread=1 filter and shape the page as they filter and shape the list. A row's last_activity_at is the newest time an entry of the thread was written, cut to whole microseconds and written in UTC with six fractional digits; a deleted entry counts and an edit does not. ?limit= is how many threads a page holds at most, an integer from 1 to 100, and 20 without it. before is the position of the page's last thread, \u003clast_activity_at\u003e,\u003cid\u003e, and null when no thread follows; ?before= with that value answers the threads that follow the position, in the same order, and a thread written in during a walk moves above it. remaining is the exact number of threads that follow the page under the same filters, counted in the same read, and is 0 only when before is null. ?author= keeps the threads that hold an entry that actor wrote: a person's login, matched with no regard to case, or a session id, matched exactly; remaining counts under it. The route takes no ?person=. Without ?order= the route answers its list. Each refusal is 400 INVALID_QUERY, names the parameter and the values it takes, and answers no thread: ?limit=, ?before=, ?author= or ?person= without ?order=activity, an order other than activity, a limit that is not an integer from 1 to 100, a before that is not a position this API wrote, an empty author, a person value the route does not take, and any of order, limit, before, author and person given twice. At a cut the route lists the asks that existed then, each at its newest state event at or before the cut, with its newest reply at the cut. ?thread=1 gives each thread as it stood at the cut. At a cut, from as_of or from a token, order is 400 AS_OF_NOT_SERVED whatever its value, because a page of threads is answered at the present only. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree, /*/thread/route_status, /*/thread/route_holder, /*/thread/route_status_reason, /*/thread/replies/*/body, /*/thread/replies/*/reply_block/text, /*/thread/replies/*/reply_block/removed, /*/thread/replies/*/reply_block/text_tree, /*/thread/replies/*/deliveries/*/state, /*/thread/replies/*/deliveries/*/reply_id, /*/thread/replies/*/deliveries/*/envelope_id, /*/thread/replies/*/deliveries/*/resolve_error, /*/thread/replies/*/deliveries/*/created_at, /*/thread/replies/*/deliveries/*/delivery, /*/thread/replies/*/deliveries/*/session_id, /*/thread/replies/*/anchor/orphaned, /*/thread/replies/*/anchor/block_id. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
+        "description": "List an issue's asks, each with its newest reply; ?state= filters, and ?thread=1 adds each ask's thread (replies, rewordings, answers, followers, claimant, route, route_holder). ?order=activity answers one page of the issue's threads in place of the list, {threads, before, remaining}: the thread with the newest last activity first, and of two with the same last activity the one with the larger id first. An ask's thread is the ask, each comment whose ask_id names it, and the answer and the resolution the ask holds now (a person's decline among them), each written by its actor at its own at; an answer or a resolution a later one replaced is no entry. Its row is the list's row with last_activity_at, and ?state= and ?thread=1 filter and shape the page as they filter and shape the list. A row's last_activity_at is the newest time an entry of the thread was written, cut to whole microseconds and written in UTC with six fractional digits; a deleted entry counts and an edit does not. ?limit= is how many threads a page holds at most, an integer from 1 to 100, and 20 without it. before is the position of the page's last thread, \u003clast_activity_at\u003e,\u003cid\u003e, and null when no thread follows; ?before= with that value answers the threads that follow the position, in the same order, and a thread written in during a walk moves above it. remaining is the exact number of threads that follow the page under the same filters, counted in the same read, and is 0 only when before is null. ?author= keeps the threads that hold an entry that actor wrote: a person's login, matched with no regard to case, or a session id, matched exactly; remaining counts under it. The route takes no ?person=. Without ?order= the route answers its list. Each refusal is 400 INVALID_QUERY, names the parameter and the values it takes, and answers no thread: ?limit=, ?before=, ?author= or ?person= without ?order=activity, an order other than activity, a limit that is not an integer from 1 to 100, a before that is not a position this API wrote, an empty author, a person value the route does not take, and any of order, limit, before, author and person given twice. At a cut the route lists the asks that existed then, each at its newest state event at or before the cut, with its newest reply at the cut. ?thread=1 gives each thread as it stood at the cut. At a cut, from as_of or from a token, order is 400 AS_OF_NOT_SERVED whatever its value, because a page of threads is answered at the present only. as_of is an RFC 3339 time with an offset, which Dispatch rounds down to the microsecond: the cut. A malformed as_of, a cut later than the database's present time, and a second as_of are 400 INVALID_AS_OF. A read-only token that carries a cut reads at its own cut, and Dispatch then reads no as_of of the request. An answer at a cut names the cut in the Dispatch-As-Of header, in UTC with six fractional digits. At a cut the answer can leave out these members, because the records at the cut do not give them: /*/referenced_by_count, /*/revision, /*/options/*/id, /*/answer/id, /*/waiting_on_person, /*/approval/documents, /*/anchor/block_id, /*/rewrite, /*/question, /*/options, /*/multiple, /*/urgency, /*/question_tree, /*/thread/route_status, /*/thread/route_holder, /*/thread/route_status_reason, /*/thread/replies/*/body, /*/thread/replies/*/reply_block/text, /*/thread/replies/*/reply_block/removed, /*/thread/replies/*/reply_block/text_tree, /*/thread/replies/*/deliveries/*/state, /*/thread/replies/*/deliveries/*/reply_id, /*/thread/replies/*/deliveries/*/envelope_id, /*/thread/replies/*/deliveries/*/resolve_error, /*/thread/replies/*/deliveries/*/created_at, /*/thread/replies/*/deliveries/*/delivery, /*/thread/replies/*/deliveries/*/session_id, /*/thread/replies/*/anchor/orphaned, /*/thread/replies/*/anchor/block_id. The answer names each member that it leaves out in the Dispatch-As-Of-Absent header, as RFC 6901 JSON Pointers in which * stands for each member of an array. It never writes such a member as null. Dispatch dates each write by the start of its transaction, and records no time at which a write committed. So a write that began before the cut and committed after it reads as made at its start. In a sample of production's access log, the write requests of 2026-11-16 to 2026-11-19, the longest took 47 s. Production's event log held an event 249 s older than an event with a lower id.",
         "operationId": "getApiV1IssuesByKeyAsks",
         "parameters": [
           {
@@ -9576,6 +9788,110 @@
         "x-write-scope": "project"
       }
     },
+    "/api/v1/issues/{key}/status-writes": {
+      "post": {
+        "description": "Write an issue's status as PATCH /api/v2/issues/{key} writes it, marked with a UUID of the caller's own that the write stores on its own issue event, so the caller can tell that event from any other write's. The body is {status, expected_sequence, write_id, actor}, a bearer naming its session in actor. status, expected_sequence and write_id are required: a body without one of them, or whose write_id is no UUID (36 characters, version 1 to 8, the RFC 9562 variant), is 400 STATUS_WRITE_INPUT and writes nothing. The write is fenced: 409 ISSUE_CHANGED when the issue's last event is no longer expected_sequence. The issue.updated (issue.closed for a close) that the write appends carries write_id as it was sent; no other event carries it, not the asks' events of a close or a reopen, which come before the status event, nor the parent's. Dispatch stores a given write_id on at most one event: a write whose write_id an event already carries, on this issue or another, is 409 WRITE_ID_TAKEN and writes no event, and a repeat under the first request's Idempotency-Key is answered that request's stored answer. Answers 200 the issue with advice, as the PATCH does. Every other answer is the PATCH's own for a status write: a status that is none of the statuses is 400 INVALID_STATUS and a blank one 400 INVALID_ISSUE; done on a closed issue is 409 ISSUE_CLOSED; with the parent-status rule on, a status out of line with the parent or the children is 409 PARENT_STATUS_CONFLICT; a parent that moved at every lock attempt is 409 PARENT_CONTENDED; with DISPATCH_LEGION_STATUS_SCOPE on, a status write of a Legion issue from a credential that holds neither person nor legion-status is 403 LEGION_STATUS_SCOPE_REQUIRED, but for the owning architect's; on an issue Legion runs, a close or a reopen from a session that is no person, no architect of the issue or of an issue above it, and not the session of the project's Legion daemon is 403 DOCUMENT_WRITER_NOT_ARCHITECT. Closing the issue (status done) withdraws its open asks and releases its claim; reopening it opens those asks again. 404 ISSUE_NOT_FOUND.",
+        "operationId": "postApiV1IssuesByKeyStatusWrites",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueStatusWriteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Issue"
+                    },
+                    {
+                      "properties": {
+                        "advice": {
+                          "$ref": "#/components/schemas/WriteAdvice"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ParentStatusConflictBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any",
+        "x-write-scope": "project"
+      }
+    },
     "/api/v1/issues/{key}/steps": {
       "get": {
         "description": "The tasks of the issue's workflow and every run of their steps: {issue, tasks: [{task, needs, planned?, steps}]}. The tasks of the issue's newest plan come first, in the plan's order, whether a step of them ran or not: needs is the ids of the tasks of that plan the task needs, as the plan's node records them ([] for a task that needs none), and null where the node recorded none: a daemon of the release before wrote that plan, or a Dispatch of the release before took the write and dropped its needs, which no later write at the same version puts back; planned is each step the plan gives it, {step, name, state}: its place from 1, its role or role:key, and where it stands among the records of the plan's own run of the issue (its generation) - not started where none of them is a run of it, running while its newest run there has no end, and that run's result once it has one. Then each other task with a run, in the order of its first run, with null needs and no planned. The read takes the plan node and the runs alone, and reads no document. Each task's runs come in the order they ran, each step {id, issue, task, step, kind, role, type, agent, session, model, set_model, answers, generation, attempt, started_at, ended_at, result, returned_to, report, rating, rating_reason, experiment, variant, start_commit, end_commit, fix_check}, its attempt its place among the issue's runs of the same task, step and kind from 1, rating and rating_reason a retro's alone, experiment and variant the experiment a draw put the issue in and the variant it drew there, start_commit and end_commit the commits the task's head was at when the run started and when it ended, and fix_check, a step's alone, the block id of the CI check a fix run fixes, each null where the record holds none. model is the model that answered the agent last, and set_model the model its role set, \"\" for none. answers lists each model that answered, each {model, calls}, null where the record does not know them, and [] for a run with no call. A closed issue's read too, an issue with no plan and no run reads with tasks [], and a key no issue carries is 404 NOT_FOUND, as the issue's own read answers it. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
@@ -10881,6 +11197,84 @@
         "x-write-scope": "session"
       }
     },
+    "/api/v1/me/definitions": {
+      "get": {
+        "description": "The caller's own definitions (POST /definitions), one page of them, the newest first: {items, total, limit, offset}, items limit definitions (1 to 200, default 50) from offset, and total how many the caller has; no other person's. It needs the person scope.",
+        "operationId": "getApiV1MeDefinitions",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfDefinitionRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any",
+        "x-oauth-scopes": [
+          "person"
+        ]
+      }
+    },
     "/api/v1/me/documents/{id}/read": {
       "get": {
         "description": "The caller's last read version of a document {artifact_id, version, read_at}; version and read_at are null when they have read none. This route keeps no history and answers the present only. It refuses as_of with 400 AS_OF_NOT_SERVED, and a read-only token that carries a cut with 403 AS_OF_TOKEN_NOT_SERVED.",
@@ -11931,6 +12325,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MessageReplyResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionAnswerRead"
                 }
               }
             }
@@ -16082,6 +16486,88 @@
         "x-auth": "any"
       }
     },
+    "/api/v1/words": {
+      "get": {
+        "description": "The words one person asked about, the person reader names by their login, one page of them: {items, total, limit, offset}, items limit words (1 to 200, default 50) from offset, the most recently asked first, and total how many words the person asked about. Each word is {word, times, last}, listed once as the person last wrote it, however its case differs, with how many of their records name it and when they last asked. A record is a Define use of theirs (POST /definitions). A query that names no reader is 400 INVALID_QUERY. Any agent's token reads any reader's words, and a person signed in at a browser their own: another person's are 403 READER_WORDS_FORBIDDEN.",
+        "operationId": "getApiV1Words",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "reader",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "the session the caller's credential acts for, where that credential proved none; a credential that proved a session is refused a parameter naming another (403 ACTOR_SESSION_MISMATCH)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "A refusal: its code and its message, which every refusal this route does not give a richer body writes (writeError).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOfReaderWord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryKeyUnknownBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-auth": "any"
+      }
+    },
     "/api/v1/writes/_test/slow": {
       "post": {
         "description": "Test hook: {method, path, delay_ms} delays every keyed run of that method and path by delay_ms after its key is claimed, on the handler's own context; 0 disarms.",
@@ -17895,6 +18381,12 @@
           "by": {
             "$ref": "#/components/schemas/Actor"
           },
+          "carries_version": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
           "content_sha256": {
             "type": "string"
           },
@@ -17934,7 +18426,8 @@
         },
         "required": [
           "state",
-          "latest_version"
+          "latest_version",
+          "carries_version"
         ],
         "type": "object"
       },
@@ -17948,6 +18441,12 @@
           },
           "by": {
             "$ref": "#/components/schemas/Actor"
+          },
+          "carries_version": {
+            "type": [
+              "null",
+              "integer"
+            ]
           },
           "content_sha256": {
             "type": "string"
@@ -18001,7 +18500,8 @@
         },
         "required": [
           "state",
-          "latest_version"
+          "latest_version",
+          "carries_version"
         ],
         "type": "object"
       },
@@ -18195,6 +18695,12 @@
               "string"
             ]
           },
+          "carries_version": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
           "content_sha256": {
             "type": [
               "null",
@@ -18236,6 +18742,7 @@
           "version",
           "state",
           "kind",
+          "carries_version",
           "actor",
           "reason",
           "ask_id",
@@ -18257,6 +18764,12 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "carries_version": {
+            "type": [
+              "null",
+              "integer"
             ]
           },
           "content_sha256": {
@@ -18313,6 +18826,7 @@
           "version",
           "state",
           "kind",
+          "carries_version",
           "actor",
           "reason",
           "ask_id",
@@ -19161,6 +19675,25 @@
         ],
         "type": "object"
       },
+      "AskRewriteAnswer": {
+        "properties": {
+          "ask_id": {
+            "type": "string"
+          },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
+          },
+          "started": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ask_id",
+          "started",
+          "rewrite"
+        ],
+        "type": "object"
+      },
       "AskSnooze": {
         "properties": {
           "snoozed_until": {
@@ -19445,6 +19978,9 @@
           "revision": {
             "type": "integer"
           },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
+          },
           "state": {
             "type": "string"
           },
@@ -19620,6 +20156,9 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
           },
           "state": {
             "type": "string"
@@ -23475,6 +24014,195 @@
         },
         "type": "object"
       },
+      "DefineInput": {
+        "properties": {
+          "ask_id": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "words"
+        ],
+        "type": "object"
+      },
+      "Definition": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/DefinitionAgent"
+          },
+          "artifact_id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ask_id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewerCall"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/DefinitionMeaning"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failure": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "person": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "person",
+          "ask_id",
+          "artifact_id",
+          "version",
+          "words",
+          "inputs",
+          "definitions",
+          "agent",
+          "calls",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "DefinitionAgent": {
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "answered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "DefinitionAnswerRead": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "body"
+        ],
+        "type": "object"
+      },
+      "DefinitionMeaning": {
+        "properties": {
+          "links": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "words",
+          "meaning",
+          "links"
+        ],
+        "type": "object"
+      },
       "DeliveryComponent": {
         "properties": {
           "parent": {
@@ -27256,6 +27984,9 @@
           "revision": {
             "type": "integer"
           },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
+          },
           "snoozed_until": {
             "type": [
               "null",
@@ -27669,6 +28400,9 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
           },
           "state": {
             "type": "string"
@@ -28775,6 +29509,9 @@
           "revision": {
             "type": "integer"
           },
+          "rewrite": {
+            "$ref": "#/components/schemas/TextRewrite"
+          },
           "state": {
             "type": "string"
           },
@@ -29107,6 +29844,41 @@
         },
         "required": [
           "holders"
+        ],
+        "type": "object"
+      },
+      "IssueStatusWriteInput": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Actor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_sequence": {
+            "type": [
+              "null",
+              "integer"
+            ]
+          },
+          "status": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "write_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "expected_sequence",
+          "write_id"
         ],
         "type": "object"
       },
@@ -31088,6 +31860,15 @@
               "string"
             ]
           },
+          "command_outcome": {
+            "description": "Terminal outcome reported by the original session of an accepted direct command Send or Aside. Omit while the command is still running.",
+            "enum": [
+              "ran",
+              "refused",
+              "not_sent"
+            ],
+            "type": "string"
+          },
           "error": {
             "type": [
               "null",
@@ -32310,6 +33091,64 @@
         "required": [
           "kind",
           "to_id"
+        ],
+        "type": "object"
+      },
+      "PageOfDefinitionRead": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Definition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "PageOfReaderWord": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderWord"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
         ],
         "type": "object"
       },
@@ -34108,6 +34947,26 @@
         ],
         "type": "object"
       },
+      "ReaderWord": {
+        "properties": {
+          "last": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "times": {
+            "type": "integer"
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "word",
+          "times",
+          "last"
+        ],
+        "type": "object"
+      },
       "ReasoningAuthor": {
         "properties": {
           "id": {
@@ -35081,6 +35940,47 @@
         },
         "required": [
           "answer"
+        ],
+        "type": "object"
+      },
+      "ReviewerCall": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "cache_read_tokens": {
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "type": "integer"
+          },
+          "deployment": {
+            "type": "string"
+          },
+          "fault": {
+            "type": "string"
+          },
+          "input_tokens": {
+            "type": "integer"
+          },
+          "output_tokens": {
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "served": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "deployment",
+          "served",
+          "input_tokens",
+          "output_tokens",
+          "cache_write_tokens",
+          "cache_read_tokens"
         ],
         "type": "object"
       },
@@ -36102,6 +37002,15 @@
           },
           "author": {
             "$ref": "#/components/schemas/Actor"
+          },
+          "command_outcome": {
+            "enum": [
+              "ran",
+              "refused",
+              "not_sent",
+              "not_known"
+            ],
+            "type": "string"
           },
           "deleted_at": {
             "format": "date-time",
@@ -38116,6 +39025,56 @@
         },
         "required": [
           "block_id"
+        ],
+        "type": "object"
+      },
+      "TextRewrite": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "original": {
+            "$ref": "#/components/schemas/TextWording"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "by",
+          "at",
+          "original"
+        ],
+        "type": "object"
+      },
+      "TextWording": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "multiple": {
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/AskOption"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
         ],
         "type": "object"
       },

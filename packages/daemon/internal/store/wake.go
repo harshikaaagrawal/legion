@@ -152,6 +152,56 @@ func MarkClaimMessageTx(ctx context.Context, tx pgx.Tx, token claim.Token, at ti
 	return orZero(mark), nil
 }
 
+// MarkClaimSignOff is markClaimSignOffTx in a transaction of its own: the write the outbox makes
+// before it runs a start row that carries the mark of the owner's sign-off
+// (record.SuperviseRequest.AfterSignOff).
+func MarkClaimSignOff(ctx context.Context, pool *Pool, token claim.Token, row int64, at time.Time, entry int64) (supervise.SignOffMarked, error) {
+	var mark supervise.SignOffMarked
+	err := Transact(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		mark, err = markClaimSignOffTx(ctx, tx, token, row, at, entry)
+		return err
+	})
+	return mark, err
+}
+
+// markClaimSignOffTx marks the claim token for the merger's start that start row row, made at at,
+// carries after the owner's sign-off of the merger's phase entry entry (claims.sign_off_mark_row,
+// sign_off_mark_at, sign_off_mark_entry), and answers the mark the claim holds once it has run,
+// whether or not it stands: the zero Row for none, and a row with the zero time for a mark that has
+// ended. Only a row newer than the claim's marks it, so a retry of an older row never replaces the
+// mark of a newer one, and a retry of the row whose mark ended never marks it again (PutClaim keeps
+// that row). The machine reads whether the answer stands against the start rows it has run
+// (supervise.Claim.SignOffMarked): its last start row can be ahead of the store's where its own
+// write of that row is still owed.
+//
+// A retired claim takes the mark too, since the start that brings it back is the row the mark is
+// of, and the outbox marks it before that start launches anything. A token of no claim takes none.
+//
+// A machine writes the whole claim it holds in memory (PutClaim), so a mark written with the claim
+// would be undone by the next write of a machine that read the claim before the mark was made.
+func markClaimSignOffTx(ctx context.Context, tx pgx.Tx, token claim.Token, row int64, at time.Time, entry int64) (supervise.SignOffMarked, error) {
+	mark := supervise.SignOffMarked{Claim: token}
+	var markAt *time.Time
+	err := tx.QueryRow(ctx, `with marked as (
+			update claims set sign_off_mark_row = $2, sign_off_mark_at = $3, sign_off_mark_entry = $4 where token = $1
+				and (sign_off_mark_row is null or sign_off_mark_row < $2)
+			returning sign_off_mark_row, sign_off_mark_at, sign_off_mark_entry)
+		select coalesce(sign_off_mark_row, 0), sign_off_mark_at, coalesce(sign_off_mark_entry, 0) from marked
+		union all
+		select coalesce(sign_off_mark_row, 0), sign_off_mark_at, coalesce(sign_off_mark_entry, 0) from claims
+			where token = $1 and not exists (select 1 from marked)`,
+		string(token), row, at, entry).Scan(&mark.Row, &markAt, &mark.Entry)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return supervise.SignOffMarked{}, nil
+	}
+	if err != nil {
+		return supervise.SignOffMarked{}, fmt.Errorf("mark the sign-off wake of %s: %w", token, err)
+	}
+	mark.At = orZero(markAt)
+	return mark, nil
+}
+
 // CloseOpenResumes closes every resume of issue no first turn has stamped: what the transaction
 // that marks a release which suspends a role writes, so the role's next wake records a resume of
 // its own rather than meeting the one left open by a pod that has come and gone. A release that

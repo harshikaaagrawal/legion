@@ -45,7 +45,9 @@
  * answer, an answer whose status no response carries (below 200, or a body on a status that has
  * none), and a stand-in started without `--label` or `--dispatch`: it never answers a plan on its
  * own. A read of the run's Dispatch that fails, and a version whose blocks cannot be read, are
- * answered 502.
+ * answered 502. A version Dispatch answers with a stored file's bytes, a 2xx whose
+ * `Content-Disposition` names an attachment, is refused unread 409 `PLAN_VERSION_STORED_FILE`, as
+ * the label's route refuses it (`api/plan.go` planAt), and runs no entry.
  *
  * Every request appends one JSON line to the log file: `{at, path, status, grantId?, sessionId?,
  * mintedGrantId?, handoffId?, handoffVersion?, body?}` (C3's `StandinLogLine`), the run's record of
@@ -455,12 +457,17 @@ const DispatchVersion = z.object({
 });
 
 /** One read of the run's Dispatch with its bearer, parsed with `schema`, or the 502 naming what
- * Dispatch answered, and whether Dispatch answered that it has no such thing (404). */
+ * Dispatch answered, whether Dispatch answered that it has no such thing (404), and whether it
+ * answered a stored file's bytes, which the label's Dispatch client refuses unread
+ * (`dispatch.ErrStoredFile`). */
 async function dispatchRead<T>(
   dispatch: { readonly url: string; readonly token: string },
   route: string,
   schema: z.ZodType<T>
-): Promise<{ readonly data: T } | { readonly refusal: Response; readonly missing: boolean }> {
+): Promise<
+  | { readonly data: T }
+  | { readonly refusal: Response; readonly missing: boolean; readonly storedFile: boolean }
+> {
   let answered: Response;
   try {
     answered = await fetch(`${dispatch.url}${route}`, {
@@ -470,6 +477,19 @@ async function dispatchRead<T>(
     return {
       refusal: failure(502, "DISPATCH_FAILED", `the read of GET ${route} failed: ${error}`),
       missing: false,
+      storedFile: false,
+    };
+  }
+  if (answered.ok && attachment(answered.headers)) {
+    await answered.body?.cancel();
+    return {
+      refusal: failure(
+        502,
+        "DISPATCH_FAILED",
+        `the run's Dispatch answered GET ${route} with ${answered.status} and a stored file's bytes (Content-Disposition: attachment), not its JSON`
+      ),
+      missing: false,
+      storedFile: true,
     };
   }
   const text = await answered.text();
@@ -487,9 +507,17 @@ async function dispatchRead<T>(
         `the run's Dispatch answered GET ${route} with ${answered.status} and a body the stand-in cannot read: ${text}`
       ),
       missing: answered.status === 404,
+      storedFile: false,
     };
   }
   return { data: parsed.data };
+}
+
+/** Whether `headers` name the disposition type `attachment`, with or without parameters and in
+ * any letter case, as the label's Dispatch client reads it (`attachment`). */
+function attachment(headers: Headers): boolean {
+  const [disposition = ""] = (headers.get("Content-Disposition") ?? "").split(";");
+  return disposition.trim().toLowerCase() === "attachment";
 }
 
 /** The blocks of one version as the label's Dispatch client cuts them (`PlanDocument`): each
@@ -563,6 +591,13 @@ async function planCheck(request: {
   if (request.version <= latestVersion) {
     const route = `${documentRoute}/versions/${request.version}?blocks=true`;
     const version = await dispatchRead(DISPATCH, route, DispatchVersion);
+    if ("refusal" in version && version.storedFile) {
+      return failure(
+        409,
+        "PLAN_VERSION_STORED_FILE",
+        `Dispatch serves version ${request.version} of ${artifactId} as a stored file's bytes, not as Markdown, so Legion cannot read a plan from it. Nothing was recorded; give register_plan a version of the plan written as Markdown`
+      );
+    }
     if ("refusal" in version) return version.refusal;
     const cut = cutBlocks(version.data, request.version);
     if ("error" in cut) {

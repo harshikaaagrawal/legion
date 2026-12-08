@@ -18,7 +18,9 @@ var _ = declareRow(func(s *server) routeRow {
 			"ask.answered event also reaches each agent and role its text names, recorded on the event as named_targets: " +
 			"a reference inside code names nobody, a named person is not told, and nothing the text names refuses the " +
 			"answer; an approve-only token's answer names nobody. state: resolved " +
-			"or retracted closes it without an answer, for any caller, a bearer naming its session in actor. " +
+			"or retracted closes it without an answer, a bearer naming its session in actor: an approval request only by " +
+			"the session that asked for it or a credential holding the person scope (any other session is 403 NOT_AUTHOR), " +
+			"and any other ask by any caller. " +
 			"state: declined declines it, which needs the person scope: the reason stands beside the words " +
 			"Dispatch writes for the asking agent, and an approval request is 409 ASK_NOT_DECLINABLE. A block ask's block " +
 			"records the state too. A body equal to the ask's present state and fields, from the caller who set them, " +
@@ -53,7 +55,8 @@ var _ = declareRow(func(s *server) routeRow {
 		IDs: v2AskIDs(),
 		// A block ask's state is written into its block (docs.KeepAskBlockInStep, docs.SettleCopiesOf).
 		Refusals: documentRefusals(
-			undeclaredKeyRefusal, askMissingRefusal, issueClosedRefusal, valuePastBoundRefusal, askBlockMissingRefusal,
+			undeclaredKeyRefusal, askMissingRefusal, notAuthorRefusal, issueClosedRefusal, valuePastBoundRefusal,
+			askBlockMissingRefusal,
 			apicode.Refusal{Condition: apicode.AskAnsweredBefore, Code: apicode.AskAnswered},
 			apicode.Refusal{Condition: apicode.AnsweredFirstByAnother, Code: apicode.AskClosed},
 			apicode.Refusal{Condition: apicode.AskResolvedBefore, Code: apicode.AskResolved},

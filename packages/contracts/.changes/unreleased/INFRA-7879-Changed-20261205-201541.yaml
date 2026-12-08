@@ -1,0 +1,7 @@
+kind: Changed
+body: |-
+  The README's row for the `merge_group` topic says that a `destroyed` payload has an optional
+  `reason`: `dequeued`, `invalidated` or `merged`. The topic does not change.
+time: 2026-12-05T20:15:41Z
+custom:
+    Issue: INFRA-7879

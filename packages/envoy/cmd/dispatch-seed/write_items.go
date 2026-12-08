@@ -43,12 +43,15 @@ const askQuestionBlock = "b1"
 //
 // The opening event is written in the ask's own transaction, as the create route writes it
 // (api/asks.go), because its payload carries the question the row was written with. Every read
-// of an ask resolves that event (events.OpenedEventIDs, through api.attachOpenedEventIDs) and
-// fails the whole request when the ask has none, so an ask written without one answers 500 on
-// every route that lists or reads it. It is also the cause of everything the ask's node states
-// (askStoreWrite), as the create route's ask.opened is: the batch states the nodes before its rows
-// and copies the events after them, which graph_tuples and graph_nodes allow, since neither names
-// its source_event by a foreign key.
+// of an ask resolves that event and fails the whole request when the ask has none: a read of one
+// ask in the ask's own row statement (events.AskOpenedEventIDSQL, through api's loadAsk), and a
+// list of asks in one statement for all of them, queued in the list's batch
+// (events.QueueOpenedEventIDs, the statement of events.OpenedEventIDs, through api's
+// queueAskDetails). So an ask written without one answers 500 on every route that lists or
+// reads it. It is also the cause of everything the ask's node states (askStoreWrite), as the
+// create route's ask.opened is: the batch states the nodes before its rows and copies the events
+// after them, which graph_tuples and graph_nodes allow, since neither names its source_event by a
+// foreign key.
 //
 // Each asks row and each ask_followers row names its ask's node (node_kind and node_address), as
 // the server's create and follow mark theirs (api's createAskFor, asks' queueFollow), and the node

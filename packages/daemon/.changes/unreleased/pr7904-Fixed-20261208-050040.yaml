@@ -1,0 +1,6 @@
+kind: Fixed
+body: >-
+  A pod reviewer's role-init now writes the full commit its own clone stands on to the pod's roles log, after it has checked that commit in that clone: `role-init: the reviewer's own clone: review clone <dir> verified at <commit>, the head under review, read in that clone`. A production check can read the commit from the log while the pod runs, with no reply from the reviewer and no restart. A start refused while its clone is made or brought to the head writes no such line, and that refusal is unchanged; the line shows that the clone was checked, not that the reviewer started. The check now also reads a finished clone that another provision of the same reviewer put in place first, and refuses one that stands on another commit.
+time: 2026-12-08T05:00:40Z
+custom:
+  Issue: pr7904

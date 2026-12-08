@@ -951,7 +951,12 @@ const testMark = "/* left-setting-test */ "
 // back. Each case's control is a transaction on a connection with the same left value that does not
 // stop the timer, which the server ends: under the server's default one opened as the client's were
 // before the openings (pgx's begin read only), and under the database's default OpenRead without
-// its stop of the timer, since a reset to 10s alone leaves the 300 ms timer running. A server with no
+// its stop of the timer, since a reset to 10s alone leaves the 300 ms timer running. Each opening
+// also holds with a pause of 600 ms where its resets after openingHead begin, as a slow server runs
+// them (delayedOpening): its transaction stays on the connection the value was left on, reads the
+// reset value inside and leaves the left value after COMMIT. That case's control is the same pause
+// in the opening with its stop after its resets, just before the last statement, which the server
+// ends during the pause, so the place of the stop is what holds. A server with no
 // transaction_timeout (PostgreSQL 16) has nothing to stop, and the test skips there.
 func TestTheOpeningStopsALeftTransactionTimeout(t *testing.T) {
 	ctx := context.Background()
@@ -1030,6 +1035,76 @@ func TestTheOpeningStopsALeftTransactionTimeout(t *testing.T) {
 				t.Errorf("after the client's transactions the session's transaction_timeout reads %q, %v; want 300ms, the left value, "+
 					"which the opening set for its transaction alone", after, err)
 			}
+
+			for _, opening := range []struct{ name, text string }{{"OpenRead", OpenRead}, {"OpenWrite", OpenWrite}} {
+				t.Run(opening.name+" with a pause where its resets begin", func(t *testing.T) {
+					late := t.Run("control: the stop just before the last statement is too late", func(t *testing.T) {
+						raw := connectFor(t, dsn)
+						if _, err := raw.Exec(ctx, left); err != nil {
+							t.Fatal(err)
+						}
+						err := pgx.BeginTxFunc(ctx, raw, pgx.TxOptions{BeginQuery: delayedOpening(t, stopBeforeLast(t, opening.text), pause)},
+							func(tx pgx.Tx) error {
+								var one int
+								return tx.QueryRow(ctx, "SELECT 1").Scan(&one)
+							})
+						if err == nil || !raw.IsClosed() {
+							t.Errorf("%s with its stop just before the last statement and a pause of %s where its resets begin = %v, connection closed %t; "+
+								"want the server to end it", opening.name, pause, err, raw.IsClosed())
+						}
+						t.Logf("control: %v", err)
+					})
+					if !late {
+						t.Fatal("a pause where the resets begin that a stop just before the last statement survives proves nothing of the stop's place")
+					}
+					raw := connectFor(t, dsn)
+					if _, err := raw.Exec(ctx, left); err != nil {
+						t.Fatal(err)
+					}
+					pid := raw.PgConn().PID()
+					var inside string
+					err := pgx.BeginTxFunc(ctx, raw, pgx.TxOptions{BeginQuery: delayedOpening(t, opening.text, pause)}, func(tx pgx.Tx) error {
+						return tx.QueryRow(ctx, "SELECT pg_catalog.current_setting('transaction_timeout')").Scan(&inside)
+					})
+					if err != nil || raw.IsClosed() || raw.PgConn().PID() != pid {
+						t.Fatalf("%s with a pause of %s where its resets begin, under a left transaction_timeout of 300ms = %v, closed %t, on backend %d; "+
+							"want it committed on %d", opening.name, pause, err, raw.IsClosed(), raw.PgConn().PID(), pid)
+					}
+					if inside != database.want {
+						t.Errorf("inside %s's transaction transaction_timeout reads %q; want %q, the reset value", opening.name, inside, database.want)
+					}
+					var after string
+					if err := raw.QueryRow(ctx, "SELECT pg_catalog.current_setting('transaction_timeout')").Scan(&after); err != nil || after != "300ms" {
+						t.Errorf("after %s's transaction the session's transaction_timeout reads %q, %v; want 300ms, the left value", opening.name, after, err)
+					}
+				})
+			}
 		})
 	}
+}
+
+// delayedOpening is opening with a pause of pause, a pg_sleep, where its resets after openingHead
+// begin: just before the first SET LOCAL of an entry openingHead does not hold, as a server that runs
+// those resets slowly would take that long over them. The pause stands at the same place whatever
+// else the opening holds, so a stop of the transaction_timeout timer before it has run by then, and
+// one after it has not.
+func delayedOpening(t *testing.T, opening string, pause time.Duration) string {
+	t.Helper()
+	lines := strings.Split(opening, "\n")
+	at := slices.IndexFunc(lines, func(line string) bool {
+		name, _, ok := strings.Cut(strings.TrimPrefix(line, "SET LOCAL "), " ")
+		return ok && strings.HasPrefix(line, "SET LOCAL ") && !slices.Contains(openingHead, name)
+	})
+	if at < 0 {
+		t.Fatal("the opening holds no SET LOCAL after its head, so no pause would stand where its resets begin")
+	}
+	return strings.Join(slices.Insert(lines, at, fmt.Sprintf("SELECT pg_catalog.pg_sleep(%g);", pause.Seconds())), "\n")
+}
+
+// stopBeforeLast is opening with its stop of the transaction_timeout timer moved to just before its
+// last statement: after every reset of the opening.
+func stopBeforeLast(t *testing.T, opening string) string {
+	t.Helper()
+	lines := strings.Split(openingWithout(t, opening, stopTransactionTimer), "\n")
+	return strings.Join(slices.Insert(lines, len(lines)-1, stopTransactionTimer+";"), "\n")
 }

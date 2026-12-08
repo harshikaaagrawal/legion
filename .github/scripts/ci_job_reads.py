@@ -30,7 +30,8 @@ addition to the list edits.
             reading the tests, not by the check: a new read through `..` or a new go command a
             test starts is declared by the change that makes it, in that block.
   EXCLUDED  filters the check leaves to another, each a file of .github/ci-gates holding its
-            patterns: worker_image gates worker-image.yaml's image build, whose every input
+            patterns: worker_image gates worker-image.yaml's image build, and browser_image and
+            pgvector_textsearch_image gate ci-image-build.yaml's, whose every input
             .github/scripts/check-image-trigger-paths.sh proves its filter covers. (envoy_smoke's
             image inputs are that check's too, but its job's go commands and other step reads are
             a gate here.)
@@ -496,7 +497,7 @@ BROWSER_JOB = "dispatch-browser"
 BROWSER_PR_JOB = "dispatch-browser-pr"
 BROWSER_BINARIES, BROWSER_SHARD = "binaries", "shard"
 BROWSER_ALONE, BROWSER_MP, BROWSER_MERGE = "alone", "multiprocess", "merge"
-BROWSER_EMBEDDER = "embedder"
+BROWSER_EMBEDDER, BROWSER_ASK_CARD = "embedder", "ask-card"
 BROWSER_VISUAL = "visual"
 BROWSER_DASHBOARD = "dashboard"
 BROWSER_SITE_SELF = reads((BROWSER_SITE, "the browser suite reads the definition of the steps it runs"))
@@ -970,8 +971,10 @@ FORCED_ORDER_GO_TEST = (
 # (internal/testnats/hooks.go's missing: its purge takes the lock its update holds, so the order
 # cannot happen there), where it would skip, and a package whose every forced-order test skipped
 # fails forced-order.sh. So that package runs on the linked server and on 2.15.3, not on 2.10.29.
+# internal/dispatch/legion's two rows, the regressions of its rig's quiet and judgedOrWaiting
+# (stream.signal), run on the linked server alone, the one its unit legs link.
 ENVOY_FORCED_ORDER_PKGS = {
-    "": ["./internal/testnats/hooktest/", "./cmd/listener/"],
+    "": ["./internal/testnats/hooktest/", "./cmd/listener/", "./internal/dispatch/legion/"],
     "2.15.3": ["./internal/testnats/hooktest/", "./cmd/listener/"],
     "2.10.29": ["./internal/testnats/hooktest/"],
 }
@@ -2459,10 +2462,11 @@ def by_name_job(path: Path) -> str:
 # bound on the wall clock, in envoy-go-race-impossible (RACE_IMPOSSIBLE_STEP). The bound's test
 # reads each statement's database time from pg_stat_statements and stops where the server does not
 # preload it, and the four are checks whose server is a Postgres of the image CI pins started with
-# shared_preload_libraries=pg_stat_statements and max_connections=200 (INFRA-5791's verification). A
-# server loads that module only at its start, and every Postgres service starts on the one command
-# line postgres-service-settings.sh --command prints (check-workflow-files.sh's rule 7), which
-# preloads nothing, so the job's service cannot be that server. So that step runs these tests in a
+# shared_preload_libraries=pg_stat_statements,pg_textsearch and max_connections=200 (INFRA-5791's
+# verification; the image's own preload of pg_textsearch is replaced by that argument, so it names
+# both). A server loads that module only at its start, and every Postgres service starts on the one
+# command line postgres-service-settings.sh --command prints (check-workflow-files.sh's rule 7),
+# which does not preload pg_stat_statements, so the job's service cannot be that server. So that step runs these tests in a
 # go test of their own on PG_STAT_STATEMENTS_URL, a Postgres of the service's own image that
 # PG_STAT_STATEMENTS_STEP starts so, and any other row of their package it holds on the service.
 # They are held to the files they are about as TEXT_CHECK_TESTS' are: a file
@@ -2645,8 +2649,8 @@ def race_impossible_script(packages, preloaded=None, pool=None) -> str:
 # (PG_STAT_STATEMENTS_TESTS), the API's two counts of the work of the walks of the list of terms
 # (spec_form_terms_work_test.go) and its 1 MB bound on the read route's
 # judgment (spec_form_bound_plain_test.go), and the documents package's memory bounds, render
-# storms, upload past the decode cap and settlement past ygo's default queue. The priorities
-# tests use the Postgres that PG_STAT_STATEMENTS_STEP starts.
+# storms, uploads and decisions-step writes past the decode cap, and settlement past ygo's default
+# queue. The priorities tests use the Postgres that PG_STAT_STATEMENTS_STEP starts.
 # The 1 MB bound compares two judgments by the ratios of its own thread's CPU time and its own
 # process's heap allocation. The heap ratio reads only this process's allocations. The CPU ratio,
 # which load on the cores can move, read 1.1 times the work against the bound of 3 while the step's
@@ -2791,14 +2795,15 @@ CGO_ENABLED=0 go build -ldflags='-s -w' -o "$RUNNER_TEMP/dispatch-e2e-bin/broker
 BROWSER_DASHBOARD_STEP = "Build dispatch dashboard"
 # The steps that read the stacks' connection limit before a browser step starts its stacks
 # (e2e/harness-postgres.ts takes it as DISPATCH_E2E_PG_CONNECTIONS): the binaries job's, for the
-# shard and alone jobs, whose containers have no Go, and the visual, multiprocess, embedder and
-# two-build jobs' own, outside their browser steps' budgets. One script; a name per job, since the
-# check finds a step by name across the workflow. Pinned whole, since `go run` is not a form the
-# simple form reduces.
+# shard and alone jobs, whose containers have no Go, and the visual, multiprocess, embedder,
+# ask-card and two-build jobs' own, outside their browser steps' budgets. One script; a name per
+# job, since the check finds a step by name across the workflow. Pinned whole, since `go run` is
+# not a form the simple form reduces.
 BROWSER_CONNECTIONS_STEP = "Read the connections each stack's Postgres must allow"
 BROWSER_VISUAL_CONNECTIONS_STEP = "Read the connections the visual stack's Postgres must allow"
 BROWSER_MP_CONNECTIONS_STEP = "Read the connections the multiprocess stack's Postgres must allow"
 BROWSER_EMBEDDER_CONNECTIONS_STEP = "Read the connections the embedder stack's Postgres must allow"
+BROWSER_ASK_CARD_CONNECTIONS_STEP = "Read the connections the ask-card stack's Postgres must allow"
 TWO_BUILDS_CONNECTIONS_STEP = "Read the connections the two-build stack's Postgres must allow"
 BROWSER_CONNECTIONS_SCRIPT = """\
 connections=$(go run ./internal/dispatch/store/cmd/connections)
@@ -2828,6 +2833,8 @@ BROWSER_MP_RETENTION = "Find the retention pair the roll rows need"
 BROWSER_EMBEDDER_SPECS = "Browser-test the bar's two tiers against a counting embedder"
 BROWSER_MP_BUILD = "Build the Dispatch server"
 BROWSER_EMBEDDER_BUILD = "Build the Dispatch server for the embedder lane"
+BROWSER_ASK_CARD_SPECS = "Browser-test the ask card against the stand-in model"
+BROWSER_ASK_CARD_BUILD = "Build the Dispatch server for the ask-card lane"
 BROWSER_MERGE_STEP = "Merge the legs' blob reports into one report"
 BROWSER_SELECT_STEP = "Take the newest attempt of each leg's blob report"
 BROWSER_READ_ONE_STEP = "Reading one, the rows"
@@ -2858,7 +2865,8 @@ BROWSER_SUITE_STEPS = (
     f"{at_browser(BROWSER_SHARD_SPECS)}, {at_browser(BROWSER_ALONE_SPECS, BROWSER_ALONE)}, "
     f"{at_browser(BROWSER_MP_TWO_BUILDS, BROWSER_MP)}, "
     f"{at_browser(BROWSER_MP_SPECS, BROWSER_MP)}, {at_browser(BROWSER_MP_SIGNIN, BROWSER_MP)}, "
-    f"{at_browser(BROWSER_EMBEDDER_SPECS, BROWSER_EMBEDDER)} and "
+    f"{at_browser(BROWSER_EMBEDDER_SPECS, BROWSER_EMBEDDER)}, "
+    f"{at_browser(BROWSER_ASK_CARD_SPECS, BROWSER_ASK_CARD)} and "
     f"{at_browser(BROWSER_VISUAL_SPECS, BROWSER_VISUAL)}"
 )
 STALL = "envoy-session-stall"
@@ -3104,8 +3112,8 @@ def browser_gate(filter, job):
              {"mode": "build", "env": {"CGO_ENABLED": "0"}}),
         ], workflow=BROWSER_SITE),
         # The stacks' connection limit, read on the host for the shard and alone jobs, whose
-        # containers have no Go, and in the visual, multiprocess and embedder jobs before their
-        # timed browser steps.
+        # containers have no Go, and in the visual, multiprocess, embedder and ask-card jobs
+        # before their timed browser steps.
         *[pinned_step(job, step, ENVOY, BROWSER_CONNECTIONS_SCRIPT, [
             (ENVOY, ["./internal/dispatch/store/cmd/connections"],
              "go run ./internal/dispatch/store/cmd/connections, which prints testlimits.ServerConnections",
@@ -3114,7 +3122,8 @@ def browser_gate(filter, job):
           for job, step in ((BROWSER_BINARIES, BROWSER_CONNECTIONS_STEP),
                             (BROWSER_VISUAL, BROWSER_VISUAL_CONNECTIONS_STEP),
                             (BROWSER_MP, BROWSER_MP_CONNECTIONS_STEP),
-                            (BROWSER_EMBEDDER, BROWSER_EMBEDDER_CONNECTIONS_STEP))],
+                            (BROWSER_EMBEDDER, BROWSER_EMBEDDER_CONNECTIONS_STEP),
+                            (BROWSER_ASK_CARD, BROWSER_ASK_CARD_CONNECTIONS_STEP))],
         # The multiprocess job builds the server once, so its two processes find it current and
         # start in seconds rather than waiting out run-server.sh's own build in each boot wait.
         # The line has an `-o`, which is no form this check reduces, so the entry pins the whole
@@ -3126,6 +3135,11 @@ def browser_gate(filter, job):
         # The embedder job builds it once for the same reason, and names its step for its own
         # lane because this check looks a step up by name across the workflow.
         pinned_step(BROWSER_EMBEDDER, BROWSER_EMBEDDER_BUILD, ENVOY, "go build -o ./dispatch-e2e ./cmd/dispatch", [
+            (ENVOY, ["./cmd/dispatch"], "go build -o ./dispatch-e2e ./cmd/dispatch", {"mode": "build"}),
+        ], workflow=BROWSER_SITE),
+        # The ask-card job builds it once for the same reason, and names its step for its own
+        # lane as the embedder job does.
+        pinned_step(BROWSER_ASK_CARD, BROWSER_ASK_CARD_BUILD, ENVOY, "go build -o ./dispatch-e2e ./cmd/dispatch", [
             (ENVOY, ["./cmd/dispatch"], "go build -o ./dispatch-e2e ./cmd/dispatch", {"mode": "build"}),
         ], workflow=BROWSER_SITE),
     ], reads=reads(
@@ -3177,7 +3191,7 @@ def browser_gate(filter, job):
         (".github/scripts/dispatch-browser-fetch-artifact.sh",
          f"{at_browser(BROWSER_FETCH_STEP)} and {at_browser(BROWSER_FETCH_STEP, BROWSER_ALONE)} retry the binaries; "
          + ", ".join(at_browser(BROWSER_DASHBOARD_FETCH_STEP, job) for job in
-                     (BROWSER_SHARD, BROWSER_ALONE, BROWSER_MP, BROWSER_EMBEDDER, BROWSER_VISUAL))
+                     (BROWSER_SHARD, BROWSER_ALONE, BROWSER_MP, BROWSER_EMBEDDER, BROWSER_ASK_CARD, BROWSER_VISUAL))
          + " retry the dashboard when the first download did not complete"),
         (".github/scripts/dispatch-browser-run-reads.sh",
          f"{at_browser(BROWSER_READ_ONE_STEP, BROWSER_MERGE)} runs its jobs mode over this run's "
@@ -3239,7 +3253,7 @@ def browser_gate(filter, job):
          "the Dockerfile that image is built from: its bytes are the browsers, their host "
          "packages and the PostgreSQL the lanes of dispatch-browser.yaml's shard and alone jobs "
          "start"),
-        (".github/workflows/browser-image.yaml",
+        (".github/workflows/ci-image-build.yaml",
          "the build that publishes that image: its labels, platforms and action pins decide the "
          "bytes of the image dispatch-browser.yaml's shard and alone jobs pin"),
         ("scripts/third-party-notices.ts", "`packages/dispatch/web/vite.config.ts#thirdPartyNotices` (build:web writes dist/THIRD_PARTY_NOTICES.txt)"),

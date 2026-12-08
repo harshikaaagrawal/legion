@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -90,6 +92,78 @@ func (r *tableWalkReport[R]) writeNotPrinted(w io.Writer, side string, total int
 	}
 }
 
+// The terms of a census's statement that the census itself defines and reads (censusTableWalkIn),
+// whatever projection it takes: the walk's rows (walkTerm) and the table's (tableTerm), and the
+// rows each of the two holds that the other does not hold with the same values (onlyInTableTerm,
+// onlyInWalkTerm).
+const (
+	walkTerm        = "walk"
+	tableTerm       = "tbl"
+	onlyInTableTerm = "only_tbl"
+	onlyInWalkTerm  = "only_walk"
+)
+
+// tableWalkCensus is what the census of one stored projection names of its own (censusTableWalk,
+// censusTableWalkIn).
+type tableWalkCensus struct {
+	// table is the stored projection, which the report names.
+	table string
+	// terms are the terms of a `with recursive` list that the walk reads, and walk the select over
+	// them that answers the walk's rows: one row per key, with a column of each name of keys and
+	// values.
+	terms, walk string
+	// keys are the columns of a row's key, the table's primary key and the walk's group by, and
+	// values the columns the census compares beside them, each side's by the same name. The report
+	// prints the differences, and both digests read the rows, in the key's order under collate "C"
+	// (censusTableWalkIn).
+	keys, values []string
+	// digest is a row's fields as text, each null written as \N, which each side's digest reads
+	// (tableWalkSummary), and sample the select list a difference's row is read with, in R's order.
+	digest, sample string
+}
+
+// with is the census's `with recursive` list: the walk's terms, then walkTerm, the walk's rows,
+// tableTerm, the table's, read once each, and onlyInTableTerm and onlyInWalkTerm, the rows each
+// side holds that the other does not hold with the same values, each with its own side's values.
+func (c tableWalkCensus) with() string {
+	columns := slices.Concat(c.keys, c.values)
+	return `with recursive ` + c.terms + `,
+` + walkTerm + ` as materialized (
+	` + c.walk + `
+),
+` + tableTerm + ` as materialized (
+	select ` + strings.Join(columns, ", ") + ` from ` + c.table + `
+),
+` + onlyInTableTerm + ` as (` + c.onlyIn(tableTerm, walkTerm, columns) + `),
+` + onlyInWalkTerm + ` as (` + c.onlyIn(walkTerm, tableTerm, columns) + `)`
+}
+
+// onlyIn is the select of the rows of the term side that the term other does not hold with the
+// same values: a key other does not hold, or a key both hold with a value that differs, a null
+// differing from every value but a null. Each row is side's, with its columns.
+func (c tableWalkCensus) onlyIn(side, other string, columns []string) string {
+	on := make([]string, len(c.keys))
+	for i, key := range c.keys {
+		on[i] = "o." + key + " = s." + key
+	}
+	return `
+	select ` + qualifiedColumns("s", columns) + `
+	from ` + side + ` s
+	left join ` + other + ` o on ` + strings.Join(on, " and ") + `
+	where o.` + c.keys[0] + ` is null
+	   or (` + qualifiedColumns("s", c.values) + `) is distinct from (` + qualifiedColumns("o", c.values) + `)
+`
+}
+
+// qualifiedColumns is columns, each qualified by alias, as a select list.
+func qualifiedColumns(alias string, columns []string) string {
+	qualified := make([]string, len(columns))
+	for i, column := range columns {
+		qualified[i] = alias + "." + column
+	}
+	return strings.Join(qualified, ", ")
+}
+
 // beginCensus begins the one read-only repeatable-read transaction a census of table reads both
 // sides in, so both read one snapshot.
 func beginCensus(ctx context.Context, database *store.Store, table string) (pgx.Tx, error) {
@@ -103,36 +177,41 @@ func beginCensus(ctx context.Context, database *store.Store, table string) (pgx.
 	return tx, nil
 }
 
-// censusTableWalk takes the census of table against its walk on database, in one repeatable-read
-// read-only transaction (beginCensus, censusTableWalkIn).
-func censusTableWalk[R tableWalkRow](ctx context.Context, database *store.Store, table, terms, fields, sample, order string) (*tableWalkReport[R], error) {
-	tx, err := beginCensus(ctx, database, table)
+// censusTableWalk takes census, the census of a stored projection against its walk, on database,
+// in one repeatable-read read-only transaction (beginCensus, censusTableWalkIn).
+func censusTableWalk[R tableWalkRow](ctx context.Context, database *store.Store, census tableWalkCensus) (*tableWalkReport[R], error) {
+	tx, err := beginCensus(ctx, database, census.table)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	return censusTableWalkIn[R](ctx, tx, table, terms, fields, sample, order)
+	return censusTableWalkIn[R](ctx, tx, census)
 }
 
-// censusTableWalkIn takes the census of table against its walk in tx, a transaction beginCensus
-// began. terms is the `with` list that defines `tbl` and `walk`, each side's rows, and `only_tbl`
-// and `only_walk`, the rows each side holds that the other does not hold with the same values.
-// fields are a row's fields as text, each null written as \N, which each side's digest reads
-// (tableWalkSummary). sample is the select list a difference's row is read with, in R's order, and
-// order the order the report prints them in and the digests read the rows in. The census counts the
-// differences from those two terms and takes its samples from them, so the counts and the samples
-// read one predicate.
-func censusTableWalkIn[R tableWalkRow](ctx context.Context, tx pgx.Tx, table, terms, fields, sample, order string) (*tableWalkReport[R], error) {
+// censusTableWalkIn takes census, the census of a stored projection against its walk, in tx, a
+// transaction beginCensus began. The census counts the differences from onlyInTableTerm and
+// onlyInWalkTerm and takes its samples from them, so the counts and the samples read one
+// predicate. Both digests read the rows, and the report prints the samples, in order, each column
+// of the key in byte order (collate "C"), so the two sides' digests of the same rows are the same
+// digest whatever the database's collation.
+func censusTableWalkIn[R tableWalkRow](ctx context.Context, tx pgx.Tx, census tableWalkCensus) (*tableWalkReport[R], error) {
+	table := census.table
+	byKey := make([]string, len(census.keys))
+	for i, key := range census.keys {
+		byKey[i] = key + ` collate "C"`
+	}
+	order := strings.Join(byKey, ", ")
+	with := census.with()
 	report := tableWalkReport[R]{table: table}
-	if err := tx.QueryRow(ctx, terms+`,
-		`+tableWalkSummary("tbl_summary", "tbl", fields, order)+`,
-		`+tableWalkSummary("walk_summary", "walk", fields, order)+`
-		select (select cnt from tbl_summary),
-		       (select digest from tbl_summary),
-		       (select cnt from walk_summary),
-		       (select digest from walk_summary),
-		       (select count(*) from only_tbl),
-		       (select count(*) from only_walk)
+	if err := tx.QueryRow(ctx, with+`,
+		`+tableWalkSummary(tableTerm+"_summary", tableTerm, census.digest, order)+`,
+		`+tableWalkSummary(walkTerm+"_summary", walkTerm, census.digest, order)+`
+		select (select cnt from `+tableTerm+`_summary),
+		       (select digest from `+tableTerm+`_summary),
+		       (select cnt from `+walkTerm+`_summary),
+		       (select digest from `+walkTerm+`_summary),
+		       (select count(*) from `+onlyInTableTerm+`),
+		       (select count(*) from `+onlyInWalkTerm+`)
 	`).Scan(
 		&report.TableCount,
 		&report.TableDigest,
@@ -145,8 +224,8 @@ func censusTableWalkIn[R tableWalkRow](ctx context.Context, tx pgx.Tx, table, te
 	}
 
 	read := func(term string) ([]R, error) {
-		rows, err := tx.Query(ctx, terms+`
-		select `+sample+`
+		rows, err := tx.Query(ctx, with+`
+		select `+census.sample+`
 		from `+term+`
 		order by `+order+`
 		limit `+strconv.Itoa(reportedDifferences))
@@ -156,14 +235,14 @@ func censusTableWalkIn[R tableWalkRow](ctx context.Context, tx pgx.Tx, table, te
 		return pgx.CollectRows(rows, pgx.RowToStructByPos[R])
 	}
 	if report.OnlyInTable > 0 {
-		diffs, err := read("only_tbl")
+		diffs, err := read(onlyInTableTerm)
 		if err != nil {
 			return nil, fmt.Errorf("read %s only_in_table samples: %w", table, err)
 		}
 		report.ReportedOnlyInTable = diffs
 	}
 	if report.OnlyInWalk > 0 {
-		diffs, err := read("only_walk")
+		diffs, err := read(onlyInWalkTerm)
 		if err != nil {
 			return nil, fmt.Errorf("read %s only_in_walk samples: %w", table, err)
 		}

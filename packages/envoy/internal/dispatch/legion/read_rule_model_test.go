@@ -807,10 +807,12 @@ func (m *readRuleModel) burstStep() {
 		m.publish(s, false, m.commit(s, 1)...)
 	}
 	// The fill waits on the runner behind the read, unless no read began or it has ended already (a
-	// stalled read ends at the stall), so that nothing holds the runner.
+	// stalled read ends at the stall), so that nothing holds the runner. Either way every message
+	// of the fill is delivered before the clock moves (intakeRig.storedSeq).
 	testwait.Holds(5*time.Second, 20*time.Millisecond, func() bool {
 		info := m.rig.consumerInfo()
-		return info.NumPending == 0 && (!began || !m.rig.intake.readsNow("INFRA") || info.NumAckPending >= stateMaxWaiting)
+		return info.NumPending == 0 && info.Delivered.Stream >= m.rig.storedSeq() &&
+			(!began || !m.rig.intake.readsNow("INFRA") || info.NumAckPending >= stateMaxWaiting)
 	})
 	m.rig.clock.advance(ReadRetryAfter - left)
 	for i := range past {

@@ -1,0 +1,5 @@
+kind: Added
+body: '`DISPATCH_READING_SURFACES` gains `define-agent-answer`, the excluded row for the asking session''s answer in Define''s popover on an ask card: it is no record of the reference graph, and the popover draws it as the characters the session gave.'
+time: 2026-12-06T22:23:56.000000000Z
+custom:
+    Issue: pr6542

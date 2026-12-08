@@ -3547,9 +3547,10 @@ const GAP_ROW_SHAPES: GapRowShape[] = [
   },
 ];
 
-// R1: no gap in the view is silent. History names the turn after a gap by its frame, and a frame
-// the transcript draws in no row of its own - a report its stored command already shows, a repeat
-// of one turn, a turn a Send holds back or took - is shown by the row standing in for it.
+// Every gap in the view shows its line. History names the turn after a gap by its frame, and a
+// frame the transcript draws in no row of its own - a report its stored command already shows, a
+// repeat of one turn, a turn a Send holds back or took - is shown by the row standing in for it,
+// so the line sits just before that row.
 test.each(GAP_ROW_SHAPES)(
   "a gap's line is drawn just before the row that shows its newer turn: $name",
   async ({ before, earlier, messages, newer, replay, row }) => {

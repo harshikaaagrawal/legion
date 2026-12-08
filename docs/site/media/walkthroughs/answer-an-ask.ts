@@ -147,11 +147,18 @@ const answerAnAsk: Walkthrough<Seeded> = {
         await pointTo(page, note);
         await note.click();
         await note.pressSequentially(NOTE, { delay: 40 });
-        // The line starts as the typing ends; the pointer reaches Ask back as it is named, and
-        // Answer as the line ends. The next line names Answer as it is clicked.
+        // The line starts as the typing ends; the pointer opens the card's other actions and
+        // reaches their Ask back as it is named, the menu closes, and the pointer reaches Answer
+        // as the line ends. The next line names Answer as it is clicked.
         cue("ask-back");
-        await pointTo(page, card.getByRole("button", { exact: true, name: "Ask back" }));
+        const more = card.getByRole("button", { exact: true, name: "More actions" });
+        await pointTo(page, more);
+        await more.click();
+        const menu = page.locator("[data-ask-menu]");
+        await pointTo(page, menu.getByRole("menuitem", { exact: true, name: "Ask back" }));
         await linger(page, 1.25);
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
         const answer = card.getByRole("button", { exact: true, name: "Answer" });
         await pointTo(page, answer);
         cue("answer");

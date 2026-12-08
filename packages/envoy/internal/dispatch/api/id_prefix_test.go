@@ -73,11 +73,13 @@ func storeRankOrder(t *testing.T, database *store.Store, project, setting string
 
 const idPrefixAuthor = `{"kind":"user","id":"alice"}`
 
-// seedAskOpenedEvent writes the ask.opened event every ask read looks the row up through
-// (events.OpenedEventIDs). The API appends it with the row; raw SQL has to write it too, or the
-// read that follows fails on an ask no event opened. The sequence comes from issues.last_seq,
-// which events.Append draws every event's from, so the next event the server appends to this
-// issue does not land on a sequence this seed already used.
+// seedAskOpenedEvent writes the ask.opened event every ask read resolves: api's loadAsk, the read
+// of one ask that GET /api/v1/asks/{id} makes, in the ask's own row statement
+// (events.AskOpenedEventIDSQL), and every other read by events.OpenedEventIDs's statement. The API
+// appends it with the row; raw SQL has to write it too, or the read that follows fails on an ask
+// no event opened. The sequence comes from issues.last_seq, which events.Append draws every
+// event's from, so the next event the server appends to this issue does not land on a sequence
+// this seed already used.
 func seedAskOpenedEvent(t *testing.T, database *store.Store, issueKey, id string) {
 	t.Helper()
 	seedExec(t, database, "an ask's opened event", `

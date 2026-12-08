@@ -165,6 +165,12 @@ func (s *DecisionStep) RestoreAndConvert(ctx context.Context, project string, co
 				"issue", issue, "document", superseded.Document, "review", superseded.Approval.ReviewID,
 				"approved_version", superseded.Approval.ApprovedVersion, "asks", superseded.Asks, "nodes", superseded.Nodes)
 		}
+		for _, rebuilt := range result.Rebuilt {
+			s.log().Info("dispatch: decisions step rebuilt a document's history past the decode cap",
+				"issue", issue, "room", rebuilt.Artifact, "removed_updates", rebuilt.RemovedUpdates,
+				"removed_snapshots", rebuilt.RemovedSnapshots, "head", rebuilt.Head,
+				"replaced_history_clients", rebuilt.ReplacedHistoryClients, "dry_run", dryRun)
+		}
 		pass.Done = append(pass.Done, result)
 	}
 	return pass, nil
@@ -202,6 +208,10 @@ func (s *DecisionStep) restoreIssue(ctx context.Context, issue string, work []gr
 		if err = ledger.Commit(ctx); err != nil {
 			err = fmt.Errorf("commit the restore of %s: %w", issue, err)
 		}
+	}
+	if err == nil {
+		// Reported only now: until the commit, a later write of the pass could still roll a rebuild back.
+		result.Rebuilt = ledger.stepRebuilt
 	}
 	s.log().Info("dispatch: decisions step ended the transaction of an issue's restore",
 		"issue", issue, "held", time.Since(began), "committed", err == nil && !dryRun, "dry_run", dryRun)

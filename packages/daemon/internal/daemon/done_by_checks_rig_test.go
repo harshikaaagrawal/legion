@@ -80,6 +80,7 @@ const doneByChecksVerification = "# Verification\n\n:::check{#" + doneByChecksCh
 
 // doneByChecksOptions is what a run of the rig varies: the project's production check, the
 // period of the controller's tick, and each issue the run makes, in order.
+// A run may also change the overrides the daemon boots with and the address it calls Dispatch at.
 type doneByChecksOptions struct {
 	// production is the project's production_check, the role its looks start: claim.RoleTester,
 	// or "" for off.
@@ -89,6 +90,13 @@ type doneByChecksOptions struct {
 	controllerWake time.Duration
 	// issues is each issue the run makes, in order, so Dispatch numbers the first ACME-1.
 	issues []doneByChecksIssueSpec
+	// tune, when set, changes the overrides the daemon boots with, after the rig's own
+	// (stepRecordsRig.tune).
+	tune func(*overrides)
+	// dispatchURL, when set, answers the address the daemon calls Dispatch at from the scratch
+	// Dispatch's (scratchDispatch.base), such as a proxy's in front of it; nil is the scratch
+	// Dispatch's own address.
+	dispatchURL func(scratch string) string
 }
 
 // doneByChecksIssueSpec is one issue a run makes, in Dispatch and in the daemon's store: its title,
@@ -160,6 +168,10 @@ func newDoneByChecksRigWith(t *testing.T, options doneByChecksOptions) *doneByCh
 		t.Fatalf("write the Dispatch token file: %v", err)
 	}
 	r.cfg.DispatchURL = r.dispatch.base
+	if options.dispatchURL != nil {
+		r.cfg.DispatchURL = options.dispatchURL(r.dispatch.base)
+	}
+	r.tune = options.tune
 	r.person(http.MethodPost, "/api/v1/projects", map[string]string{"key": r.cfg.Project, "name": "Done by checks"}, http.StatusCreated, nil)
 	r.person(http.MethodPut, "/api/v1/projects/"+r.cfg.Project+"/default-repository", map[string]any{"repo": liveRepo}, http.StatusOK, nil)
 	// Dispatch's intake reads GitHub's events only while delivery settings name a deploy

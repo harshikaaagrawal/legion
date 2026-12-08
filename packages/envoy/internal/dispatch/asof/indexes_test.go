@@ -484,8 +484,10 @@ func TestAReadOfOneItemsEventsGoesThroughItsOwnIndex(t *testing.T) {
 					indexes:   []string{"events_ask_state"},
 				},
 				{
-					// The opening event of each listed ask, for every read of an ask (events'
-					// OpenedEventIDs, through api's attachOpenedEventIDs and queueAskDetails).
+					// The opening event of each listed ask, for every read of an ask but api's
+					// loadAsk, which resolves its one ask's in its own row statement (events'
+					// AskOpenedEventIDSQL): events' OpenedEventIDs, through api's
+					// attachOpenedEventIDs and queueAskDetails.
 					name: "the asks' opening events",
 					statement: `select e.payload->>'id', min(e.id)
 						from ` + askEvents + `

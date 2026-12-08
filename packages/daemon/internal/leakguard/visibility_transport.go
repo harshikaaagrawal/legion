@@ -532,6 +532,9 @@ func TokenOf(environ []string) TokenSource {
 // store, which gh and curl read by default. A caller that needs more of its environment names it
 // beside this, with what reads it.
 //
+// heldReadInherits applies this predicate to its transport subset with DirectoryToken and an
+// empty token. It does not read the directory token.
+//
 // `agent-secrets NAME -- command` puts the secrets broker's airlock proxy in HTTPS_PROXY and
 // https_proxy, replacing what the caller had there, and the proxy reads TLS to every host NAME's
 // grant binds, GitHub's among them for a GitHub secret, to put the real value in place of NAME's

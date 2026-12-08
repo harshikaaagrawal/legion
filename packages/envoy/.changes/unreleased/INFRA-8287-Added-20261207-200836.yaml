@@ -1,0 +1,18 @@
+kind: Added
+body: |-
+  envoy-infra's seeded NATS readers now run `seed-stat` first: `gcp:ClusteredNatsHub`'s session
+  listener with a seed, and `gcp:Dispatch`'s app and listener without `natsAudience`. It is an init
+  container on the reader's own image digest, resources and security context. It mounts the seed's
+  volume alone, read-only, and logs the reader's uid and groups. For the seed file, through its
+  symlink, it logs the type, numeric owner and group, and octal mode. It reads no content and
+  always exits 0. The hub listener's seed Secret is now mounted with `defaultMode: 0440` beside the
+  pod's `fsGroup: 999`, the uid and group the listener runs as, so the file is root's, read by its
+  owner and by the listener through its group alone, and closed to group write and to others.
+  Dispatch's CSI seed keeps the managed driver's documented fields only. The token mode, its
+  projected tokens and every other secret render as before. The README's one-off pod for
+  `envoy-dispatch census` and `envoy-dispatch versions` now copies the app's `cloud-sql-proxy` init
+  container alone: on a seeded Dispatch the app's template also holds `seed-stat`, which mounts the
+  seed volume that one-off pod does not declare, so the earlier recipe's pod is refused at create.
+time: 2026-12-07T20:08:36Z
+custom:
+    Issue: INFRA-8287

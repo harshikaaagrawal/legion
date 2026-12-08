@@ -6,16 +6,16 @@ package supervise
 // (reserveWake, WakeQueue), waits on the machine until the pacing lets it out (waitOnMachine)
 // and runs then (wakeNow); a request a person is waiting on is let through unpaced (exemptWake).
 // A wake for a role with an Envoy message waiting, and the relaunch of a role whose own process
-// died, wait in the first queue, ahead of a restart's backlog (dispatch://INFRA-5682 R1, R2). A
-// request that reaches a claim a wake parked over no process takes that wake off the machine first,
-// its place kept, and gives it back if it launched nothing (dropWakeFor, reparkWake), an operator's
-// retry no row of the state the gate found decides runs that wake's launch there and then
-// (runDroppedLaunchForRetry), and an operator's task over a launch parked above a process the
-// claim still records runs that launch there and then, unpaced (runParkedLaunchNow). Every wake
-// writes one line as it runs, in a shape the daemon's own catch-up lane shares (wakeRan,
-// WakeRanMessage, WakeRanFields). A launch the issue pod's start gate cannot grant at once parks
-// on the machine as a wake too, whose turn is that gate's grant rather than a let-out of the
-// pacing's (askPod, wake.park, podStartDue).
+// died, wait in the first queue, ahead of a restart's backlog (dispatch://INFRA-5682 R1, R2), and
+// so does the merger's start after the owner's sign-off. A request that reaches a claim a wake
+// parked over no process takes that wake off the machine first, its place kept, and gives it back
+// if it launched nothing (dropWakeFor, reparkWake), an operator's retry no row of the state the
+// gate found decides runs that wake's launch there and then (runDroppedLaunchForRetry), and an
+// operator's task over a launch parked above a process the claim still records runs that launch
+// there and then, unpaced (runParkedLaunchNow). Every wake writes one line as it runs, in a shape
+// the daemon's own catch-up lane shares (wakeRan, WakeRanMessage, WakeRanFields). A launch the
+// issue pod's start gate cannot grant at once parks on the machine as a wake too, whose turn is
+// that gate's grant rather than a let-out of the pacing's (askPod, wake.park, podStartDue).
 
 import (
 	"context"
@@ -795,11 +795,12 @@ const messageLate = 45 * time.Minute
 // ran before its turn (runParkedLaunchNow) — and waitedFor is how long it was held, left out of
 // a wake that was not. let is how the pacer let the wake's place out (wakepace.Let), the zero Let
 // for a wake no let-out of the pacer's ran, and the line names the queue the place came out of
-// and the turns it waited there. A message wake — one of a claim whose message mark stands
-// (Claim.MessageMarked) — that the pacer let out more than messageLate after that mark says it
-// came late for the message, at Warn and under the same message text, so that one grep still
-// finds every wake. rate and burst are the pace it was held to, so one line says both what
-// happened and what the operator set. The claim is the logger's own (NewMachine).
+// and the turns it waited there, and for a place the first queue let out its reason (wakeReason).
+// A message wake — one of a claim whose message mark stands (Claim.MessageMarked) — that the pacer
+// let out more than messageLate after that mark says it came late for the message, at Warn and
+// under the same message text, so that one grep still finds every wake. rate and burst are the
+// pace it was held to, so one line says both what happened and what the operator set. The claim
+// is the logger's own (NewMachine).
 //
 // w is the wake that waited, nil for one that never did. Its line names the due time its join was
 // given and what moved its place (WakeRanFields), against the moment its work starts, read from
@@ -825,7 +826,7 @@ func (m *Machine) wakeRan(kind WakeKind, paced bool, waitedFor time.Duration, le
 		}
 	}
 	m.log.Log(context.Background(), level, WakeRanMessage,
-		WakeRanFields(kind, paced, waitedFor, let, late, m.deps.WakePace.Rate, m.deps.WakePace.Burst,
+		WakeRanFields(kind, paced, waitedFor, let, wakeReason(&m.claim), late, m.deps.WakePace.Rate, m.deps.WakePace.Burst,
 			WakeWait{DueAtJoin: due, PassedBy: passed, LeftAhead: left, RanAt: m.deps.Clock.Now()})...)
 }
 
@@ -841,10 +842,11 @@ const WakeRanMessage = "supervise: wake ran"
 // WakeRanFields is the fields of a wake's line, in order, as wakeRan states them. A wake that
 // waited nothing leaves waitedFor out, one no let-out of the pacer's ran — the zero Let, which is
 // a wake the pacing did not hold — leaves queue and turnsWaited out, and one that did not come
-// late for its message (lateForMessage) leaves that out. wait is what the line says of the gap
-// between the due time the wake was given and the moment it ran (WakeWait).
-func WakeRanFields(kind WakeKind, paced bool, waitedFor time.Duration, let wakepace.Let, lateForMessage bool, rate, burst int,
-	wait WakeWait,
+// late for its message (lateForMessage) leaves that out. reason is named only for a place the
+// first queue let out. wait is what the line says of the gap between the due time the wake was
+// given and the moment it ran (WakeWait).
+func WakeRanFields(kind WakeKind, paced bool, waitedFor time.Duration, let wakepace.Let, reason WakeReason, lateForMessage bool,
+	rate, burst int, wait WakeWait,
 ) []any {
 	fields := []any{"kind", kind, "waited", waitedFor > 0}
 	if waitedFor > 0 {
@@ -853,6 +855,9 @@ func WakeRanFields(kind WakeKind, paced bool, waitedFor time.Duration, let wakep
 	fields = append(fields, "paced", paced)
 	if !let.At.IsZero() {
 		fields = append(fields, "queue", let.Queue.String(), "turnsWaited", let.Turns)
+		if let.Queue == wakepace.First && reason != "" {
+			fields = append(fields, "reason", string(reason))
+		}
 	}
 	if !wait.DueAtJoin.IsZero() {
 		fields = append(fields, "dueAtJoin", wait.DueAtJoin, "passedBy", wait.PassedBy, "leftAhead", wait.LeftAhead,

@@ -1,0 +1,17 @@
+kind: Added
+body: |-
+  Dispatch's request line names what a signed-in person's successful Inbox request did there.
+  `inbox_dismissed` is how many threads it dismissed, on `POST /api/v1/me/inbox/dismiss`, on a
+  `PATCH /api/v2/me/marks` or `PATCH /api/v2/me/marks/{kind}/{id}` that dismisses or restores, and
+  on a write that dismisses its writer's own thread (an answer, an approval review that answers an
+  approval request, a comment reply, an issue message reply, a reply under an Agent row); a request
+  that dismissed none, a restore among them, names `0`. `GET /api/v1/me/replies` names
+  `inbox_state` (`unread`, `inbox` or `dismissed`) and `inbox_page` (`first`, or `next` past a
+  cursor or an offset), words chosen from the parsed query and never its text. `GET /api/v1/inbox`
+  and `GET /api/v1/me/replies` name `inbox_gated` and `inbox_quoted`, how many rows they answered
+  carry an approval gate and how many are comments anchored to document text (`0` on
+  `GET /api/v1/inbox`, which answers asks alone). A refused, failed, aborted or client-closed
+  request names none of them.
+time: 2026-12-07T23:28:43Z
+custom:
+    Issue: LINUX-2410

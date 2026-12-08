@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+  An `issue.*` event payload declares `write_id`, a UUID, which only the `issue.updated` or
+  `issue.closed` of a marked status write (`POST /api/v2/issues/{key}/status-writes`) carries:
+  `WrittenIssueEventPayloadSchema` takes it and refuses one that is no UUID, and the bus's reading,
+  `IssueEventPayloadSchema`, drops it. The Dispatch API documents hold the route.
+time: 2026-12-07T05:03:20Z
+custom:
+  Issue: marked-status-write

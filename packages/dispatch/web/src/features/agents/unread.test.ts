@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { turnsUntil } from "@legion/test-fixtures/fake-clock";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
@@ -86,19 +87,22 @@ function agentStatesServed(initial: Counts) {
     queryKey: userAgentStateQuery().queryKey,
   });
   const unsubscribe = observer.subscribe(() => {});
-  /** One turn of the real loop: the late-reads lane holds each answer one such turn. */
-  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const fetchStatus = () =>
+    queryClient.getQueryCache().find({ queryKey: userAgentStateQuery().queryKey })?.state
+      .fetchStatus;
   return {
-    answerAll: async () => {
-      for (let step = 0; step < 50; step += 1) {
-        await turn();
-        const query = queryClient
-          .getQueryCache()
-          .find({ queryKey: userAgentStateQuery().queryKey });
-        if (out.length === 0 && query?.state.fetchStatus === "idle") return;
-        out.shift()?.();
-      }
-    },
+    // Answers one request a turn of the real loop until none is out and the query has stopped
+    // fetching, however many turns each answer takes to reach the query (the late-reads lane
+    // holds each one such turn).
+    answerAll: () =>
+      turnsUntil(
+        () => out.length === 0 && fetchStatus() === "idle",
+        "every agent-state request answered",
+        {
+          each: () => out.shift()?.(),
+          state: () => `${out.length} request(s) unanswered, the query ${fetchStatus()}`,
+        }
+      ),
     counts: (): Counts =>
       Object.fromEntries(
         Object.entries(

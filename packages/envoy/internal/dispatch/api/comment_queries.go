@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/sjawhar/envoy/internal/dispatch/api/apicode"
 	"github.com/sjawhar/envoy/internal/dispatch/asof"
@@ -341,11 +342,10 @@ func (s *server) readCommentThread(ctx context.Context, who model.Actor, id stri
 	return read, nil
 }
 
-// replyChainQuery is every comment transitively replying to the row(s) matching
-// "<seedColumn> = $1", oldest first; %s is that seed column. comments.reply_to has no
-// acyclicity constraint, so the walk unions on the visited row: a cycle repeats a row already
-// in the set and adds nothing, rather than spinning the request. query_plan_test.go plans
-// this exact text, so the plan it checks is the one the server runs.
+// replyChainQuery returns comments matching "<seedColumn> = $1" and all their descendants,
+// oldest first. It carries comment rows through the walk rather than fetching them again.
+// UNION keeps each row once, even when a cycle or multiple paths reach it.
+// query_plan_test.go explains this exact statement.
 const replyChainQuery = `
 		with recursive replies as (
 			select ` + commentThreadColumns + `
@@ -515,21 +515,24 @@ func scanComment(row pgx.Row, extra ...any) (model.Comment, error) {
 	return comment, nil
 }
 
-// hydrateCommentSideTables loads mentions, delivery attempts and the block each reply answers once
-// per comment page, avoiding a per-comment query while keeping all reads of a Comment's visible
-// delivery state consistent.
+// hydrateCommentSideTables reads a page's mentions and delivery attempts in one statement,
+// then loads the blocks its replies answer for who.
 func (s *server) hydrateCommentSideTables(ctx context.Context, q queryer, who model.Actor, comments []model.Comment) ([]model.Comment, error) {
+	if len(comments) == 0 {
+		return comments, nil
+	}
 	ids := make([]string, len(comments))
 	replies := make([]*model.Comment, len(comments))
 	for index := range comments {
 		ids[index] = comments[index].ID
 		replies[index] = &comments[index]
 	}
-	mentions, err := s.loadCommentMentions(ctx, q, ids)
+	rows, err := q.Query(ctx, commentSideTablesQuery, ids)
 	if err != nil {
 		return nil, err
 	}
-	deliveries, err := s.loadCommentDeliveries(ctx, q, ids)
+	sides, err := scanCommentSideTables(rows)
+	rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -537,8 +540,15 @@ func (s *server) hydrateCommentSideTables(ctx context.Context, q queryer, who mo
 		return nil, err
 	}
 	for index := range comments {
-		comments[index].Mentions = mentions[comments[index].ID]
-		comments[index].Deliveries = deliveries[comments[index].ID]
+		comment := &comments[index]
+		side := sides[comment.ID]
+		comment.Mentions, comment.Deliveries = side.mentions, side.deliveries
+		if comment.Mentions == nil {
+			comment.Mentions = []model.Mention{}
+		}
+		if comment.Deliveries == nil {
+			comment.Deliveries = []model.CommentDelivery{}
+		}
 	}
 	return comments, nil
 }
@@ -623,59 +633,69 @@ func (s *server) rereadDeletedComment(w http.ResponseWriter, r *http.Request, id
 	s.writeRefreshed(w, r, status, stored, comment)
 }
 
-func (s *server) loadCommentMentions(ctx context.Context, q queryer, commentIDs []string) (map[string][]model.Mention, error) {
-	mentions := make(map[string][]model.Mention, len(commentIDs))
-	for _, id := range commentIDs {
-		mentions[id] = []model.Mention{}
-	}
-	if len(commentIDs) == 0 {
-		return mentions, nil
-	}
-	rows, err := q.Query(ctx, `
-		select comment_id::text, target, delivery, resolved_session_id
-		from comment_mentions
-		where comment_id = any($1::uuid[])
-		order by comment_id, target
-	`, commentIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var commentID string
-		var mention model.Mention
-		if err := rows.Scan(&commentID, &mention.Target, &mention.Delivery, &mention.SessionID); err != nil {
-			return nil, err
-		}
-		mentions[commentID] = append(mentions[commentID], mention)
-	}
-	return mentions, rows.Err()
+// commentSideTablesQuery reads the mentions and the delivery attempts of the comments $1 names, in
+// one statement. Both tables can have rows without a match in the other. Keep them separate so an
+// attempt neither duplicates a mention nor needs one to be returned: an attempt's row selects
+// commentDeliveryColumns and a mention's commentMentionColumns, and each ends with its kind, the
+// column named mention, false for an attempt and true for a mention, which scanCommentSideTables
+// finds by that name.
+const commentSideTablesQuery = `
+	select ` + commentDeliveryColumns + `, false as mention
+	from comment_deliveries
+	where comment_id = any($1::uuid[])
+	union all
+	select ` + commentMentionColumns + `, true
+	from comment_mentions
+	where comment_id = any($1::uuid[])
+	order by comment_id, target, attempt
+`
+
+type commentSideRows struct {
+	mentions   []model.Mention
+	deliveries []model.CommentDelivery
 }
 
-func (s *server) loadCommentDeliveries(ctx context.Context, q queryer, commentIDs []string) (map[string][]model.CommentDelivery, error) {
-	deliveries := make(map[string][]model.CommentDelivery, len(commentIDs))
-	for _, id := range commentIDs {
-		deliveries[id] = []model.CommentDelivery{}
+// scanCommentSideTables reads commentSideTablesQuery's rows into each comment's mentions and
+// delivery attempts. It reads each row's kind first, from the column it finds by the name mention,
+// and then the row as that kind: a mention's comment id, target, delivery and resolved session id
+// from commentMentionColumns, or an attempt by scanCommentDelivery, whose nil extra destination
+// skips the kind after commentDeliveryColumns. pgx's Scan decodes the row Next read each time it
+// is called and skips a nil destination, so one row is scanned twice.
+func scanCommentSideTables(rows pgx.Rows) (map[string]commentSideRows, error) {
+	fields := rows.FieldDescriptions()
+	kindColumn := slices.IndexFunc(fields, func(field pgconn.FieldDescription) bool { return field.Name == "mention" })
+	var isMention bool
+	kind := make([]any, len(fields))
+	if kindColumn >= 0 {
+		kind[kindColumn] = &isMention
 	}
-	if len(commentIDs) == 0 {
-		return deliveries, nil
-	}
-	rows, err := q.Query(ctx, `
-		select `+commentDeliveryColumns+`
-		from comment_deliveries
-		where comment_id = any($1::uuid[])
-		order by comment_id, target, attempt
-	`, commentIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	sides := make(map[string]commentSideRows)
 	for rows.Next() {
-		delivery, err := scanCommentDelivery(rows)
+		if kindColumn < 0 {
+			return nil, errors.New("read comment side tables: no column is named mention")
+		}
+		if err := rows.Scan(kind...); err != nil {
+			return nil, err
+		}
+		if isMention {
+			var commentID string
+			var mention model.Mention
+			if err := rows.Scan(&commentID, &mention.Target, nil, &mention.Delivery, &mention.SessionID,
+				nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
+				return nil, err
+			}
+			side := sides[commentID]
+			side.mentions = append(side.mentions, mention)
+			sides[commentID] = side
+			continue
+		}
+		delivery, err := scanCommentDelivery(rows, nil)
 		if err != nil {
 			return nil, err
 		}
-		deliveries[delivery.CommentID] = append(deliveries[delivery.CommentID], delivery)
+		side := sides[delivery.CommentID]
+		side.deliveries = append(side.deliveries, delivery)
+		sides[delivery.CommentID] = side
 	}
-	return deliveries, rows.Err()
+	return sides, rows.Err()
 }

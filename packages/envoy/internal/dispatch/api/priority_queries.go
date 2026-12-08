@@ -420,8 +420,8 @@ var priorityStoredOriginTerms = `backlog_origins as (
 // issues an append of a release before 20261125143901 left with its pair behind, for each of which
 // it reads the event of its last_seq. `unplaced` is the open issues in flight that the project
 // filter keeps and that no member issue is, read through the partial index of the open issues in
-// flight (issues_in_flight, migration 20261206010103), whose predicate its conditions imply, with
-// an anti-join to `members`.
+// flight (issues_in_flight_projects, migration 20261207080200), whose predicate its conditions
+// imply, with an anti-join to `members`.
 //
 // `member_counts` is the counts and the newest event in one pass over `members`: one row per
 // (priority, status) with the open, claimed and recently closed pairs from the stored fields, the

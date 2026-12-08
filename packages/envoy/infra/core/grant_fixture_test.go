@@ -23,11 +23,13 @@ var grantFixtureDir = filepath.Join("..", "..", "internal", "testnats", "testdat
 // hold its grant rendered for testnats.MachinePlaceholder, byte for byte, so a grant change that
 // leaves a fixture behind fails here; -update rewrites them.
 func TestTheTestGrantFixturesAreTheRenderedGrants(t *testing.T) {
+	t.Parallel()
 	for name, permissions := range map[string]core.Permissions{
 		testnats.ListenerGrantFixture: core.ListenerPermissions(testnats.MachinePlaceholder),
 		testnats.HostGrantFixture:     core.HostPermissions(testnats.MachinePlaceholder),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			want, err := testnats.EncodeGrant(testnats.Grant{
 				Publish:   testnats.GrantRules{Allow: permissions.Publish.Allow, Deny: permissions.Publish.Deny},
 				Subscribe: testnats.GrantRules{Allow: permissions.Subscribe.Allow, Deny: permissions.Subscribe.Deny},

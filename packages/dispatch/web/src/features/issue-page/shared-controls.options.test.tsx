@@ -27,7 +27,6 @@ import type {
   AnswerAskInput,
   ArchitectureSource,
   Artifact,
-  ArtifactApproval,
   ArtifactReview,
   Ask,
   AskRead,
@@ -62,11 +61,11 @@ import {
   pageQuietText,
   textMutedOnSurface,
 } from "../../theme/shell-classes";
+import { ASK_FORM_WORDS } from "../ask-body/ask-body-words";
 import { ApprovalChip } from "../doc/ApprovalChip";
 import { ConnectionDot } from "../doc/ConnectionDot";
 import { AskCard } from "../inbox/AskCard";
 import { UnsentReply } from "../inbox/AskThread";
-import { EMPTY_DRAFT_REFUSAL } from "../inbox/draft-store";
 import { ApprovalSteps } from "../issue/ApprovalSteps";
 import { AssigneeControl } from "../issue/AssigneeControl";
 import { badgeSelectWrapper } from "../issue/badge-select";
@@ -100,10 +99,13 @@ import {
   architecture,
   CLAIMED_AT,
   classOf,
+  definePopover,
+  definitionOf,
   doc,
   draw,
   FOCUS_VARIANTS,
   GONE_SESSION,
+  HandOnPickerOpen,
   holdsItsLine,
   idlePriorityWrite,
   LIVE_SESSION,
@@ -113,6 +115,7 @@ import {
   openAsk,
   priorities,
   proofDocument,
+  rewriteBadges,
   SPEC_ID,
   STALLED_SESSION,
   type Surface,
@@ -121,6 +124,7 @@ import {
   splitToken,
   threadOf,
   tokens,
+  type UncarriedApproval,
   undraw,
   VERIFICATION_ID,
 } from "./shared-controls-fixture";
@@ -140,11 +144,11 @@ import { useIssueHeaderWrites } from "./useIssueHeaderWrites";
 // pace with, so the engine is loaded before the rows begin.
 beforeAll(warmMarkdownRenderer);
 
-function specEntry(approval?: ArtifactApproval): StepEntry {
+function specEntry(approval?: UncarriedApproval): StepEntry {
   return { document: doc(SPEC_ID, "spec.md", approval), label: "Spec", step: "spec" };
 }
 
-function verificationEntry(approval?: ArtifactApproval): StepEntry {
+function verificationEntry(approval?: UncarriedApproval): StepEntry {
   return {
     document: doc(VERIFICATION_ID, "verification.md", approval),
     label: "Verification",
@@ -182,6 +186,7 @@ interface Stubs {
   readonly getArtifact: Mock<typeof api.getArtifact>;
   readonly getArtifactBlocks: Mock<typeof api.getArtifactBlocks>;
   readonly getArtifactText: Mock<typeof api.getArtifactText>;
+  readonly getArtifactTextWithBlocks: Mock<typeof api.getArtifactTextWithBlocks>;
   readonly getDocumentRead: Mock<typeof api.getDocumentRead>;
   readonly getIssueDecisions: Mock<typeof api.getIssueDecisions>;
   readonly getIssueSubscribers: Mock<typeof api.getIssueSubscribers>;
@@ -226,6 +231,14 @@ beforeEach(() => {
       version: null,
       unsettled: true,
     }),
+    // An open decision's card reads its block's document for the question's marks
+    // (`useBlockQuestion`); the spec holds no such block, so the card shows the ask's own question.
+    getArtifactTextWithBlocks: spyOn(api, "getArtifactTextWithBlocks").mockResolvedValue({
+      blocks: [],
+      markdown: "The live document",
+      token: "sha256:spec-text",
+      version: null,
+    } as never),
     getDocumentRead: spyOn(api, "getDocumentRead").mockImplementation(async (id) => ({
       artifact_id: id,
       read_at: null,
@@ -2336,10 +2349,9 @@ test("the default shapes keep their recorded class strings", async () => {
     "ProofDocument rebuild failure": "text-danger",
     "ProofDocument load failure": "text-danger",
 
+    // The ask card draws no urgency label, so no room above the card for one.
     "AskCard card":
-      "relative rounded-xl border-l-4 shadow-sm px-4 pt-5 pb-4 mt-3 border-line bg-surface border-l-dot-danger",
-    "AskCard urgency notch":
-      "absolute -top-2 left-3 rounded px-1.5 text-[10px] leading-4 font-semibold tracking-wide uppercase bg-surface text-badge-danger-ink",
+      "relative rounded-xl border-l-4 shadow-sm px-4 pt-4 pb-4 border-line bg-surface border-l-dot-danger",
     // The ask body's row (dispatch://INFRA-5702/spec#b-r-ask-body, root R34): the bullet, the
     // kind with the asker and the time, and the turn on its own line under the words. The
     // question's words and the first line's end are read by their type and colour where the card
@@ -2347,27 +2359,19 @@ test("the default shapes keep their recorded class strings", async () => {
     // row reads (`expectRow` in `e2e/ask-body-today.e2e.ts`).
     "AskCard bullet": "block size-[7px] rounded-full bg-page-question",
     "AskCard kind": "shrink-0 font-semibold text-page-question",
-    "AskCard turn line": "mt-1.5 flex min-w-0 text-xs whitespace-nowrap",
+    "AskCard turn line":
+      "mt-1.5 flex min-w-0 items-center gap-x-1.5 text-xs whitespace-nowrap text-ink-muted",
     "AskCard turn": "shrink-0 font-semibold text-ink-secondary",
     // The turn an agent holds.
     "AskCard turn, an agent's": "min-w-0 truncate font-semibold text-ink-secondary",
-    // The card's line of the session's copy handles, under the ask body, which the asker's
-    // control opens. The ask's own reference is the header's, at the end of the first line
-    // (`ask-body/AskHeader.tsx`).
-    "AskCard handles line": "mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-muted",
     "AskCard asker": "flex min-w-0 items-center gap-1 text-ink-muted hover:text-ink-secondary",
     // `main`'s features/inbox/AskCard.tsx: the asker's `AgentName`, its class after `main`'s
     // `AGENT_SPAN_CLASS` (features/refs/SessionName.tsx), as tall as the copy control's box
     // (`--copy-box`) so its name stands on the baseline of the kind and the label beside it.
     "AskCard asker's name":
       "min-w-0 [overflow-wrap:anywhere] flex min-h-(--copy-box) min-w-0 items-center whitespace-pre",
-    "AskCard hand-on line":
-      "mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-muted",
-    "AskCard hand-on badge":
-      "inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-semibold bg-surface-muted text-ink-secondary",
-    // `main`'s features/inbox/AskCard.tsx: the span that says who handed the question on, which
-    // has no class.
-    "AskCard handed on": null,
+    // The span of the turn line that says who handed the question on (no Asked-of label).
+    "AskCard handed on": "shrink-0",
     // The answer box is the shared field (features/conversation/MentionField.tsx): the label
     // around the box, whose name is its `aria-label` while it draws no words, then the box with
     // the field's own classes and the card's weight. `growingField` gives the box a two-line
@@ -2375,22 +2379,18 @@ test("the default shapes keep their recorded class strings", async () => {
     "AskCard answer label": "block text-sm font-medium text-ink-secondary",
     "AskCard answer box":
       "mt-1 block w-full rounded-lg border px-3 py-2 font-normal outline-none min-h-24 border-line-strong bg-surface-recessed focus:border-focus text-ink-primary font-normal field-sizing-content max-h-[50vh] touch-floor:min-h-[calc(2lh+1rem+2px)]!",
-    // Answer, Ask back and Answer with it anyway are `RefusableButton`s, and Cancel wears the same
-    // `secondaryButton`.
+    // components/SplitButton.tsx: the split button's action while nothing is picked, and the
+    // Ask back item of the menu its chevron opens.
     "AskCard Answer":
-      "rounded-lg px-3 py-2 text-sm font-semibold bg-primary text-on-accent not-refused:hover:bg-primary-hover refused:cursor-not-allowed refused:bg-line-strong refused:text-ink-secondary min-h-11",
+      "min-h-[42px] rounded-l-[7px] pr-3.5 pl-4 text-sm font-semibold refused:cursor-not-allowed refused:text-split-action-refused-ink",
     "AskCard Ask back":
-      "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium border-line-strong text-ink-secondary not-refused:hover:border-accent refused:text-ink-disabled ",
+      "group flex min-h-11 w-full items-center justify-between gap-6 rounded-md px-2.5 text-left text-sm outline-none sm:min-h-9 text-ink-secondary not-refused:hover:bg-surface-muted focus-visible:bg-surface-muted refused:cursor-default refused:text-ink-disabled",
     "AskCard Ask back instead":
       "min-h-11 rounded-lg px-3 py-2 text-sm font-semibold bg-primary text-on-accent not-refused:hover:bg-primary-hover refused:cursor-not-allowed refused:bg-line-strong refused:text-ink-secondary",
     "AskCard Answer with it anyway":
       "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium border-line-strong text-ink-secondary not-refused:hover:border-accent refused:text-ink-disabled ",
     "AskCard compact card":
-      "relative rounded-xl border-l-4 shadow-sm px-3 pt-4 pb-3 mt-3 border-line bg-surface border-l-dot-warning",
-    "AskCard compact urgency notch":
-      "absolute -top-2 left-3 rounded px-1.5 text-[10px] leading-4 font-semibold tracking-wide uppercase bg-surface text-warning-ink",
-    // An approval request's mark, before the kind on the first line.
-    "AskCard approval requested": "shrink-0 font-semibold",
+      "relative rounded-xl border-l-4 shadow-sm px-3 pt-3 pb-3 border-line bg-surface border-l-dot-warning",
     "AskCard approval document": "mt-1 text-sm text-link hover:text-link-hover",
     "AskCard reason label": "block text-sm font-medium text-ink-secondary",
     "AskCard submit hint": "text-xs text-ink-muted",
@@ -2409,6 +2409,36 @@ test("the default shapes keep their recorded class strings", async () => {
     "AskCard question changed": "mt-3 text-sm font-medium text-warning-ink",
     "AskCard Cancel, changing an answer":
       "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium border-line-strong text-ink-secondary not-refused:hover:border-accent refused:text-ink-disabled",
+    // The ask card's children a press draws, as each draws today:
+    // features/inbox/RewriteBadge.tsx's pill in each state, and the button around a pressable
+    // one; components/PeoplePicker.tsx's panel, box and people; and
+    // features/inbox/DefinePopover.tsx's popover, meaning, link and the asking agent's answer.
+    "RewriteBadge Rewriting":
+      "inline-flex shrink-0 items-center rounded-full border px-2 py-px text-xs leading-4 font-medium whitespace-nowrap animate-pulse border-transparent bg-surface-muted text-ink-secondary",
+    "RewriteBadge Rewritten":
+      "inline-flex shrink-0 items-center rounded-full border px-2 py-px text-xs leading-4 font-medium whitespace-nowrap group-focus-visible:ring-2 group-focus-visible:ring-focus border-badge-info-edge bg-badge-info text-badge-info-ink hover:bg-badge-info-hover",
+    "RewriteBadge Original":
+      "inline-flex shrink-0 items-center rounded-full border px-2 py-px text-xs leading-4 font-medium whitespace-nowrap group-focus-visible:ring-2 group-focus-visible:ring-focus border border-badge-info-outline text-badge-info-ink hover:bg-callout-info",
+    "RewriteBadge Rewrite failed":
+      "inline-flex shrink-0 items-center rounded-full border px-2 py-px text-xs leading-4 font-medium whitespace-nowrap group-focus-visible:ring-2 group-focus-visible:ring-focus border-transparent bg-badge-danger text-badge-danger-ink hover:bg-badge-danger-hover",
+    "RewriteBadge button": "group inline-flex shrink-0 items-center justify-center outline-none",
+    "AskHandOnPicker panel":
+      "z-50 w-64 rounded-lg border p-1 shadow-lg outline-none border-line bg-surface border-line",
+    "AskHandOnPicker box":
+      "mb-1 block min-h-9 w-full rounded-md border px-2.5 text-sm outline-none border-line-strong bg-surface-recessed focus:border-focus",
+    "AskHandOnPicker person":
+      "flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm outline-none sm:min-h-9 text-ink-secondary not-refused:hover:bg-surface-muted focus-visible:bg-surface-muted",
+    "AskHandOnPicker login": "min-w-0 truncate",
+    "AskHandOnPicker assignee": "text-ink-muted",
+    "AskHandOnPicker asked of now": "font-semibold text-link",
+    "DefinePopover popover":
+      "fixed z-50 rounded-xl border p-3 shadow-lg border-line bg-surface border-line",
+    "DefinePopover meaning": "text-[13px] leading-5 text-ink-secondary",
+    "DefinePopover link":
+      "mt-1.5 mr-3 inline-block text-xs font-medium text-link hover:text-link-hover",
+    "DefinePopover agent": "mt-2.5 border-t pt-2.5 border-line",
+    "DefinePopover agent's name": "flex items-center gap-1.5 text-xs font-medium text-ink-muted",
+    "DefinePopover agent's dot": "size-1.5 shrink-0 rounded-full bg-dot-success",
   };
 
   const read: Record<string, string | null> = {};
@@ -3045,6 +3075,7 @@ test("the default shapes keep their recorded class strings", async () => {
     actor: { id: "bob", kind: "user" },
     artifact_id: "artifact-reviewed",
     ask_id: null,
+    carries_version: null,
     content_sha256: null,
     content_sha256_source: null,
     created_at: "2026-09-11T00:00:00Z",
@@ -3265,9 +3296,15 @@ test("the default shapes keep their recorded class strings", async () => {
     undraw(unloaded);
   }
 
-  // The card's own elements: a blocking question in full, who handed it on, its answer box and
-  // its actions, and the actions a question-shaped answer offers.
-  const question = openAsk({ asked_of_at: "2026-10-09T00:00:00Z", asked_of_by: "bob@example.com" });
+  // The card's own elements: a blocking question in full, whose turn is a person's other than
+  // the reader, who handed it on, its answer box, its split button and the Ask back of the menu
+  // its chevron opens, and the actions a question-shaped answer offers. The card draws no urgency
+  // label and hands the question on from its menu, with no picker of its own on the card.
+  const question = openAsk({
+    asked_of_at: "2026-10-09T00:00:00Z",
+    asked_of_by: "bob@example.com",
+    waiting_on_person: "carol@example.com",
+  });
   const questionCard = draw(
     <AskCard
       ask={question}
@@ -3281,7 +3318,6 @@ test("the default shapes keep their recorded class strings", async () => {
     const card = within(questionCard.container);
     const article = card.getByRole("article");
     classAt("AskCard card", article);
-    classAt("AskCard urgency notch", article.querySelector(":scope > span[aria-hidden='true']"));
     // The question's words and the first line's end, which stand in one row, by their type and
     // colour alone (the comment over `want` says why).
     const markdown = article.querySelector(".dispatch-markdown");
@@ -3309,22 +3345,14 @@ test("the default shapes keep their recorded class strings", async () => {
     const asker = card.getByRole("button", { expanded: false, name: /Implementer/ });
     classAt("AskCard asker", asker);
     classAt("AskCard asker's name", asker.closest("[data-agent-name]"));
-    // The session's handles stand on their own line once the asker's control opens them.
-    await user.click(asker);
-    classAt(
-      "AskCard handles line",
-      card.getByRole("button", { name: /^Copy session ID/ }).parentElement
-    );
-    await user.click(asker);
-    const handOn = card.getByRole("button", { name: pickNamed("Hand this question to") });
-    classAt("AskCard hand-on line", handOn.parentElement?.parentElement);
-    classAt("AskCard hand-on badge", handOn.querySelector(":scope > span > span"));
     classAt("AskCard handed on", card.getByText(/^handed on by bob@example\.com/));
     const answerBox = card.getByRole("textbox", { name: "Your answer" });
     classAt("AskCard answer label", answerBox.closest("label"));
     classAt("AskCard answer box", answerBox);
     classAt("AskCard Answer", card.getByRole("button", { name: "Answer" }));
-    classAt("AskCard Ask back", card.getByRole("button", { name: "Ask back" }));
+    await user.click(card.getByRole("button", { name: "More actions" }));
+    classAt("AskCard Ask back", within(document.body).getByRole("menuitem", { name: "Ask back" }));
+    await user.keyboard("{Escape}");
     await user.type(answerBox, "Which one?");
     await user.click(card.getByRole("button", { name: "Answer" }));
     classAt(
@@ -3397,8 +3425,9 @@ test("the default shapes keep their recorded class strings", async () => {
     undraw(unsentReply);
   }
 
-  // A compact approval request: its label, its document, and the reason Request changes asks
-  // for.
+  // A compact approval request: its document, and the reason Request changes asks for. The card
+  // draws no urgency label, and no label that it asks for an approval, which the question under
+  // the document's link begins with.
   const approval = openAsk({
     approval: {
       artifact_id: "artifact-1",
@@ -3428,8 +3457,6 @@ test("the default shapes keep their recorded class strings", async () => {
     const card = within(approvalCard.container);
     const article = card.getByRole("article");
     classAt("AskCard compact card", article);
-    classAt("AskCard compact urgency notch", article.querySelector("[data-ask-urgency-notch]"));
-    classAt("AskCard approval requested", card.getByText("Approval requested"));
     classAt("AskCard approval document", card.getByRole("link", { name: /spec\.md/ }).closest("p"));
     await user.click(await card.findByRole("radio", { name: /Request changes/ }));
     classAt("AskCard reason label", await card.findByText("Reason (required)"));
@@ -3498,6 +3525,76 @@ test("the default shapes keep their recorded class strings", async () => {
     );
   } finally {
     undraw(otherCards);
+  }
+
+  // The ask card's children a press draws: its rewrite's badge in each state, its hand-on
+  // picker, open under its anchor, and Define, with a meaning, its link and the asking agent's
+  // answer. The picker and Define are drawn in the page's body.
+  const badges = draw(rewriteBadges(), "outside");
+  try {
+    const scope = within(badges.container);
+    classAt("RewriteBadge Rewriting", scope.getByRole("status"));
+    classAt("RewriteBadge Rewritten", scope.getByText("Rewritten"));
+    classAt("RewriteBadge Original", scope.getByText("Original"));
+    classAt("RewriteBadge Rewrite failed", scope.getByText("Rewrite failed"));
+    classAt("RewriteBadge button", scope.getByRole("button", { name: "Rewritten" }));
+  } finally {
+    undraw(badges);
+  }
+
+  const picker = draw(
+    <HandOnPickerOpen assignee="bob@example.com" waitingOn="alice@example.com" />,
+    "outside"
+  );
+  try {
+    await settleReads();
+    const scope = within(picker.baseElement);
+    classAt("AskHandOnPicker panel", scope.getByRole("dialog", { name: "Hand this question to" }));
+    classAt("AskHandOnPicker box", scope.getByRole("textbox", { name: "Hand this question to" }));
+    const assignee = scope.getByRole("button", { name: /^bob@example\.com/ });
+    classAt("AskHandOnPicker person", assignee);
+    classAt("AskHandOnPicker login", assignee.firstElementChild);
+    classAt("AskHandOnPicker assignee", scope.getByText("· assignee"));
+    classAt("AskHandOnPicker asked of now", scope.getByRole("img", { name: "Asked of now" }));
+  } finally {
+    undraw(picker);
+  }
+
+  const defineWords = spyOn(api, "defineWords").mockImplementation(async () =>
+    definitionOf("release path", {
+      agent: {
+        answer: "The path that ships on Thursday.",
+        session: LIVE_SESSION,
+        state: "answered",
+      },
+      definitions: [
+        {
+          links: ["https://example.com/notes"],
+          meaning: "The way a change reaches production.",
+          words: "release path",
+        },
+      ],
+    })
+  );
+  const defined = draw(definePopover("release path"), "outside");
+  try {
+    await settleReads();
+    const popover = within(defined.baseElement).getByRole("dialog", {
+      name: "What “release path” means",
+    });
+    classAt("DefinePopover popover", popover);
+    classAt(
+      "DefinePopover meaning",
+      within(popover).getByText("The way a change reaches production.")
+    );
+    classAt("DefinePopover link", within(popover).getByRole("link", { name: /example\.com/ }));
+    const agent = popover.querySelector("[data-define-agent]");
+    classAt("DefinePopover agent", agent);
+    classAt("DefinePopover agent's name", agent?.firstElementChild);
+    classAt("DefinePopover agent's dot", agent?.firstElementChild?.firstElementChild);
+  } finally {
+    undraw(defined);
+    defineWords.mockRestore();
   }
 
   expect(read).toEqual(want);
@@ -4510,6 +4607,7 @@ function specReview(state: ArtifactReview["state"], reason: string | null = null
     actor: { id: "alice", kind: "user" },
     artifact_id: SPEC_ID,
     ask_id: null,
+    carries_version: null,
     content_sha256: null,
     content_sha256_source: null,
     created_at: "2026-09-11T00:00:00Z",
@@ -6204,6 +6302,15 @@ async function radioOf(scope: CardScope, name: string): Promise<HTMLInputElement
   return (await scope.findByRole("radio", { name })) as HTMLInputElement;
 }
 
+/** The card's Ask back: the item of the menu its split button's chevron opens, which the menu
+ *  draws in a panel of the page's body, out of the card's scope. Pressing it turns the split
+ *  button's action into Ask back, which sends the question back; answers that action. */
+async function askBackOf(scope: CardScope, user: UserEvent): Promise<HTMLElement> {
+  await user.click(scope.getByRole("button", { name: "More actions" }));
+  await user.click(within(document.body).getByRole("menuitem", { name: "Ask back" }));
+  return scope.getByRole("button", { name: "Ask back" });
+}
+
 /** Types a question-shaped answer and sends it from the box, which offers to ask it back
  *  instead; answers the choice's two actions once drawn. */
 async function offerToAskBack(
@@ -6310,7 +6417,7 @@ const ASK_CARD_CONTROLS: readonly AskCardControl[] = [
     name: "Ask back",
     press: async (scope, user) => {
       await user.type(answerBoxOf(scope), "Stage it before the release");
-      const askBack = scope.getByRole("button", { name: "Ask back" });
+      const askBack = await askBackOf(scope, user);
       act(() => {
         askBack.focus();
       });
@@ -6683,7 +6790,7 @@ test("inside NoTooltips Ask back keeps the focus until the ask is read again", a
       const scope = within(view.container);
       await settleReads();
       await user.type(answerBoxOf(scope), "Stage it before the release");
-      const askBack = scope.getByRole("button", { name: "Ask back" });
+      const askBack = await askBackOf(scope, user);
       act(() => {
         askBack.focus();
       });
@@ -6722,11 +6829,13 @@ test("inside NoTooltips Ask back keeps the focus until the ask is read again", a
       answerReread(threadOf(ask));
       await waitFor(() => expect(askBack.getAttribute("aria-describedby")).not.toBeNull());
       await settleReads();
+      // After Ask back lands the split button's action returns to Answer, which refuses the
+      // empty card with Answer's reason while keeping the reader's focus.
       expect(askBack.hasAttribute("disabled")).toBe(false);
       expect(askBack.getAttribute("aria-disabled")).toBe("true");
       expect(
         document.getElementById(askBack.getAttribute("aria-describedby") ?? "")?.textContent
-      ).toBe(EMPTY_DRAFT_REFUSAL);
+      ).toBe(ASK_FORM_WORDS.refused.answer);
       expect(document.activeElement).toBe(askBack);
       expect(focus.moved).toHaveLength(0);
       expect(createComment).toHaveBeenCalledTimes(1);
@@ -6824,7 +6933,7 @@ test("outside NoTooltips AskCard sends an answer pressed while the ask is read a
       await settleReads();
       await user.click(await radioOf(scope, "Ship"));
       await user.type(answerBoxOf(scope), "Stage it before the release");
-      await user.click(scope.getByRole("button", { name: "Ask back" }));
+      await user.click(await askBackOf(scope, user));
       await waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
       await settleReads();
 

@@ -7,8 +7,9 @@ Two kinds of fact are written by hand, each beside its owner rather than in one 
                           steps read, run in the namespace of .github/scripts/ci_job_reads.py, which
                           keeps the helpers every gate shares. A filter the engine computes no read
                           set for is a file of its own too: `EXCLUDED = excluded(name, why,
-                          patterns)`, its patterns kept by hand (worker_image, browser_image, whose
-                          coverage .github/scripts/check-image-trigger-paths.sh proves). Beside
+                          patterns)`, its patterns kept by hand (worker_image, browser_image,
+                          pgvector_textsearch_image and merge_window_image, whose coverage
+                          .github/scripts/check-image-trigger-paths.sh proves). Beside
                           either, a file may bind `TAG_RUNS = [TagRun(...)]`, the entries of the
                           tag steps its filter gates that run a tag with -run, each naming that
                           filter first, and every name only its gate uses (a step's name, a

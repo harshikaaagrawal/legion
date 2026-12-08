@@ -22,6 +22,7 @@ import (
 // no key (SessionID empty), which the edge's scope test reads as no project's. A value that is not
 // JSON is the decode error itself, as it was before records named their key.
 func TestDecodeEntryReadsOnlyARecordBoundToItsKey(t *testing.T) {
+	t.Parallel()
 	updated := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	const info = `{"type":"io.nats.jetstream.api.v1.stream_info_response","config":{"name":"KV_envoy_sessions"},"created":"2026-11-21T00:00:00Z"}`
 	for _, tc := range []struct {
@@ -48,6 +49,7 @@ func TestDecodeEntryReadsOnlyARecordBoundToItsKey(t *testing.T) {
 		{name: "a value that is not JSON", value: `not json`, malformed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			entry, err := DecodeEntry("ses_k", []byte(tc.value))
 			switch {
 			case tc.unbound:
@@ -94,6 +96,7 @@ func putOlderBuildRecord(t *testing.T, conn *natsgo.Conn, key string) {
 // key, which is what the edge's scope test (cmd/listener's edgeScope.shows) reads as no
 // project's. The control: a record this build wrote names its key.
 func TestARecordNamingNoKeyIsReadAsBeforeAndNamesNoKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	registry := openBindingRegistry(t, client)
 	if err := registry.Put("ses_bound", SessionEntry{MachineID: "edge-a", Title: "bound", Projects: []string{"PRIV"}}); err != nil {
@@ -123,6 +126,7 @@ func TestARecordNamingNoKeyIsReadAsBeforeAndNamesNoKey(t *testing.T) {
 // record does, so it is read as it always has been: a record naming no machine, no registration
 // time and no key, whose session is gone and of no project.
 func TestAJetStreamAnswerAndAnEmptyRecordReadAbsent(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	registry := openBindingRegistry(t, client)
 	for _, key := range []string{"ses_info", "ses_status"} {
@@ -154,6 +158,7 @@ func TestAJetStreamAnswerAndAnEmptyRecordReadAbsent(t *testing.T) {
 // read every session that build registers as gone for the length of a rolling deploy, so a
 // record naming its key decodes live whatever else it carries.
 func TestANewerBuildsFieldDoesNotHideARecord(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	registry := openBindingRegistry(t, client)
 	js, err := client.Conn.JetStream()

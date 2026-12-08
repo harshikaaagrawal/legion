@@ -192,3 +192,149 @@ func TestClaimOwedIsTheRetroAfterTheCloseItsAgentWorks(t *testing.T) {
 	}
 	implementer.owesNothing(t)
 }
+
+// A completion that carries no rating, from a claim that still serves a retro of no phase whose
+// report the record already holds, is no second report of that retro (answerCompletion,
+// retroReportRecorded): in implementing, the route reads it as the phase completion it is, and
+// every report of a retro answers as before. The claim keeps the retro's marker until a turn
+// confirms a phase's or a look's task (supervise.Claim.ServingRetro), so a worker whose retro after
+// the close was reported, and whose issue then moved on to a new run in implementing, holds that
+// run's task queued behind the retro's turn while it still serves the retro. The test holds that it
+// does before step 1, which proves nothing without the marker.
+//
+//  1. The worker's completion of implementing, with no rating, is refused HANDOFF_STALE_GENERATION,
+//     naming the queued task, with nothing recorded: no fact and no processed event under the
+//     completion's key. The step reports with t.Errorf, so the steps after it run where it fails.
+//  2. The retro's report sent again, rated, still reaches the retro's route and is answered as
+//     already recorded, with no new fact: the marker stays for it.
+//  3. Once the queued task's turn starts, the same completion is taken as generation 2's one
+//     completion: step 1 spent no key of it.
+//
+// An open retro, one beside the merge, answers as before, in the one order a single retro allows,
+// since its rated report ends it:
+//
+//  4. Its report with no rating is refused PLAN_RATING_REQUIRED, with nothing recorded and the
+//     retro left open.
+//  5. Its rated report, carrying a commit, a handoffId and a handoffVersion, fields the contract
+//     of the retro beside the merge takes and ignores, is taken as one RetroReport, and no phase
+//     completion is recorded.
+func TestAnUnratedCompletionAfterItsRetrosReportIsAPhaseCompletion(t *testing.T) {
+	const key = "LEGION-208"
+	t.Run("a retro already reported, with the next run's task queued", func(t *testing.T) {
+		h, _, facts := newEntryHarness(t)
+		implementer, run := newRetroAfterCloseClaim(t, h)
+		completion(t, h.complete(retroReportBy(implementer.grant(t))))
+		if retro := runRetroRow(t, h, key, run); retro.EndedAt == nil || retro.EndedBy != record.RetroEndReport {
+			t.Fatalf("the record of %s run %d after the report = %+v, want the retro ended by its report", key, run, retro)
+		}
+		// The issue moves on to generation 2 in implementing, its pull request open at headSHA,
+		// the head GitHub's stand-in lists. The retro's turn ends, and generation 2's task of
+		// implementing is queued, its turn not started.
+		h.recordIssue(record.Issue{Key: key, Repo: "acme/widgets", DefaultBranch: "main", GitHubRepo: "acme/widgets", Tree: key, Project: testProject, Title: key,
+			Phase: phase.Implementing, Generation: 2, Status: "in_progress"})
+		seedPullRequest(t, h, key, headSHA)
+		const queued = "outbox:implement:2"
+		deliverPhaseTask(t, h, implementer.token, queued, "the task", phase.Implementing, 0, 2)
+		machine, ok := h.supervisor.Machine(implementer.token)
+		if !ok {
+			t.Fatalf("no machine for %s", implementer.token)
+		}
+		if got := machine.Claim().ServingRetro(); got != supervise.RetroRun(run) {
+			t.Fatalf("with generation 2's task queued the claim serves retro run %d, want run %d: without the marker this case proves nothing", got, run)
+		}
+		reported := len(facts.recorded())
+
+		recorder := h.complete(completionOf(t, implementer, "implement", headSHA, 1))
+		if recorder.Code != http.StatusConflict {
+			t.Errorf("step 1: the unrated completion of implementing = %d %s, want 409 HANDOFF_STALE_GENERATION: it is no report of the retro already reported", recorder.Code, recorder.Body)
+		} else {
+			var failure Failure
+			decodeInto(t, recorder, &failure)
+			if failure.Code != "HANDOFF_STALE_GENERATION" || !strings.Contains(failure.Error, queued) || !strings.Contains(failure.Error, "generation-2 task") {
+				t.Errorf("step 1: the refusal of the unrated completion of implementing = %+v, want HANDOFF_STALE_GENERATION naming generation 2's task %s", failure, queued)
+			}
+		}
+		if got := facts.recorded(); len(got) != reported {
+			t.Errorf("step 1: facts = %#v, want the retro's report alone: the refusal is written before any fact is applied", got)
+		}
+		if keys := completionKeys(t, h, key); len(keys) != 0 {
+			t.Errorf("step 1: the refused completion left the processed_events keys %v, want none", keys)
+		}
+
+		if message := refused(t, h.complete(retroReportBy(implementer.grant(t))), http.StatusConflict, "HANDOFF_ALREADY_RECORDED"); !strings.Contains(message, "retro") {
+			t.Fatalf("step 2: the refusal of the report sent again is %q, want it to name the retro it already recorded", message)
+		}
+		if got := facts.recorded(); len(got) != reported {
+			t.Fatalf("step 2: facts after the report sent again = %#v, want the first report alone", got)
+		}
+
+		if err := machine.Handle(context.Background(), supervise.StreamTurnStart{Claim: implementer.token, DeliveryID: queued}); err != nil {
+			t.Fatalf("start generation 2's turn: %v", err)
+		}
+		completion(t, h.complete(completionOf(t, implementer, "implement", headSHA, 1)))
+		var runs []uint64
+		for _, fact := range facts.recorded() {
+			if done, ok := fact.(intake.HandoffComplete); ok {
+				runs = append(runs, done.Generation)
+			}
+		}
+		if len(runs) != 1 || runs[0] != 2 {
+			t.Fatalf("step 3: the completions recorded are of runs %v, want generation 2's one", runs)
+		}
+	})
+
+	t.Run("an open retro beside the merge", func(t *testing.T) {
+		const handoffID = "00000000-0000-0000-0000-000000000001"
+		h, _, facts := newEntryHarness(t)
+		implementer, run := newRetroBesideMergeClaim(t, h)
+
+		unrated := retroReportBy(implementer.grant(t))
+		unrated.PlanRating, unrated.PlanReason = nil, nil
+		if message := refused(t, h.complete(unrated), http.StatusBadRequest, "PLAN_RATING_REQUIRED"); !strings.Contains(message, "planRating") {
+			t.Fatalf("step 4: the PLAN_RATING_REQUIRED refusal is %q, want it to name planRating", message)
+		}
+		if got := facts.recorded(); len(got) != 0 {
+			t.Fatalf("step 4: facts = %#v, want none: the refusal is written before any fact is applied", got)
+		}
+		if retro := runRetroRow(t, h, key, run); !retro.Open() {
+			t.Fatalf("step 4: the record of %s run %d after the refusal = %+v, want the retro beside the merge still open", key, run, retro)
+		}
+
+		rated := retroReportBy(implementer.grant(t))
+		rated.Commit, rated.HandoffID, rated.HandoffVersion = headSHA, handoffID, 1
+		completion(t, h.complete(rated))
+		want := intake.RetroReport{Issue: key, Claim: implementer.token, Generation: run,
+			PlanRating: record.PlanRating{Rating: retroRating, Reason: retroReason}}
+		if got := facts.recorded(); len(got) != 1 || got[0] != want {
+			t.Fatalf("step 5: facts = %#v, want the one report %#v and no phase completion", got, want)
+		}
+	})
+}
+
+// A late report with no rating of the retro beside the merge that the merger's return stopped is
+// refused RETRO_NOT_OPEN, naming that stop, with nothing recorded, as the rated one is
+// (TestTheReportOfARetroBesideTheMergeIsTaken). The route reads an unrated completion as no
+// report only of a retro its own report ended (retroReportRecorded), so a retro that ended any
+// other way still answers its agent's late report, rated or not, with the stop.
+func TestAnUnratedLateReportOfARetroTheMergersReturnStoppedIsRefusedNotOpen(t *testing.T) {
+	const key = "LEGION-208"
+	h, _, facts := newEntryHarness(t)
+	implementer, run := newRetroBesideMergeClaim(t, h)
+	if err := store.Transact(context.Background(), h.store.Pool(), func(ctx context.Context, tx pgx.Tx) error {
+		_, _, err := record.NewStore().EndRetroAfterClose(ctx, tx, key, run, retroStepStartedAt.Add(time.Hour),
+			record.RetroOutcomeStopped, record.RetroEndReturn)
+		return err
+	}); err != nil {
+		t.Fatalf("end the retro beside the merge by the merger's return: %v", err)
+	}
+
+	unrated := retroReportBy(implementer.grant(t))
+	unrated.PlanRating, unrated.PlanReason = nil, nil
+	message := refused(t, h.complete(unrated), http.StatusConflict, "RETRO_NOT_OPEN")
+	if !strings.Contains(message, "stopped when the merger sent the work back") {
+		t.Fatalf("the RETRO_NOT_OPEN refusal is %q, want it to name the merger's return stop", message)
+	}
+	if got := facts.recorded(); len(got) != 0 {
+		t.Fatalf("facts = %#v, want none: the refusal is written before any fact is applied", got)
+	}
+}

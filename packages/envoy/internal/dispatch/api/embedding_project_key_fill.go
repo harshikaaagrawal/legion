@@ -53,8 +53,7 @@ func RunEmbeddingProjectKeyFill(ctx context.Context, database *store.Store, leas
 // runEmbeddingProjectKeyFillOn is RunEmbeddingProjectKeyFill with its wait between tries on c, so
 // a test moves a fake to the next try.
 func runEmbeddingProjectKeyFillOn(ctx context.Context, c clock.Clock, database *store.Store, leases duty.Leases) {
-	runLeasedFill(ctx, c, leases, leasedFill{
-		lease:          embeddingProjectKeyFillLease,
+	runLeasedFill(ctx, c, leases, embeddingProjectKeyFillLease, fillLoop{
 		fill:           database.FillEmbeddingProjectKeys,
 		done:           database.EmbeddingProjectKeyFillDone,
 		retry:          embeddingProjectKeyFillRetry,

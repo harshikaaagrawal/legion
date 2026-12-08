@@ -1,0 +1,5 @@
+kind: Added
+body: '`dispatch read --as-of`, `dispatch inbox --as-of` and the other reads at a past time now name "the rewrite of each ask" in the `Left out at` line where Dispatch leaves out an ask''s `rewrite`. Dispatch keeps only the newest Rewrite of each ask, so no record gives an ask''s rewrite at a past time.'
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

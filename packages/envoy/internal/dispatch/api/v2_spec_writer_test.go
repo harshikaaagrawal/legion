@@ -33,6 +33,7 @@ var v2SpecWriterRoutes = []string{
 	"PUT /api/v2/asks/{id}/state",
 	"POST /api/v2/issues",
 	"PATCH /api/v2/issues/{key}",
+	"POST /api/v2/issues/{key}/status-writes",
 }
 
 // TestTheV2SpecWriterRoutesDeclareTheRefusal: each /api/v2 route of v2SpecWriterRoutes declares the
@@ -133,6 +134,14 @@ func TestV2SpecWriteRefusesAWorkerOnEveryRoute(t *testing.T) {
 		{route: "PATCH /api/v2/issues/{key}", document: "spec.md", run: func(t *testing.T, at specWriteAt) {
 			at.requireCloseRefused(t, func(t *testing.T) *httptest.ResponseRecorder {
 				return at.rig.send(t, at.writer, http.MethodPatch, "/api/v2/issues/"+at.issue.key, map[string]any{"status": "done"})
+			})
+		}},
+		{route: "POST /api/v2/issues/{key}/status-writes", document: "spec.md", run: func(t *testing.T, at specWriteAt) {
+			at.requireCloseRefused(t, func(t *testing.T) *httptest.ResponseRecorder {
+				return at.rig.send(t, at.writer, http.MethodPost, "/api/v2/issues/"+at.issue.key+"/status-writes", map[string]any{
+					"status": "done", "expected_sequence": readMarkedIssueState(t, at.rig.database, at.issue.key).lastSeq,
+					"write_id": "0b9c1e7a-55f4-4d2e-9a6b-3c2f1d0e8a71",
+				})
 			})
 		}},
 	}

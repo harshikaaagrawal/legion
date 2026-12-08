@@ -18,6 +18,7 @@ import (
 // (testnats.LegacyKeys). The registry opens over them and serves them from its cache, and removing
 // one deletes it whether or not this build can read its key.
 func TestASessionRegistryOverKeysAnEarlierListenerStoredServesAndDeletesThem(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	js, err := client.Conn.JetStream()
 	if err != nil {

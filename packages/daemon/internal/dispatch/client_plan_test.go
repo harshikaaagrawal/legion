@@ -178,7 +178,8 @@ func TestPlanDocumentAnswersAnOlderBuildsRefusal(t *testing.T) {
 // A plan is read at the version its owner gave: GET /api/v1/artifacts/{id}/versions/{n}?blocks=true,
 // whose blocks are that version's own. Each block keeps its id, its type and its attributes by
 // name, and its text is the body its byte range holds in the markdown of the same answer, without
-// the block's opening line or its closing fence.
+// the block's opening line or its closing fence. A version Dispatch answers as a stored file, an
+// attachment, is ErrStoredFile whatever its bytes spell, never a plan with no blocks.
 func TestPlanDocumentReadsTheBlocksOfThatVersion(t *testing.T) {
 	const markdown = "Intro.\n\n:::plan_task{#a steps=\"implementer reviewer\"}\nDo the change.\n\nThen check it.\n:::\n\n:::plan_task{#b}\nAnother task.\n:::\n"
 	first := strings.Index(markdown, ":::plan_task{#a")
@@ -211,6 +212,10 @@ func TestPlanDocumentReadsTheBlocksOfThatVersion(t *testing.T) {
 			writeJSON(t, w, map[string]any{"id": "plan-1", "issue_key": "LEGION-12", "slug": "plan-md"})
 		case "/api/v1/artifacts/plan-1/versions/9?blocks=true":
 			writeJSONStatus(t, w, http.StatusNotFound, map[string]any{"code": "VERSION_NOT_FOUND", "error": "no version 9"})
+		case "/api/v1/artifacts/plan-1/versions/10?blocks=true":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Disposition", `attachment; filename="plan-v10.md"; filename*=UTF-8''plan-v10.md`)
+			_, _ = w.Write([]byte(`{"markdown":"","number":10,"version":{"number":10},"blocks":[]}`))
 		default:
 			t.Fatalf("request = %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 		}
@@ -247,6 +252,9 @@ func TestPlanDocumentReadsTheBlocksOfThatVersion(t *testing.T) {
 	}
 	if _, err := client.PlanDocument(context.Background(), "plan-1", 9); !Missing(err) {
 		t.Fatalf("a version Dispatch does not have = %v, want its 404", err)
+	}
+	if document, err := client.PlanDocument(context.Background(), "plan-1", 10); !errors.Is(err, ErrStoredFile) {
+		t.Fatalf("a file saved as JSON = %+v, %v; want ErrStoredFile, never a plan", document, err)
 	}
 	// No version below 1 exists, so none is asked for.
 	if _, err := client.PlanDocument(context.Background(), "plan-1", 0); err == nil {

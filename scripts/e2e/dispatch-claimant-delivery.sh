@@ -12,6 +12,10 @@
 # prints `== <case>`, what it read, and `ok <case>` or `FAIL <case>`; every case runs, and any FAIL
 # exits 1.
 #
+# Dispatch presents packages/dispatch/e2e/fake-listener-account-token as its identity at the fake
+# listener, which checks no bearer, as packages/dispatch/e2e/run-server.sh does: a Dispatch with no
+# identity refuses every send before it calls the listener.
+#
 #   DATABASE_URL=postgres://<user>@127.0.0.1:<port>/<database>?sslmode=disable \
 #     [DISPATCH_BIN=<envoy-dispatch>] bash scripts/e2e/dispatch-claimant-delivery.sh
 #
@@ -179,6 +183,7 @@ start_process dispatch env -i \
   DISPATCH_PORT="$dispatch_port" \
   DISPATCH_SERVER_URL="$dispatch_url" \
   DISPATCH_WEB_DIST="$work/web-dist" \
+  ENVOY_ACCOUNT_TOKEN_FILE="$root/packages/dispatch/e2e/fake-listener-account-token" \
   ENVOY_URL="http://127.0.0.1:$envoy_port" \
   NATS_URLS="$nats_url" \
   "$dispatch_bin"

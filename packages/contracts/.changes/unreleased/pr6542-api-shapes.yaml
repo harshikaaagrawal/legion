@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+  New Dispatch API types: `AskRewriteAnswer`, `DefineInput`, `Definition`, `PageOfDefinitionRead`
+  and `PageOfReaderWord`. An ask read gains an optional `rewrite` (`TextRewriteSchema`: `state`,
+  `by`, `at`, `original` and `reason?`). The `ask.edited` of a rewrite carries `rewrite` too, and
+  `DispatchEvent` gains the quiet `ask.rewriting` and `ask.rewrite_failed`.
+time: 2026-11-30T15:36:06Z
+custom:
+    Issue: pr6542

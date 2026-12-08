@@ -9,6 +9,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/logtest"
 	"github.com/sjawhar/envoy/internal/testnats"
+	"github.com/sjawhar/envoy/internal/testwait"
 )
 
 // openWatchedRegistry opens a session registry whose KV watcher has finished its initial scan.
@@ -31,6 +32,7 @@ func openWatchedRegistry(t *testing.T, uri string) *SessionRegistry {
 // StopWatch runs in the listener's shutdown before the NATS drain and outside its deadline, so it
 // makes no request of the server: with the server unresponsive it still returns at once.
 func TestStopWatchMakesNoRequestOfTheServer(t *testing.T) {
+	t.Parallel()
 	srv, uri := testnats.Start(t)
 	registry := openWatchedRegistry(t, uri)
 
@@ -48,6 +50,7 @@ func TestStopWatchMakesNoRequestOfTheServer(t *testing.T) {
 // still running at shutdown, arms no watcher, so the drain that follows ends nothing the registry
 // still expects and logs no error.
 func TestStopWatchIsFinal(t *testing.T) {
+	// Not parallel: logtest.SetDefault captures errors from every source, including internal/bus.
 	_, uri := testnats.Start(t)
 	conn := testnats.Connect(t, uri)
 	registry, err := OpenSessionRegistry(t.Context(), conn, WithSessionReplicas(1))
@@ -70,10 +73,12 @@ func TestStopWatchIsFinal(t *testing.T) {
 	if err := conn.Drain(); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for !conn.IsClosed() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testwait.Until(t, "the NATS connection to close after drain", func() (bool, bool) {
+		closed := conn.IsClosed()
+		return closed, closed
+	})
+	// A span of time that is the test's subject: the window after the drain in which a watcher armed
+	// after the stop would log.
 	time.Sleep(500 * time.Millisecond)
 
 	if err := registry.WatchErr(); err != nil {

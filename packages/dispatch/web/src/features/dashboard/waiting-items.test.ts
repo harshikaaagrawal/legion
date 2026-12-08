@@ -31,7 +31,15 @@ import {
 // its decisions, the decisions document's comments after one Change, its coverage and the
 // reader's unread threads of the issue.
 const READER = "alice";
-const ISSUE: WaitingIssue = issueBody;
+// Captured from a server of the release before `carries_version`; each approval reads as the
+// seed's do, its latest review no carry.
+const ISSUE: WaitingIssue = {
+  ...issueBody,
+  artifacts: issueBody.artifacts.map((artifact) => ({
+    ...artifact,
+    approval: { ...artifact.approval, carries_version: null },
+  })),
+};
 const ASKS: readonly IssueAskRow[] = asksOpenBody;
 const DECISIONS = decisionsBody as IssueDecisions;
 const CHANGES: readonly Comment[] = changesBody;
@@ -291,10 +299,12 @@ describe("the item table", () => {
 
   test("S4: it reads approved after the server carried it: none", () => {
     const approval = VERIFICATION?.approval;
-    if (approval === undefined)
-      throw new Error("the captured Verification document has no approval");
+    if (approval?.version === undefined)
+      throw new Error("the captured Verification document has no approval of a version");
+    // The carry records the version of the approval it carries, the version the reader approved.
     const carried = issueWithVerification({
       ...approval,
+      carries_version: approval.version,
       state: "approved",
       version: approval.latest_version,
     });

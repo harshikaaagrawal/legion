@@ -568,7 +568,7 @@ func TestListenerRecordsEverySendAndPublishRequest(t *testing.T) {
 
 	accepted, acceptedRecord := send(sendBody(map[string]any{
 		"target_session": target,
-		"source":         "dispatch",
+		"source":         "agent",
 		"source_session": sender,
 		"message":        "ship it",
 	}))
@@ -589,7 +589,7 @@ func TestListenerRecordsEverySendAndPublishRequest(t *testing.T) {
 		"status":         float64(http.StatusOK),
 		"target_session": target,
 		"event_id":       answered.EventID,
-		"source":         "dispatch",
+		"source":         "agent",
 		"source_session": sender,
 	})
 	requireNoCallerPayload(t, acceptedRecord, "ship it")
@@ -641,7 +641,7 @@ func TestListenerRecordsEverySendAndPublishRequest(t *testing.T) {
 	// The envelope was built, so the line carries its fields.
 	unadvertised, unadvertisedRecord := send(sendBody(map[string]any{
 		"target_session": target,
-		"source":         "dispatch",
+		"source":         "agent",
 		"source_session": sender,
 		"message":        "steer this",
 		"payload":        `{"delivery":{"mode":"steer"}}`,
@@ -655,7 +655,7 @@ func TestListenerRecordsEverySendAndPublishRequest(t *testing.T) {
 		"outcome":        "capability_refused",
 		"status":         float64(http.StatusForbidden),
 		"target_session": target,
-		"source":         "dispatch",
+		"source":         "agent",
 		"source_session": sender,
 	})
 	requireNoCallerPayload(t, unadvertisedRecord, "steer this")

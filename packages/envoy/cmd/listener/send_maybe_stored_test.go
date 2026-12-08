@@ -68,7 +68,7 @@ func TestASendWhosePublishWasNeverAcknowledgedIsReadAsMaybeStored(t *testing.T) 
 		}
 		relay.arm(contracts.LegacyAgentSubject(target)+" ", 1)
 		deadline := fake.Now().Add(sendRequestBudget)
-		status, body, err := sendThroughDispatch(t, sendHandler(state, logging.New("test")), target, func() {
+		status, body, err := sendThroughDispatch(t, state, sendHandler(state, logging.New("test")), target, func() {
 			fake.AwaitArmedAt(t, "the send request budget", deadline)
 			if err := testwait.Receive(t, "the target's plug-in to answer the connection probe", probed); err != nil {
 				t.Fatalf("answer %s's connection probe: %v", target, err)
@@ -98,7 +98,7 @@ func TestASendWhosePublishWasNeverAcknowledgedIsReadAsMaybeStored(t *testing.T) 
 			return status, status == natsgo.RECONNECTING
 		})
 		started := fake.Now()
-		status, body, err := sendThroughDispatch(t, sendHandler(state, logging.New("test")), target, func() {
+		status, body, err := sendThroughDispatch(t, state, sendHandler(state, logging.New("test")), target, func() {
 			deadline := started.Add(sendRequestBudget)
 			fake.AwaitArmedAt(t, "the send request budget", deadline)
 			armed := fake.AwaitArmed(t, "the route budget and publish acknowledgement bound during reconnect", 2)
@@ -117,11 +117,13 @@ func TestASendWhosePublishWasNeverAcknowledgedIsReadAsMaybeStored(t *testing.T) 
 	})
 }
 
-// sendThroughDispatch sends one message to target with Dispatch's own client through mux, the
-// listener's routes, and returns the route's status and body as the client met them, and the
-// client's error. drive advances the listener while the client's own clock stays still.
-func sendThroughDispatch(t *testing.T, mux http.Handler, target string, drive func()) (int, string, error) {
+// sendThroughDispatch sends one message to target with Dispatch's own client through mux, d's
+// routes, behind the API auth of a listener that names Dispatch's principal, on Dispatch's own
+// identity (dispatchsListener), and returns the route's status and body as the client met them,
+// and the client's error. drive advances the listener while the client's own clock stays still.
+func sendThroughDispatch(t *testing.T, d *listenerDeps, mux http.Handler, target string, drive func()) (int, string, error) {
 	t.Helper()
+	routes, tokenFile := dispatchsListener(t, d, mux)
 	type answer struct {
 		status int
 		body   string
@@ -129,7 +131,7 @@ func sendThroughDispatch(t *testing.T, mux http.Handler, target string, drive fu
 	answered := make(chan answer, 1)
 	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := httptest.NewRecorder()
-		mux.ServeHTTP(recorder, r)
+		routes.ServeHTTP(recorder, r)
 		answered <- answer{recorder.Code, recorder.Body.String()}
 		for key, values := range recorder.Header() {
 			w.Header()[key] = values
@@ -142,7 +144,7 @@ func sendThroughDispatch(t *testing.T, mux http.Handler, target string, drive fu
 	})
 	clientDone := make(chan error, 1)
 	go func() {
-		_, err := dispatchenvoy.New(listener.URL, dispatchenvoy.WithClock(clocktest.Held())).Send(t.Context(), dispatchenvoy.SendInput{
+		_, err := dispatchenvoy.New(listener.URL, dispatchenvoy.WithClock(clocktest.Held()), dispatchenvoy.WithAccountTokenFile(tokenFile)).Send(t.Context(), dispatchenvoy.SendInput{
 			TargetSession: target, Message: "may be stored", Payload: json.RawMessage(`{}`), IdempotencyKey: "maybe-stored-" + target,
 		})
 		clientDone <- err

@@ -231,6 +231,12 @@ export const issueEventChangesFields = {
     .optional(),
   /** Present when the write used the registered controller's authority to make work P0. */
   p0_role: z.literal("controller").optional(),
+  /** Present only on the `issue.updated` or `issue.closed` of a marked status write
+   *  (`POST /api/v2/issues/{key}/status-writes`): the UUID its caller sent, which names the one
+   *  write that made the event. No other event of that write carries it, and no event of any
+   *  other write does. A Dispatch older than the route sends no member, and the bus's reading
+   *  (`IssueEventPayloadSchema`) drops it. */
+  write_id: z.uuid().optional(),
 };
 
 export const IssueEventChangesSchema = z.strictObject(issueEventChangesFields).readonly();

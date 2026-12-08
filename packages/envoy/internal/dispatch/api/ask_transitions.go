@@ -454,11 +454,22 @@ func (s *server) recordResolution(w http.ResponseWriter, r *http.Request, actor 
 			"reason may not begin with "+strconv.Quote(docs.SettlementRetractionReason)+", which marks a retraction the document's settlement wrote")
 		return model.Ask{}, false
 	}
-	// Read before closeAsk opens its transaction (specWriterOf), for the check in Apply.
+	// Read before closeAsk opens its transaction (specWriterOf), for the checks in Apply.
 	writer := s.specWriterOf(r, actor)
 	ask, err := s.closeAsk(r.Context(), r.PathValue("id"), actor, askTransition{
 		EventType: "ask.resolved",
 		Apply: func(ctx context.Context, tx pgx.Tx, _ *docs.Ledger, ask model.Ask, held *graphstore.Uncaused) (model.Ask, error) {
+			// An approval request waits on its person's review, so closing it without an answer
+			// is the asking session's act or the person's, by editAsk's rule for a reword: another
+			// session, on a credential without the person scope, is refused. It is decided here,
+			// on the row read under the owner's lock and after that read's state checks, so a
+			// closed request answers its state's refusal first, and the rolled-back transaction
+			// writes nothing. Unlike a reword, a permitted close is recorded as the actor that made
+			// it, a person's credential naming a session as that session.
+			if ask.Kind == "approval" && actor.Kind == "session" && !writer.person && !ask.Author.SameAs(actor) {
+				return model.Ask{}, errorf(apicode.NotAuthor,
+					"only the session that asked for an approval request, or a credential holding the person scope, may resolve or retract it")
+			}
 			// The check of who writes an issue's spec or Verification document, on the block's
 			// document and each copy of the ask, before the first document call.
 			if err := s.refuseSpecWriterOfAsk(ctx, tx, writer, ask); err != nil {
@@ -631,7 +642,10 @@ func (s *server) closeAskTx(ctx context.Context, tx pgx.Tx, ledger *docs.Ledger,
 	if transition.EventType == "ask.answered" && ask.Answer != nil {
 		login := directPersonLogin(actor)
 		if login != "" && login == model.CanonicalLogin(ask.Answer.User) {
-			if err := queueExec(ledger, ownReplyDismissal, login, ask.ID, ask.Answer.At); err != nil {
+			if err := ledger.Queue(func(b *store.WriteBatch) error {
+				queueOwnReplyDismissal(ctx, b, "", login, ask.ID, ask.Answer.At)
+				return nil
+			}); err != nil {
 				return model.Ask{}, nil, err
 			}
 		}
@@ -681,16 +695,34 @@ func (s *server) closeAskTx(ctx context.Context, tx pgx.Tx, ledger *docs.Ledger,
 	return ask, events, nil
 }
 
+const askOwnerForTransitionQuery = `
+		select ` + askOwnerColumns + `,
+			case when not ` + events.AskOpenedEventExistsSQL + ` then a.id::text end
+		` + askOwnerByID
+
+// loadAskOwnerForTransition refuses a missing identity before the owner's closed-state check.
+// readAskForTransition resolves the canonical event id after the caller locks the owner.
+func (s *server) loadAskOwnerForTransition(ctx context.Context, tx pgx.Tx, askID string) (owner, error) {
+	var issueKey, artifactID, missingIdentityOf *string
+	if err := tx.QueryRow(ctx, askOwnerForTransitionQuery, askID).Scan(&issueKey, &artifactID, &missingIdentityOf); err != nil {
+		return owner{}, err
+	}
+	if missingIdentityOf != nil {
+		return owner{}, missingAskOpenedEvent(*missingIdentityOf)
+	}
+	return ownerOf(issueKey, artifactID), nil
+}
+
 // transitionAskTx reads an open ask under its owner's lock and applies a transition inside the
 // caller's transaction, leaving in held what it states on the ask's node; it appends no event. It
 // answers the ask's scope at the write beside it (readAskForTransition), which the transition's
 // event names.
 func (s *server) transitionAskTx(ctx context.Context, tx pgx.Tx, ledger *docs.Ledger, id string, transition askTransition, held *graphstore.Uncaused) (model.Ask, string, error) {
-	unlockedAsk, err := s.loadAsk(ctx, tx, id)
+	own, err := s.loadAskOwnerForTransition(ctx, tx, id)
 	if err != nil {
 		return model.Ask{}, "", err
 	}
-	if err := s.requireOpenOwner(ctx, tx, ownerOf(unlockedAsk.IssueKey, unlockedAsk.ArtifactID)); err != nil {
+	if err := s.requireOpenOwner(ctx, tx, own); err != nil {
 		return model.Ask{}, "", err
 	}
 	ask, scope, err := s.readAskForTransition(ctx, tx, id)

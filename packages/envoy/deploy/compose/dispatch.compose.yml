@@ -1,4 +1,5 @@
-# Role routes need Dispatch's identity at the Envoy listener, so the Dispatch container refuses to
+# Every Dispatch send needs Dispatch's identity at the Envoy listener (each carries the source
+# dispatch, which the listener takes from that identity alone), so the Dispatch container refuses to
 # start without one, naming both settings: on Google Cloud set ENVOY_ACCOUNT_GOOGLE_AUDIENCE (the
 # listener's ENVOY_OIDC_GOOGLE_AUDIENCE); elsewhere set ENVOY_ACCOUNT_TOKEN_FILE to the host path of a
 # service-account token for the listener's audience, which is mounted into the container. The
@@ -12,16 +13,16 @@ services:
       dockerfile: packages/envoy/docker/Dockerfile
     network_mode: host
     # Starts Dispatch only once it has an identity at the listener, and otherwise exits naming both
-    # settings: a Dispatch with none would refuse every message and mention for a role: route. It is
-    # a check of the container's own environment rather than a compose interpolation, so every
-    # Docker Compose version reads the file alike and only the container's start is refused, not
-    # `pull`, `ps`, `logs` or `down`.
+    # settings: a Dispatch with none would refuse every send, to a session: route and to a role:
+    # route alike. It is a check of the container's own environment rather than a compose
+    # interpolation, so every Docker Compose version reads the file alike and only the container's
+    # start is refused, not `pull`, `ps`, `logs` or `down`.
     entrypoint:
       - /bin/sh
       - -c
       - |
         if [ -z "$${ENVOY_ACCOUNT_GOOGLE_AUDIENCE}$${ENVOY_ACCOUNT_TOKEN_FILE}" ]; then
-          echo "dispatch: role routes need Dispatch's identity at the Envoy listener; set ENVOY_ACCOUNT_GOOGLE_AUDIENCE (on Google Cloud) or ENVOY_ACCOUNT_TOKEN_FILE (a token file's host path) in compose/.env, see deploy/README.md, \"Dispatch's identity at the Envoy listener\"" >&2
+          echo "dispatch: every send needs Dispatch's identity at the Envoy listener; set ENVOY_ACCOUNT_GOOGLE_AUDIENCE (on Google Cloud) or ENVOY_ACCOUNT_TOKEN_FILE (a token file's host path) in compose/.env, see deploy/README.md, \"Dispatch's identity at the Envoy listener\"" >&2
           exit 78
         fi
         exec /usr/local/bin/envoy-dispatch "$$@"

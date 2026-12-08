@@ -70,6 +70,8 @@ func TestManifestSchemaAndOperations(t *testing.T) {
 		{"overlapping sources", `{"id": "20261201120000-x", "kind": "file_rename", "sources": ["a", "a/b"], "destinations": ["c", "d"], "writes": ["a", "c", "d"]}`, "overlap"},
 		{"a destination under its source", `{"id": "20261201120000-x", "kind": "file_rename", "sources": ["a"], "destinations": ["a/b"], "writes": ["a"]}`, "under"},
 		{"an empty symbol", `{"id": "20261201120000-x", "kind": "file_rename", "symbols": {"": "x"}, ` + base + `}`, "symbols"},
+		{"an unknown symbols_scope", `{"id": "20261201120000-x", "kind": "file_rename", "symbols": {"a": "b"}, "symbols_scope": "repository", ` + base + `}`, `symbols_scope "repository" is not`},
+		{"a symbols_scope with no symbols", `{"id": "20261201120000-x", "kind": "file_rename", "symbols_scope": "module", ` + base + `}`, "no symbols"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := manifest.Parse([]byte(tc.text))

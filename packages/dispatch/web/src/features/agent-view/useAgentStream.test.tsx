@@ -1077,10 +1077,10 @@ test("a turn received before the missing first replay stays on the older side of
   }
 });
 
-// R1 makes no exception for a view that does not know yet whether its first turn is the session's
-// first: while the session holds an older turn, the top says so and has a control that reaches it
-// (dispatch://LINUX-2507/comment/0fc4a260-afb3-4075-9d09-1ea73dfde2e3). Here the first replay
-// never arrived, t3 came live, and the reconnect replay starts at t5: t1 and t2 are older than t3.
+// While the session holds an older turn, the top says so and has a control that reaches it, also
+// in a view that does not know yet whether its first turn is the session's first. Here the first
+// replay never arrived, t3 came live, and the reconnect replay starts at t5: t1 and t2 are older
+// than t3.
 test("a view whose first replay never arrived shows the top line while older turns exist", async () => {
   const pages = new Map<string, { earlier?: string; frames: AgentStreamFrame[] }>([
     ["before t5", { earlier: "before t3", frames: [turn("t3", 3, 1), turn("t4", 4, 1)] }],
@@ -1142,7 +1142,7 @@ test("a view whose first replay never arrived shows the top line while older tur
 
 // A press reads on past a page the session answered with an older cursor and no turn, such as a
 // page of tool results, and keeps the reader's place until a page adds a turn. Only a read that
-// fails shows the error (dispatch://LINUX-2507/comment/4df06745-b65a-4f87-bd33-e1382fa378a8).
+// fails shows the error.
 test("a top press reads on past a page with no turn and shows an error only for a failed read", async () => {
   type Page = Awaited<ReturnType<typeof api.getAgentStreamHistory>>;
   const page = (earlier: string, frames: AgentStreamFrame[]): Page => ({
@@ -1572,12 +1572,12 @@ test.each([true, false])("a duplicate page needs coverage to clear a gap (%s)", 
 });
 
 // t2 and its result r1 arrive live, a restarted session replays only its tail cursor, a press
-// reads it, and t3 arrives live before the answer [r1]. The press reads on (round 11, rule 2) at
-// the line before t3 to the session's first record, but no page proves which record precedes t3,
-// so the line keeps its error. A retry reads the same page again and can prove no more there, so
-// it asks for a fresh replay, whose cursor's page proves that r1 precedes t3. That replay starts a
-// new connection, which drops the proof that t2 precedes r1 (rule 1), so the next automatic read
-// proves it again and closes the line.
+// reads it, and t3 arrives live before the answer [r1]. The press reads on at the line before t3
+// to the session's first record, but no page proves which record precedes t3, so the line keeps
+// its error. A retry reads the same page again and can prove no more there, so it asks for a
+// fresh replay, whose cursor's page proves that r1 precedes t3. That replay starts a new
+// connection, which drops every proof, the proof that t2 precedes r1 among them, so the next
+// automatic read proves it again and closes the line.
 test("a retry of a gap whose read reached the first record asks for a replay that closes it", async () => {
   type Page = Awaited<ReturnType<typeof api.getAgentStreamHistory>>;
   const page = (earlier: string | undefined, frames: AgentStreamFrame[]): Page => ({
@@ -1651,8 +1651,8 @@ test("a retry of a gap whose read reached the first record asks for a replay tha
     responder(socket, PLANNER, true);
     replay(socket, PLANNER, { earlier: "before t3", frames: [turn("t3", 4, 4)] });
     await settleReads();
-    // Rule 1 of round 11 changes this assertion: the proof that t2 precedes r1 came from a page of
-    // the subscription the retry ended, so a page of the new one, before r1, proves it again.
+    // An end drops every proof. The proof that t2 precedes r1 came from a page of the subscription
+    // the retry ended, so a page of the new one, before r1, proves it again.
     expect(read.mock.calls.map((call) => call[1])).toEqual([
       "tail",
       "before r1",
@@ -1757,9 +1757,8 @@ function toolResults(first: number, last: number): AgentStreamFrame[] {
   });
 }
 
-// Case 1a of review thread PRRT_kwDORFy7ds7AKJ8o through the hook. The host's order once U is
-// published: u10, a20, U at 20005, r1–r60, a100. A relay `ended` is an end of the view's
-// connection to the session (round 11, rule 1): it stops the read in flight, and the view drops
+// The host's order once U is published: u10, a20, U at 20005, r1–r60, a100. A relay `ended` is an
+// end of the view's connection to the session: it stops the read in flight, and the view drops
 // what the replay before it proved, so the line before a100 stays until a page delivers U.
 test("a relay ended frame stops the read and drops what the connection proved", async () => {
   const u10 = turn("u10", 10_000, 10_000);
@@ -1827,9 +1826,9 @@ test("a relay ended frame stops the read and drops what the connection proved", 
   }
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ9w (round 11, rule 2): every press of the top control reads on,
-// whatever cursor it reads. a20 arrives live before the first replay, and the replay holds only
-// tool results, so the top control reads the pending line's cursor before:r40.
+// Every press of the top control reads on, whatever cursor it reads. a20 arrives live before the
+// first replay, and the replay holds only tool results, so the top control reads the pending
+// line's cursor before:r40.
 test("a press of a pending top control reads on through pages of tool results to a turn, with no error", async () => {
   const u10 = turn("u10", 10_000, AGENT_STREAM_TRANSCRIPT_SEQ);
   const a20 = turn("a20", 20_000, 20_000);
@@ -1893,8 +1892,8 @@ function spyOnCursorsGoingRound(first: string) {
   });
 }
 
-// Round 11, rule 3: within one press, and within one line's automatic reads, the reads stop when
-// the session gives back a cursor that run has read, and that place shows its error.
+// Within one press, and within one line's automatic reads, the reads stop when the session gives
+// back a cursor that run has read, and that place shows its error.
 test("a press whose pages go round two cursors stops at the repeat with an error", async () => {
   const read = spyOnCursorsGoingRound("before t3");
   try {

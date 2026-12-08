@@ -12,6 +12,7 @@
 
 import { expect, test } from "bun:test";
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
+import { until as waitUntil } from "@legion/test-fixtures/wait";
 import { newDpopKey } from "../dpop";
 import type { SubjectToken, TokenSource } from "../source";
 import { type BrokerToken, BrokerTokenClient } from "../token-client";
@@ -241,20 +242,9 @@ test("a call that joins a wait under way stops with its own signal and cuts no w
   }
 });
 
-/** Collects garbage across a few turns of the event loop, so what nothing holds is gone. */
-async function collected(): Promise<void> {
-  for (let i = 0; i < 4; i++) {
-    await new Promise((resolve) => setImmediate(resolve));
-    Bun.gc(true);
-  }
-  await new Promise((resolve) => setImmediate(resolve));
-}
-
 test("calls past their deadline are not kept by the trade they stopped waiting for", async () => {
-  // The review's finding (e0-deep-review-t-e-30.md, finding 1): a trade waiting out a missing
-  // registration can stay pending for the session's life, and each call that joined it and
-  // stopped at its deadline — each listener heartbeat, each Dispatch request — must be free to
-  // go once it has its answer. Ten calls stop; the trade keeps waiting.
+  // A trade waiting for registration can stay pending for the session's life. It must not keep
+  // calls that stopped waiting at their deadlines.
   const calls = 10;
   const { broker, client, waits } = await heldClient(() => false);
   const waiting = client.token().catch(() => undefined);
@@ -277,7 +267,12 @@ test("calls past their deadline are not kept by the trade they stopped waiting f
       registry.register(refusal, call);
     };
     for (let call = 0; call < calls; call++) await stopCall(call);
-    await collected();
+    // Runtime finalization can arrive many collections after a call is free. A call the trade
+    // keeps never finalizes, so the count assertion below fails if any call is still kept.
+    await waitUntil(`each of the ${calls} calls past their deadline to be finalized`, () => {
+      Bun.gc(true);
+      return collectedCalls.size === calls;
+    }).catch(() => undefined);
     const kept = calls - collectedCalls.size;
     expect(
       kept,

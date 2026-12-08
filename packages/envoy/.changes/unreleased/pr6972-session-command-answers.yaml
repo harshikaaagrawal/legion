@@ -1,0 +1,16 @@
+kind: Fixed
+body: |-
+  The answers API marks a person's direct `/` or `!` line as a command, whether sent as a Send or an Aside.
+  This includes lines with no command name.
+  The session can report a terminal outcome with its existing reply, including a follow-up after a waiting notice.
+  Dispatch records the first outcome on the accepted attempt and recognizes known reply formats when an older client omits it.
+  A lost Claude Code mod acknowledgment remains not_known, even when the reply says the command was not run.
+  Replies that prove a mod request was never sent report not_sent.
+  Argumentless model queries recognize the host's `Current model:` reply, including Oh My Pi aliases and colon forms.
+  Claude Code's `Usage: /effort <…>` reply to a bare `/effort` reports ran, and its known invalid effort argument reply reports refusal. Unrecognized older replies remain not_known.
+  Failed-only accepted commands require `command_outcomes=true`. Other readers omit them unless their message reached the session another way.
+  The migration adds outcome columns without scanning stored rows.
+  Other answers are unchanged.
+time: 2026-12-03T21:43:43Z
+custom:
+    Issue: pr6972

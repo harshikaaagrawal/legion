@@ -555,7 +555,7 @@ export function issueSummary(
     // Every document, picture and file the issue holds, oldest first, which a document
     // reference's not-found hint points to once the issue holds more than the hint lists.
     "Documents:",
-    ...documentListLines(issue.artifacts ?? []),
+    ...documentListLines(issue.artifacts ?? [], asOf),
     "Open asks:",
     ...(asks.length === 0
       ? ["- none"]

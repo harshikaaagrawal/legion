@@ -40,6 +40,7 @@ func openReplicatedRegistry(t *testing.T) (*testnats.Cluster, *SessionRegistry) 
 // entry, and the gone-session reaper keeps the registration and reports no error. Before, both
 // answered the loss as a failure of the bucket.
 func TestASessionDeleteThatLosesToAReplicatingWriteIsALostRace(t *testing.T) {
+	t.Parallel()
 	cluster, reg := openReplicatedRegistry(t)
 	const instanceID = "4f1c2a9e8b7d6c5a4f1c2a9e8b7d6c5a"
 	// Any copy may answer a read, and the leader answers a write once a quorum holds it, so each

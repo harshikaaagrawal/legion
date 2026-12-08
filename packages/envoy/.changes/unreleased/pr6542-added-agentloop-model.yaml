@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+  `agentloop`: each `Step` carries the model id the provider says served the call (`Step.Model`).
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

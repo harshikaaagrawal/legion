@@ -48,7 +48,8 @@ The first `legion-envoy` release that carries pull request #4274 serves the `/ap
 `Intake` records merge window facts for the repositories `DISPATCH_MERGE_WINDOW_REPOS` names (`window_facts.go`, `RecordWindowEnvelope`): reviews, check settlements, queue moves, draft flags, stack membership and merge groups.
 It stores them in `pull_request_reviews`, `pull_request_window_facts`, `pull_request_window_checks`, `merge_window_repositories` and `merge_window_merge_groups`.
 Each table notifies `dispatch_merge_window` only when a statement changes a row.
-`Intake` does not decode these events for other repositories.
+`Intake` does not decode a review or a check settlement of any other repository (`intakeKey`).
+It decodes a merge group of a repository that this list or `DISPATCH_MERGE_GROUP_CANCELS` names, and records window facts only for a repository of this list.
 The listener's CI record (`cistore.Reader`) and check settlements use the same rule for each head (`window_checks.go`), without GitHub's check rollup.
 The same file derives from the head's one reduced view which checks failed, which passed and which still run (`windowCheckResults`), and the window reads all three from that view; the stored `failed_checks` column is written beside it and read by no window code.
 A standing approval counts only once a writers-only GitHub read returns it.
@@ -186,3 +187,14 @@ Each pass counts every GitHub request it makes for a repository, by endpoint, re
 A pass whose check-token mint fails logs its line too, with the requests the mint made.
 It stores each published verdict in `merge_window_verdicts`.
 With no repository in `DISPATCH_MERGE_WINDOW_REPOS`, neither `WindowReconcile` nor `Evaluator` runs, so the window reads nothing from GitHub and posts no check run.
+
+`DISPATCH_MERGE_GROUP_CANCELS` names `owner/name/workflow file` entries for the merge-group cancel (`mergewindow/cancel`), apart from the window: either list runs without the other.
+For a repository of an entry, `Intake` records each `checks_requested` and `destroyed` merge group event of a `gh-readonly-queue/` branch in `merge_group_cancel_events`, once for each workflow the entries name for it, before it acknowledges the envelope (`intake_merge_group_cancel.go`, `cancel.RecordEvent`).
+A record that fails hands the envelope back for redelivery, since nothing else records the event.
+A record that inserts an event or opens one again notifies `dispatch_merge_group_cancel` (`cancel.Channel`).
+
+The cancel worker (`cancel.Worker`) is a woken loop with no lease: it wakes on `dispatch_merge_group_cancel` and at each due time a pass persisted, and a durable claim on each event, under an owner token, is the one exclusion between processes.
+It calls GitHub as a second App (`githubapp.CancelClient`, the `DISPATCH_CANCEL_APP_*` settings), each token for one repository, and hands the runs it reads to the shared decision (`mergegroupcancel.DecideStarted`, `mergegroupcancel.DecideRemoval`).
+Each force-cancel is a row of `merge_group_cancel_calls`, recorded `attempting` before its POST by a compare-and-set on the row as the pass read it (`cancel.RecordAttempt`), and answered after it (`cancel.RecordAnswer`).
+An event the worker cannot decide safely is handed to CI's own acts, which run whether or not the cancel does.
+A pass deletes, at most once an hour in each process, the events and calls past their retention of 72 hours (`cancel.Retention`, `cancel.Purge`).

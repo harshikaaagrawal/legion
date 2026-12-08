@@ -69,6 +69,7 @@ import { type FocusedNode, FocusedNodeProvider, useSetFocusedNode } from "./focu
 import { arriveInHistoryLog } from "./history-log-fixture";
 import { presetPath } from "./issue-address";
 import { DETAILS_ATTRIBUTE, type MarginDrawer, MarginSlotProvider } from "./margin-slot";
+import { NoTooltips } from "./NoTooltips";
 import { framesByHand, type HeldFrames } from "./outline-fixtures";
 import { type OutlineWriter, OutlineWriterProvider, useOutlineWriter } from "./outline-writer";
 import { PROPERTY_LABELS } from "./page-structure";
@@ -1078,10 +1079,13 @@ const PLANNERS_NODE: FocusedNode = {
 
 /** What the facts of the planner's question draw from its thread: its edit history, whose one
  *  earlier wording its control counts, and who a person's answer reaches, its follower and the
- *  issue's claimant, which its control counts. Each is the ask card's own words. */
+ *  issue's claimant, which the heading of its Recipients counts. Each is the ask card's own
+ *  words: the facts draw `AskRecipients` open, as the popover behind the card's asker draws it,
+ *  its count a heading and no control. */
 async function threadDrawn(facts: HTMLElement): Promise<void> {
   expect(await within(facts).findByText("Show 1 previous version")).toBeDefined();
-  expect(within(facts).getByRole("button", { name: "Reaches 2" })).toBeDefined();
+  const recipients = within(facts).getByRole("region", { name: "Recipients" });
+  expect(within(recipients).getByRole("heading", { name: "Reaches 2" })).toBeDefined();
 }
 
 /** Details as the page holds it around the facts: a drawer that starts shut, which `hold.open`
@@ -1109,7 +1113,8 @@ function FactsInDrawer({
 // Where the page holds the issue's questions read with each one's thread, the facts of a focused
 // question draw its edit history, its recipients and, behind its asker's name, the asking
 // session's copy handles, from that read: they send no read of the question, and no read of the
-// issue's questions of their own.
+// issue's questions of their own. They are drawn inside `NoTooltips`, as the page draws Details
+// (`slots/details.tsx`), where no row of the recipients sets a `title`.
 test("a focused question's facts draw its edit history, its recipients and its copy handles from the issue's questions read with their threads, and send no read", async () => {
   const getAsk = spyOn(api, "getAsk").mockResolvedValue(PLANNERS_READ);
   const listIssueAskThreads = spyOn(api, "listIssueAskThreads").mockResolvedValue([]);
@@ -1119,10 +1124,12 @@ test("a focused question's facts draw its edit history, its recipients and its c
   const view = render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
-        <FocusedNodeProvider>
-          <Focus node={PLANNERS_NODE} />
-          <DetailsFocusedNode issue={issue} state={undefined} />
-        </FocusedNodeProvider>
+        <NoTooltips>
+          <FocusedNodeProvider>
+            <Focus node={PLANNERS_NODE} />
+            <DetailsFocusedNode issue={issue} state={undefined} />
+          </FocusedNodeProvider>
+        </NoTooltips>
       </QueryClientProvider>
     </MemoryRouter>
   );
@@ -1134,6 +1141,11 @@ test("a focused question's facts draw its edit history, its recipients and its c
     );
     const facts = screen.getByTestId("focused-node-facts");
     await threadDrawn(facts);
+    const recipients = within(facts).getByRole("region", { name: "Recipients" });
+    expect(
+      [...recipients.querySelectorAll("[title]")].map((titled) => titled.getAttribute("title")),
+      "a row of the recipients sets a title inside NoTooltips"
+    ).toEqual([]);
 
     // The handles stand behind the asker's name, shut until a press on it opens them.
     const handles = [

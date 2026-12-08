@@ -725,6 +725,10 @@ var routesNoSeedAnswers = map[string]string{
 	"GET /api/v2/machine-logins":                               "the agent-secrets broker",
 	"GET /api/v2/me/signins":                                   "the agent-secrets broker",
 	"GET /api/v2/artifacts/{id}/changes":                       "two stored versions of one document",
+
+	// Served at both versions by one row each.
+	"GET /api/v1/definitions/{id}": "a definition of alice's, which only a Define on a model group writes",
+	"GET /api/v2/definitions/{id}": "a definition of alice's, which only a Define on a model group writes",
 }
 
 // routeProbeQueries are the queries the reads of each version that require one are sent, each
@@ -771,6 +775,9 @@ func routeProbeQueries(owned crossProject) map[string]string {
 		// the relay, which this server has none of (routesNoSeedAnswers).
 		"GET /api/v1/agents/{session_id}/stream/history": url.Values{"before": {"probe"}}.Encode(),
 		"GET /api/v2/agents/{session_id}/stream/history": url.Values{"before": {"probe"}}.Encode(),
+		// The reader's words, of both versions: alice reads her own.
+		"GET /api/v1/words": url.Values{"reader": {"alice"}}.Encode(),
+		"GET /api/v2/words": url.Values{"reader": {"alice"}}.Encode(),
 	}
 }
 

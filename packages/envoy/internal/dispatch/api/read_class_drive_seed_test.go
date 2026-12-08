@@ -465,6 +465,21 @@ func (w *driveWorld) seed(t *testing.T) {
 	w.values["followedAsk"] = answered
 	w.as(t, ada, http.MethodPost, "/api/v1/asks/"+answered+"/answer", map[string]any{"selected": []string{"Yes"}, "expected_edited_at": nil}, http.StatusOK)
 	w.values["ask"] = openAnchoredAsk(t, w.rig.handler, issue.Key, "spec", "after it", "Is the cut in the right place?")
+	// A definition of P's words in that ask, and its Define use, which the reader's words read. The
+	// rig sets no model group for Rewrite and Define, so the row is written as a Define writes it.
+	var definition string
+	if err := w.raw.Pool.QueryRow(context.Background(), `
+		insert into definitions (id, person, ask_id, project, words, inputs, definitions, calls)
+		values (gen_random_uuid(), $1, $2::uuid, $3, '{cut}', '{text}', '[]', '[]') returning id::text`,
+		drivePerson, w.values["ask"], driveProject).Scan(&definition); err != nil {
+		t.Fatalf("seed P's definition: %v", err)
+	}
+	w.values["definition"] = definition
+	if err := w.raw.RecordDefineUse(context.Background(), w.raw.Pool, store.DefineUse{
+		DefinitionID: definition, Person: drivePerson, Project: driveProject, Words: []string{"cut"}, Answers: "ask:" + w.values["ask"],
+	}); err != nil {
+		t.Fatalf("seed P's Define use: %v", err)
+	}
 
 	// A broadcast to S.
 	broadcast := postBroadcast(t, w.rig.handler, map[string]any{"body": "Report your state.", "delivery": "btw", "session_ids": []string{driveSession}}, ada)

@@ -123,6 +123,11 @@ func (s *statusWrites) SetStatusAt(_ context.Context, reading dispatch.Issue, st
 	return dispatch.Issue{}, nil
 }
 
+// SetStatusMarked is this stand-in's own SetStatusAt too: the marked write is a status write.
+func (s *statusWrites) SetStatusMarked(ctx context.Context, reading dispatch.Issue, status, _ string, _ int) (dispatch.Issue, error) {
+	return s.SetStatusAt(ctx, reading, status)
+}
+
 // controllerDaemon is the daemon's HTTP surface as `legion controller start` and `legion issue status`
 // reach it: the real api.NewServer over an in-memory controller record, grants, and Dispatch, on
 // a loopback port, with every request that reached it recorded.

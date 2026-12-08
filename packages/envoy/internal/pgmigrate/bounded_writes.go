@@ -19,10 +19,14 @@ var boundedWritesRule = fmt.Sprintf("a migration that writes rows of such a tabl
 // writeReading is what Census reads of one pending migration to admit a table above the limit
 // that the migration names for bounded writes (boundedWrites).
 type writeReading struct {
-	// c reads the catalog: in the census's transaction (c.census), by the oid the census found the
-	// table by, for the table's keys, rules, row-level security, child tables and triggers
-	// (Catalog read 8), and in the migration's catalog (c.catalog), nil where Census gives the
-	// migration none, for the type a value casts to and the function it calls (defaultPartsOf).
+	// c reads the catalog: in the census's transaction (c.census), by oid, for a table's keys,
+	// rules, row-level security, child tables and triggers (Catalog read 8), of the table the
+	// census found or of one an update beside graph_tuples' question triggers writes
+	// (questionWrite), and for the definitions of graph_tuples' triggers and the collations of its
+	// kind and to_kind (Catalog read 10), and in the migration's catalog (c.catalog), nil where
+	// Census gives the migration none, for the type a value casts to and the function it calls
+	// (defaultPartsOf), and for what the name of the relation a write writes beside graph_tuples'
+	// question triggers resolves to (Catalog read 11).
 	c *classifier
 	// statements are the migration's statements as Postgres's parser reads them, nil where it does
 	// not parse, and touched the tables each one touches, read the first time a table asks.
@@ -39,11 +43,19 @@ type writeReading struct {
 	// reviewed are the enabled triggers a table may be admitted beside
 	// (CensusOptions.reviewedTriggers).
 	reviewed []reviewedTrigger
+	// migration is the migration's file name, and earlier the census of each pending migration
+	// that applies before it, in order (Census's report.Pending as it stands when Census reads the
+	// migration), whose statements the proof beside graph_tuples' question triggers reads
+	// (questionEarlier).
+	migration string
+	earlier   []MigrationCensus
 }
 
 // boundedVerdict is what boundedWrites answers for one table: where it admits the table, the
 // number of the migration's statements that touch it, each a bounded write, and the table's
-// enabled triggers; where it does not, why, in words that follow "and".
+// enabled triggers, each of them on reviewedTriggers, whether or not those writes run it, without
+// the question triggers of graph_tuples boundedWrites proves run for none of them
+// (questionTupleTriggers); where it does not, why, in words that follow "and".
 type boundedVerdict struct {
 	statements int
 	triggers   []string
@@ -106,7 +118,15 @@ type boundedVerdict struct {
 // An enabled trigger of the table runs for each row the writes write, and it can read any table,
 // while the census does not read its body, as it reads no function's. So the table is admitted
 // only where each of its enabled triggers is on reviewedTriggers, whose entry says why the
-// trigger's body is bounded, and the report names each one beside the admission (Report.Write).
+// trigger's body is bounded, and the report names each one beside the admission (Report.Write),
+// whether or not the migration's writes run it.
+// Beside the question map's three triggers of graph_tuples, which are not on the list
+// (questionTupleTriggers), graph_tuples alone is admitted where the census proves that none of
+// them runs for the migration's writes of it (questionTriggersUnfired), and the report leaves them
+// out, since they run for no row those writes write; where it cannot prove that, the refusal says
+// why after the list's own words. That proof reads every statement of the migration and of each
+// earlier pending migration, whether or not it touches the table, and holds only where none of
+// them can write the table unjudged or make code the census does not read.
 // A foreign key of the table checks each written row against the table it references, by that
 // table's key, and the census reads that table as one the key reaches. A statement that only reads
 // the table, a select of it or an insert into another table from it, is no touch (TouchedTables),
@@ -114,9 +134,15 @@ type boundedVerdict struct {
 // the locks of any table a migration the census admits touches.
 //
 // why is "" where no statement that touches the table is an insert or an update: a migration that
-// writes none of the table's rows took no bounded route, and its refusal is on the size alone, as
-// it was before this rule. So is the refusal of a migration that does not parse, since the census
-// cannot read what it writes.
+// writes none of the table's rows took no bounded route, and its refusal is on the size alone.
+// A delete of graph_tuples is the exception: its refusal also names the delete. graph_tuples is
+// the one table admitted beside triggers off the list, by a proof that covers inserts alone, and
+// graph_tuples_question_revisions_deleted runs for a delete by the rows it meets, whose values the
+// census does not read, so no delete of the table takes that route, however few rows it names. A
+// refusal on the size alone would read as if a smaller delete could pass; this one names the write
+// the proof does not cover.
+// The refusal of a migration that does not parse is on size alone, since the census cannot read
+// what it writes.
 func (w *writeReading) boundedWrites(ctx context.Context, table string, oid uint32) (boundedVerdict, error) {
 	if w.statements == nil {
 		return boundedVerdict{}, nil
@@ -134,31 +160,37 @@ func (w *writeReading) boundedWrites(ctx context.Context, table string, oid uint
 			}
 		}
 	}
-	var touching []statement
+	// touching holds the indexes in w.statements of the statements that touch the table, so that a
+	// refusal can name a statement by its place in the migration.
+	var touching []int
 	writes := false
 	for i, s := range w.statements {
 		if slices.Contains(w.touched[i], table) {
-			touching = append(touching, s)
+			touching = append(touching, i)
 			writes = writes || s.node == "InsertStmt" || s.node == "UpdateStmt"
 		}
 	}
 	switch {
 	case !writes:
+		// The proof beside graph_tuples' question triggers covers no delete, at any size (above).
+		if table == "graph_tuples" && slices.ContainsFunc(touching, func(i int) bool { return w.statements[i].node == "DeleteStmt" }) {
+			return boundedVerdict{why: "delete is not one"}, nil
+		}
 		return boundedVerdict{}, nil
 	case w.voided != "":
 		return boundedVerdict{why: w.voided}, nil
 	case w.changedBy[table] != "":
 		return boundedVerdict{why: fmt.Sprintf("the earlier pending migration %s touches %s with more than bounded writes, while the census reads the table's keys, rules and triggers as they stand before any pending migration applies", w.changedBy[table], table)}, nil
 	}
-	var facts boundedTable
-	found, err := w.c.read(w.c.census, boundedTableQuery, oid, &facts.primaryKey, &facts.keyTypes, &facts.referenced, &facts.ruled, &facts.rowSecurity, &facts.children, &facts.triggers)
+	facts, found, err := w.boundedTableOf(oid)
 	if err != nil {
 		return boundedVerdict{}, err
 	}
 	if !found {
 		return boundedVerdict{why: "the census could not read the table's keys, rules and row-level security"}, nil
 	}
-	for _, s := range touching {
+	for _, i := range touching {
+		s := w.statements[i]
 		var why string
 		switch s.node {
 		case "InsertStmt":
@@ -178,8 +210,18 @@ func (w *writeReading) boundedWrites(ctx context.Context, table string, oid uint
 	case facts.rowSecurity:
 		return boundedVerdict{why: table + " has row-level security, whose policies can read any table for each row a write meets"}, nil
 	}
-	if why := unreviewedTriggers(table, facts.triggers, w.reviewed); why != "" {
-		return boundedVerdict{why: why}, nil
+	if unreviewed := unreviewedTriggers(table, facts.triggers, w.reviewed); len(unreviewed) > 0 {
+		if table != "graph_tuples" {
+			return boundedVerdict{why: unreviewedRefusal(table, unreviewed)}, nil
+		}
+		unfired, err := w.questionTriggersUnfired(table, oid, unreviewed, touching)
+		if err != nil {
+			return boundedVerdict{}, err
+		}
+		if unfired != "" {
+			return boundedVerdict{why: unreviewedRefusal(table, unreviewed) + ", and the census cannot prove that none of them runs for the migration's writes of " + table + ": " + unfired}, nil
+		}
+		facts.triggers = slices.DeleteFunc(facts.triggers, func(trigger string) bool { return slices.Contains(unreviewed, trigger) })
 	}
 	return boundedVerdict{statements: len(touching), triggers: facts.triggers}, nil
 }
@@ -196,9 +238,11 @@ type reviewedTrigger struct {
 // its body, so a trigger is admitted only once a person has read that body and written here why
 // it is bounded: what it reads, by which key, and what it writes, for each row. A table with an
 // enabled trigger that is not here is refused, and its trigger is reviewed and added before the
-// migration can pass. An entry names a trigger as the table holds it when the entry is written:
-// a later migration that replaces the trigger's function changes the body the entry reviewed, so
-// that migration reads the entry again.
+// migration can pass; the one other way past it is an insert into graph_tuples beside its three
+// question triggers alone that the census proves runs none of them (questionTupleTriggers). An
+// entry names a trigger as the table holds it when the entry is written: a later migration that
+// replaces the trigger's function changes the body the entry reviewed, so that migration reads the
+// entry again.
 //
 // graph_nodes' two are Dispatch's: the first type migration written after the store's backfill
 // (20261123080000_graph_supertags_plan_task_steps) writes graph_nodes by bounded writes alone, and
@@ -238,10 +282,10 @@ func ReviewedTriggerNames(table string) []string {
 	return names
 }
 
-// unreviewedTriggers says why table, whose enabled triggers are triggers, is refused for the
-// triggers that are not on reviewed, the census's list (CensusOptions.reviewedTriggers), in words
-// that follow "and"; "" where every one is.
-func unreviewedTriggers(table string, triggers []string, reviewed []reviewedTrigger) string {
+// unreviewedTriggers names those of triggers, table's enabled triggers, that are not on reviewed,
+// the census's list (CensusOptions.reviewedTriggers), in the order triggers gives them; none where
+// every one is.
+func unreviewedTriggers(table string, triggers []string, reviewed []reviewedTrigger) []string {
 	var unreviewed []string
 	for _, trigger := range triggers {
 		if !slices.ContainsFunc(reviewed, func(entry reviewedTrigger) bool {
@@ -250,31 +294,38 @@ func unreviewedTriggers(table string, triggers []string, reviewed []reviewedTrig
 			unreviewed = append(unreviewed, trigger)
 		}
 	}
-	switch len(unreviewed) {
-	case 0:
-		return ""
-	case 1:
+	return unreviewed
+}
+
+// unreviewedRefusal says why table is refused for unreviewed, at least one of its enabled
+// triggers, none of them on the census's list (unreviewedTriggers), in words that follow "and".
+func unreviewedRefusal(table string, unreviewed []string) string {
+	if len(unreviewed) == 1 {
 		return fmt.Sprintf("%s has the enabled trigger %s, which is not on the census's reviewed list (reviewedTriggers): a trigger runs for each row a write writes and can read any table, and the census does not read its body", table, unreviewed[0])
 	}
 	return fmt.Sprintf("%s has the enabled triggers %s, which are not on the census's reviewed list (reviewedTriggers): a trigger runs for each row a write writes and can read any table, and the census does not read its body", table, strings.Join(unreviewed, ", "))
 }
 
 // statementKinds name, for a refusal, the kinds of statement that touch a table and are no bounded
-// write, by their parse node; statementKind names any other by its node.
+// write, and those the proof beside graph_tuples' question triggers does not read whole
+// (questionStatement, questionEarlier), by their parse node; statementKind names any other by its
+// node.
 var statementKinds = map[string]string{
-	"AlterTableStmt": "alter table",
-	"CopyStmt":       "copy",
-	"CreateStmt":     "create table",
-	"CreateTrigStmt": "create trigger",
-	"DeleteStmt":     "delete",
-	"DoStmt":         "a DO block",
-	"DropStmt":       "a drop",
-	"IndexStmt":      "create index",
-	"LockStmt":       "lock table",
-	"MergeStmt":      "merge",
-	"RenameStmt":     "a rename",
-	"SelectStmt":     "select",
-	"TruncateStmt":   "truncate",
+	"AlterTableStmt":     "alter table",
+	"CopyStmt":           "copy",
+	"CreateFunctionStmt": "create function",
+	"CreateStmt":         "create table",
+	"CreateTrigStmt":     "create trigger",
+	"DeleteStmt":         "delete",
+	"DoStmt":             "a DO block",
+	"DropStmt":           "a drop",
+	"IndexStmt":          "create index",
+	"LockStmt":           "lock table",
+	"MergeStmt":          "merge",
+	"RenameStmt":         "a rename",
+	"SelectStmt":         "select",
+	"TruncateStmt":       "truncate",
+	"ViewStmt":           "create view",
 }
 
 func statementKind(node string) string {
@@ -284,8 +335,9 @@ func statementKind(node string) string {
 	return "a statement Postgres parses as " + node
 }
 
-// boundedTable is what Catalog read 8 finds of a table above the limit, by the oid the census found
-// it by (boundedWrites).
+// boundedTable is what Catalog read 8 finds of a table, by oid: a table above the limit, by the oid
+// the census found it by (boundedWrites), or a table an update beside graph_tuples' question
+// triggers writes, by the oid Catalog read 11 found (questionWrite).
 type boundedTable struct {
 	// primaryKey names the columns of its primary key, in the key's order, and keyTypes the type of
 	// each; both empty where it has none, or where the key's index is not valid, since Postgres
@@ -294,7 +346,8 @@ type boundedTable struct {
 	keyTypes   []uint32
 	// referenced names each of its columns that a foreign key references, its own or another
 	// table's: an update that changes such a column checks the referencing table for rows that
-	// still hold the old value, by whatever index that table has on its key, or by a scan.
+	// still hold the old value, by whatever index that table has on its key, or by a scan, and the
+	// key's ON UPDATE action, a cascade, a set null or a set default, writes those rows.
 	referenced []string
 	// ruled, rowSecurity and children say whether it has a rule, row-level security and a child
 	// table; triggers names its enabled triggers, sorted, without those a foreign key makes
@@ -324,6 +377,13 @@ const boundedTableQuery = `with key as (
 		coalesce((select array_agg(t.tgname::text order by t.tgname) from pg_trigger t
 			where t.tgrelid = r.oid and not t.tgisinternal and t.tgenabled <> 'D'), '{}')
 	from pg_class r where r.oid = $1::oid`
+
+// boundedTableOf reads the boundedTable of the table of oid in the census's transaction (Catalog
+// read 8), found false where the read finds none.
+func (w *writeReading) boundedTableOf(oid uint32) (facts boundedTable, found bool, err error) {
+	found, err = w.c.read(w.c.census, boundedTableQuery, oid, &facts.primaryKey, &facts.keyTypes, &facts.referenced, &facts.ruled, &facts.rowSecurity, &facts.children, &facts.triggers)
+	return facts, found, err
+}
 
 // primaryKeyQuery, Catalog read 9, names the columns of the primary key of the table the name $1
 // resolves to, '{}' where it resolves to none, has no primary key, or has one whose index is not
@@ -450,20 +510,24 @@ func keyTable(relation rangeVar) string {
 	return strings.TrimPrefix(strings.ToLower(strings.Join(parts, ".")), "public.")
 }
 
+// writtenName is the name a written relation gives its table, as writtenRelation compares it with
+// the name the census reads a touched table by: its relname, after its schema and a dot where the
+// schema is set and is not public.
+func writtenName(relation *pg_query.RangeVar) string {
+	name := relation.GetRelname()
+	if schema := relation.GetSchemaname(); schema != "" && schema != "public" {
+		name = schema + "." + name
+	}
+	return name
+}
+
 // writtenRelation reads the RangeVar of the table a bounded write writes: ok where it names table
-// as the census reads a touched name (matchedNames folds it to lower case and takes public. off,
-// so a name the statement quotes in another case is another table), inh where Postgres writes the
-// table's children too (no ONLY), and the name a column reference may give the table by, its alias
-// where it has one, since Postgres then refuses the table's own name.
+// as the census reads a touched name (writtenName; matchedNames folds it to lower case and takes
+// public. off, so a name the statement quotes in another case is another table), inh where
+// Postgres writes the table's children too (no ONLY), and the name a column reference may give the
+// table by, its alias where it has one, since Postgres then refuses the table's own name.
 func writtenRelation(relation *pg_query.RangeVar, table string) (inh bool, qualifier string, ok bool) {
-	if !writtenTableFields.admits(relation.ProtoReflect()) || relation.GetCatalogname() != "" {
-		return false, "", false
-	}
-	named := relation.GetRelname()
-	if relation.GetSchemaname() != "" && relation.GetSchemaname() != "public" {
-		named = relation.GetSchemaname() + "." + named
-	}
-	if named != table {
+	if !writtenTableFields.admits(relation.ProtoReflect()) || relation.GetCatalogname() != "" || writtenName(relation) != table {
 		return false, "", false
 	}
 	qualifier = relation.GetRelname()
@@ -477,7 +541,9 @@ func writtenRelation(relation *pg_query.RangeVar, table string) (inh bool, quali
 }
 
 // boundedInsert says why an InsertStmt is no bounded write of table, in words that follow "and",
-// or "" where it is one (boundedWrites lists what one is).
+// or "" where it is one (boundedWrites lists what one is). A value that is no literal is refused
+// naming its row and column. With no column list, it names the value's place instead of the column.
+// Rows and value places are counted from 1.
 func (w *writeReading) boundedInsert(insert *pg_query.InsertStmt, table string) (string, error) {
 	const unread = "an insert the census cannot read is not one"
 	if !insertFields.admits(insert.ProtoReflect()) {
@@ -526,14 +592,21 @@ func (w *writeReading) boundedInsert(insert *pg_query.InsertStmt, table string) 
 	if len(rows) > BoundedWriteRows {
 		return fmt.Sprintf("an insert of %s rows, above the %s a bounded write may hold, is not one", Thousands(int64(len(rows))), Thousands(BoundedWriteRows)), nil
 	}
-	for _, row := range rows {
+	for r, row := range rows {
 		list := row.GetList()
 		if !listItemsFields.admits(list.ProtoReflect()) {
 			return unread, nil
 		}
-		for _, item := range list.GetItems() {
-			if why, err := w.literal(item, "an insert whose values hold"); err != nil || why != "" {
-				return why, err
+		for i, item := range list.GetItems() {
+			why, err := w.literal(item, "an insert whose values hold")
+			if err != nil {
+				return "", err
+			}
+			if why != "" {
+				if i < len(insert.GetCols()) {
+					return fmt.Sprintf("%s (row %d, column %s)", why, r+1, insert.GetCols()[i].GetResTarget().GetName()), nil
+				}
+				return fmt.Sprintf("%s (row %d, value %d)", why, r+1, i+1), nil
 			}
 		}
 	}
@@ -559,8 +632,9 @@ func (w *writeReading) literal(value *pg_query.Node, what string) (string, error
 // boundedUpdate says why an UpdateStmt is no bounded write of table, whose facts Catalog read 8
 // read, in words that follow "and", or "" where it is one (boundedWrites lists what one is). Its
 // set list assigns literals to columns that are neither of the primary key nor referenced by a
-// foreign key, since a change of such a key checks the table that references it, and its WHERE
-// clause names each column of the primary key once and nothing else (keyRows).
+// foreign key, since a change of such a key checks the table that references it and runs the
+// key's ON UPDATE action on that table, and its WHERE clause names each column of the primary key
+// once and nothing else (keyRows).
 func (w *writeReading) boundedUpdate(update *pg_query.UpdateStmt, table string, facts boundedTable) (string, error) {
 	const unread = "an update the census cannot read is not one"
 	if !updateFields.admits(update.ProtoReflect()) {

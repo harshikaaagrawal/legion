@@ -741,9 +741,9 @@ func TestTheProgressSignalsHandlerIsCutAtItsLimit(t *testing.T) {
 // acknowledgement window, which the row below is here for.
 const heldFactLine = "an intake fact outlived its acknowledgement window and was held in progress while it ran"
 
-// This line is the only thing in the daemon that reports how long a fact took: nothing else times
-// one, and the consumer-lag warning beside it (lagWatch) speaks five minutes late and names no
-// duration. The issue's after-merge check reads the line in production
+// This line reports a slow fact even after the bounded stage sample ends. The consumer-lag warning
+// beside it (lagWatch) speaks five minutes late and names no duration. The issue's after-merge
+// check reads the line in production
 // (dispatch://INFRA-1530), so a change that dropped it, or that left its attributes behind, would
 // go unnoticed until that deploy; hence a row of its own, under the name the check selects.
 //

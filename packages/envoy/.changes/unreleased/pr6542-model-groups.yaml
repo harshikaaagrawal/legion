@@ -1,0 +1,19 @@
+kind: Added
+body: |-
+  Rewrite and Define call one model group, `DISPATCH_REWRITE_DEFINE_MODEL_*`. It takes `_KIND`
+  (`azure` or `anthropic`), `_ENDPOINT`, `_DEPLOYMENT` and `_TOKENS_PER_MINUTE`, and `_API_VERSION`
+  and `_SCOPE` for `azure` or `_KEY_FILE` for `anthropic`.
+  The group is set whole or not at all. A group set in part refuses the boot and names each setting
+  it is missing, and so does a setting its kind does not read. An `anthropic` group's `_ENDPOINT`
+  is https, or http only to a host inside the cluster (localhost, a loopback address, or a
+  Service name ending `.svc` or `.cluster.local`), since each call carries the group's key: http
+  to any other host refuses the boot. An `azure` group signs in with the shared Azure sign-in
+  (`DISPATCH_AZURE_TENANT_ID`, `DISPATCH_AZURE_CLIENT_ID`, `DISPATCH_AZURE_FEDERATED_TOKEN_FILE`),
+  which a deployment may now set for its model group alone.
+  `DISPATCH_REVIEWER_RULES` (default `noslop,phrases,reader_words,ask_parts`) names the rule sets a
+  rewrite and a definition apply.
+  The group is unset by default, so by default Rewrite and Define call no model and their routes
+  answer `503`.
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

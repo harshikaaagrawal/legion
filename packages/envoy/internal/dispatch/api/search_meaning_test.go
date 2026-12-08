@@ -1042,6 +1042,12 @@ func uploadSearchDocument(t *testing.T, handler http.Handler, issueKey, name, bo
 // closely than anything else, fills the document arm on its own; the arm's `distinct on (id)`
 // then yields that one document, and every other document the query matches by meaning is
 // lost. A comment, whose arm is its own, stands beside them as the rest of the page.
+//
+// This test drops embeddings_hamming_document_block and embeddings_hamming_comment_block, the
+// graphs of the document and comment arms, in its own database so those arms read an exact order:
+// only their candidate depth decides which items survive. With HNSW, an approximate walk can miss
+// the short document or comment among the long document's nearer windows even at the correct
+// candidate depth. The index walk's reach is searchMeaningScan's concern, not this test's subject.
 func TestMeaningSearchFindsOtherItemsPastOneLongDocumentsWindows(t *testing.T) {
 	t.Parallel()
 	embedder := &fakeEmbedder{vectors: map[string][]float32{"wibbleflorp": queryVector()}}
@@ -1067,17 +1073,19 @@ func TestMeaningSearchFindsOtherItemsPastOneLongDocumentsWindows(t *testing.T) {
 	}
 	// The long document's windows are the nearest rows of the document arm, so at a candidate
 	// depth of SearchKindDepth they are all of it. Each window has a vector of its own, a hair
-	// apart from the next and every one nearer the query than the short document's: the arm's
-	// index walk (HNSW) does not promise its LIMIT among many identical vectors, so one vector for
-	// every window could leave the short document unreached for a reason of the index rather than
-	// of the arm's candidate depth, as it did among the package's parallel tests in envoy-go-race-api
-	// job 137391716843 (INFRA-1588's architect's reading of that run).
-	// The lowest of them, 0.9 - 0.0001 x the window count, stays far above the short document's 0.5.
+	// apart from the next and every one nearer the query than the short document's, so the exact
+	// order below has one total order. The lowest of them, 0.9 - 0.0001 x the window count, stays
+	// far above the short document's 0.5.
 	for index, id := range slices.Sorted(maps.Keys(windows)) {
 		embedder.vectors[windows[id]] = angledVector(0.9-float64(index)*0.0001, 10+index)
 	}
 	embedWindowsAs(t, database, embedder, "document_block", short.ID, angledVector(0.5, 3))
 	embedWindowsAs(t, database, embedder, "comment_block", "comment/"+comment.ID, angledVector(0.5, 4))
+	// newTestServer gives this test its own database clone; no other test loses the indexes. They go
+	// before the vectors are written, so none of them is inserted into a graph this test never reads.
+	if _, err := database.Pool.Exec(context.Background(), `drop index embeddings_hamming_document_block; drop index embeddings_hamming_comment_block`); err != nil {
+		t.Fatalf("drop the document and comment arms' graphs, so those arms read an exact order: %v", err)
+	}
 	processAllPending(t, database, embedder)
 
 	requireNoKeywordHit(t, handler, "q=wibbleflorp")

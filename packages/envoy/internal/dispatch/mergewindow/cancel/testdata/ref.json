@@ -1,0 +1,10 @@
+{
+  "ref": "refs/heads/main",
+  "node_id": "REF_kwDOAAAAC69yZWZzL2hlYWRzL21haW4",
+  "url": "https://api.github.com/repos/acme/widgets/git/refs/heads/main",
+  "object": {
+    "sha": "3b257dcf34bfeace8e93a75bbcbb1bacff2c41cb",
+    "type": "commit",
+    "url": "https://api.github.com/repos/acme/widgets/git/commits/3b257dcf34bfeace8e93a75bbcbb1bacff2c41cb"
+  }
+}

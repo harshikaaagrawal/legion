@@ -3,6 +3,7 @@ package dispatch
 import (
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 // AcceptanceWrite is one keyed acceptance write: the status the daemon writes on Issue, fenced on
@@ -15,6 +16,16 @@ type AcceptanceWrite struct {
 	Issue    string
 	Status   string
 	Sequence int64
+}
+
+// statusWriteKey is the Idempotency-Key of one request of a marked status write
+// (HTTPClient.SetStatusMarked): legion:status-write:<writeID>:<readSeq>:<keyRound>. A request at
+// another sequence, or after a refusal that wrote nothing (keyRound), is another request with a
+// key of its own, and every retry of one request carries the same key and the same body. With a
+// UUID, a sequence and a round of the store's integer it is at most 87 characters, well inside
+// IdempotencyKeyMax.
+func statusWriteKey(writeID string, readSeq int64, keyRound int) string {
+	return "legion:status-write:" + writeID + ":" + strconv.FormatInt(readSeq, 10) + ":" + strconv.Itoa(keyRound)
 }
 
 // Verdict is how Dispatch's keyed layer settled one keyed write, read from one answer

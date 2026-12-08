@@ -59,6 +59,7 @@ import {
   putStep,
   replyToMessageDelivery,
 } from "./api";
+import { openAskRecipients } from "./ask-card";
 import { recordClipboard } from "./clipboard";
 import {
   FIXTURE_WINDOW,
@@ -112,7 +113,7 @@ import {
   readingView,
   readingViewOf,
 } from "./inbox-pane";
-import { isThreadRow, seedAgentThread, seedCommentThread, THREAD_SESSION } from "./inbox-threads";
+import { seedAgentThread, seedCommentThread, THREAD_SESSION } from "./inbox-threads";
 import {
   bandHeadings,
   bandLabel,
@@ -3908,11 +3909,6 @@ const ITEMS_AT_THE_BASE: Partial<Record<string, Record<ItemList, readonly ItemAt
   },
 };
 
-/** An ask card's "Asked of" line from `md`, at the base: the 32 px of its badge's wrapper
- *  (`badgeSelectWrapper`'s `md:min-h-8`), with the hand-on laid over the badge taking no room -
- *  a native select then, a button now whose 44 px below 1280 px (styles.css) overhangs it. */
-const ASKED_OF_LINE = 32;
-
 /** The issue header's Assignee badge from `md`, at the base: its wrapper, the badge's own item in
  *  the header's wrapping row, 32 px (`badgeSelectWrapper`'s `md:min-h-8`), with the native
  *  select laid over the badge taking no room - the list's 44 px trigger now, which overhangs it
@@ -3944,8 +3940,8 @@ function priorityAtTheHead(parts: string): string {
 // (`ITEMS_AT_THE_BASE`), item by item: the same parts, in the same order, save the priority's,
 // which is the shared list's trigger now (`priorityAtTheHead`), in a box of the same
 // size, where a height the fonts decide is the one its lines and the base's classes give it
-// (`linedHeights`). It holds an ask card's "Asked of" line and the issue header's Assignee badge
-// to their heights at the base too, and the Repository row's value in the header's Details to the
+// (`linedHeights`). It holds the issue header's Assignee badge to its height at the base too,
+// and the Repository row's value in the header's Details to the
 // box of the shared trigger that replaces the base's text box (`REPOSITORY_LINE`), at 1024x768,
 // between `md` and `xl`. With touch the trigger reaches 44 px without enlarging its wrapper.
 // The Delivery list draws clock times in the browser's own zone and words, so both are pinned to
@@ -4075,47 +4071,13 @@ test.describe("R8's rows and cards", () => {
       changed.push(...found);
     }
 
-    // Below the reading column's width the Inbox lists short rows and draws a question's card
-    // only in the reading view its row opens (INFRA-5200), so each question the list draws is
-    // opened in turn and its card's "Asked of" line read there. A thread's row opens no card.
+    // An ask card draws no "Asked of" line to hold: who a question waits on is its turn line,
+    // drawn only where the turn is not the reader's, and its hand-on is an action of its menu, so
+    // the issue header's lines are the ones read at 1024x768.
     await page.setViewportSize({ height: 768, width: 1024 });
-    await page.goto("/?assignee=everyone");
-    const rows = inboxList(page).locator("[data-inbox-row]");
-    /** The questions the list draws, by their rows' ids, in the list's order. */
-    const listedAsks = async () =>
-      (
-        await rows.evaluateAll((nodes) =>
-          nodes
-            .filter((node) => node.getClientRects().length > 0)
-            .map((node) => node.getAttribute("data-inbox-row") ?? "")
-        )
-      ).filter((id) => id !== "" && !isThreadRow(id));
-    await expect
-      .poll(async () => (await listedAsks()).length, {
-        message: "the Inbox draws no ask card at 1024x768",
-      })
-      .toBeGreaterThan(0);
-    const askedOf: number[] = [];
-    for (const ask of await listedAsks()) {
-      const handOn = (await askCard(page, ask)).locator("[data-ask-hand-on]");
-      await expect(handOn, `the Inbox's card of ${ask} draws no "Asked of" line`).toBeVisible();
-      askedOf.push(
-        await handOn.evaluate(
-          (wrapper) =>
-            Math.round((wrapper.parentElement?.getBoundingClientRect().height ?? 0) * 100) / 100
-        )
-      );
-    }
     /** Each line read at 1024x768: what it is, its height now, the height it is held to, and
      *  where that height was read. */
-    const lines: [line: string, height: number, held: number, from: string][] = askedOf.map(
-      (height, index) => [
-        `the Inbox's ask card ${index + 1}'s "Asked of" line`,
-        height,
-        ASKED_OF_LINE,
-        "at the base",
-      ]
-    );
+    const lines: [line: string, height: number, held: number, from: string][] = [];
 
     // The issue header's two controls, read once CORE has a default repository, so its
     // Repository names one: the Assignee's wrapper, the control's parent at the base as now and
@@ -6228,7 +6190,8 @@ test("the project List's header filters draw no count while the closed issues th
 // the subscriber read's rows as none while it has no answer
 // (`subscribersQuery.data ?? EMPTY_SUBSCRIBERS`, features/inbox/AskRecipients.tsx:276) and holds
 // the count back only on a failure (`const counted = !subscribersQuery.isError`, :288), so the
-// toggle draws `reachLabel` (:372) over the followers alone.
+// heading draws `reachLabel` over the followers alone. The Recipients list stands in the popover
+// the card's asker chevron opens (`openAskRecipients`), under that `Reaches N` heading.
 // Its engines: the clause of the `webkit` and `firefox` projects that names the rows
 // INFRA-3135's round-26 tester pinned (e2e/README.md, "The Playwright configuration").
 test("an Inbox card's Reaches draws no count while the subscribers it counts are out @firefox @webkit", async ({
@@ -6284,13 +6247,13 @@ test("an Inbox card's Reaches draws no count while the subscribers it counts are
     await page.goto("/");
     await expect(inboxRow(page, ask.id)).toBeVisible();
     const card = await askCard(page, ask.id);
-    const toggle = card
-      .getByRole("region", { name: "Recipients" })
-      .getByRole("button", { name: /^(?:Reaches|Recipients)\b/u });
-    await expect(toggle).toBeVisible();
+    const heading = (await openAskRecipients(card)).getByRole("heading", {
+      name: /^(?:Reaches|Recipients)\b/u,
+    });
+    await expect(heading).toBeVisible();
     await expect.poll(() => held.length).toBeGreaterThan(0);
-    // The subscriber read is held, so what the toggle names now is the unanswered state.
-    const whileOut = (await toggle.textContent()) ?? "";
+    // The subscriber read is held, so what the heading names now is the unanswered state.
+    const whileOut = (await heading.textContent()) ?? "";
     wrong.push(
       ...[whileOut]
         .filter((label) => /^Reaches \d/u.test(label))
@@ -6302,7 +6265,7 @@ test("an Inbox card's Reaches draws no count while the subscribers it counts are
     holding = false;
     for (const route of held.splice(0)) await route.continue();
     // The control: once the subscribers answer, the card counts all three.
-    await expect(toggle).toHaveText(/^Reaches 3\b/u);
+    await expect(heading).toHaveText(/^Reaches 3\b/u);
   }
   expect(wrong, wrong.join("; ")).toEqual([]);
 });

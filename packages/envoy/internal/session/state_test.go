@@ -13,6 +13,7 @@ import (
 // boundary that fell the other way would call a session stalled at the instant its own refresh
 // was due, and would release the claims of a session the reaper has not yet decided is gone.
 func TestStateOfAtItsBoundaries(t *testing.T) {
+	t.Parallel()
 	const (
 		live    = 5 * time.Minute
 		horizon = time.Hour
@@ -31,6 +32,7 @@ func TestStateOfAtItsBoundaries(t *testing.T) {
 		{"just past the gone horizon", horizon + time.Millisecond, Gone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			entry := SessionEntry{Port: 1, UpdatedAt: now.Add(-tc.age).UnixMilli()}
 			if got := StateOf(entry, now, live, horizon); got != tc.want {
 				t.Fatalf("StateOf(a record %v old) = %s, want %s", tc.age, got, tc.want)
@@ -41,6 +43,7 @@ func TestStateOfAtItsBoundaries(t *testing.T) {
 
 // A record no registration dates cannot be judged live: there is no moment to measure it from.
 func TestStateOfARecordWithNoRegistrationTimeIsGone(t *testing.T) {
+	t.Parallel()
 	if got := StateOf(SessionEntry{Port: 1}, time.Now(), LiveWindow, GoneHorizon); got != Gone {
 		t.Fatalf("StateOf(a record with no updated_at) = %s, want %s", got, Gone)
 	}
@@ -51,6 +54,7 @@ func TestStateOfARecordWithNoRegistrationTimeIsGone(t *testing.T) {
 // every window here does: a record exactly one LiveWindow old is still live, and the
 // millisecond after it is not.
 func TestStateOfOnThePackagesOwnWindows(t *testing.T) {
+	t.Parallel()
 	// A record's time is whole milliseconds, so the clock here is too: a now with nanoseconds in
 	// it would make the records below a fraction older than their window and prove nothing.
 	now := time.UnixMilli(time.Now().UnixMilli())
@@ -102,6 +106,7 @@ func statedRegistry(t *testing.T, now time.Time) *SessionRegistry {
 // that asks for the unresponsive rows gets them with the state and the last registration that say
 // so. A gone row is listed either way for nobody.
 func TestListCarriesTheStateAndAnswersUnresponsiveRowsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	r := statedRegistry(t, now)
 
@@ -136,6 +141,7 @@ func TestListCarriesTheStateAndAnswersUnresponsiveRowsOnlyWhenAsked(t *testing.T
 // tell them apart once the bucket keeps a record past the live window — it answers the stalled
 // session's entry, since the row's deadline is the bucket's backstop and nothing else.
 func TestLookupTellsAnUnresponsiveSessionFromAGoneOne(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	r := statedRegistry(t, now)
 
@@ -164,6 +170,7 @@ func TestLookupTellsAnUnresponsiveSessionFromAGoneOne(t *testing.T) {
 // hours, "has not passed its deadline" is every record the bucket holds, so a count made that way
 // would report a box of stalled sessions as a box of working ones.
 func TestLiveCountCountsOnlyLiveRowsUnderALongBucketMaximumAge(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	r := statedRegistry(t, now)
 	if live, size := r.LiveCount(), r.CacheSize(); live != 1 || size != 3 {

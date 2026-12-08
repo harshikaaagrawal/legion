@@ -86,7 +86,8 @@ export function resultsAtACutProblem(cut: string): string {
  * (`/open_asks/*\/referenced_by_count` ends in `referenced_by_count`). The longest match wins, and
  * a pointer that matches none is named as the pointer itself. The fields are each pointer that
  * `AbsentFields` in `packages/envoy/internal/dispatch/asof/absent.go` names, which is the only
- * table a route names absent fields from.
+ * table a route names absent fields from, and a few that a later server leaves out, which this
+ * reader words before that server is released.
  */
 export const ABSENT_FIELD_WORDS: Readonly<Record<string, string>> = {
   route_status: "the route's state now",
@@ -107,6 +108,10 @@ export const ABSENT_FIELD_WORDS: Readonly<Record<string, string>> = {
   "approval/documents": "the documents of each approval request",
   "approval/content_sha256": "the content hash of each review pinned by the boot fill",
   "approval/content_sha256_source": "the source of each review hash pinned by the boot fill",
+  kind: "the kind of each document that a Markdown upload may have made of a file",
+  role: "the role of each document whose kind no record gives",
+  approval: "the approval of each document whose kind no record gives",
+  "versions/*/token": "the version tokens of each document whose kind no record gives",
   question: "the question of each ask whose wording a restore changed",
   "/items": "the session's answers list",
   "/total": "the session's answer count",
@@ -121,6 +126,7 @@ export const ABSENT_FIELD_WORDS: Readonly<Record<string, string>> = {
   anchor_block: "where each anchored block stands in its document",
   "anchor/orphaned": "whether each anchor's mark was gone",
   "anchor/block_id": "the block id of each anchor a backfill pinned with no event",
+  rewrite: "the rewrite of each ask",
   "deliveries/*/state": "the state of each delivery",
   "deliveries/*/reply_id": "the reply of each delivery",
   "deliveries/*/envelope_id": "the envelope of each delivery",
@@ -153,14 +159,17 @@ export const ABSENT_FIELD_WORDS: Readonly<Record<string, string>> = {
   snippet_tree: "the snippet tree of each ask hit whose wording a restore changed",
 };
 
-/** A field an answer named absent, in words (`ABSENT_FIELD_WORDS`). */
+/** A field an answer named absent, in words (`ABSENT_FIELD_WORDS`): each array index of the
+ *  pointer is read as the `*` a key writes in its place, and a key that is a whole pointer matches
+ *  the pointer as it is. */
 export function absentFieldWords(pointer: string): string {
   const whole = ABSENT_FIELD_WORDS[pointer];
   if (whole !== undefined) return whole;
+  const pattern = pointer.replace(/\/\d+(?=\/|$)/g, "/*");
   let words: string | undefined;
   let longest = 0;
   for (const [end, named] of Object.entries(ABSENT_FIELD_WORDS)) {
-    if (!end.startsWith("/") && pointer.endsWith(`/${end}`) && end.length > longest) {
+    if (!end.startsWith("/") && pattern.endsWith(`/${end}`) && end.length > longest) {
       words = named;
       longest = end.length;
     }

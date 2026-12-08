@@ -29,6 +29,7 @@ type bootReads struct {
 	nats                                  natsConnection     // the user the daemon's own NATS connection authenticates as
 	privateNameRules                      *leakguard.RuleSet // compiled from the launch secret leakguard.RulesSecret; nil when the deployment names no rule file
 	instructions                          []byte             // nil when the configuration names none
+	planGuidance                          []byte             // nil when the configuration names none
 	variantInstructions                   []variantInstructions
 	hookPrompts                           map[string]string // the words of each hook whose prompt_file names a file, by hook name; nil while no hook names one
 	rolePrompts                           []rolePrompt      // the words read for each role with a configured prompt file
@@ -70,19 +71,19 @@ type rolePrompt struct {
 // launch secrets (readLaunchSecrets), the deployment's private-name rule file among them, which it
 // compiles (compilePrivateNameRules), the daemon's own NATS credential (natsauth.DaemonCredential:
 // its service token's file, else its own nkey seed, else the pane seed, with their refusals), the
-// instructions file, every declared variant's instructions file, the file of every hook that reads
-// its words from one (`hooks[].prompt_file`), the configured role prompt files
-// (`roles.<name>.prompt_file` and `role_prompt_files`), the Dispatch bearer's file, or under
-// dispatch_token_broker the transition token's file where the configuration names one, and the
-// runtime's own reads (readTmux, readSandbox).
+// instructions file, the owners' plan guidance file, every declared variant's instructions file,
+// the file of every hook that reads its words from one (`hooks[].prompt_file`), the configured
+// role prompt files (`roles.<name>.prompt_file` and `role_prompt_files`), the Dispatch bearer's
+// file, or under dispatch_token_broker the transition token's file where the configuration names
+// one, and the runtime's own reads (readTmux, readSandbox).
 // hostOMP is whether boot runs the host's Oh My Pi, false only for a test that replaced the
 // runtime. prepare runs it first; CheckStart is it for `legion config check`, so the check refuses
 // whatever boot refuses before its first write, with one exception: under dispatch_token_broker,
 // the identity variables boot trades with and its first trade at the secrets broker are boot's
 // alone (dispatchCredential), so a check reads the file and needs no identity
 // (dispatch://INFRA-4425 R1). What boot does after it is not a check's to do: create the state
-// directory, write the instructions copies and the Dispatch token file, read provider keys from
-// secretsd, and run the plugin gate or the image probe.
+// directory, write the instructions and plan guidance copies and the Dispatch token file, read
+// provider keys from secretsd, and run the plugin gate or the image probe.
 func readBoot(cfg config.Config, lookup func(string) (string, bool), getenv func(string) string, hostOMP bool, log *slog.Logger) (bootReads, error) {
 	var r bootReads
 	var err error
@@ -134,6 +135,11 @@ func readBoot(cfg config.Config, lookup func(string) (string, bool), getenv func
 	}
 	if cfg.InstructionsPath != "" {
 		if r.instructions, err = cfg.ReadInstructions(); err != nil {
+			return bootReads{}, err
+		}
+	}
+	if cfg.PlanGuidancePath != "" {
+		if r.planGuidance, err = cfg.ReadPlanGuidance(); err != nil {
 			return bootReads{}, err
 		}
 	}

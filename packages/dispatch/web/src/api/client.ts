@@ -67,6 +67,7 @@ import { reachable, routeOf, unreachable } from "./reachability";
 import type {
   ArtifactVersionContent,
   ArtifactVersionText,
+  AskRewriteAnswer,
   AuthenticatedUser,
   CommentWithTrees,
   CreateArtifactInput,
@@ -1700,6 +1701,36 @@ export class DispatchApiClient {
     return this.post("/api/v1/asks/{id}/decline", { id }, input, bounds);
   }
 
+  /** `POST /api/v1/asks/{id}/rewrites`: rewrite an open question so its reader can answer it
+   *  without the asking agent's conversation. It answers at once, with the
+   *  rewrite running (`rewrite.state` `rewriting`), and rewrites in the background: the rewrite
+   *  ends with the ask's quiet `ask.edited`, or with `ask.rewrite_failed` and its reason, both of
+   *  which an open page follows on the live socket. One rewrite of an ask runs at a time, so a
+   *  press while one runs starts none (`started: false`) and is answered with that one. Needs the
+   *  `person` scope; an approval request is refused `409 ASK_KIND_FIXED`, a closed question
+   *  `409 ASK_NOT_OPEN`. The route's one success is its `202`, which `Answer` (a `200` or a
+   *  `201`) does not name, so this write names what it is answered with. */
+  rewriteAsk(id: string, bounds: WriteBounds): Promise<AskRewriteAnswer> {
+    const { method, path } = writeRequest("post", "/api/v1/asks/{id}/rewrites", { id });
+    return this.send<AskRewriteAnswer>({ method, path }, bounds);
+  }
+
+  /** `POST /api/v1/definitions`: what the words a person selected mean where they stand - in an
+   *  ask (`ask_id`, a decision block's included) or in a document of an issue or a project
+   *  (`document`, its id) - read from Dispatch's record and answered at once. Words in an ask
+   *  also put one side question to the session that asked it, whose answer `getDefinition` reads
+   *  once it comes, within 60 s. A definition changes nothing in the record and is kept for the
+   *  caller alone. Needs the `person` scope. */
+  defineWords(input: Body<"/api/v1/definitions", "post">, bounds: WriteBounds) {
+    return this.post("/api/v1/definitions", {}, input, bounds);
+  }
+
+  /** `GET /api/v1/definitions/{id}`: one of the caller's own definitions, with the asking
+   *  session's answer once it came (`agent`). */
+  getDefinition(id: string) {
+    return this.read("/api/v1/definitions/{id}", { id });
+  }
+
   getAsk(id: string, press?: NamedPress) {
     return this.#inboxRead(DISPATCH_TIMING_GET_ROUTES.ask, { id }, undefined, press);
   }
@@ -2049,6 +2080,18 @@ export class DispatchApiClient {
     return this.read("/api/v1/artifacts/{id}/text", { id }, undefined, readsAsks);
   }
 
+  /** An issue document's text with its blocks, by the issue's key and the document's slug: what
+   *  Define reads to name a block it cites (`citationLabel`). */
+  getIssueArtifactTextWithBlocks(key: string, slug: string) {
+    return this.read("/api/v1/issues/{key}/artifacts/{slug}/text", { key, slug }, { blocks: true });
+  }
+
+  /** A document's text with its blocks, by its id: what Define reads to name a block of an
+   *  issue's spec it cites (`citationLabel`). */
+  getArtifactTextWithBlocks(id: string) {
+    return this.read("/api/v1/artifacts/{id}/text", { id }, { blocks: true });
+  }
+
   /** `GET …/artifacts/{slug}/text`: the markdown, version and whole-document token of the
    *  document `owner` holds under `slug`, which may be its slug or its filename, read as
    *  `getArtifactText` reads it. `404 ARTIFACT_NOT_FOUND` when the owner holds no such document,
@@ -2114,7 +2157,11 @@ export class DispatchApiClient {
   }
 
   /** One version's bytes. A large file on a slow line can take longer than any read deadline, so
-   *  this GET carries none. */
+   *  this GET carries none. A document version answers as JSON, its text; a stored file's
+   *  version answers its bytes under `Content-Disposition: attachment` whatever their type
+   *  (`serveFileVersion`), and so does each version a document keeps from the file it was before
+   *  a Markdown upload made it one. The header, never the body, tells the two apart, since a file
+   *  saved as JSON can spell a document version that holds "": an attachment stays its bytes. */
   async getArtifactVersion(id: string, version: number): Promise<ArtifactVersionContent> {
     const response = await this.response(
       routeUrl("/api/v1/artifacts/{id}/versions/{number}", { id, number: String(version) }),
@@ -2122,8 +2169,9 @@ export class DispatchApiClient {
       null
     );
     const mime = response.headers.get("Content-Type") ?? "application/octet-stream";
+    const [disposition = ""] = (response.headers.get("Content-Disposition") ?? "").split(";");
 
-    if (mime.includes("application/json")) {
+    if (mime.includes("application/json") && disposition.trim().toLowerCase() !== "attachment") {
       return (await response.json()) as ArtifactVersionText;
     }
 

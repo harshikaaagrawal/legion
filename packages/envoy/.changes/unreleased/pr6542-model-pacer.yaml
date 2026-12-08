@@ -1,0 +1,20 @@
+kind: Changed
+body: |-
+  Every caller of one model deployment in a Dispatch process now shares one token limiter: the
+  answerer and Rewrite and Define's model group. `DISPATCH_MODEL_DEPLOYMENT_QUOTAS`
+  (`name=tokens_per_minute,…`) sets a deployment's quota. A deployment it names no quota for is
+  paced at `DISPATCH_AZURE_CHAT_TOKENS_PER_MINUTE` where it is the answerer's, and else at the
+  largest `_TOKENS_PER_MINUTE` of its callers, so the caller with that ceiling can take the whole
+  rate. Each caller's own tokens per minute is a ceiling on its share.
+  Each call reserves its prompt's estimated tokens and its whole reply bound before it is sent:
+  32,768 tokens for Rewrite and Define; the answerer, whose request names no reply bound, reserves
+  its request's tokens alone. A quota not more than the reply bound and the shortest system prompt
+  of a rewrite or a definition could serve no call. So the server refuses to start when the
+  group's `_TOKENS_PER_MINUTE`, or the quota that paces its deployment, is not more than that, and
+  the refusal names the setting, its value and the least a call is charged. Every call of the
+  answerer sends its rules and its search tool, so the server refuses to start too when
+  `DISPATCH_AZURE_CHAT_TOKENS_PER_MINUTE`, or the quota `DISPATCH_MODEL_DEPLOYMENT_QUOTAS` names for
+  the answerer's deployment, is not more than that.
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

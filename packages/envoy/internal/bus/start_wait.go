@@ -1,7 +1,8 @@
 // The waits of a start on a fact of the cluster it cannot hurry, and the hang guard that bounds
-// them: a stream's leader, a raised stream's copies, a request the server left unanswered sent
-// again, and a lost read of a stream's state read again after its read limit. Each ends on the
-// fact, on the server's answer or error, or on the guard, never on a clock that decides the result.
+// them: a stream's leader, a raised stream's copies, a member applying a create, a request the
+// server left unanswered sent again, and a lost read of a stream's state read again after its read
+// limit. Each ends on the fact, on the server's answer or error, or on the guard, never on a clock
+// that decides the result.
 
 package bus
 
@@ -56,7 +57,7 @@ func (s streamStep) awaitsApply() bool {
 // startHangGuard bounds one step of a start that waits on a fact of the cluster the start cannot
 // hurry: an answer the server gives only once a stream's group has elected a leader (the create of
 // a bucket or of the stream with more than one copy, a lookup at a member while the stream's leader
-// is gone), a member applying a create (awaitBucketApplied), a stream's leader after a create or a
+// is gone), a member applying a create (awaitApplied), a stream's leader after a create or a
 // raise (awaitStreamLeader), or the copies of a raise becoming current (awaitReplicasCurrent).
 // Each of those waits ends on the fact, on the server's own error, or when the caller's context
 // ends, whichever comes first; the guard ends the wait only on a cluster that never settles, so
@@ -115,12 +116,17 @@ func waitClockOf(ctx context.Context) clock.Clock {
 }
 
 // A create a clustered server answers is committed to the JetStream metadata group, not applied
-// by every member yet: a member that has not applied the new stream assignment answers a read of
-// the bucket's stream "stream not found", the member the create was sent through included. A probe
-// over 25 fresh three-member clusters asked every member for a bucket's stream the instant
-// CreateKeyValue answered, and 67 of the 75 member reads still said so, the slowest for 206 ms. So
-// a read of a bucket this start has just created, or that a concurrent start created while this
-// one looked, is taken again every bucketAppliedInterval until the member answers for it.
+// by every member yet: while the new stream's group has no leader, a read of the stream sent
+// through any member, the one the create was sent through included, can be answered by the
+// group's preferred member, which answers "stream not found" until it has created its copy of the
+// stream, and the group's other members and the servers outside it can leave the read unanswered
+// (nats-server v2.15.1 server/jetstream_api.go, jsStreamInfoRequest). A probe over 25 fresh
+// three-member clusters asked every member for a bucket's stream the instant CreateKeyValue
+// answered, and 67 of the 75 member reads were still answered "stream not found", the slowest for
+// 206 ms. So a read of a bucket this start has just created, or that a concurrent start created
+// while this one looked, is taken again every bucketAppliedInterval until the member answers for
+// it, and so is the read of the notification stream after another start's create of it refused
+// this one's (ensureStreamWithConfig, awaitApplied).
 //
 // bucketAppliedInterval is short against that 206 ms, so the wait ends within a small fraction of
 // the catch-up it waits out, and each miss is one STREAM.INFO a member answers from memory. It is
@@ -243,6 +249,36 @@ func awaitStream(ctx context.Context, logger *slog.Logger, js nats.JetStreamCont
 		}
 		if ended := pause(ctx, bucketAppliedInterval); ended != nil {
 			return fmt.Errorf("%s %s: %s when the wait ended: %s: %w", step, stream, want, behind, ended)
+		}
+	}
+}
+
+// awaitApplied is read, a read of what a create has just made, taken again every
+// bucketAppliedInterval while the member answering reports it missing (missing) and ctx lasts: a
+// bucket a start created (awaitBucketApplied), or the notification stream another start created
+// first (ensureStreamWithConfig). It returns the first answer that is not that, and once ctx ends
+// the last miss with ctx's cause wrapped beside it, in an error that says the member had not
+// applied what ("the bucket", "the stream") when the wait ended, so its caller wraps one error
+// however the wait ended: between two reads, or during a read that ctx cut. Any other error, a
+// refusal included, is returned at once: only a member that has not caught up is waited out.
+func awaitApplied[T any](ctx context.Context, logger *slog.Logger, what, waiting string, named slog.Attr, missing func(error) bool, read func() (T, error)) (T, error) {
+	var lastMiss error
+	for attempt := 1; ; attempt++ {
+		value, err := read()
+		if err != nil && !missing(err) && lastMiss != nil && ctx.Err() != nil {
+			return value, fmt.Errorf("%w; the member had not applied %s when the wait ended: %w", lastMiss, what, err)
+		}
+		if err == nil || !missing(err) {
+			return value, err
+		}
+		lastMiss = err
+		if attempt == 1 {
+			logger.Warn(waiting, named,
+				slog.String("error", err.Error()),
+				slog.String("retry_in", bucketAppliedInterval.String()))
+		}
+		if ended := pause(ctx, bucketAppliedInterval); ended != nil {
+			return value, fmt.Errorf("%w; the member had not applied %s when the wait ended: %w", err, what, ended)
 		}
 	}
 }

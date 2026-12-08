@@ -19,8 +19,12 @@ import type {
 import { messageDeliveryFields } from "../agents/delivery-fixture";
 import { thePageLeftItThere } from "../doc/readers-place";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
+import { KeymapProvider } from "../shell/KeymapProvider";
+import { useKeymapScope } from "../shell/keymap";
 import { OrderPicker } from "../threads/order-picker-fixture";
+import { useSelectionBarKeys } from "../threads/quote-reply";
 import { agentRow, plannerAgentRow } from "../threads/replies-fixture";
+import { SelectedWordsBar } from "../threads/SelectedWordsBar";
 import { AskCard } from "./AskCard";
 import { answeredAsk, thread as askRead } from "./ask-card-fixture";
 import { renderInbox, rowIds, shortRow } from "./inbox-page-fixture";
@@ -926,6 +930,70 @@ test("an Agent card whose thread moves on under a refused reply says what its bo
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByRole("button", { name: "Discard draft" })).toBeTruthy();
   expect(createAgentMessage).toHaveBeenCalledTimes(1);
+});
+
+test("a selection in an Agent card's turns offers Quote reply and q puts it in the composer", async () => {
+  spy("listAgents", [session]);
+  spy("listAgentMessages", [
+    {
+      message: message("message-1", "Which checks have you read?"),
+      replies: [
+        message("reply-1", "Both hold: the mirror keeps **one lease per shard**.", {
+          author: { id: "planner", kind: "session" },
+          created_at: "2026-10-12T01:00:00Z",
+          in_reply_to: "message-1",
+        }),
+      ],
+    } satisfies MessageRead,
+  ]);
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["whoami"], { event_head: "0", kind: "user", login: "alice" });
+
+  function InboxHost(): ReactNode {
+    useKeymapScope("inbox");
+    useSelectionBarKeys("inbox");
+    return (
+      <>
+        <ThreadRowCard thread={plannerAgentRow()} />
+        <SelectedWordsBar />
+      </>
+    );
+  }
+
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <KeymapProvider>
+          <InboxHost />
+        </KeymapProvider>
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
+
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const threadBody = await screen.findByTestId("inbox-thread-agent");
+  const replyTurn = threadBody.querySelector(
+    '[data-inbox-thread-turn="reply-1"] .dispatch-markdown'
+  );
+  if (replyTurn === null) throw new Error("reply turn not drawn");
+  const range = document.createRange();
+  range.selectNodeContents(replyTurn);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+
+  const bar = await screen.findByRole("toolbar", { name: "Selected words" });
+  expect(within(bar).getByRole("button", { name: /Quote reply/ })).toBeTruthy();
+
+  await user.keyboard("q");
+  await waitFor(() =>
+    expect(composer.value).toBe("> Both hold: the mirror keeps **one lease per shard**.\n\n")
+  );
+  expect(document.activeElement).toBe(composer);
 });
 
 // The reading pane's thread opens at its first unread reply under Oldest first. An order picked

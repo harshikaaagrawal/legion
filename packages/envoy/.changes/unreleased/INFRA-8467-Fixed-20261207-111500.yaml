@@ -1,0 +1,13 @@
+kind: Fixed
+body: |-
+  The writers and readers that INFRA-8239 does not change now leave a retired document as it is.
+  The graph backfill (`backfill-graph-store`) reads the retirement under the owner lock of its block and block-reference batches, and names no node on a retired document's rows; its selections and its remaining counts leave retired documents out, and its stale-document marking selects none.
+  `rebuild-refs` reads the retirement under the owner lock of each document it rebuilds, and leaves a retired document's references as they are; its document selection leaves retired documents out.
+  A retired document's settlement opens no ask for a new ask block in the typing it stores, so it writes no block references of a retired document, as on a closed issue.
+  The Decisions step's probe no longer counts a retired document's null block-index version as owed work, so its debt marks no longer make the step count again on every tick.
+  The restore's finder (`graphcensus.ReadRestoreWork`) leaves a retired spec out, so the Decisions step no longer counts as owed an answer the restore can never return to a retired spec.
+  `census --store` no longer excuses a retired document as owing its block index: a difference of it is reported as a difference, a `moved_to` into it is counted unresolved, and a citation into it is counted dangling.
+  So `census --store` reports a standing difference of a retired document that owed its block index when it was retired, and exits 1 while one stands; that is expected.
+time: 2026-12-07T11:15:00Z
+custom:
+    Issue: INFRA-8467

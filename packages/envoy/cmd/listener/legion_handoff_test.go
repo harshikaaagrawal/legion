@@ -247,22 +247,26 @@ func TestHandOffToLegionHandsAStoppedAgentToItsDaemon(t *testing.T) {
 // under one key to a finished Legion role, are each one hand-off on the stream, and the repeat is
 // answered 200 with duplicate set, from the hand-off the stream holds (answerHandedOff), as a
 // repeat of a message the stream stored for a session is answered from its stored copy
-// (TestSendHandler_ReportsAJetStreamDuplicate). The send is Dispatch's and names no Envoy-Reads
-// header: the hand-off it repeats names no session, so it is whole only to its own request, and
-// the repeat is answered the envelope it minted (requestSender.answer). The role publish is the
-// same session's both times, so its repeat is answered the first hand-off's envelope
+// (TestSendHandler_ReportsAJetStreamDuplicate). The send is Dispatch's, from its own verified
+// principal, and names no Envoy-Reads header: the hand-off it repeats names no session, so it is
+// whole only to its own request, and the repeat is answered the envelope it minted
+// (requestSender.answer). The role publish is the same session's both times, so its repeat is
+// answered the first hand-off's envelope
 // (TestARepeatOfAHandOffIsAnsweredWithTheHandOffTheStreamHolds holds each answer to its rule). The
 // controls are the first of each and a send under another key, which are hand-offs of their own
 // and answer no duplicate.
 func TestARepeatedHandOffIsAnsweredDuplicate(t *testing.T) {
 	t.Parallel()
 	rig := newHandoffRig(t, 0)
+	useDispatchPrincipal(rig.deps, rigDispatchPrincipal)
 	rig.register(t, handoffAgent, "INFRA-204", "implementer", "2026-10-26T03:00:00Z")
 	rig.beat(t, true, time.Now())
 	send := func(key string) listenerwire.SendResponse {
 		t.Helper()
-		recorder := rig.do(t, http.MethodPost, "/v1/messages/send",
-			fmt.Sprintf(`{"target_session":%q,"source":"dispatch","message":"can you answer this?","idempotency_key":%q}`, handoffAgent, key))
+		request := httptest.NewRequest(http.MethodPost, "/v1/messages/send",
+			strings.NewReader(fmt.Sprintf(`{"target_session":%q,"source":"dispatch","message":"can you answer this?","idempotency_key":%q}`, handoffAgent, key)))
+		recorder := httptest.NewRecorder()
+		rig.mux.ServeHTTP(recorder, request.WithContext(withVerifiedPrincipal(request.Context(), rigDispatchPrincipal)))
 		var answer listenerwire.SendResponse
 		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &answer) != nil || answer.Recipient != handoffAgent {
 			t.Fatalf("a send to the stopped agent %s under %s = %d %s, want 200 handed off to it", handoffAgent, key, recorder.Code, recorder.Body.String())

@@ -1,12 +1,12 @@
 import { beforeAll, expect, spyOn, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { graphNode } from "../../__tests__/graph-fixture";
 import { listOf, pickNamed, textBoxes } from "../../__tests__/list-picks";
 import { api } from "../../api/client";
-import type { Artifact } from "../../api/types";
+import type { Artifact, ArtifactVersionContent } from "../../api/types";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
 import { ArtifactDetails } from "./ArtifactDetails";
 
@@ -380,6 +380,70 @@ test("ArtifactDetails fetches and renders a document diff only after the reader 
     view.unmount();
   } finally {
     getArtifact.mockRestore();
+    getReferences.mockRestore();
+    getArtifactVersion.mockRestore();
+  }
+});
+
+// A document keeps the versions of the file it was before a Markdown upload made it one, and the
+// read of such a version answers the file's bytes, no text (`getArtifactVersion`). The compare
+// says it is loading only while a read is out: once a side has answered bytes there is nothing to
+// diff, and it says it could not load them. A version whose text is "" is text, and its compare
+// is the change view.
+test("ArtifactDetails's document compare stops loading at a version kept from a file, and diffs an empty version", async () => {
+  const user = userEvent.setup();
+  const doc: Artifact = {
+    ...artifact,
+    id: "artifact-doc",
+    kind: "doc",
+    name: "plan.md",
+    slug: "plan-md",
+    versions: [1, 2, 3].map((number) => ({
+      authors: [{ id: "alice", kind: "user" as const }],
+      created_at: `2026-09-09T0${number}:00:00Z`,
+      named: false,
+      number,
+      summary: null,
+    })),
+  };
+  const fileRead = Promise.withResolvers<ArtifactVersionContent>();
+  const getReferences = noReferences(doc);
+  const getArtifactVersion = spyOn(api, "getArtifactVersion").mockImplementation(
+    async (_id, version) =>
+      version === 1
+        ? fileRead.promise
+        : {
+            authors: [],
+            created_at: "2026-09-14T00:00:00Z",
+            markdown: version === 2 ? "" : "After\n",
+            named: false,
+            number: version,
+            summary: null,
+          }
+  );
+
+  try {
+    const view = renderDetails(doc);
+    await user.click(screen.getByRole("button", { name: "Show comparison" }));
+    // Each side's own default: From version 2, whose text is "", To version 3.
+    expect(await screen.findByTestId("change-view")).toHaveTextContent("After");
+
+    await pickCompared(user, "Compare plan.md from", "Version 1");
+    expect(screen.getByText("Loading versions to compare…")).toBeInTheDocument();
+    expect(screen.queryByTestId("change-view")).not.toBeInTheDocument();
+
+    await act(async () => {
+      fileRead.resolve({
+        blob: new Blob(['{"markdown":""}'], { type: "application/json" }),
+        mime: "application/json",
+        version: 1,
+      });
+    });
+    expect(await screen.findByText("Could not load versions to compare.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading versions to compare…")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("change-view")).not.toBeInTheDocument();
+    view.unmount();
+  } finally {
     getReferences.mockRestore();
     getArtifactVersion.mockRestore();
   }

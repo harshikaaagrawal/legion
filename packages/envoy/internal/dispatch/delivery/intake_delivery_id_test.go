@@ -218,10 +218,9 @@ func TestAFailedApplyLeavesNoMarkerAndIsAppliedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	delivered := withDeliveryID(ctx, "delivery-failed")
 
 	restore := withoutBranchCommits(t, ctx, pool)
-	if _, err := intake.route(delivered, nil, string(payload)); err == nil {
+	if _, err := intake.route(ctx, nil, &contracts.Envelope{SourceEventID: "delivery-failed", Payload: string(payload)}); err == nil {
 		t.Fatal("the head write succeeded with no branch_commits table to seed")
 	}
 	if effects := appliedEffects(t, ctx, pool, "delivery-failed"); len(effects) != 0 {
@@ -232,7 +231,7 @@ func TestAFailedApplyLeavesNoMarkerAndIsAppliedAgain(t *testing.T) {
 	}
 	restore()
 
-	if _, err := intake.route(delivered, nil, string(payload)); err != nil {
+	if _, err := intake.route(ctx, nil, &contracts.Envelope{SourceEventID: "delivery-failed", Payload: string(payload)}); err != nil {
 		t.Fatalf("the delivery handed back: %v", err)
 	}
 	if effects := appliedEffects(t, ctx, pool, "delivery-failed"); effects[effectPullRequestHead] != 1 {

@@ -42,7 +42,9 @@ type reviewStagePlan struct{ Self, Mount, Path string }
 // of the reviewer brings the clone to the new head it is given, though another role moved the
 // shared clone's record of the issue's branch elsewhere; and a start at a head the shared clone
 // does not hold, which the stage, with no network of its own, cannot fetch from GitHub either, is
-// refused before the shim runs, naming the head, and leaves the clone there as it was. Every other
+// refused before the shim runs, naming the head, and leaves the clone there as it was. Each start
+// that makes the clone or brings it to its head logs the head it verified in that clone, so a
+// production check reads it from the pod's log; the refused start logs none. Every other
 // role's role-init covers the volume's reviews directory with an empty filesystem of the role's
 // own and starts the role in the issue's workspace: the role sees no clone there, and what it
 // writes there never reaches the volume.
@@ -101,6 +103,16 @@ func TestARolesInitMakesTheReviewersOwnCloneThatNoOtherRoleSees(t *testing.T) {
 	}
 	if third := report["stage third"]; third == "" || !strings.Contains(string(output), "the head under review "+third) {
 		t.Errorf("the refused start names no head under review %q\n%s", third, output)
+	}
+	review := report["stage review"]
+	for _, start := range []struct{ name, head string }{{"first", report["stage first"]}, {"second", report["stage second"]}} {
+		want := "role-init: the reviewer's own clone: review clone " + review + " verified at " + start.head + ", the head under review, read in that clone\n"
+		if review == "" || start.head == "" || !strings.Contains(string(output), want) {
+			t.Errorf("the %s start logged no line %q\n%s", start.name, want, output)
+		}
+	}
+	if third := report["stage third"]; third != "" && strings.Contains(string(output), " verified at "+third) {
+		t.Errorf("the refused start logged that its clone was verified at %s\n%s", third, output)
 	}
 	for _, role := range []string{"tester", "implementer"} {
 		for _, want := range []struct{ key, value, why string }{

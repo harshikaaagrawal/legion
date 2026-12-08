@@ -20,6 +20,7 @@ const calloutPingLines = "# a replica of the auth service that answers nothing i
 // before callouts existed (authorization-before.golden), so a hub with no auth service keeps
 // nats-server's defaults.
 func TestACalloutRendersThePingLines(t *testing.T) {
+	t.Parallel()
 	text, err := withCallout().Render(hubHeader)
 	require.NoError(t, err)
 	require.True(t, strings.HasSuffix(text, "\n}\n"+

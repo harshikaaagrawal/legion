@@ -1,0 +1,13 @@
+kind: Added
+body: |-
+  Nine test-only settings, read only with `DISPATCH_TEST_HOOKS=1`. `DISPATCH_TEST_MODEL_URL` sends
+  every model group's calls to a stand-in model, with no credential. `DISPATCH_TEST_MODELS`
+  (`name=kind,…`) lists the models a test request may name in its `Dispatch-Test-Model` header,
+  and the other seven set those models up: four `DISPATCH_TEST_MODELS_AZURE_*` and three
+  `DISPATCH_TEST_MODELS_ANTHROPIC_*`. A Rewrite or a Define that names one calls it in place of
+  Rewrite and Define's model group.
+  A request that names a model not on the list, or names any on a server without the test hooks,
+  is refused `400 TEST_MODEL_REFUSED`.
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

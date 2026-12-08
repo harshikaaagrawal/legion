@@ -96,6 +96,7 @@ func requireClearedClaimRefresh(t *testing.T, r *SessionRegistry, sessionID, wha
 // on a cache miss), which the cache answers where it holds the session, and the cache reads the
 // RePublish as a registration.
 func TestAClaimRefreshReplacesAServerWrittenRecordWithOneNamingItsKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	const sessionID = "ses_refresh_server_written"
@@ -132,6 +133,7 @@ func TestAClaimRefreshReplacesAServerWrittenRecordWithOneNamingItsKey(t *testing
 // first read's own-record fields: no second write is sent, and the stored record keeps the title
 // the first read found.
 func TestAServerWriteBetweenAClaimRefreshsReadAndItsWriteMakesItReadAgain(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	const sessionID = "ses_refresh_raced_by_server"

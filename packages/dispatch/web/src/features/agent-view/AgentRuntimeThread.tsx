@@ -248,7 +248,7 @@ function borrowStreamIds(
  *  `holders` names the row each frame is drawn in, by the frame's raw id: the frame's own row,
  *  or the row that shows it in its stead - the Send row that holds it back or took its message,
  *  or the stored command whose report it repeats. History names turns by raw id, so a gap's line
- *  and a fetched turn's mark find their row here, whichever row that is (R1). */
+ *  and a fetched turn's mark find their row here, whichever row that is. */
 function mergeTranscript(
   stream: readonly StreamMessage[],
   turns: ReadonlyMap<string, DispatchTurn>,

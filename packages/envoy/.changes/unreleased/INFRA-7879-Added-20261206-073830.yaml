@@ -1,0 +1,23 @@
+kind: Added
+body: |-
+  Dispatch can force-cancel a merge group's CI run once the merge queue replaces or removes the
+  group, from GitHub's `merge_group` webhook and with no runner. `DISPATCH_MERGE_GROUP_CANCELS`
+  names the `owner/name/workflow file` entries it acts on, apart from the merge window's list, and
+  it calls GitHub as a second GitHub App with Actions write (`DISPATCH_CANCEL_APP_CLIENT_ID`,
+  `DISPATCH_CANCEL_APP_ID`, `DISPATCH_CANCEL_APP_PEM_B64`), each token naming one repository. The
+  intake records each `checks_requested` and `destroyed` event of a listed repository before it
+  acknowledges it, and a claiming worker with no lease decides it by the decision CI's own acts
+  make (`mergegroupcancel`), recording each force-cancel before its POST and its answer after: a
+  202 or a 409 is never asked again, an unanswered one is read before it is asked again, and a
+  failed one is tried again on a repeated delivery. Events and force-cancels are kept 72 hours
+  (migration 20261206044103). Each GitHub attempt writes a `dispatch: merge group cancel request`
+  line with its identity and rate headers; over the shared case table one `checks_requested`
+  event makes at most 16 attempts and one `destroyed` event at most 12, and the server README's
+  "Merge-group cancel" gives the boundaries past the table, the hourly projections and the
+  enable and rollback order. It needs the listener build that publishes a destroyed group's
+  `reason`. An empty list turns it off, as does a missing primary App key (`DISPATCH_APP_PEM_B64`),
+  which leaves the intake that records its events idle and logs `dispatch: merge group cancel off`;
+  CI's own acts stay the fallback whether it is on or off.
+time: 2026-12-06T07:38:30Z
+custom:
+    Issue: INFRA-7879

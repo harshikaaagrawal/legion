@@ -17,14 +17,15 @@ import (
 
 // An identity token the listener reaches no verdict on, because its issuer's key set cannot be
 // read, is answered 503 with Retry-After: 1, and not 401: a 401 is the listener's refusal of
-// Dispatch's identity, which Dispatch's client meets by a second try and then, for a call that
-// carries no role mark, by the shared token, and a send for a role it refused twice fails for good
-// rather than go out unmarked. The real Dispatch client, holding its account token and the shared
-// token, sends a marked message to the role's old holder A after B took the role. With the keys
-// unavailable the send fails as unavailable, to be retried, after one call, and the stream holds
-// no copy for A, for B or on the role's kept lane, the one place a later copy for B comes from.
-// The control is the same send with the keys served: kept for the role, marked, and B receives it
-// once. Each row has its own issuer, listener, sessions and role, so the two run in parallel.
+// Dispatch's identity, which Dispatch's client meets by a second try and then, for a call that is
+// no send (a read, an unsubscribe), by the shared token, and a send it refused twice fails rather
+// than go out on another credential. The real Dispatch client, holding its account token and the
+// shared token, sends a marked message to the role's old holder A after B took the role. With the
+// keys unavailable the send fails as unavailable, to be retried, after one call, and the stream
+// holds no copy for A, for B or on the role's kept lane, the one place a later copy for B comes
+// from. The control is the same send with the keys served: kept for the role, marked, and B
+// receives it once. Each row has its own issuer, listener, sessions and role, so the two run in
+// parallel.
 func TestAnIdentityTokenTheListenerCouldNotCheckIsNoRefusal(t *testing.T) {
 	t.Parallel()
 	warm, cold, sessionClock := stillRouteListeners(t)
@@ -65,7 +66,7 @@ func TestAnIdentityTokenTheListenerCouldNotCheckIsNoRefusal(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			client := dispatchenvoy.New(server.URL,
-				dispatchenvoy.WithAccountTokenFile(rig.accountTokenFile(t, issuer.token(t, rigDispatchPrincipal))),
+				dispatchenvoy.WithAccountTokenFile(accountTokenFile(t, issuer.token(t, rigDispatchPrincipal))),
 				dispatchenvoy.WithToken(rigSharedToken))
 
 			a := rig.register(t, "ses_issuer_a_"+tag, "A")

@@ -91,6 +91,9 @@ func TestTheCalloutClusterSendsUnknownClientsToTheServiceFromEveryMember(t *test
 	defer static.Close()
 	js, err := static.JetStream(testnats.MaxWait(t))
 	require.NoError(t, err)
+	// AwaitReady checks the current meta leader's peer records; a later leader may still
+	// lack a member's statistics needed to place all three copies.
+	cluster.AwaitStatistics(t)
 	_, err = js.AddStream(&natsgo.StreamConfig{Name: "THREE", Subjects: []string{"example.three"}, Replicas: 3})
 	require.NoError(t, err)
 	info := testnats.AwaitSettledStream(t, js, "THREE")

@@ -36,6 +36,8 @@ func sessionActor(session string) string {
 	return fmt.Sprintf(`{"kind":"session","id":%q}`, session)
 }
 
+const expertPressReader = "seed-reader@dispatch.invalid"
+
 // writeProjects writes the projects. Each project has a default repository (default_repo), which
 // an issue with no repository of its own resolves to. The issues that carry a repository of their
 // own name a second one (projectPlan.OwnRepo). Each project also names the seed's own person as
@@ -60,6 +62,25 @@ func (r *seedRun) writeProjects(ctx context.Context) error {
 				values ($1, $2, $3, $4, 1, $5, 0)
 			`, project.Key, project.Name, seedAuthor.ID, project.Repo, timeAt(index, len(r.plan.projects))); err != nil {
 				return fmt.Errorf("project %s: %w", project.Key, err)
+			}
+		}
+		if r.sizes.expertPress {
+			private := r.plan.expertPressPrivateProjects()
+			if _, err := tx.Exec(ctx, `update projects set visibility = 'private' where key in ($1, $2)`,
+				private[0].Key, private[1].Key); err != nil {
+				return fmt.Errorf("make the profile's two projects private: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				insert into people (email, signed_in_at, member_kind)
+				values ($1, $2, 'restricted') on conflict (email) do nothing
+			`, expertPressReader, baseTime); err != nil {
+				return fmt.Errorf("write the profile's restricted reader: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				insert into project_access (project_key, principal_kind, principal, added_by, added_at)
+				values ($1, 'person', $3, $4::jsonb, $5), ($2, 'person', $3, $4::jsonb, $5)
+			`, r.plan.projects[0].Key, private[0].Key, expertPressReader, seedActor, baseTime); err != nil {
+				return fmt.Errorf("list the restricted reader on the citing and first private projects: %w", err)
 			}
 		}
 		return nil

@@ -244,6 +244,13 @@ function renderCard({
     async answerField() {
       return (await scoped.findByLabelText("Your answer")) as HTMLTextAreaElement;
     },
+    /** The card's Ask back, from its split button's menu: it puts the answer box to asking a
+     *  question back, whose text the action - now reading Ask back - sends. Returns the box. */
+    async chooseAskBack() {
+      await user.click(scoped.getByRole("button", { name: "More actions" }));
+      await user.click(await within(document.body).findByRole("menuitem", { name: "Ask back" }));
+      return scoped.getByLabelText("Your answer") as HTMLTextAreaElement;
+    },
     /** The option rows of the record under the block, which a reply in the same footer - a
      *  list item of its own - is no part of. */
     recordRows() {
@@ -277,8 +284,8 @@ test.each([
       const hosted = card.footer.getByRole("article", { name: `Urgency: ${label}` });
       expect(hosted.dataset.testid).toBe("ask-ask-1");
       // The asker's button holds its name, its attribution follows, and its live link sits beside
-      // the button rather than inside it.
-      const asker = within(hosted).getByRole("button", { name: "Architect for CORE-1" });
+      // the button rather than inside it (`AskHeader` in the hosted card).
+      const asker = await within(hosted).findByRole("button", { name: "Architect for CORE-1" });
       const agent = asker.closest<HTMLElement>("[data-agent-name]");
       expect(agent?.textContent).toContain("Architect for CORE-1 (for sjawhar)");
       const live = within(agent as HTMLElement).getByRole("link", {
@@ -290,7 +297,7 @@ test.each([
       );
       // The editor's content is the question; the card does not repeat it.
       expect(within(hosted).queryByText("Should we ship?")).not.toBeInTheDocument();
-      // The reference copy control lives in the card's metadata line, once.
+      // The reference copy control lives in the hosted card's header, once.
       expect(card.section.querySelectorAll('[aria-label^="Copy reference"]')).toHaveLength(1);
       expect(within(hosted).getByRole("button", { name: /^Copy reference/ })).toBeDefined();
     } finally {
@@ -793,7 +800,7 @@ test("Ask back on an issue document's decision posts a clarification on the issu
   try {
     // No exchange yet: nothing to disclose.
     expect(card.footer.queryByRole("button", { name: /repl/ })).not.toBeInTheDocument();
-    const field = await card.answerField();
+    const field = await card.chooseAskBack();
     const askBack = card.footer.getByRole("button", { name: "Ask back" });
     // Nothing to send yet.
     expect(askBack).toHaveAttribute("aria-disabled", "true");
@@ -838,7 +845,7 @@ test("Ask back on a project document's decision posts the clarification on the d
     owner: { project: "CORE", slug: "design" },
   });
   try {
-    await card.user.click(await card.answerField());
+    await card.user.click(await card.chooseAskBack());
     await card.user.paste("Before or after the freeze?");
     await card.user.click(card.footer.getByRole("button", { name: "Ask back" }));
     await waitFor(() => expect(createArtifactComment).toHaveBeenCalledTimes(1));
@@ -933,7 +940,7 @@ test("a hosted block whose ask has no recorded author says when it was asked, wi
   });
   try {
     const hosted = card.footer.getByRole("article", { name: "Urgency: High" });
-    const meta = within(hosted).getByText("asked").parentElement as HTMLElement;
+    const meta = (await within(hosted).findByText("asked")).parentElement as HTMLElement;
     await waitFor(() => expect(meta).toHaveTextContent("3 minutes ago"));
     expect(meta.textContent?.startsWith("asked")).toBe(true);
   } finally {

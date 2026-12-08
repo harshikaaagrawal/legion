@@ -1,0 +1,29 @@
+-- pgmigrate:non-transactional
+-- 20261207080201_drop_issues_in_flight.up.sql
+--
+-- issues_in_flight (20261206010103) is the partial index of the open issues in flight keyed by
+-- key alone. issues_in_flight_projects (20261207080200) holds the same entries under the same
+-- predicate, with project_key included, so every read that issues_in_flight served reads that
+-- index in its place, and this one serves nothing and is write cost on every status move and close
+-- of an issue in flight.
+--
+-- Dropping it in the release that builds its replacement is safe while the release before this one
+-- still serves: that build's reads write the same conditions, so its planner proves the new
+-- index's predicate as it proved this one's and reads the new index instead. An index is not a
+-- shape the running code reads, so neither release loses an answer, only a plan choice.
+--
+-- Why concurrently. A plain `drop index` takes ACCESS EXCLUSIVE on issues, and while it waits for
+-- that lock behind a transaction that has read issues, every new read and write of an issue
+-- queues behind its wait; every page reads issues, so a rolling release could stall there.
+-- `drop index concurrently` takes SHARE UPDATE EXCLUSIVE on issues, which no ordinary read or
+-- write waits on, and then waits for each older transaction that holds a lock on issues; it takes
+-- ACCESS EXCLUSIVE on the index alone, once no session can use the index any more. It runs
+-- outside a transaction, as the first line of this file marks it, and each of its waits runs under
+-- the runner's IndexBuildTimeout (pgmigrate.IndexBuildLockTimeout, five minutes). IF EXISTS makes
+-- a repeat after a failed version record drop nothing. A drop that failed part-way, after Postgres
+-- had marked the index INVALID, leaves the index standing, and the next attempt's drop of it
+-- finishes the work. The census admits it whatever issues has grown to, as a catalog-only drop
+-- index (pgmigrate's catalogOnlyDrop) that reads no row of the table and rewrites none.
+-- internal/dispatch/store/README.md, "A table past the census limit still takes a new index.",
+-- states when the census voids that exemption (pgmigrate/census.go holds the rule).
+drop index concurrently if exists issues_in_flight;

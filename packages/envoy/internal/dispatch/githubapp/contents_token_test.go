@@ -112,6 +112,11 @@ func TestWorkerTokenIsRepositoryContentsReadOnly(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer ghs_read_only" || r.URL.Query().Get("per_page") != "2" {
 				t.Error("repository verification must use the scoped token and a bounded request")
 			}
+			w.Header().Set("X-RateLimit-Resource", "core")
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "4990")
+			w.Header().Set("X-RateLimit-Used", "10")
+			w.Header().Set("X-RateLimit-Reset", "1765000000")
 			fmt.Fprint(w, `{"total_count":1,"repositories":[{"id":11,"full_name":"acme/web"}]}`)
 			return
 		}
@@ -138,7 +143,13 @@ func TestWorkerTokenIsRepositoryContentsReadOnly(t *testing.T) {
 	if sent := fake.last(t); sent.path != "/installation/repositories" {
 		t.Fatalf("the listed repository scope was not read: %+v", sent)
 	}
-	if want := (RequestAnswer{Method: http.MethodGet, PathTemplate: "/installation/repositories", Installation: 7, Answer: http.StatusOK}); verification != want {
+	// The scoped token's first request is counted under its installation, with the rate-limit
+	// headers GitHub answered it with.
+	want := RequestAnswer{Method: http.MethodGet, PathTemplate: "/installation/repositories", Installation: 7, Answer: http.StatusOK, Rate: RateHeaders{
+		Resource: "core", Limit: 5000, Remaining: 4990, Used: 10, Reset: 1765000000,
+		HasResource: true, HasLimit: true, HasRemaining: true, HasUsed: true, HasReset: true,
+	}}
+	if verification != want {
 		t.Fatalf("scoped token's first request = %+v, want %+v", verification, want)
 	}
 	if scope := client.TokenScope(token); scope != InstallationScope(7) {

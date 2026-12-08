@@ -1,0 +1,12 @@
+kind: Fixed
+body: |-
+  `dispatch answers` and the session context show marked `/` and `!` lines as command history.
+  This includes Send and Aside modes and lines with no command name.
+  Each shows the recorded outcome, explicitly stating when the session recorded none.
+  Items from servers that do not send an outcome keep their previous format.
+  The session answers read stays on v1 because older Dispatch ignores `command_outcomes` there but rejects it on v2.
+  The shared delivery reply can carry the terminal outcome of a command accepted as a Send or an Aside.
+  Session context and `dispatch answers` opt in to failed-command history; generic API readers retain the previous item set unless they opt in.
+time: 2026-12-03T21:43:43Z
+custom:
+    Issue: pr6972

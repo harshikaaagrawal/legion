@@ -11,6 +11,7 @@ import (
 // route follows whichever claim was written last.
 
 func TestSessionRegistry_PutWritesTheLatestClaimThrough(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	reg, err := OpenSessionRegistry(t.Context(), client.Conn, WithSessionReplicas(1), WithSessionTTL(10*time.Minute))
 	if err != nil {

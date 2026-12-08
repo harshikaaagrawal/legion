@@ -36,6 +36,7 @@ const hubTailnetDNSName = "example-tailnet.ts.net"
 const subscribeBody = `{"session_id":"` + liveSession + `","topics":[],"self_subscribed":true,"delivery":{"consumer":true,"epoch":"live-epoch"}}`
 
 func TestHubListenerServesItsTailnetName(t *testing.T) {
+	t.Parallel()
 	listener := buildEnvoyCommand(t, "listener")
 	own := core.TailnetHostName(liveMachineID, hubTailnetDNSName)
 	for _, image := range testnats.Images {

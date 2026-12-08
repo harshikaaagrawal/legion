@@ -1,0 +1,12 @@
+kind: Changed
+body: |-
+  Dispatch makes fewer database calls when it reads or answers an ask, reads or posts an issue comment, or sends a new message to a session.
+  These requests keep their response format, and Send still returns its first delivery attempt.
+  Dispatch reserves space for eligible same-page issue updates to skip search index writes.
+  The index of the open issues in flight now holds each issue's project, so the priorities summary reads those issues from the index alone on every plan.
+  The pre-deploy census also checks for conflicting locks on attached TOAST tables before migrations that set or reset table storage options.
+  Dispatch looks up answer history by ask ID. Large display-tree reads can use a bulk index scan to fetch stored trees for the requested text and display mode pairs at the current parser version.
+  The dispatch-seed command can build a synthetic corpus the size of production for these request traces without copying production data.
+time: 2026-12-03T14:51:12Z
+custom:
+  Issue: pr6940

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
-import { isText } from "../../api/artifact-version";
+import { comparedTexts } from "../../api/artifact-version";
 import { api } from "../../api/client";
 import type { Artifact, Version } from "../../api/types";
 import { MultiSelect } from "../../components/MultiSelect";
@@ -27,8 +27,8 @@ import {
 } from "./ArtifactHeader";
 
 // A blob (image/file) has no markdown to diff, so its "compare" is size and checksum, not a
-// text diff — this is what a document's From/To compare falls back to when either side lacks
-// text content.
+// text diff. A document's compare diffs two texts and nothing else: a side that holds none says
+// it could not be loaded (`ArtifactDetails`).
 function BlobVersionComparison({ after, before }: { after: Version; before: Version }): ReactNode {
   const identical = before.size === after.size && before.sha256 === after.sha256;
 
@@ -133,6 +133,7 @@ export function ArtifactDetails({ artifact }: { artifact: Artifact }): ReactNode
   });
   const beforeBlob = versions.find((version) => version.number === beforeVersion);
   const afterBlob = versions.find((version) => version.number === afterVersion);
+  const compared = comparedTexts(beforeContent, afterContent);
 
   return (
     <div className="space-y-4">
@@ -209,16 +210,13 @@ export function ArtifactDetails({ artifact }: { artifact: Artifact }): ReactNode
                 />
               </div>
               {artifact.kind === "doc" ? (
-                beforeContent.isError || afterContent.isError ? (
+                compared === "failed" ? (
                   <p className={`text-sm ${dangerText}`}>Could not load versions to compare.</p>
-                ) : isText(beforeContent.data) && isText(afterContent.data) ? (
-                  // The exact characters a change swaps: the reading list's `change-view-diff`.
-                  <ChangeView
-                    after={afterContent.data.markdown}
-                    before={beforeContent.data.markdown}
-                  />
-                ) : (
+                ) : compared === "loading" ? (
                   <p className={`text-sm ${textMutedOnSurface}`}>Loading versions to compare…</p>
+                ) : (
+                  // The exact characters a change swaps: the reading list's `change-view-diff`.
+                  <ChangeView after={compared.after} before={compared.before} />
                 )
               ) : beforeBlob !== undefined && afterBlob !== undefined ? (
                 <BlobVersionComparison after={afterBlob} before={beforeBlob} />

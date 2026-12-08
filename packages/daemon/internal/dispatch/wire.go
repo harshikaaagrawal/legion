@@ -268,6 +268,16 @@ type daemonWrite struct {
 	Actor                     actor    `json:"actor"`
 }
 
+// markedStatusWrite is the body of the marked status write (HTTPClient.SetStatusMarked). Each
+// member is sent whatever its value, since the route requires status, expected_sequence and
+// write_id: daemonWrite leaves out a zero expected_sequence.
+type markedStatusWrite struct {
+	Status           string `json:"status"`
+	ExpectedSequence int64  `json:"expected_sequence"`
+	WriteID          string `json:"write_id"`
+	Actor            actor  `json:"actor"`
+}
+
 // artifactUpload is the body of a document upload: its name, its markdown, the daemon's actor and,
 // where the upload replaces a version it read, the token of that version, all fields Dispatch's
 // JSON upload reads.

@@ -16,6 +16,7 @@ import type {
 import { SESSION_ID_PATTERN } from "@legion/contracts";
 import { mayHaveReachedServer } from "@legion/contracts/http-status";
 import { bodyWasCut, carriedItem, wholeCarriedBody } from "./delivery";
+import { leftOutWords } from "./dispatch-commands/as-of";
 import {
   type AsOfRead,
   type DispatchClient,
@@ -26,8 +27,10 @@ import {
 } from "./dispatch-http";
 import { parseDispatchRef } from "./dispatch-owner";
 import {
+  type AgentArtifactRef,
   type DatedText,
   isPictureType,
+  type LocalPicture,
   oversizePictureText,
   PICTURE_SHOWN_MAX_BYTES,
   PICTURE_UPLOAD_MAX_BYTES,
@@ -43,16 +46,6 @@ import {
 import { messageFor } from "./errors";
 
 const PICTURE_TYPE_NAMES = "a PNG, JPEG, GIF or WebP";
-
-/** A picture file `images` names, checked and ready to upload. */
-export interface LocalPicture {
-  /** As the call wrote it, which is how every refusal names it. */
-  readonly path: string;
-  /** Its file name: the upload's name and the picture's caption. */
-  readonly name: string;
-  /** The file, typed as its bytes say. */
-  readonly file: Blob;
-}
 
 /**
  * The `images` files, in argument order. Each must be a PNG, JPEG, GIF or WebP by its bytes, never
@@ -171,13 +164,6 @@ export async function textWithPictures(
     lines.push(pictureLine(picture.name, address));
   }
   return withPictureLines(text, lines);
-}
-
-/** An upload an agent's conversation on the Agents page owns, as its reference names it. */
-export interface AgentArtifactRef {
-  readonly session: string;
-  readonly slug: string;
-  readonly version?: number;
 }
 
 // The session id as `SESSION_ID_PATTERN` admits it, the rule the server and the dashboard read.
@@ -478,8 +464,15 @@ export async function readPictures(
         skip(`${artifact.name} has no version ${target.version}`);
         continue;
       }
-      if (artifact.kind !== "image") {
-        skip(`${artifact.name} is a ${artifact.kind}, not a picture`);
+      // At a cut Dispatch can leave out the kind of a document an upload may have made of a file
+      // (`Dispatch-As-Of-Absent`): it is shown as no picture, and its kind prints in words.
+      const kind: Artifact["kind"] | undefined = artifact.kind;
+      if (kind !== "image") {
+        skip(
+          kind === undefined
+            ? `${artifact.name}'s kind is ${leftOutWords(read.asOf)}, so it is not shown as a picture`
+            : `${artifact.name} is a ${kind}, not a picture`
+        );
         continue;
       }
       const mime = version.mime?.split(";")[0]?.trim();

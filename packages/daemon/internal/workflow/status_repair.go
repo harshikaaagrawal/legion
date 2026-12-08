@@ -8,6 +8,7 @@ import (
 
 	"github.com/sjawhar/legion/daemon/internal/intake"
 	"github.com/sjawhar/legion/daemon/internal/record"
+	"github.com/sjawhar/legion/daemon/internal/store"
 )
 
 // correctStatuses queues the Dispatch status write for every issue of the project whose recorded
@@ -62,11 +63,24 @@ import (
 // holds a Dispatch status equal to its phase's, so what Dispatch shows and what the record says
 // have come apart and the record is what to look at.
 //
+// The run first retires the identities of next changes' todo writes (record.StatusWriteID) whose
+// outbox row is gone and whose write the issue's record has passed (record.Store.SweepStatusWrites):
+// the event of such a write, if it landed, arrives already applied, and the consumer takes it with
+// no identity (ownNextChangeWrite). The count it retired is logged at Debug.
+//
 // The repair tells nobody. The record cannot tell a person's move on the board from a write the
 // daemon lost, so any notice would name both, and most of them would be the person's own move
 // arriving a moment before its event.
 func (e *Engine) correctStatuses(ctx context.Context, tx pgx.Tx, issues []record.Issue,
 	running map[string]struct{}, trigger string) error {
+	swept, err := e.store.SweepStatusWrites(ctx, tx, e.cfg.Project)
+	if err != nil {
+		return err
+	}
+	store.OnCommit(ctx, func() {
+		e.log.Debug("workflow: the status repair retired the identities of next changes' todo writes the record passed", "trigger", trigger,
+			"swept", swept)
+	})
 	pendingWrites, err := e.store.PendingStatusWrites(ctx, tx, e.cfg.Project)
 	if err != nil {
 		return err

@@ -33,7 +33,7 @@ func (c *Client) CheckRun(ctx context.Context, token, owner, repo string, id int
 		return CheckRun{}, ErrNoAppKey
 	}
 	repoFull := owner + "/" + repo
-	body, _, err := c.readRepositoryJSON(ctx, token, repoPath(owner, repo)+"/check-runs/"+strconv.FormatInt(id, 10), repoFull)
+	body, _, err := c.readRepositoryJSON(ctx, token, RepoPath(owner, repo)+"/check-runs/"+strconv.FormatInt(id, 10), repoFull)
 	if err != nil {
 		return CheckRun{}, err
 	}
@@ -73,7 +73,7 @@ func (c *Client) CreateCheckRun(ctx context.Context, token, owner, repo string, 
 	if c == nil {
 		return 0, ErrNoAppKey
 	}
-	body, err := c.writeRepositoryJSON(ctx, token, http.MethodPost, repoPath(owner, repo)+"/check-runs", http.StatusCreated, map[string]any{
+	body, err := c.writeRepositoryJSON(ctx, token, http.MethodPost, RepoPath(owner, repo)+"/check-runs", http.StatusCreated, map[string]any{
 		"name": run.Name, "head_sha": run.HeadSHA, "status": "completed", "conclusion": run.Conclusion,
 		"completed_at": c.now().UTC().Format(time.RFC3339), "external_id": run.ExternalID,
 		"output": checkRunOutput{Title: run.Title, Summary: run.Summary},
@@ -97,7 +97,7 @@ func (c *Client) UpdateCheckRunOutput(ctx context.Context, token, owner, repo st
 	if c == nil {
 		return ErrNoAppKey
 	}
-	_, err := c.writeRepositoryJSON(ctx, token, http.MethodPatch, repoPath(owner, repo)+"/check-runs/"+strconv.FormatInt(id, 10), http.StatusOK,
+	_, err := c.writeRepositoryJSON(ctx, token, http.MethodPatch, RepoPath(owner, repo)+"/check-runs/"+strconv.FormatInt(id, 10), http.StatusOK,
 		map[string]any{"output": checkRunOutput{Title: title, Summary: summary}})
 	return err
 }

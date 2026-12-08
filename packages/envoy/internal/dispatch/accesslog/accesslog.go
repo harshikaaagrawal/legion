@@ -14,17 +14,23 @@
 // query's as_of, or cut=token for the cut of the caller's read-only token. A request served at
 // no cut carries no cut field. The line never carries the time of the cut.
 //
+// A signed-in person's successful Inbox request names what it did there: how many threads it
+// dismissed (NoteInboxDismissed), the state and the page of a replies read (NoteInboxState,
+// NoteInboxPage), and how many rows of an Inbox read carry an approval gate or quote document text
+// (NoteInboxGated, NoteInboxQuoted).
+//
 // The line never carries a token, a cookie, a query string, a request body or a response body.
 // A search's line carries the keyed hash of the search in place of its query string (NoteSearch):
 // the key is one the server makes when it starts and never writes out, so the hash tells repeats
 // of one search apart from other searches and gives a reader no way back to the text. A dashboard
 // page's line carries the build the page names (web_build): its request header, or the one query
-// parameter its live socket names it in, since a browser sets no header on a websocket. The text in
-// it a caller wrote - the method, the path, the Host, the session id a bearer names, the address a
-// proxy forwarded, the user agent and the page's build - is each clipped to fieldBytes (Clip). A
-// search's record names the caller the line names (Caller), and keeps the same cut of the text it
-// shares with it where a database column can store that text; where it cannot, the record
-// replaces first and then cuts (searchorigin).
+// parameter its live socket names it in, since a browser sets no header on a websocket. A replies
+// read's inbox_state and inbox_page are words the route chose from its parsed query, never the
+// query's text. The text in the line a caller wrote - the method, the path, the Host, the session
+// id a bearer names, the address a proxy forwarded, the user agent and the page's build - is each
+// clipped to fieldBytes (Clip). A search's record names the caller the line names (Caller), and
+// keeps the same cut of the text it shares with it where a database column can store that text;
+// where it cannot, the record replaces first and then cuts (searchorigin).
 package accesslog
 
 import (
@@ -146,6 +152,12 @@ type recorder struct {
 	cut CutSource
 	// timing is what the request spent waiting on others (TimingOf), added from any goroutine.
 	timing Timing
+	// The Inbox fields (NoteInboxDismissed and the setters beside it). Each count has a set flag
+	// beside it, so a count noted as 0 is written as 0 and one never noted is not written.
+	inboxDismissed, inboxGated, inboxQuoted          int
+	inboxDismissedSet, inboxGatedSet, inboxQuotedSet bool
+	inboxState                                       InboxState
+	inboxPage                                        InboxPage
 }
 
 // Timing is what a request's line counts of the time the request spent waiting on others, so an
@@ -550,6 +562,118 @@ func NoteCut(ctx context.Context, source CutSource) {
 	rec.mu.Unlock()
 }
 
+// NoteInboxDismissed records how many Inbox threads its request dismissed, as inbox_dismissed; 0
+// is written, and a later call replaces the earlier. The line names it only on a signed-in
+// person's successful request.
+func NoteInboxDismissed(ctx context.Context, n int) {
+	rec, _ := ctx.Value(callerKey{}).(*recorder)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.inboxDismissed, rec.inboxDismissedSet = n, true
+	rec.mu.Unlock()
+}
+
+// InboxState is the state a replies read (GET /api/v1/me/replies) read, which its line names as
+// inbox_state: one of a closed set of words, so no text of the query reaches the line. Zero means
+// none.
+type InboxState uint8
+
+const (
+	// InboxStateUnread is the unread threads, the read's state when it names none.
+	InboxStateUnread InboxState = iota + 1
+	// InboxStateInbox is every thread still in the Inbox, read or unread.
+	InboxStateInbox
+	// InboxStateDismissed is the threads dismissed out of the Inbox.
+	InboxStateDismissed
+)
+
+func (state InboxState) word() string {
+	switch state {
+	case InboxStateUnread:
+		return "unread"
+	case InboxStateInbox:
+		return "inbox"
+	case InboxStateDismissed:
+		return "dismissed"
+	default:
+		return ""
+	}
+}
+
+// NoteInboxState records the state a replies read read, as inbox_state; a later call replaces
+// the earlier. The line names it only on a signed-in person's successful request.
+func NoteInboxState(ctx context.Context, state InboxState) {
+	rec, _ := ctx.Value(callerKey{}).(*recorder)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.inboxState = state
+	rec.mu.Unlock()
+}
+
+// InboxPage is the page a replies read answered, which its line names as inbox_page: one of a
+// closed set of words, so no cursor or offset the query sent reaches the line. Zero means none.
+type InboxPage uint8
+
+const (
+	// InboxPageFirst is a read from the top of its state: no cursor and no offset.
+	InboxPageFirst InboxPage = iota + 1
+	// InboxPageNext is a read past the top: a cursor, or an offset above 0.
+	InboxPageNext
+)
+
+func (page InboxPage) word() string {
+	switch page {
+	case InboxPageFirst:
+		return "first"
+	case InboxPageNext:
+		return "next"
+	default:
+		return ""
+	}
+}
+
+// NoteInboxPage records the page a replies read answered, as inbox_page; a later call replaces
+// the earlier. The line names it only on a signed-in person's successful request.
+func NoteInboxPage(ctx context.Context, page InboxPage) {
+	rec, _ := ctx.Value(callerKey{}).(*recorder)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.inboxPage = page
+	rec.mu.Unlock()
+}
+
+// NoteInboxGated records how many rows an Inbox read answered with an approval gate, as
+// inbox_gated; 0 is written, and a later call replaces the earlier. The line names it only on a
+// signed-in person's successful request.
+func NoteInboxGated(ctx context.Context, n int) {
+	rec, _ := ctx.Value(callerKey{}).(*recorder)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.inboxGated, rec.inboxGatedSet = n, true
+	rec.mu.Unlock()
+}
+
+// NoteInboxQuoted records how many rows an Inbox read answered that are comments anchored to
+// document text, as inbox_quoted; 0 is written, and a later call replaces the earlier. The line
+// names it only on a signed-in person's successful request.
+func NoteInboxQuoted(ctx context.Context, n int) {
+	rec, _ := ctx.Value(callerKey{}).(*recorder)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	rec.inboxQuoted, rec.inboxQuotedSet = n, true
+	rec.mu.Unlock()
+}
+
 // MarkClosedByClient reports whether the client of the request that w answers closed it before
 // its answer, and when it did, gives the request's line StatusClientClosed in place of the status
 // the request is answered with, whether that status was written before the close or after it.
@@ -617,6 +741,10 @@ func (rec *recorder) write(route string, r *http.Request, address string, elapse
 	uploadArtifactID, uploadArtifactVersion := rec.uploadArtifactID, rec.uploadArtifactVersion
 	directMessageID, liveViewMessage := rec.directMessageID, rec.liveViewMessage
 	cut := rec.cut
+	inboxDismissed, inboxDismissedSet := rec.inboxDismissed, rec.inboxDismissedSet
+	inboxState, inboxPage := rec.inboxState, rec.inboxPage
+	inboxGated, inboxGatedSet := rec.inboxGated, rec.inboxGatedSet
+	inboxQuoted, inboxQuotedSet := rec.inboxQuoted, rec.inboxQuotedSet
 	rec.mu.Unlock()
 	status := rec.status
 	switch {
@@ -692,6 +820,26 @@ func (rec *recorder) write(route string, r *http.Request, address string, elapse
 			if liveViewMessage {
 				attrs = append(attrs, "message_source", contracts.DispatchLiveViewMessageSource)
 			}
+		}
+	}
+	// The Inbox fields come after every other field, on a signed-in person's request that
+	// succeeded: a refused, failed, aborted or closed request (499) names none of what its
+	// handler noted.
+	if kind == KindUser && status >= http.StatusOK && status < http.StatusMultipleChoices && !aborted {
+		if inboxDismissedSet {
+			attrs = append(attrs, "inbox_dismissed", inboxDismissed)
+		}
+		if word := inboxState.word(); word != "" {
+			attrs = append(attrs, "inbox_state", word)
+		}
+		if word := inboxPage.word(); word != "" {
+			attrs = append(attrs, "inbox_page", word)
+		}
+		if inboxGatedSet {
+			attrs = append(attrs, "inbox_gated", inboxGated)
+		}
+		if inboxQuotedSet {
+			attrs = append(attrs, "inbox_quoted", inboxQuoted)
 		}
 	}
 	if aborted {

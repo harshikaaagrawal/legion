@@ -461,8 +461,9 @@ interface Controls {
     | undefined;
 }
 
-// Adapter: read exactly the controls the hook exposes. The fallback is the reviewed hook's
-// top selector, so running this file at that revision tests behavior, not export availability.
+// Adapter: read exactly the controls the hook exposes. An older `agent-history` module exports no
+// `historyTopControl`; there `legacyTop` reads the top control from `history.top` alone, so this
+// file still runs against that module and judges behavior, not which exports exist.
 function controls({
   actual: { conversation, history },
   link,
@@ -506,16 +507,16 @@ function controls({
   return { gaps, top: top?.kind === "page" ? { ...top, disabled } : top };
 }
 
-// The read a top press still owes, through the namespace as `historyTopControl` is: at a revision
-// without the export, a case fails on the oracle's assertions, not on a missing function.
+// The read a top press still owes, through the namespace as `historyTopControl` is: against a
+// module without `dueTopRead`, a case fails on the oracle's assertions, not on a missing function.
 const topReadDue = (history: Transcript["history"]): HistoryPageRead | undefined =>
   reducer.dueTopRead?.(history);
 
 /**
  * Whether a retry press answered with a dead page asks for a fresh replay, judged on the state its
  * read began on (`beginHistoryPage`), as the hook judges it. Through the namespace, as `dueTopRead`
- * is: the reviewed head's export took only the read and its answer, so this file still runs there
- * and fails on the oracle's assertions.
+ * is: an older module's `pageNeedsReplay` took only the read and its answer, so this file also
+ * runs against that module, where a case fails on the oracle's assertions.
  */
 function replayNeeded(
   begun: Transcript["history"],
@@ -861,14 +862,13 @@ function checkGapPage(
   }
 }
 
-// R1 for every press of the top control, as for a gap, whatever cursor the press reads: the top's
-// own, a pending line's or a line's (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-// point 2). A read the session answered shows no error, and the press reads on until a page adds a
-// turn or reaches the session's first record; a read that failed shows its error where the caller
-// checks it. Within one press, a page that gives back a cursor the press has already read, its own
-// among them, stops the press with the error at the place it read (point 3). A dead end of a
-// line's cursor stops the press as it stops the line's own read (`checkGapPage`); `proved` and
-// `fulfilled` judge that line's interval.
+// Checks one page of a press of the top control, whatever cursor the press reads: the top's own, a
+// pending line's or a line's. As for a gap, a read the session answered shows no error, and the
+// press reads on until a page adds a turn or reaches the session's first record; a read that failed
+// shows its error where the caller checks it. Within one press, a page that gives back a cursor the
+// press has already read, its own among them, stops the press with the error at the place it read.
+// A dead end of a line's cursor stops the press as it stops the line's own read (`checkGapPage`);
+// `proved` and `fulfilled` judge that line's interval.
 function checkTopPage(
   previous: Controls,
   after: Controls,
@@ -1548,10 +1548,8 @@ const witnesses = [
     pageSize: MAX_TURNS,
     waitingBefore: "t4",
   },
-  // Every press of the top reads on (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-  // point 2). The press reads the pending line's tail and gets [t4], which the view holds, with an
-  // older cursor; it shows no error and reads on by itself to t3. Before that rule the press
-  // stopped at the first page.
+  // Every press of the top reads on. The press reads the pending line's tail and gets [t4], which
+  // the view holds, with an older cursor; it shows no error and reads on by itself to t3.
   {
     events: "write,connect none,write,restart empty,drop +0,connect tail,press top,auto top",
     name: "every press of the top reads on: a duplicate pending tail reads on to the next turn without an error",
@@ -1585,8 +1583,8 @@ const witnesses = [
     pageSize: MAX_TURNS,
     waitingTop: true,
   },
-  // Review thread PRRT_kwDORFy7ds7AKJ9w: the press gets [t3], which the view holds, with an
-  // older cursor. It shows no error and reads on by itself to t2.
+  // The press gets [t3], which the view holds, with an older cursor. It shows no error and reads
+  // on by itself to t2.
   {
     events: "restart empty,connect tail,write,press top,auto top",
     name: "review thread AKJ9w: a top press answered with a held turn and an older cursor reads on (turns, page size=1)",
@@ -1594,10 +1592,10 @@ const witnesses = [
     pageSize: 1,
     readOn: { after: 4, end: 2, kind: "top" },
   },
-  // Review thread PRRT_kwDORFy7ds7AKJ8o: r1 and r2 arrive live, the outage loses s1, which the
-  // host sorts before them, and the reconnect's replay holds r2 alone. s1 keeps a line until a
-  // page delivers it. The host now holds a record only once it publishes it, so s1 is a write of
-  // its own, after the batch's, and the outage that loses it is one that publishes it.
+  // r1 and r2 arrive live, the outage loses s1, which the host sorts before them, and the
+  // reconnect's replay holds r2 alone. s1 keeps a line until a page delivers it. The host holds a
+  // record only once it publishes it, so s1 is a write of its own, after the batch's, and the
+  // outage that loses it is one that publishes it.
   ...[1, 2].map((pageSize) => ({
     closed: true,
     events: `connect ring,write,drop +1,connect tail,write,auto t3,${pageSize === 1 ? "auto t3," : ""}auto s1`,
@@ -1607,11 +1605,10 @@ const witnesses = [
     outcome: "auto proved adjacency",
     pageSize,
   })),
-  // Review thread PRRT_kwDORFy7ds7AKJ8o, round 10: the view opens during the batch, before s1 is
-  // published, so its replay gives t2 and r1 side by side; the outage publishes s1, which sorts
-  // between them, and t3. The reconnect's replay holds t3 alone, and the automatic read gives
-  // results the view holds. The proof of t2 before r1 ended with the connection that gave it, so
-  // the line stays.
+  // The view opens during the batch, before s1 is published, so its replay gives t2 and r1 side by
+  // side; the outage publishes s1, which sorts between them, and t3. The reconnect's replay holds
+  // t3 alone, and the automatic read gives results the view holds. The proof of t2 before r1 ended
+  // with the connection that gave it, so the line stays.
   ...[1, 2].map((pageSize) => ({
     events: "write,connect ring,drop +2,connect tail,auto t3",
     finalTurns: ["t1", "t2", "t3"],
@@ -1621,10 +1618,9 @@ const witnesses = [
     outcome: "auto inline duplicate",
     pageSize,
   })),
-  // Review thread PRRT_kwDORFy7ds7AKJ9w, round 10: r1, r2 and s1 arrive live before any replay;
-  // after a restart the state-only replay leaves a pending line after s1, which the top control
-  // reads. One press reads on through the results the view holds to t2, with no second press and
-  // no error.
+  // r1, r2 and s1 arrive live before any replay; after a restart the state-only replay leaves a
+  // pending line after s1, which the top control reads. One press reads on through the results the
+  // view holds to t2, with no second press and no error.
   {
     events:
       "connect none,write,write,restart empty,drop +0,connect tail,press top,auto top,auto top,auto top",
@@ -1639,8 +1635,7 @@ const witnesses = [
   },
   // A faulty plugin answers each page with no record and the other of two cursors. The press
   // reads on from the top's cursor to 1:a and 1:b, and stops with the error when 1:a comes back,
-  // making no further request (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-  // point 3).
+  // making no further request.
   {
     events: "connect tail,press top,auto top,auto top",
     name: "R11 pages that alternate two cursors: a press of the top stops with an error after the repeat",
@@ -1661,8 +1656,7 @@ const witnesses = [
   // Every press of the top reads on: r1, r2 and s1 arrive live before any replay; after a restart
   // a state-only replay leaves a pending line after s1, and a press reads [r1, r2] from its tail
   // cursor, which the view holds. It reads on by itself to [t2, s1], at and below the line's older
-  // turn, which adds t2 and shows no error. Before that rule the press stopped at [r1, r2] and the
-  // line's automatic read got [t2, s1].
+  // turn, which adds t2 and shows no error.
   {
     events: "connect none,write,write,restart empty,answer tail,press top,auto top",
     finalTurns: ["t2", "s1"],
@@ -1687,11 +1681,10 @@ const witnesses = [
     outcome: "auto proved adjacency",
     pageSize: 2,
   },
-  // The implementer's trace of round 12 in the follow-up journal: t3 arrives live, and the outage
-  // publishes f1, queued while t2's tool ran, and then t4. The host places f1 just after t3, so the
-  // reconnect's replay, which holds t4 alone, leaves a line before t4 that marks f1's place, and the
-  // line's own reads deliver f1 and close it. Stamped, f1 would sort before t3, which the view
-  // already shows, with no line.
+  // In the follow-up journal, t3 arrives live, and the outage publishes f1, queued while t2's tool
+  // ran, and then t4. The host places f1 just after t3, so the reconnect's replay, which holds t4
+  // alone, leaves a line before t4 that marks f1's place, and the line's own reads deliver f1 and
+  // close it. Stamped, f1 would sort before t3, which the view already shows, with no line.
   ...[1, 2].map((pageSize) => ({
     closed: true,
     events: `connect ring,write,drop +2,connect tail,auto t4${pageSize === 1 ? ",auto f1" : ""}`,
@@ -2072,9 +2065,8 @@ test("the assistant's tool calls can be fetched after their results", () => {
   expect(walk.view()).toEqual({ gaps: [], top: undefined });
 });
 
-// Every press of the top reads on (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-// point 2): the press reads the pending line's cursor, gets r22–r39 and reads on by itself while a60
-// arrives live. Before that rule the press stopped and a second press read the rest.
+// Every press of the top reads on: the press reads the pending line's cursor, gets r22–r39 and
+// reads on by itself while a60 arrives live.
 test("every press of the top reads on: a live message positions a pending line's read on after a results-only page", () => {
   const walk = journalWalk(toolJournal("a60"), ["r22"]);
   walk.live("a20"); // The first subscription delivered a live turn but no replay.
@@ -2099,9 +2091,9 @@ test("a state-only replay does not position a tail read before the next live mes
   expect(walk.view()).toEqual({ gaps: [], top: undefined });
 });
 
-// R1 (dispatch://LINUX-2507/comment/32508407-1ef2-47d8-802f-4cc632804ad9): a read the session
-// answered adds its page and shows no error; an error shows only for a read that failed. The hook
-// reads a gap that has no error by itself and stops at an error (useAgentStream.ts:441-458).
+// A read the session answered adds its page and shows no error; an error shows only for a read
+// that failed. The hook reads a gap that has no error by itself and stops at an error (`automatic`
+// in `useAgentStream`).
 test("a page of tool results moves the gap on without an error", () => {
   const walk = journalWalk(toolJournal("a100"), ["r22"]);
   walk.replay("u10", "r1");
@@ -2149,8 +2141,7 @@ test("a result from a disconnected replay advances the gap without proving conti
   expect(walk.view().gaps).toEqual([]);
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ8o (dispatch://LINUX-2507/comment/4df06745-b65a-4f87-bd33-e1382fa378a8):
-// only frames one replay or one page delivered side by side prove two records adjacent. Oh My Pi
+// Only frames one replay or one page delivered side by side prove two records adjacent. Oh My Pi
 // publishes the steered U after the results the host sorts it before, so live order proves nothing.
 test("review thread AKJ8o: a steered message lost in an outage keeps its line until a page delivers it", () => {
   const walk = journalWalk(toolJournal("a60", 60, true), ["r22"], ["U"]);
@@ -2170,8 +2161,8 @@ test("review thread AKJ8o: a steered message lost in an outage keeps its line un
   expect(walk.view().gaps).toEqual([]);
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ9w: a top read the session answered shows no error. The press
-// reads on until a page adds a turn or reaches the session's first record.
+// A top read the session answered shows no error. The press reads on until a page adds a turn or
+// reaches the session's first record.
 test("review thread AKJ9w: a top press answered with tool results and an older cursor reads on to the turn", () => {
   const walk = journalWalk(toolJournal("a100", 40), ["r10"]);
   walk.replay("r30"); // [r30–r40, a100], cursor before:r30.
@@ -2190,9 +2181,8 @@ test("review thread AKJ9w: a top press answered with tool results and an older c
   expect(walk.view()).toEqual({ gaps: [], top: undefined });
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ8o, round 10 (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-// point 1): a proof that two records are adjacent holds only within the connection in which one
-// reply delivered them side by side. The view opens during the batch, before the steered U is
+// A proof that two records are adjacent holds only within the connection in which one reply
+// delivered them side by side. The view opens during the batch, before the steered U is
 // published, so its replay gives a20 and r1 side by side; the outage publishes r40–r60, U, which
 // the host sorts between a20 and r1, and a100.
 test("R11 review thread AKJ8o: a replay during the batch proves no edge after the outage, so the line stays", () => {
@@ -2213,8 +2203,9 @@ test("R11 review thread AKJ8o: a replay during the batch proves no edge after th
   expect(walk.view().gaps).toEqual([]);
 });
 
-// The reviewer's variant: the reconnect's replay starts lower, inside what the view holds. Nothing
-// this connection delivered joins it to a20, so it draws the line.
+// As the case above, but the reconnect's replay starts lower, at r30, inside what the view holds.
+// Nothing this connection delivered joins it to a20, so the view draws the line, without an error,
+// and the line's reads deliver U and close it.
 test("R11 review thread AKJ8o: a reconnect replay that starts lower draws the line", () => {
   const walk = journalWalk(toolJournal("a100", 60, true), ["r22"], ["U"]);
   walk.replay("u10", "r40"); // [u10, a20, r1–r39], earlier null: U is not published yet.
@@ -2236,9 +2227,8 @@ test("R11 review thread AKJ8o: a reconnect replay that starts lower draws the li
   expect(walk.view().gaps).toEqual([]);
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ9w, round 10 (dispatch://LINUX-2507/comment/4a3fdd29-882a-4697-a70e-f4cde61b8202,
-// point 2): every press of the top reads on, whatever cursor it reads. a20 arrives live before the
-// first replay, so the top control reads the pending line's cursor.
+// Every press of the top reads on, whatever cursor it reads. a20 arrives live before the first
+// replay, so the top control reads the pending line's cursor.
 test("R11 review thread AKJ9w: a press of the top reads a pending line's cursor on through tool results, with no second press and no error", () => {
   const walk = journalWalk(toolJournal("a60"), ["r22"]);
   walk.live("a20"); // Before the first replay.
@@ -2306,13 +2296,12 @@ function readLinesUntilStopped(walk: { view(): Controls; read(target: string): v
   throw new Error("the automatic reads did not stop");
 }
 
-// The implementer's trace of round 12: a run shows a20, its results and a100–a150 live. F, a
-// follow-up queued while a20's tools ran, is stamped between r60 and a100, and Oh My Pi writes it
-// when the run would end, after a150, while no connection carries it; the next run then writes more
-// than one replay holds. The host places F just after a150 (`placeRecords`), so the reconnect's
-// replay, which starts inside the next run, leaves a line after a150 that marks F's place until the
-// line's reads deliver it. Stamped, F would sort between a20 and a100, which the view shows side by
-// side, with no line.
+// A run shows a20, its results and a100–a150 live. F, a follow-up queued while a20's tools ran,
+// is stamped between r60 and a100, and Oh My Pi writes it when the run would end, after a150,
+// while no connection carries it; the next run then writes more than one replay holds. The host
+// places F just after a150 (`placeRecords`), so the reconnect's replay, which starts inside the
+// next run, leaves a line after a150 that marks F's place until the line's reads deliver it.
+// Stamped, F would sort between a20 and a100, which the view shows side by side, with no line.
 test("a follow-up published during an end after the turns it was queued before keeps a line until a page delivers it", () => {
   const later = [100, 110, 120, 130, 140, 150].map((at) => `a${at}`);
   const walk = journalWalk(
@@ -2346,14 +2335,14 @@ test("a follow-up published during an end after the turns it was queued before k
   expect(walk.view()).toEqual({ gaps: [], top: undefined });
 });
 
-// The reviewer's trace of review thread PRRT_kwDORFy7ds7AQeVI: the line before a100 holds a cursor
-// a replay gave before F, a follow-up queued while a20's tools ran, was published, and F is
-// published during an end. Stamped, F would sort between r60 and a100, inside the line and above
-// every cursor its reads take, so a first turn the last connection proved after the line's cursor,
-// a100, would close the line with F unshown. The host places F after a200, the newest turn it
-// published before it, so the reconnect's replay shows F. The end drops the line's walk with that
-// first turn (`pauseHistory`): the line waits for the reconnect's replay, and its reads walk down
-// from that replay's cursor through a100, which proves the line in this connection, and close it.
+// The line before a100 holds a cursor a replay gave before F was published. F is a follow-up
+// queued while a20's tools ran, and it is published during an end. Stamped, F would sort between
+// r60 and a100, inside the line and above every cursor its reads take, so a first turn the last
+// connection proved after the line's cursor, a100, would close the line with F unshown. The host
+// places F after a200, the newest turn it published before it, so the reconnect's replay shows F.
+// The end drops the line's walk with that first turn (`pauseHistory`): the line waits for the
+// reconnect's replay, and its reads walk down from that replay's cursor through a100, which proves
+// the line in this connection, and close it.
 test("review thread AQeVI: a follow-up published during an end shows, and the line's automatic reads close it with no error and no press", () => {
   const walk = journalWalk(
     inHostOrder([
@@ -2653,7 +2642,8 @@ for (const profile of profiles) {
     expect(coverage).toContain("outage without offline turns");
     expect(coverage).toContain("relay ended");
     if (pager === "alternating") {
-      // R3's bound: a press and a line's automatic reads each stop at the repeated cursor.
+      // The reads of one press, and one line's automatic reads, each stop when a page gives back
+      // a cursor that run has already read.
       expect(coverage).toContain("top press stopped at a repeated cursor");
       expect(coverage).toContain("auto line stopped at a repeated cursor");
     } else if (journal === turnsJournal) {

@@ -2163,6 +2163,10 @@ const FEATURES = "packages/dispatch/web/src/features";
  * (`every entry of the list of fields that hold no stored text is still a draw the walk finds`),
  * so the list cannot outlive the code it speaks for.
  */
+// Includes the page's class strings for a question's later paragraphs and Define's prose
+// (`ON_PAGE.prose`), Dispatch's own reason a rewrite failed, Define's name of the block a
+// citation names, and the two pieces Quote reply's Markdown of a selection is joined from
+// (`selectionMarkdown`), which a box takes as its value.
 const NOT_STORED_TEXTS: readonly { file: string; written: string; holds: string }[] = [
   {
     file: "packages/dispatch/web/src/components/DisplayMenu.tsx",
@@ -2231,12 +2235,6 @@ const NOT_STORED_TEXTS: readonly { file: string; written: string; holds: string 
     file: `${FEATURES}/delivery/lib/freshness.ts`,
     holds: "the page's own line on how fresh a source is",
     written: "live.text",
-  },
-  {
-    file: `${FEATURES}/ask-body/AskBody.tsx`,
-    holds:
-      "the page's own word for an answer, or for saving a changed answer, the label of the ask form's answer button (`ASK_FORM_WORDS`)",
-    written: "answerLabel",
   },
   {
     file: `${FEATURES}/ask-body/AskHandOn.tsx`,
@@ -2361,6 +2359,40 @@ const NOT_STORED_TEXTS: readonly { file: string; written: string; holds: string 
     holds:
       "the page's words for the server's reason it cannot say where a result's commit stands, a word of its model the page words, or shows as given when it is new",
     written: "reasonWords(stands.reason, stands.repo)",
+  },
+  {
+    file: `${FEATURES}/ask-body/AskBody.tsx`,
+    holds: "the new page's class string for a question's later paragraphs, never a text",
+    written: "ON_PAGE.prose",
+  },
+  {
+    file: `${FEATURES}/inbox/DefinePopover.tsx`,
+    holds: "the new page's class string for Define's meaning and answer, never a text",
+    written: "ON_PAGE.prose",
+  },
+  {
+    file: `${FEATURES}/inbox/DefinePopover.tsx`,
+    holds:
+      "Define's name of the block a citation names (`citationLabel`): the block's own label, or the heading it stands under, as a reference's name is drawn (`RefLink`'s `named`)",
+    written: "citationLabel(text.markdown, text.blocks ?? [], blockId)",
+  },
+  {
+    file: `${FEATURES}/inbox/RewriteBadge.tsx`,
+    holds:
+      "the server's own reason a rewrite failed or was not applied (`TextRewrite.reason`), which Dispatch writes, or the badge's own words",
+    written: "reason",
+  },
+  {
+    file: `${FEATURES}/threads/selection-markdown.ts`,
+    holds:
+      "Quote reply's Markdown of the words a reader selected, as it is being written (`selectionMarkdown`): the quote a reply or answer box takes as its value (`quoteInto`), which the page never draws as characters",
+    written: "this.text",
+  },
+  {
+    file: `${FEATURES}/threads/selection-markdown.ts`,
+    holds:
+      "the words of that Markdown an inline mark wraps (`wrapSince`): a bold's, an italic's, a link's, written back into the same quote and drawn nowhere",
+    written: "core",
   },
 ];
 

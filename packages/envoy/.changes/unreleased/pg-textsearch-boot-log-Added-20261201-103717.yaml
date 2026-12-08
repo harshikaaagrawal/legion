@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  After migrations, Dispatch logs the default `pg_textsearch` version the server offers and the
+  version installed in Dispatch's database. It reports `none` for either missing version and
+  continues to start if the catalog read fails. It does not install the extension.
+time: 2026-12-01T10:37:17Z
+custom:
+    Issue: INFRA-7136

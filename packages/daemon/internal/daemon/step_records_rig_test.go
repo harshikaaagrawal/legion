@@ -88,6 +88,10 @@ type stepRecordsRig struct {
 	// place of fakeRuntime's stillClock, whose timers never fire. A test sets it where a hold it
 	// reaches lapses only at a timer, as an adoption held for a turn's report does at its grace.
 	clock supervise.Clock
+	// tune, when set, changes the overrides each boot hands the daemon, after the rig's own: the
+	// seams a run of a rig built on this one holds the daemon at (doneByChecksOptions.tune). nil
+	// boots the daemon with the rig's overrides alone.
+	tune func(*overrides)
 }
 
 // taskConfirmations counts, by claim and delivery, each fact that a role's agent took its work
@@ -340,6 +344,9 @@ func (r *stepRecordsRig) boot() {
 	o.totalsClock = r.readClock
 	if r.clock != nil {
 		o.clock = r.clock
+	}
+	if r.tune != nil {
+		r.tune(&o)
 	}
 	logger := slog.New(slog.NewMultiHandler(r.log().Handler(), slog.NewJSONHandler(r.logs, nil)))
 	r.d = startDaemonLogging(r.t, r.cfg, o, logger)

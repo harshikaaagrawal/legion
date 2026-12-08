@@ -104,7 +104,7 @@ for (const run of cases) {
       await holdSelectionReads(alice.page);
       for (const move of run.moves) await alice.page.keyboard.press(move);
       await recordRemoteDispatches(alice.page);
-      const carets = await readCarets(alice.page, 2);
+      const carets = await readCarets(paragraph(alice.page, 2));
       test.info().annotations.push({
         description: `case ${run.name}: ${JSON.stringify(carets)}`,
         type: "carets before the other party's act",

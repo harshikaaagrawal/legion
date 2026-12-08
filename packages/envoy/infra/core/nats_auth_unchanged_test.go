@@ -84,6 +84,7 @@ func requireSameText(t *testing.T, want, got string) {
 // `a.Callout != nil` guard, rendering an empty AuthCallout when it is nil). This test then fails at
 // line 14, the rendered `  auth_callout {` where the golden closes the authorization block with `}`.
 func TestAuthorizationWithNoPrivateProjectRendersAsBefore(t *testing.T) {
+	t.Parallel()
 	text, err := hubShaped().Render(hubHeader)
 	if err != nil {
 		t.Fatalf("render: %v", err)

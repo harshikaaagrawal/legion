@@ -1,6 +1,7 @@
 import { expect, jest, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 
+import { isText } from "../api/artifact-version";
 import {
   AnswerNotKeptError,
   ApiError,
@@ -539,19 +540,38 @@ test("a caller's signal still aborts", async () => {
 });
 
 // A version's bytes can be a large file on a slow line: its download is the one GET with no
-// deadline.
-test("a version download carries no deadline", async () => {
+// deadline. A stored file's version is its bytes whatever their type: Dispatch names them an
+// attachment (`serveFileVersion`) and a document version's JSON never, so a file saved as JSON,
+// which can spell a document version holding "", stays the bytes it holds, and a document
+// version's own JSON holding "" is its text.
+test("a version download carries no deadline, and a file saved as JSON stays its bytes", async () => {
+  const storedFile = '{"markdown":"","number":1,"version":{"number":1},"blocks":[]}';
   await onFakeClock(async () => {
     const stub = heldFetch();
     const api = createApiClient(stub.fetch);
 
-    const download = api.getArtifactVersion("artifact-1", 3);
+    const download = api.getArtifactVersion("artifact-1", 1);
     jest.advanceTimersByTime(10 * 60_000);
     expect(stub.requests[0]?.init?.signal).toBeUndefined();
-    stub.answer(new Response(new Blob(["bytes"]), { headers: { "Content-Type": "image/png" } }));
+    stub.answer(
+      new Response(storedFile, {
+        headers: {
+          "Content-Disposition": `attachment; filename="plan-v1.md"; filename*=UTF-8''plan-v1.md`,
+          "Content-Type": "application/json",
+        },
+      })
+    );
 
-    expect(await download).toMatchObject({ mime: "image/png", version: 3 });
+    const file = await download;
+    if (isText(file)) throw new Error(`a file saved as JSON read as text: ${JSON.stringify(file)}`);
+    expect(file).toMatchObject({ mime: "application/json", version: 1 });
+    expect(await file.blob.text()).toBe(storedFile);
   });
+
+  const texts = createApiClient(stubFetch(() => Response.json({ markdown: "", number: 2 })).fetch);
+  const empty = await texts.getArtifactVersion("artifact-1", 2);
+  expect(isText(empty)).toBe(true);
+  expect(empty).toMatchObject({ markdown: "", number: 2 });
 });
 
 test("API client does not invoke its default fetch as a client method", async () => {

@@ -1,0 +1,5 @@
+kind: Fixed
+body: Make the resend-command test handle scratch paths that contain spaces.
+time: 2026-12-08T08:23:05Z
+custom:
+    Issue: pr7998

@@ -50,7 +50,7 @@ var sharedFiles = []string{
 	"internal/cistore/failed_checks_running_test.go", "internal/cistore/grant_test.go",
 	"internal/cistore/heap_bound_test.go", "internal/cistore/held_head_test.go", "internal/cistore/legacy_test.go",
 	"internal/cistore/loop_test.go", "internal/cistore/read_requests_test.go",
-	"internal/cistore/record_bound_test.go", "internal/cistore/record_runs_test.go",
+	"internal/cistore/record_bound_test.go", "internal/cistore/record_fields_test.go", "internal/cistore/record_runs_test.go",
 	"internal/cistore/render_test.go", "internal/cistore/rewatch_bench_test.go",
 	"internal/cistore/settlement_fixture_test.go", "internal/cistore/settlement_size_test.go",
 	"internal/cistore/stale_copy_test.go", "internal/cistore/status_event_test.go",

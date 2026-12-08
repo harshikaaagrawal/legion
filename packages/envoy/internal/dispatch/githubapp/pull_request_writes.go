@@ -91,7 +91,7 @@ func (c *Client) ListIssueCommentsSince(ctx context.Context, token, owner, repo 
 }
 
 func issueCommentsPath(owner, repo string, number int) string {
-	return repoPath(owner, repo) + "/issues/" + strconv.Itoa(number) + "/comments"
+	return RepoPath(owner, repo) + "/issues/" + strconv.Itoa(number) + "/comments"
 }
 
 // ClosePullRequest sets the pull request's state to closed using the repository's close token.
@@ -99,7 +99,7 @@ func (c *Client) ClosePullRequest(ctx context.Context, token, owner, repo string
 	if c == nil {
 		return ErrNoAppKey
 	}
-	_, err := c.writeRepositoryJSON(ctx, token, http.MethodPatch, repoPath(owner, repo)+"/pulls/"+strconv.Itoa(number), http.StatusOK,
+	_, err := c.writeRepositoryJSON(ctx, token, http.MethodPatch, RepoPath(owner, repo)+"/pulls/"+strconv.Itoa(number), http.StatusOK,
 		struct {
 			State string `json:"state"`
 		}{"closed"})

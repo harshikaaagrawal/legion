@@ -23,6 +23,9 @@ type seedRun struct {
 
 	plan   *seedPlan
 	random *rand.Rand
+	// The expert-press profile plans deliveries before asks: their actual count decides how
+	// many filler events precede the ask openings. The legacy profile plans at write time.
+	expertPressDeliveries []delivery
 
 	// progressAt is when the last progress line was written, so a phase reports often enough to
 	// be watched and seldom enough to be read.
@@ -101,6 +104,12 @@ func (r *seedRun) do(ctx context.Context) error {
 
 	planned := time.Now()
 	r.plan = newPlan(r.sizes)
+	if r.sizes.expertPress {
+		r.expertPressDeliveries = r.planDeliveries()
+		required := len(r.plan.asks) + len(r.expertPressDeliveries)
+		r.sizes.TotalEvents = max(r.sizes.TotalEvents, required)
+		r.sizes.Events = r.sizes.TotalEvents - required
+	}
 	fmt.Fprintf(r.out, "planned %d issues, %d documents, %d asks, %d comments and %d messages in %s\n",
 		len(r.plan.issues), len(r.plan.documents), len(r.plan.asks), len(r.plan.comments),
 		len(r.plan.messages), time.Since(planned).Round(time.Millisecond))

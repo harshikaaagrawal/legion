@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sync"
 	"testing"
@@ -25,11 +26,37 @@ const (
 
 type closeMintBody struct {
 	RepositoryIDs []int64           `json:"repository_ids"`
+	Repositories  []string          `json:"repositories"`
 	Permissions   map[string]string `json:"permissions"`
 }
 
 // Captures the grant and access_tokens request shapes used by the scoped mint.
 func closeMintClient(t *testing.T, granted map[string]string, response map[string]any) (*Client, func() []closeMintBody) {
+	t.Helper()
+	server, mints := closeMintGitHub(t, granted, response)
+	_, pem := testKeyPEM(t)
+	client, err := New(&auth.AppConfig{ClientID: "Iv1.testclient", PEM: pem}, server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, mints
+}
+
+// cancelMintClient is closeMintClient's GitHub for a merge-group cancel client.
+func cancelMintClient(t *testing.T, granted map[string]string, response map[string]any) (*CancelClient, func() []closeMintBody) {
+	t.Helper()
+	server, mints := closeMintGitHub(t, granted, response)
+	_, pem := testKeyPEM(t)
+	cancel, err := NewCancelClient(&auth.AppConfig{ID: 4242, ClientID: "Iv1.cancelclient", PEM: pem}, server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cancel, mints
+}
+
+// closeMintGitHub serves the grant, the access_tokens mints it records, and the reads and the
+// force-cancel a scoped token makes.
+func closeMintGitHub(t *testing.T, granted map[string]string, response map[string]any) (*httptest.Server, func() []closeMintBody) {
 	t.Helper()
 	var mu sync.Mutex
 	var mints []closeMintBody
@@ -47,6 +74,16 @@ func closeMintClient(t *testing.T, granted map[string]string, response map[strin
 				t.Error("installation repository list did not use the read token")
 			}
 			fmt.Fprint(w, `{"total_count":1,"repositories":[{"id":11,"full_name":"acme/web"}]}`)
+		case "GET /repos/acme/web/actions/runs/5":
+			if r.Header.Get("Authorization") != "Bearer "+closeTestWriteToken {
+				t.Error("the run read did not use the token the scoped mint answered")
+			}
+			fmt.Fprint(w, `{"id":5,"status":"in_progress"}`)
+		case "POST /repos/acme/web/actions/runs/5/force-cancel":
+			if r.Header.Get("Authorization") != "Bearer "+closeTestWriteToken {
+				t.Error("the force-cancel did not use the token the scoped mint answered")
+			}
+			w.WriteHeader(http.StatusAccepted)
 		case "POST /app/installations/7/access_tokens":
 			var mint closeMintBody
 			decoder := json.NewDecoder(r.Body)
@@ -60,7 +97,7 @@ func closeMintClient(t *testing.T, granted map[string]string, response map[strin
 			mints = append(mints, mint)
 			mu.Unlock()
 			answer := map[string]any{"token": closeTestReadToken, "expires_at": time.Now().UTC().Add(time.Hour), "permissions": mint.Permissions}
-			if len(mint.RepositoryIDs) != 0 {
+			if len(mint.RepositoryIDs) != 0 || len(mint.Repositories) != 0 {
 				maps.Copy(answer, response)
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -69,12 +106,7 @@ func closeMintClient(t *testing.T, granted map[string]string, response map[strin
 			githubtest.Unexpected(t, w, r)
 		}
 	}})
-	_, pem := testKeyPEM(t)
-	client, err := New(&auth.AppConfig{ClientID: "Iv1.testclient", PEM: pem}, server.URL, WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client, func() []closeMintBody {
+	return server, func() []closeMintBody {
 		mu.Lock()
 		defer mu.Unlock()
 		return append([]closeMintBody(nil), mints...)
@@ -203,6 +235,39 @@ func TestDispatchMintsOnlyItsTokenSet(t *testing.T) {
 			return err
 		}},
 	}
+	// The merge-group cancel's client mints its two repository-scoped tokens by the repository's
+	// name, and never the ordinary installation-wide token first: each of its methods that uses a
+	// token mints that one scoped token on a cold cache, and nothing else.
+	cancelRead := closeMintBody{Repositories: []string{"web"}, Permissions: map[string]string{"actions": "read", "contents": "read"}}
+	cancelWrite := closeMintBody{Repositories: []string{"web"}, Permissions: map[string]string{"actions": "write"}}
+	cancelMinting := []struct {
+		name   string
+		scoped closeMintBody
+		call   func(context.Context, *CancelClient) error
+	}{
+		{"ReadToken", cancelRead, func(ctx context.Context, c *CancelClient) error {
+			_, err := c.ReadToken(ctx, "acme", "web")
+			return err
+		}},
+		{"WriteToken", cancelWrite, func(ctx context.Context, c *CancelClient) error {
+			_, err := c.WriteToken(ctx, "acme", "web")
+			return err
+		}},
+		{"Read", cancelRead, func(ctx context.Context, c *CancelClient) error {
+			_, status, _, err := c.Read(ctx, "acme", "web", "/repos/acme/web/actions/runs/5", "")
+			if err == nil && status != http.StatusOK {
+				err = fmt.Errorf("the run read answered %d", status)
+			}
+			return err
+		}},
+		{"ForceCancel", cancelWrite, func(ctx context.Context, c *CancelClient) error {
+			status, err := c.ForceCancel(ctx, "acme", "web", 5)
+			if err == nil && status != http.StatusAccepted {
+				err = fmt.Errorf("the force-cancel answered %d", status)
+			}
+			return err
+		}},
+	}
 	mintNames := make(map[string]bool, len(minting))
 	for _, row := range minting {
 		mintNames[row.name] = true
@@ -213,10 +278,20 @@ func TestDispatchMintsOnlyItsTokenSet(t *testing.T) {
 			t.Errorf("classify exported method %s exactly once in the token inventory", method.Name)
 		}
 	}
+	// No method of the cancel client mints nothing: each reaches GitHub with a token.
+	cancelMintNames := make(map[string]bool, len(cancelMinting))
+	for _, row := range cancelMinting {
+		cancelMintNames[row.name] = true
+	}
+	for method := range reflect.TypeFor[*CancelClient]().Methods() {
+		if !cancelMintNames[method.Name] {
+			t.Errorf("classify exported method CancelClient.%s exactly once in the token inventory", method.Name)
+		}
+	}
 
 	// This installation lacks several readPermissions entries and grants writes Dispatch must
 	// either narrow to read or leave out, even to callers that mint by installation ID.
-	grant := map[string]string{"administration": "write", "checks": "write", "contents": "write", "metadata": "read", "pull_requests": "write", "statuses": "write"}
+	grant := map[string]string{"actions": "write", "administration": "write", "checks": "write", "contents": "write", "metadata": "read", "pull_requests": "write", "statuses": "write"}
 	read := closeMintBody{Permissions: make(map[string]string)}
 	for name := range readPermissions {
 		if grant[name] == "read" || grant[name] == "write" {
@@ -238,6 +313,21 @@ func TestDispatchMintsOnlyItsTokenSet(t *testing.T) {
 				want = append(want, closeMintBody{RepositoryIDs: []int64{closeTestRepository}, Permissions: map[string]string{row.permission: row.access}})
 			}
 			if got := mints(); !reflect.DeepEqual(got, want) {
+				t.Errorf("mint bodies = %+v, want %+v", got, want)
+			}
+		})
+	}
+	for _, row := range cancelMinting {
+		t.Run("CancelClient."+row.name, func(t *testing.T) {
+			answer := closeMintAnswer()
+			permissions := maps.Clone(row.scoped.Permissions)
+			permissions["metadata"] = "read"
+			answer["permissions"] = permissions
+			cancel, mints := cancelMintClient(t, grant, answer)
+			if err := row.call(t.Context(), cancel); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := mints(), []closeMintBody{row.scoped}; !reflect.DeepEqual(got, want) {
 				t.Errorf("mint bodies = %+v, want %+v", got, want)
 			}
 		})

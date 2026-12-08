@@ -1,0 +1,19 @@
+kind: Changed
+body: |-
+  Each owner's prompt now asks it to write in the task's text, for every step of every task, its
+  own `acceptance:owner` step included, which agent works it, and why: for each step but its own
+  `acceptance:owner` step, a fresh agent, or the agent of a named earlier step, of this issue or
+  of an earlier issue, with what that agent knows or must not know as the reason. It says that a
+  model or a model family names the model an agent runs on, and is not the reason why a step
+  needs a fresh agent or the agent of an earlier step.
+  It says that what a step does or checks is not that reason either: a reviewer's or a tester's
+  step needs a fresh agent, because that agent has not read the reasoning of the agent that wrote
+  the work, and the owner's own `acceptance:owner` step is the one step it works itself, and not
+  a fresh agent or the agent of an earlier step, because it wrote the spec and the plan that the
+  step checks the work against. It asks for the agent the work needs, not the agent this release
+  can start: where this release cannot start that agent, or its session has ended, the owner
+  still writes that choice, and then what Legion does in its place, which is that the issue's one
+  agent of the step's role works the step, and the owner works its own `acceptance:owner` step.
+time: 2026-11-28T14:35:01Z
+custom:
+    Issue: pr5996

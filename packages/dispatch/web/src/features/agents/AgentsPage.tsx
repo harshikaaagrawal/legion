@@ -87,6 +87,8 @@ import { textSourceOf } from "../refs/text-references";
 import { closestMatching, focusOnDocument } from "../shell/roving";
 import { MD_VIEWPORT_QUERY, useMediaQuery } from "../shell/useDialog";
 import { useDocumentTitle } from "../shell/useDocumentTitle";
+import { quoteInto } from "../threads/quote-reply";
+import { QuotableText } from "../threads/SelectedWordsBar";
 import { useKeyedWrite } from "../writes/useKeyedWrite";
 import { AgentMessageComposer, type AgentReply, agentSendKey } from "./AgentMessageComposer";
 import {
@@ -126,41 +128,54 @@ function rowTarget(agent: Agent): AgentPart {
   return { sessionId: agent.session_id, storedTitle: agent.title };
 }
 
-function AgentExchangeReply({
-  agent,
-  holdThroughRead,
-  liveAgents,
-  onReply,
-  read,
-  reply,
-  replyDisabled,
-}: {
+/** Quote reply on a message of a row's conversation (`threads/quote-reply.ts`): the row's composer
+ *  answers that message, and the selected words' Markdown goes at the end of what it holds.
+ *  Absent while the row takes no message: its session advertises no mode, or a send is out. */
+type AgentQuoteReply = (reply: AgentReply, blocks: readonly string[]) => void;
+
+/** The shared reply, retry and quote inputs for a message and its exchange replies. */
+interface AgentExchangeProps {
   agent: Agent;
   /** Holds through the conversation's re-read (`useReadBound`), of the press the retry began
    *  under. */
   holdThroughRead: (press: WritePress) => Promise<void>;
   liveAgents: readonly Agent[] | undefined;
+  onQuoteReply: AgentQuoteReply | undefined;
   onReply: (reply: AgentReply) => void;
   read: MessageRead;
-  reply: MessageWithTrees;
   replyDisabled: boolean;
-}): ReactNode {
+}
+
+/** A delivery retry stays held until the conversation read draws its new attempt, or the read
+ *  deadline releases it (`useReadBound`). Root messages and replies keep the same press. */
+function useAgentDeliveryRetry(
+  agent: Agent,
+  messageId: string,
+  holdThroughRead: AgentExchangeProps["holdThroughRead"]
+) {
   const text = useAgentText();
   const label = text.sessionText(agent.session_id, agent.title);
-  const retry = useKeyedWrite({
+  return useKeyedWrite({
     label: (delivery: MessageDeliveryMode) =>
       `Delivery to ${label} again, as ${MODE_LABELS[delivery]}`,
-    // Pending through the read that draws the new attempt: Retry and the mode changes stay held
-    // (`DeliveryRetry`), so the pressed one keeps the focus until that read takes them away. The
-    // read settles either way, and a failed one lets them go. A read that has not settled by the
-    // request deadline (`REQUEST_DEADLINE_MS`) - one paused while the browser is offline - lets
-    // them go then, and the conversation says why it is not read yet (`useReadBound`). The hold
-    // is the press's the retry began under (`pressOfWrite`).
     onMutate: pressOfWrite,
     onSuccess: (_attempt, _delivery, press: WritePress) => holdThroughRead(press),
     method: "POST",
-    write: (delivery, bounds) => api.createMessageDelivery(reply.id, delivery, bounds),
+    write: (delivery, bounds) => api.createMessageDelivery(messageId, delivery, bounds),
   });
+}
+
+function AgentExchangeReply({
+  agent,
+  holdThroughRead,
+  liveAgents,
+  onQuoteReply,
+  onReply,
+  read,
+  reply,
+  replyDisabled,
+}: AgentExchangeProps & { reply: MessageWithTrees }): ReactNode {
+  const retry = useAgentDeliveryRetry(agent, reply.id, holdThroughRead);
   const replies = read.replies ?? [];
   const parent = [read.message, ...replies].find((item) => item.id === reply.in_reply_to);
   const answer = replies.find(
@@ -172,15 +187,23 @@ function AgentExchangeReply({
       at={reply.created_at}
       author={reply.author}
       body={
-        <div className={textPrimaryOnCanvas}>
-          <PostBody
-            deleted={postDeletion(reply)}
-            markdown={reply.body}
-            source={textSourceOf("message", reply.id, reply.issue_key)}
-            surface="agents-row-reply"
-            tree={reply.body_tree}
-          />
-        </div>
+        <QuotableText
+          onQuote={
+            onQuoteReply === undefined || postDeletion(reply) !== null
+              ? undefined
+              : (blocks) => onQuoteReply(agentReplyTo(agent, read, reply), blocks)
+          }
+        >
+          <div className={textPrimaryOnCanvas}>
+            <PostBody
+              deleted={postDeletion(reply)}
+              markdown={reply.body}
+              source={textSourceOf("message", reply.id, reply.issue_key)}
+              surface="agents-row-reply"
+              tree={reply.body_tree}
+            />
+          </div>
+        </QuotableText>
       }
       delivery={
         (reply.deliveries ?? []).length === 0
@@ -229,31 +252,12 @@ function AgentTargetedMessage({
   agent,
   holdThroughRead,
   liveAgents,
+  onQuoteReply,
   onReply,
   read,
   replyDisabled,
-}: {
-  agent: Agent;
-  /** Holds through the conversation's re-read (`useReadBound`), of the press the retry began
-   *  under. */
-  holdThroughRead: (press: WritePress) => Promise<void>;
-  liveAgents: readonly Agent[] | undefined;
-  onReply: (reply: AgentReply) => void;
-  read: MessageRead;
-  replyDisabled: boolean;
-}): ReactNode {
-  const text = useAgentText();
-  const label = text.sessionText(agent.session_id, agent.title);
-  const retry = useKeyedWrite({
-    label: (delivery: MessageDeliveryMode) =>
-      `Delivery to ${label} again, as ${MODE_LABELS[delivery]}`,
-    // Pending through the read that draws the new attempt, as a reply's retry is, and bounded
-    // the same way.
-    onMutate: pressOfWrite,
-    onSuccess: (_attempt, _delivery, press: WritePress) => holdThroughRead(press),
-    method: "POST",
-    write: (delivery, bounds) => api.createMessageDelivery(read.message.id, delivery, bounds),
-  });
+}: AgentExchangeProps): ReactNode {
+  const retry = useAgentDeliveryRetry(agent, read.message.id, holdThroughRead);
   const replies = read.replies ?? [];
   const answer = replies.find((reply) => reply.author.kind === "session");
   return (
@@ -268,15 +272,23 @@ function AgentTargetedMessage({
               <EditedMark at={read.message.edited_at} deleted={postDeletion(read.message)} />
             </span>
           </p>
-          <div className={textPrimaryOnCanvas}>
-            <PostBody
-              deleted={postDeletion(read.message)}
-              markdown={read.message.body}
-              source={textSourceOf("message", read.message.id, read.message.issue_key)}
-              surface="agents-row-message"
-              tree={read.message.body_tree}
-            />
-          </div>
+          <QuotableText
+            onQuote={
+              onQuoteReply === undefined || postDeletion(read.message) !== null
+                ? undefined
+                : (blocks) => onQuoteReply(agentReplyTo(agent, read, read.message), blocks)
+            }
+          >
+            <div className={textPrimaryOnCanvas}>
+              <PostBody
+                deleted={postDeletion(read.message)}
+                markdown={read.message.body}
+                source={textSourceOf("message", read.message.id, read.message.issue_key)}
+                surface="agents-row-message"
+                tree={read.message.body_tree}
+              />
+            </div>
+          </QuotableText>
         </>
       }
       canAside={capabilitiesForTarget(read.message.target, liveAgents)?.includes("aside") !== false}
@@ -299,6 +311,7 @@ function AgentTargetedMessage({
                 holdThroughRead={holdThroughRead}
                 key={reply.id}
                 liveAgents={liveAgents}
+                onQuoteReply={onQuoteReply}
                 onReply={onReply}
                 read={read}
                 reply={reply}
@@ -337,12 +350,14 @@ const CONVERSATION_NOT_LOADED = "Could not load this conversation.";
 function AgentMessageList({
   agent,
   liveAgents,
+  onQuoteReply,
   onReply,
   open,
   replyDisabled,
 }: {
   agent: Agent;
   liveAgents: readonly Agent[] | undefined;
+  onQuoteReply: AgentQuoteReply | undefined;
   onReply: (reply: AgentReply) => void;
   /** Whether the row is open. Its list stays mounted while it is collapsed, and marks nothing read
    *  there: a reply is read once it is on screen. */
@@ -406,6 +421,7 @@ function AgentMessageList({
       holdThroughRead={holdThroughRead}
       key={read.message.id}
       liveAgents={liveAgents}
+      onQuoteReply={onQuoteReply}
       onReply={onReply}
       read={read}
       replyDisabled={replyDisabled}
@@ -860,6 +876,16 @@ function AgentRowDetails({
       <AgentMessageList
         agent={agent}
         liveAgents={liveAgents}
+        // The composer answers the quoted message, with the quote at the end of what it holds.
+        onQuoteReply={
+          modes.length === 0 || hold.sending
+            ? undefined
+            : (next, blocks) => {
+                if (hold.sendingNow()) return;
+                setReplyTo(next);
+                quoteInto(sendKey, blocks);
+              }
+        }
         onReply={(next) => {
           if (!hold.sendingNow()) setReplyTo(next);
         }}

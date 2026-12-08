@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 # The model endpoint a key file's key is for: Anthropic's own, or the Anthropic-compatible gateway
 # (a LiteLLM proxy, say) LEGION_E2E_MODEL_BASE_URL names. Sourced by claude-backend-tmux.sh,
-# whose own note and fail model_key_preflight calls, by
-# clean-session-stop-tmux.sh and envoy-session-states.sh, by lib/install-key-file-model-route.sh,
-# which checks its --base-url with model_base_url_refusal, and by nats-callout-sessions.sh, which
-# also holds Codex's OpenAI Responses-compatible endpoint to its key with responses_key_preflight.
+# whose own note and fail model_key_preflight calls, by clean-session-stop-tmux.sh and
+# envoy-session-states.sh, by dispatch-session-settings.sh, which checks each provider's base URL
+# with model_base_url_refusal, by lib/install-key-file-model-route.sh, which checks its --base-url
+# with model_base_url_refusal, and by nats-callout-sessions.sh, which also holds Codex's OpenAI
+# Responses-compatible endpoint to its key with responses_key_preflight.
 
 # anthropic_base_url is the endpoint when no base URL is named.
 anthropic_base_url=https://api.anthropic.com

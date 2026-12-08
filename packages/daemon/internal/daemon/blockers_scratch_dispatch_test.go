@@ -1034,8 +1034,11 @@ func blockersGitHub(t *testing.T) string {
 }
 
 // scratchDispatchClient is the test's own client of the scratch Dispatch server; the daemon has
-// its own.
-var scratchDispatchClient = &http.Client{Timeout: 10 * time.Second}
+// its own. It sets no span of its own: each request waits for its reply under replyContext. Its
+// transport is its own, since another test's httptest.Server.Close closes the idle connections
+// of http.DefaultTransport under a request about to reuse one
+// (docs/testing/a-request-on-httpdefaulttransport-beside-other-tests-servers.md).
+var scratchDispatchClient = &http.Client{Transport: &http.Transport{}}
 
 // dispatchCall sends one request to the scratch Dispatch server as the person `smoke` — the
 // trusted identity header the harness starts the server with — and decodes its answer into `into`
@@ -1050,7 +1053,9 @@ func dispatchCall(t *testing.T, baseURL, method, path string, body, into any) {
 		}
 		reader = bytes.NewReader(encoded)
 	}
-	request, err := http.NewRequest(method, baseURL+path, reader)
+	ctx, cancel := replyContext(t)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, method, baseURL+path, reader)
 	if err != nil {
 		t.Fatalf("build %s %s: %v", method, path, err)
 	}

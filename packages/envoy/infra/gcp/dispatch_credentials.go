@@ -40,13 +40,16 @@ func refuseDispatchNATSCredential(args *DispatchArgs) error {
 // (newDispatchNATSCredential) and taken whole by both pods: env is the one variable naming its
 // file, which each container's environment holds in the place the seed's always held, and volume
 // the pod's volume holding that file, which each container mounts read-only at natsCredentialDir
-// (natsCredentialMount). appGrants and listenerGrants are what the app's and the listener's
-// Deployments each wait for before their pods can read the credential, nil where nothing is
-// granted. listenerUID is the listener's account's uid where its pods mount the seed, and "" with
-// natsAudience, where nothing reads it: the listenerServiceAccountUid output.
+// (natsCredentialMount). seeded is whether that file is the seed, so that each pod runs seed-stat
+// before its reader (seedStatContainer), and false with natsAudience. appGrants and listenerGrants
+// are what the app's and the listener's Deployments each wait for before their pods can read the
+// credential, nil where nothing is granted. listenerUID is the listener's account's uid where its
+// pods mount the seed, and "" with natsAudience, where nothing reads it: the
+// listenerServiceAccountUid output.
 type dispatchNATSCredential struct {
 	env                       corev1.EnvVarArgs
 	volume                    corev1.VolumeArgs
+	seeded                    bool
 	appGrants, listenerGrants []pulumi.Resource
 	listenerUID               pulumi.StringOutput
 }
@@ -91,6 +94,7 @@ func newDispatchNATSCredential(ctx *pulumi.Context, comp *Dispatch, name string,
 	listenerName := s.hostname + "-listener"
 	nats.env = natsSeedEnv()
 	nats.volume = seed.csiVolume(s)
+	nats.seeded = true
 	nats.listenerUID = dispatchServiceAccountUID(ctx, dispatchType+" "+name, listenerName, listenerAccount)
 	if s.natsSeedGrantsByName {
 		nats.appGrants = append(nats.appGrants, database.seedAccessor)

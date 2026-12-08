@@ -7092,9 +7092,12 @@ func startFakeListener(t *testing.T, sessions ...listenerSession) *fakeListener 
 }
 
 // processEnv is what a Dispatch process delivering through this listener is started with: the
-// listener's URL. Nothing here shortens the delivery sweep's period: it is a pass of the
-// maintenance loop and runs at production's api.MaintenanceSweepInterval (a minute). A row that
-// waits for that pass takes quickSweepEnv instead.
+// listener's URL. Its identity of Dispatch's own there, without which Dispatch refuses every send
+// (envoy.ErrNoListenerIdentity), is startDispatchProcessWith's default: a process naming ENVOY_URL
+// and no identity is given an ENVOY_ACCOUNT_TOKEN_FILE. Nothing here shortens the delivery sweep's
+// period: it is a pass of the maintenance loop and runs at production's
+// api.MaintenanceSweepInterval (a minute). A row that waits for that pass takes quickSweepEnv
+// instead.
 func (f *fakeListener) processEnv() map[string]string {
 	return map[string]string{"ENVOY_URL": f.server.URL}
 }

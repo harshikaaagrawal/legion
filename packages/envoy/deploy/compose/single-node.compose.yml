@@ -69,11 +69,12 @@ services:
       NATS_URLS: nats://127.0.0.1:${NATS_PORT:-4222}
       # Optional on loopback: when set, every /v1 caller must send it as a bearer token.
       ENVOY_API_TOKEN: ${ENVOY_API_TOKEN:-}
-      # Dispatch's identity, for a Dispatch that sends role routes through this listener: one
-      # verifier pair and the principal (deploy/README.md, "Dispatch's identity at the Envoy
-      # listener"). Sessions that only reach each other leave them empty. Setting a pair closes /v1
-      # to every caller with no bearer, this host's sessions included: set ENVOY_API_TOKEN with it
-      # and give those sessions that token (ENVOY_TOKEN, or envoy.token in their envoy.json).
+      # Dispatch's identity, for a Dispatch that sends through this listener, whose every send
+      # carries source dispatch: one verifier pair and the principal (deploy/README.md, "Dispatch's
+      # identity at the Envoy listener"). Sessions that only reach each other leave them empty.
+      # Setting a pair closes /v1 to every caller with no bearer, this host's sessions included: set
+      # ENVOY_API_TOKEN with it and give those sessions that token (ENVOY_TOKEN, or envoy.token in
+      # their envoy.json).
       ENVOY_OIDC_ISSUER: ${ENVOY_OIDC_ISSUER:-}
       ENVOY_OIDC_AUDIENCE: ${ENVOY_OIDC_AUDIENCE:-}
       ENVOY_OIDC_ACCOUNTS: ${ENVOY_OIDC_ACCOUNTS:-}

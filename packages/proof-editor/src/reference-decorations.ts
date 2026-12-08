@@ -15,6 +15,7 @@ import {
 } from "@milkdown/kit/prose/transform";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
+import { canReadTheCaret, readThePage } from "./progressive-build";
 
 /** One reference the host's reader finds in a run of the editor's own text: `start` is the index
  *  of its first character, `end` one past its last, and `key` what the host resolves it by
@@ -594,8 +595,8 @@ export const referenceDecorationsPlugin = $prose(
  *  before; `null` draws none. A value saying what the current one says changes nothing. */
 export function setReferences(view: EditorView, references: EditorReferences | null): void {
   // A host writes its references from an effect, and an effect of a child runs after the effect
-  // of the parent that tore this editor down (INFRA-2409), so the write can arrive here after
-  // the view is gone; `dispatchReferenceChange` reads the same flag.
+  // of the parent that tore this editor down, so the write can arrive here after the view is
+  // gone; `dispatchReferenceChange` reads the same flag.
   if (view.isDestroyed) return;
   const current = referencesKey.getState(view.state);
   if (current === undefined || current.references === references) return;
@@ -606,5 +607,15 @@ export function setReferences(view: EditorView, references: EditorReferences | n
   ) {
     return;
   }
+  // The host's answer for a title arrives whenever its read does, which can be after a key moved
+  // the caret and before ProseMirror read the move, and the redraw of the titles has ProseMirror
+  // write the selection it holds over the page's. So ProseMirror reads the page first, where
+  // `canReadTheCaret` says it may, and the redraw writes the caret the page already shows. The read
+  // is here and not in `dispatchReferenceChange`, which the plugin's own `focus` and `blur` DOM
+  // handlers call too: prosemirror-view runs a plugin's `handleDOMEvents` before its own focus
+  // handler sets `view.input.lastFocus`, which `DOMObserver.flush` reads to tell the browser's
+  // reset of the caret to the document's start on a focus from the reader's own caret, so a read in
+  // the plugin's `focus` handler could take that reset as the reader's caret.
+  if (canReadTheCaret(view)) readThePage(view);
   dispatchReferenceChange(view, { kind: "references", references });
 }

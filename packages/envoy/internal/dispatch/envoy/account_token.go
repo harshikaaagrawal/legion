@@ -1,6 +1,6 @@
 // Dispatch's own identity at the listener: the projected account token the client reads at each
-// call, or its Google Cloud machine's identity token; their failures; the refusal of a send for a
-// role where Dispatch presents neither; and the bearer a call presents (Client.authorize).
+// call, or its Google Cloud machine's identity token; their failures; the refusal of every send
+// where Dispatch presents neither; and the bearer a call presents (Client.authorize).
 
 package envoy
 
@@ -37,22 +37,24 @@ func (accountTokenError) Is(target error) bool {
 
 func (e accountTokenError) Unwrap() error { return e.error }
 
-// ErrNoListenerIdentity is a send for a role this client refused because Dispatch has no identity
-// to present to the listener, which takes a role mark from Dispatch's own identity alone: neither
-// WithAccountTokenFile nor WithGoogleIdentity is set. A send for a role is never made unmarked,
-// since the session that takes the role from its holder would not receive it, so it is refused,
-// loudly, and the delivery records this error, which names the setting that gives Dispatch an
-// identity. It is not ErrUnavailable: no try repeats it until an operator sets that identity. A
-// machine with WithGoogleIdentity set and no Google metadata server is refused at Dispatch's start
-// instead (CheckGoogleIdentity), so a metadata server that does not answer at a call is a failure
-// of that call (ErrAccountToken), never this.
-var ErrNoListenerIdentity = errors.New("envoy: this Dispatch presents no identity to the Envoy listener, which takes a send's role mark from Dispatch's own identity alone; set ENVOY_ACCOUNT_TOKEN_FILE to Dispatch's service-account token for the listener's audience, or on Google Cloud ENVOY_ACCOUNT_GOOGLE_AUDIENCE to the listener's ENVOY_OIDC_GOOGLE_AUDIENCE (packages/envoy/deploy/README.md, \"Dispatch's identity at the Envoy listener\")")
+// ErrNoListenerIdentity is a send this client refused because Dispatch has no identity to present
+// to the listener, which takes a send's source dispatch, and its role mark, from Dispatch's own
+// identity alone: neither WithAccountTokenFile nor WithGoogleIdentity is set. Every send carries
+// that source (sendSource), so no send is made without the identity: the listener refuses the
+// source dispatch from every other credential, and a send for a role made unmarked would not reach
+// the session that takes the role from its holder. So it is refused, loudly, and the delivery
+// records this error, which names the setting that gives Dispatch an identity. It is not
+// ErrUnavailable: no try repeats it until an operator sets that identity. A machine with
+// WithGoogleIdentity set and no Google metadata server is refused at Dispatch's start instead
+// (CheckGoogleIdentity), so a metadata server that does not answer at a call is a failure of that
+// call (ErrAccountToken), never this.
+var ErrNoListenerIdentity = errors.New("envoy: this Dispatch presents no identity to the Envoy listener, which takes every send's source dispatch, and a send's role mark, from Dispatch's own identity alone; set ENVOY_ACCOUNT_TOKEN_FILE to Dispatch's service-account token for the listener's audience, or on Google Cloud ENVOY_ACCOUNT_GOOGLE_AUDIENCE to the listener's ENVOY_OIDC_GOOGLE_AUDIENCE (packages/envoy/deploy/README.md, \"Dispatch's identity at the Envoy listener\")")
 
 // CheckGoogleIdentity is Dispatch's start-time check of ENVOY_ACCOUNT_GOOGLE_AUDIENCE: the machine
 // must have a Google metadata server to mint its identity token (googleidentity.Probe). A machine
-// with none is no Google machine, and Dispatch refuses to start rather than refuse every role
-// route's send later; the error names the setting. A metadata server that answers with a fault is
-// a start like any other: each call's mint is judged on its own (googleIdentity.tokenAt).
+// with none is no Google machine, and Dispatch refuses to start rather than refuse every send
+// later; the error names the setting. A metadata server that answers with a fault is a start like
+// any other: each call's mint is judged on its own (googleIdentity.tokenAt).
 func CheckGoogleIdentity(ctx context.Context) error {
 	if _, err := googleidentity.Probe(ctx); errors.Is(err, googleidentity.ErrNoMetadataServer) {
 		return fmt.Errorf("ENVOY_ACCOUNT_GOOGLE_AUDIENCE gives Dispatch its Google Cloud machine's identity at the Envoy listener, and this machine has no Google metadata server to mint it; set ENVOY_ACCOUNT_TOKEN_FILE off Google Cloud (packages/envoy/deploy/README.md, \"Dispatch's identity at the Envoy listener\"): %w", err)
@@ -61,10 +63,10 @@ func CheckGoogleIdentity(ctx context.Context) error {
 }
 
 // listenerIdentity is Dispatch's own identity at the listener, the one credential the listener
-// takes a send's role mark from: the projected token a file holds (tokenFile, WithAccountTokenFile)
-// or the Google Cloud machine's identity token (googleIdentity, WithGoogleIdentity). token is the
-// identity token to present at now; forget drops a token the listener refused (401), so the next
-// call presents a fresh one.
+// takes a send's source dispatch and role mark from: the projected token a file holds (tokenFile,
+// WithAccountTokenFile) or the Google Cloud machine's identity token (googleIdentity,
+// WithGoogleIdentity). token is the identity token to present at now; forget drops a token the
+// listener refused (401), so the next call presents a fresh one.
 type listenerIdentity interface {
 	token(ctx context.Context, now time.Time) (string, error)
 	forget()
@@ -105,10 +107,10 @@ type googleMint struct {
 // metadata server mints for the audience (googleidentity.Token), shared with every caller that
 // asks while it is in flight. A mint that failed, whatever failed - a metadata server that did not
 // answer for a moment, one that answered with a fault - is ErrAccountToken: the call is not made
-// on this identity, never made unmarked, and a later call, or the delivery's next try, asks again.
-// A caller whose context ends while it waits gets its context's error as ErrAccountToken, and the
-// mint goes on for the others. Whether the machine has a metadata server at all was decided at
-// Dispatch's start (CheckGoogleIdentity).
+// on this identity, a send is made on no other, and a later call, or the delivery's next try, asks
+// again. A caller whose context ends while it waits gets its context's error as ErrAccountToken,
+// and the mint goes on for the others. Whether the machine has a metadata server at all was decided
+// at Dispatch's start (CheckGoogleIdentity).
 func (g *googleIdentity) token(ctx context.Context, now time.Time) (string, error) {
 	g.mu.Lock()
 	if g.held != "" && now.Add(accountTokenExpiryMargin).Before(g.expires) {
@@ -218,7 +220,7 @@ func tokenExpiry(token string) (time.Time, bool) {
 }
 
 // presentsIdentity reports whether this client presents Dispatch's own identity, the one
-// credential the listener takes a send's role mark from (listenerIdentity).
+// credential the listener takes a send's source dispatch and role mark from (listenerIdentity).
 func (c *Client) presentsIdentity() bool {
 	return c.identity != nil
 }

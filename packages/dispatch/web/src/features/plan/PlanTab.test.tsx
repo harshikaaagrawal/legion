@@ -223,7 +223,13 @@ test("a value naming a block of a comment or a message is no pointer, and the ta
 // A plan is approved by its plan review, never by a person, and the chip beside it says so.
 test("the plan review's approval shows on the tab", async () => {
   const { getArtifactBlocks, getReferences, view } = renderTab(
-    plan({ kind: "plan_review", latest_version: 2, state: "approved", version: 2 })
+    plan({
+      carries_version: null,
+      kind: "plan_review",
+      latest_version: 2,
+      state: "approved",
+      version: 2,
+    })
   );
   restore = () => {
     getArtifactBlocks.mockRestore();

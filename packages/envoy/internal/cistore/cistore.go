@@ -92,9 +92,15 @@ func (id *checkRunID) UnmarshalJSON(raw []byte) error {
 type Check struct {
 	Name       string     `json:"name,omitempty"`
 	CheckRunID checkRunID `json:"check_run_id,omitempty"`
-	URL        string     `json:"url"`
-	Status     string     `json:"status"`     // queued|in_progress|completed
-	Conclusion string     `json:"conclusion"` // success|failure|... ("" until completed)
+	// AppID keeps the posting App from the observation for a later listener to read.
+	// An earlier writer drops it, so restoring it alone must not invalidate a claim.
+	AppID string `json:"app_id,omitempty"`
+	// MergeWindow keeps a later listener's mark while the CheckRunID is unchanged.
+	// This build marks no run; keeping the field prevents its writes losing that fact.
+	MergeWindow bool   `json:"merge_window,omitempty"`
+	URL         string `json:"url"`
+	Status      string `json:"status"`     // queued|in_progress|completed
+	Conclusion  string `json:"conclusion"` // success|failure|... ("" until completed)
 	// ObservedAt orders observations of this run (completion, else start).
 	ObservedAt string `json:"observed_at"`
 }
@@ -167,6 +173,9 @@ type Status struct {
 // (claimWindow). A listener of an earlier release ignores the field and drops
 // it at its next write of the claim.
 type SettlementClaim struct {
+	// ID keeps the holder identity a later listener gives a claim, so this build's
+	// writes do not lose it while the claim stands. This build mints no claim ID.
+	ID         string `json:"id,omitempty"`
 	Hash       string `json:"hash"`
 	Generation uint64 `json:"generation"`
 	ClaimedAt  int64  `json:"claimed_at"`
@@ -190,6 +199,10 @@ type State struct {
 	EmittedCount   uint64            `json:"emitted_count"`
 	SettledEmitted bool              `json:"settled_emitted"`
 	Claim          *SettlementClaim  `json:"claim,omitempty"`
+	// SettledHash keeps the last published snapshot a later listener writes, so a
+	// settlement does not lose it to this build's writes. This build sets none;
+	// each change that re-arms the head clears it, even if the snapshot returns.
+	SettledHash string `json:"settled_hash,omitempty"`
 	// Overflowed says the listener never settles this head again, because the head is past what it
 	// can publish: a check run or check suite was refused because it would take the record past
 	// maxRecordBytes or the record's settlement past maxSettlementBytes even with no commit status
@@ -676,6 +689,8 @@ func OpenWriter(conn *nats.Conn, js nats.JetStreamContext, logger *logging.Logge
 // RecordRuns folds every check run of one head into the head's record in one compare-and-swap
 // (recordRuns), and reports whether that changed it: runs the record already holds, or ones its own
 // rules refuse as older, change nothing and are no news for a caller counting what a pass did.
+// Restoring only a dropped AppID writes the record and reports a change without re-arming the
+// head or changing its quiet period.
 // The runs land together or none of them does, so a write that fails never leaves the record
 // holding some of a head's finished runs without the rest.
 func (w *Writer) RecordRuns(ctx context.Context, observations []contracts.CIObservation) (bool, error) {
@@ -1173,14 +1188,18 @@ func (s *Store) recordRuns(ctx context.Context, observations []contracts.CIObser
 // applyCheckRun folds one check run into st and reports whether that changed it. A run older than
 // the one st holds of its name (checkRunIDIsOlder), and an observation of the same run that may
 // not replace the held one (observationMayReplace, which ranks a finished run over a running or
-// queued one), change nothing, and neither does one st already holds. A change stamps the record's
-// LastEventAt on the store's clock.
+// queued one), change nothing, and neither does one st already holds. A run keeps its MergeWindow
+// mark only at the same CheckRunID. A change re-arms the head, clears SettledHash and stamps
+// LastEventAt on the store's clock, except when only AppID changed: an earlier writer drops it
+// at each write, and a run's App is no new fact of the head's CI, so restoring it must neither
+// take a claim away nor restart the quiet period.
 func (s *Store) applyCheckRun(st *State, observation contracts.CIObservation) bool {
 	if st.Checks == nil {
 		st.Checks = map[string]Check{}
 	}
 	key := observation.CheckName
-	if current, ok := st.Checks[key]; ok {
+	current, held := st.Checks[key]
+	if held {
 		if checkRunIDIsOlder(observation.CheckRunID, uint64(current.CheckRunID)) ||
 			(observation.CheckRunID == uint64(current.CheckRunID) && !observationMayReplace(observation.ObservedAt, current.ObservedAt, observation.Status, current.Status)) {
 			return false
@@ -1189,16 +1208,29 @@ func (s *Store) applyCheckRun(st *State, observation contracts.CIObservation) bo
 	next := Check{
 		Name:       observation.CheckName,
 		CheckRunID: checkRunID(observation.CheckRunID),
+		AppID:      observation.AppID,
 		URL:        observation.URL,
 		Status:     observation.Status,
 		Conclusion: observation.Conclusion,
 		ObservedAt: observation.ObservedAt,
 	}
-	if current, ok := st.Checks[key]; ok && current == next {
-		return false
+	if held {
+		if current.CheckRunID == next.CheckRunID {
+			next.MergeWindow = current.MergeWindow
+		}
+		if current == next {
+			return false
+		}
+		withApp := current
+		withApp.AppID = next.AppID
+		if withApp == next {
+			st.Checks[key] = next
+			return true
+		}
 	}
 	st.Checks[key] = next
 	rearm(st)
+	st.SettledHash = ""
 	st.LastEventAt = s.clock.Now().UnixMilli()
 	return true
 }
@@ -1218,6 +1250,7 @@ func (s *Store) RecordSuite(ctx context.Context, observation contracts.CIObserva
 // commit status in the same state does (recordStatus): the snapshot (Hash) leaves that fact out,
 // and a listener of the release before writes the record without it, so a Dispatch writing it
 // back after each such write must not re-arm a head that listener has claimed or settled.
+// Every other change re-arms the head, clears SettledHash and restarts the quiet period.
 //
 // A workflow run waiting for a person to approve it (awaitsApproval), from either source, is
 // written with the status waiting (approvalWaitStatus), its conclusion action_required and
@@ -1259,6 +1292,7 @@ func (s *Store) recordSuite(ctx context.Context, observation contracts.CIObserva
 		}
 		st.Suites[observation.SuiteID] = next
 		rearm(st)
+		st.SettledHash = ""
 		st.LastEventAt = s.clock.Now().UnixMilli()
 		return true
 	}))
@@ -1267,12 +1301,12 @@ func (s *Store) recordSuite(ctx context.Context, observation contracts.CIObserva
 // recordStatus folds one commit status into the head's record and reports whether that changed
 // it. The record keeps the newest status of each context by GitHub's created_at (statusMayReplace),
 // so an older status than the kept one changes nothing. A new context, or a newer status in
-// another state, re-arms a settled head and restarts its quiet period, as a late check run does,
-// so the head settles again and that settlement names it. A newer status in the same state is
-// recorded, its time, link and description replacing the kept ones, and moves neither the
-// snapshot (Hash) nor the quiet period, so no settlement follows it. At the record's bounds a
-// status gives way and is not recorded (write). A status with no context, or in a state the record
-// does not keep (contracts.TerminalStatusState), is refused before anything is read.
+// another state, re-arms a settled head, clears SettledHash and restarts its quiet period, as a
+// late check run does, so the head settles again and that settlement names it. A newer status in
+// the same state is recorded, its time, link and description replacing the kept ones, and moves
+// neither the snapshot (Hash) nor the quiet period, so no settlement follows it. At the record's
+// bounds a status gives way and is not recorded (write). A status with no context, or in a state
+// the record does not keep (contracts.TerminalStatusState), is refused before anything is read.
 func (s *Store) recordStatus(ctx context.Context, observation contracts.StatusObservation) (bool, error) {
 	if observation.Context == "" || !contracts.TerminalStatusState(observation.State) {
 		return false, fmt.Errorf("cistore: commit status %q in state %q not recorded: the record keeps a status in success, failure or error alone",
@@ -1305,6 +1339,7 @@ func (s *Store) recordStatus(ctx context.Context, observation contracts.StatusOb
 		st.Statuses[name] = next
 		if !held || current.State != next.State {
 			rearm(st)
+			st.SettledHash = ""
 			st.LastEventAt = now
 		}
 		return true

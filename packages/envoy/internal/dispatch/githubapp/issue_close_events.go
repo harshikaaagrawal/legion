@@ -45,7 +45,7 @@ func (c *Client) NewestIssueCloseEventSince(ctx context.Context, token, owner, r
 		}
 		return body, header.Get("Link"), nil
 	}
-	initial := c.base + repoPath(owner, repo) + "/issues/" + strconv.Itoa(number) + "/events?per_page=100"
+	initial := c.base + RepoPath(owner, repo) + "/issues/" + strconv.Itoa(number) + "/events?per_page=100"
 	body, links, err := readPage(initial)
 	if err != nil {
 		return IssueEvent{}, false, err

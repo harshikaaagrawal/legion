@@ -1,0 +1,17 @@
+kind: Added
+body: |-
+  `POST /api/v2/issues/{key}/status-writes`, and the same route at `/api/v1`, is a marked status
+  write: the status write of `PATCH /api/v2/issues/{key}`, fenced at its `expected_sequence`, with
+  a UUID of the caller's own, `write_id`, that the write stores on its own `issue.updated` (or
+  `issue.closed`) and on no other event, so the Legion daemon tells its own write's event from any
+  other. The body is `{status, expected_sequence, write_id, actor}`; a body without `status`,
+  `expected_sequence` or a UUID `write_id` is `400 STATUS_WRITE_INPUT` and writes nothing. Dispatch
+  stores a given `write_id` on at most one event: a write whose `write_id` an event already carries,
+  on that issue or another, is `409 WRITE_ID_TAKEN` and writes no event, which the new table
+  `event_write_ids` holds (migration `20261207134734_event_write_ids`; rolling back past it is an
+  image rollback alone). The answer, every other refusal and the project check are the `PATCH`'s
+  own, and the route takes an `Idempotency-Key` as the `PATCH` does. An `issue.*` event carries
+  `write_id` only when that write made it.
+time: 2026-12-07T05:03:20Z
+custom:
+  Issue: marked-status-write

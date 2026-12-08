@@ -10,11 +10,13 @@ package ompsessions
 // READ ONLY, which set the transaction's isolation level and access mode; application_name, so the
 // server's log names each later statement of the transaction, a refused one included; exit_on_error,
 // so a refusal later in the transaction ends no backend; the three timeouts; the search_path pin,
-// restrict_nonsystem_relation_kind and row_security off; every other SET LOCAL entry in the list's
-// order; on PostgreSQL 17 and later, a stop of the timer that a left transaction_timeout started at
-// BEGIN, since a new value stops a running timer only at 0; and last the set_config statement, which
-// sets each entry some supported server lacks to its reset value where the server has it, as SET
-// LOCAL … TO DEFAULT would, and sets nothing where it does not. Each value ends with the transaction.
+// restrict_nonsystem_relation_kind and row_security off; on PostgreSQL 17 and later, a stop of the
+// timer that a left transaction_timeout started at BEGIN, since a new value stops a running timer only
+// at 0, right after those pins, so that timer runs through BEGIN and the eight statements of the head
+// alone, not through the resets that follow; every other SET LOCAL entry in the list's order; and last
+// the set_config statement, which sets each entry some supported server lacks to its reset value where
+// the server has it, as SET LOCAL … TO DEFAULT would, and sets nothing where it does not. Each value
+// ends with the transaction.
 // It is plain SQL in one raw string literal, one statement on each line, so a reader copies it from
 // this file and sends it with psql -c as it stands (TestTheOpeningsArePlainSQLThatPsqlSendsAsTheyStand).
 const OpenRead = `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY;
@@ -26,6 +28,7 @@ SET LOCAL idle_in_transaction_session_timeout TO DEFAULT;
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL restrict_nonsystem_relation_kind = 'view, foreign-table';
 SET LOCAL row_security = off;
+SELECT pg_catalog.set_config(s.name, '0', true) FROM pg_catalog.pg_settings s WHERE s.name = 'transaction_timeout';
 SET LOCAL array_nulls TO DEFAULT;
 SET LOCAL backend_flush_after TO DEFAULT;
 SET LOCAL client_encoding = 'UTF8';
@@ -101,7 +104,6 @@ SET LOCAL temp_tablespaces TO DEFAULT;
 SET LOCAL transform_null_equals TO DEFAULT;
 SET LOCAL work_mem TO DEFAULT;
 SET LOCAL role TO DEFAULT;
-SELECT pg_catalog.set_config(s.name, '0', true) FROM pg_catalog.pg_settings s WHERE s.name = 'transaction_timeout';
 SELECT pg_catalog.set_config(s.name, s.reset_val, true) FROM pg_catalog.pg_settings s WHERE s.name IN ('cloudsql_session_read_only', 'google_db_advisor.ai_rewritten_query_return_count', 'google_db_advisor.debug_option', 'google_db_advisor.enable_ai_perfagent_advice', 'google_db_advisor.enable_ai_tune_sql', 'google_db_advisor.enable_llm_call_in_background_job', 'google_db_advisor.enable_workload_capture', 'google_db_advisor.flash_llm_model_id', 'google_db_advisor.llm_model_id', 'google_db_advisor.max_index_width', 'google_db_advisor.max_num_cached_query_costs', 'google_db_advisor.max_num_indexable_columns', 'google_db_advisor.max_statement_length', 'google_db_advisor.max_storage_size_in_mb', 'google_db_advisor.min_workload_cost_saving_ratio', 'google_db_advisor.recommendation_max_time_in_seconds', 'google_db_advisor.recommend_indexes_on_partitions', 'google_db_advisor.reset_query_rewrite_stats', 'google_db_advisor.test_hook', 'google_db_advisor.top_k_slowest_statements', 'google_db_advisor.without_cost_comparison', 'google_db_advisor.without_rewrite_rules', 'google_job_scheduler.debug_option', 'google_job_scheduler.enable_task_scheduler', 'google_job_scheduler.max_parallel_workers_per_job', 'io_combine_limit', 'transaction_timeout')`
 
 // OpenWrite is the opening message of each read-write transaction of the client, CreateTables',
@@ -119,6 +121,7 @@ SET LOCAL idle_in_transaction_session_timeout TO DEFAULT;
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL restrict_nonsystem_relation_kind = 'view, foreign-table';
 SET LOCAL row_security TO DEFAULT;
+SELECT pg_catalog.set_config(s.name, '0', true) FROM pg_catalog.pg_settings s WHERE s.name = 'transaction_timeout';
 SET LOCAL array_nulls TO DEFAULT;
 SET LOCAL backend_flush_after TO DEFAULT;
 SET LOCAL client_encoding = 'UTF8';
@@ -194,5 +197,4 @@ SET LOCAL temp_tablespaces TO DEFAULT;
 SET LOCAL transform_null_equals TO DEFAULT;
 SET LOCAL work_mem TO DEFAULT;
 SET LOCAL role TO DEFAULT;
-SELECT pg_catalog.set_config(s.name, '0', true) FROM pg_catalog.pg_settings s WHERE s.name = 'transaction_timeout';
 SELECT pg_catalog.set_config(s.name, s.reset_val, true) FROM pg_catalog.pg_settings s WHERE s.name IN ('cloudsql_session_read_only', 'google_db_advisor.ai_rewritten_query_return_count', 'google_db_advisor.debug_option', 'google_db_advisor.enable_ai_perfagent_advice', 'google_db_advisor.enable_ai_tune_sql', 'google_db_advisor.enable_llm_call_in_background_job', 'google_db_advisor.enable_workload_capture', 'google_db_advisor.flash_llm_model_id', 'google_db_advisor.llm_model_id', 'google_db_advisor.max_index_width', 'google_db_advisor.max_num_cached_query_costs', 'google_db_advisor.max_num_indexable_columns', 'google_db_advisor.max_statement_length', 'google_db_advisor.max_storage_size_in_mb', 'google_db_advisor.min_workload_cost_saving_ratio', 'google_db_advisor.recommendation_max_time_in_seconds', 'google_db_advisor.recommend_indexes_on_partitions', 'google_db_advisor.reset_query_rewrite_stats', 'google_db_advisor.test_hook', 'google_db_advisor.top_k_slowest_statements', 'google_db_advisor.without_cost_comparison', 'google_db_advisor.without_rewrite_rules', 'google_job_scheduler.debug_option', 'google_job_scheduler.enable_task_scheduler', 'google_job_scheduler.max_parallel_workers_per_job', 'io_combine_limit', 'transaction_timeout')`

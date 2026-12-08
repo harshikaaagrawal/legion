@@ -473,14 +473,15 @@ jobs:
       - name: Check every NATS server a script starts or installs is one the floor takes
         run: .github/scripts/harness-pool.sh start nats-image-test .github/scripts/bun_test_run.py scripts-e2e-lib-nats-image bun test scripts/e2e/lib/nats-image.test.ts
 
-      # The skill-scenario rig's daemon-pane.go belongs to no module (it runs with `go run -overlay`
-      # inside packages/daemon), so it is formatted here with the daemon, and so is the citation
-      # check's Go scanner, .github/scripts/ci_citations_code.go, which `go run` runs alone. The
-      # tools module (tools/), which no other job formats, is formatted here too.
+      # The skill-scenario rig's daemon-pane.go and daemon-pane_test.go belong to no module (they
+      # run with `go run -overlay` and `go test -c -overlay` inside packages/daemon), so they are
+      # formatted here with the daemon, and so is the citation check's Go scanner,
+      # .github/scripts/ci_citations_code.go, which `go run` runs alone. The tools module (tools/),
+      # which no other job formats, is formatted here too.
       - name: Check the Go daemon's formatting
         run: |
           pooled_gofmt() {
-            unformatted=$(gofmt -l packages/daemon packages/pi-legion/scripts/skill-scenarios/daemon-pane.go .github/scripts/ci_citations_code.go tools)
+            unformatted=$(gofmt -l packages/daemon packages/pi-legion/scripts/skill-scenarios/daemon-pane.go packages/pi-legion/scripts/skill-scenarios/daemon-pane_test.go .github/scripts/ci_citations_code.go tools)
             if [ -n "$unformatted" ]; then
               echo "::error::gofmt -l lists files that are not gofmt-formatted; run gofmt -w on them:"
               echo "$unformatted"

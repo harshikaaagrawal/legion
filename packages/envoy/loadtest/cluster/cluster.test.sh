@@ -21,7 +21,7 @@
 #
 # Asserts that: (a) every subcommand refuses a missing --namespace; (b) up refuses a commit that is
 # not 40 hex, a commit with no image (naming its newest first-parent ancestor with one), a
-# --pg-major other than the production repository's (naming both), stored-order flags it cannot
+# --pg-major other than 18 or one that differs from production's (naming both), stored-order flags it cannot
 # build a checker from (a dispatch commit the git store lacks; a dispatch tree without the
 # stored-order command and no --stored-order-source; a --stored-order-source beside a dispatch
 # tree that has the command; a source that is not 40 hex, that the git store lacks or whose tree
@@ -83,10 +83,11 @@
 # again every 3 s while it answers 503 and stops once a 503 outlasts the check's 120 s bound (41
 # sends and 40 waits of 3 s on a fake clock, none after the deadline), naming it as a listener still
 # starting or one that cannot read its issuer, makes a send that did not run again 3 s later and
-# goes on, stops once such sends outlast the bound, checks nothing at a listener that names no
-# Dispatch principal, stops before any manifest when the mint fails or answers a token of another
-# shape, refuses before the lock a loadgen that answers no oidc-mint -sub, and db-size and redeploy
-# refuse a run whose state.json holds no oidc_key before they change anything; (e) every manifest
+# goes on, stops once such sends outlast the bound, stops at a listener that names no Dispatch
+# principal, naming the setting and sending nothing, stops before any manifest when the mint fails
+# or answers a token of another shape, refuses before the lock a loadgen that answers no
+# oidc-mint -sub, and db-size and redeploy refuse a run whose state.json holds no oidc_key before
+# they change anything; (e) every manifest
 # renders with no placeholder left and every
 # image by digest, and a value of the wrong shape is refused (an issuer outside the namespace or
 # of another namespace among them, a token, redacted, and a session that is no label value); with
@@ -754,7 +755,7 @@ case $verb in
       *"drop database if exists dispatch_replay"*) rm -f "$FAKE_DIR/replay-template" ;;
       *"to_regclass('pg_catalog.pg_stat_checkpointer')"*) echo f ;;
       *pg_stat_bgwriter*) echo '{"at": "2026-10-28T12:00:00+00:00", "bgwriter": {"buffers_clean": 0, "maxwritten_clean": 0}}' ;;
-      *"select version()"*) echo 'PostgreSQL 16.4 (fake)' ;;
+      *"select version()"*) echo 'PostgreSQL 18.6 (fake)' ;;
       *"show all"*) echo 'max_connections|800|Sets the maximum number of concurrent connections.' ;;
       *"max(version)"*) echo 121 ;;
       # The seed's counts: every key of common.sh's SEED_COUNTS_SQL (FAKE_DIR/seed-counts.sql) is
@@ -938,7 +939,7 @@ cat >"$bin/gh" <<'EOF'
 # The fake gh: the production repository's two files and each commit's first parent.
 printf '%s\n' "$*" >>"$FAKE_DIR/gh.log"
 case $* in
-  *contents/dispatch/main.go*) printf 'const (\n\tdatabaseVersion = "POSTGRES_%s"\n)\n' "${FAKE_PROD_MAJOR:-16}" ;;
+  *contents/dispatch/main.go*) printf 'const (\n\tdatabaseVersion = "POSTGRES_%s"\n)\n' "${FAKE_PROD_MAJOR:-18}" ;;
   *contents/dispatch/Pulumi.prod.yaml*) printf 'config:\n  example:listenerImage: ghcr.io/cybermonklabs/legion/envoy@sha256:%064d\n' 1 ;;
   "api repos/cybermonklabs/legion/commits/"*)
     c=${2##*/}
@@ -1618,7 +1619,7 @@ logged_steps() {
   printf '%s\n' "${names[*]}"
 }
 
-up_args=(--namespace "$ns" --storage-class premium-rwo --pg-major 16 --production-repo example/deploy)
+up_args=(--namespace "$ns" --storage-class premium-rwo --pg-major 18 --production-repo example/deploy)
 # Two sessions, of the 36-character shape a session id has: the one that runs up in (e) and (hh),
 # and another one, which no pod of that run may carry.
 readonly session_id=0198c3a2-7d4e-7b61-9f0a-5c2e8d4b1a37 other_session=0198c3a2-0000-7000-8000-000000000000
@@ -1894,7 +1895,14 @@ no_create || fail "up created something before refusing a commit with no image"
 pass "up refuses a commit with no image, naming its newest first-parent ancestor with one, before creating anything"
 
 reset_fake
-run_cluster up --namespace "$ns" --storage-class premium-rwo --pg-major 18 --production-repo example/deploy --dispatch-commit "$commit_ok"
+run_cluster up --namespace "$ns" --storage-class premium-rwo --pg-major 16 --production-repo example/deploy --dispatch-commit "$commit_ok"
+((RC != 0)) || fail "up accepted --pg-major 16"
+grep -qF -- "--pg-major '16' is not 18" "$tmp/out" || fail "up's refusal does not name its only supported major"
+no_create || fail "up created something before refusing the unsupported Postgres major"
+pass "up refuses --pg-major 16 before creating anything"
+
+reset_fake
+FAKE_PROD_MAJOR=16 run_cluster up "${up_args[@]}" --dispatch-commit "$commit_ok"
 ((RC != 0)) || fail "up accepted --pg-major 18 while production runs 16"
 grep -q -- '--pg-major 18 differs from production.s Postgres 16' "$tmp/out" || fail "up's refusal does not name both majors"
 grep -q 'POSTGRES_16' "$tmp/out" || fail "up's refusal does not name production's databaseVersion"
@@ -2141,6 +2149,12 @@ for key in holder-pod holder-uid issue run started heartbeat; do
   [ -n "$(jq -r --arg k "$key" '.data[$k] // empty' "$fake/lock.json")" ] || fail "the lock has no $key"
 done
 [ "$(stat -c %a "$run_dir/state.json")" = 600 ] || fail "state.json is not mode 600"
+pg_image=ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
+jq -e --arg image "$pg_image" '.pg_major == "18" and .images.postgres == $image' "$run_dir/state.json" >/dev/null ||
+  fail "up did not record PostgreSQL 18 and its pinned pgvector-textsearch image"
+grep -qxF "          image: $pg_image" "$fake/applied.yaml" || fail "up did not apply the pinned Postgres image"
+! grep -qF '/v2/cybermonklabs/legion/ci/manifests/' "$fake/curl.log" || fail "up tried to resolve the pinned Postgres image"
+pass "up applies and records the pinned PostgreSQL 18 image without resolving it"
 grep -q 'requests .*limits' "$tmp/out" || fail "up did not print the containers' requests and limits"
 # The checker: built from the dispatch commit's own tree (no overlay), in a scratch directory of
 # the cluster root before the lock, then moved into the run directory.
@@ -3498,16 +3512,18 @@ for answer in $'{"error":"role is taken from Dispatch\'s own principal alone, an
 done
 pass "up stops when the listener answers Dispatch's role-marked send 403 or 401, after one send, naming the answer"
 
-# A listener rendered without ENVOY_DISPATCH_PRINCIPAL takes no role mark at all: nothing to check.
+# A listener rendered without ENVOY_DISPATCH_PRINCIPAL takes a send's source dispatch from no one,
+# so it refuses every send Dispatch makes: up stops, naming the setting and why, and sends nothing.
 reset_fake
 FAKE_LISTENER_NO_PRINCIPAL=1 run_cluster up "${up_args[@]}" --dispatch-commit "$commit_ok"
-((RC == 0)) || fail "up whose listener names no ENVOY_DISPATCH_PRINCIPAL exited $RC"
-grep -qF "the listener names no ENVOY_DISPATCH_PRINCIPAL, so it takes no send's role mark from anyone: Dispatch's identity is not checked" "$tmp/out" ||
-  fail "up did not say it checks no identity of a listener that names no principal"
-[ ! -e "$fake/identity-probes" ] || fail "up checked Dispatch's identity at a listener that names no principal"
+((RC == 1)) || fail "up whose listener names no ENVOY_DISPATCH_PRINCIPAL exited $RC, not 1"
+grep -qF "the listener names no ENVOY_DISPATCH_PRINCIPAL (kubectl -n $ns get deployment listener), so it takes a send's source dispatch from no one: it refuses every send Dispatch makes, and Dispatch sends no direct message through its send route (a message to a session no store of the listener knows still goes, as Dispatch publishes it itself)" "$tmp/out" ||
+  fail "up's refusal of a listener that names no principal does not name the setting and why"
+! grep -q 'the copy is up' "$tmp/out" || fail "up said the copy is up at a listener that names no principal"
+[ ! -e "$fake/identity-probes" ] || fail "up sent Dispatch's role-marked send to a listener that names no principal"
 run_cluster down --namespace "$ns"
-((RC == 0)) || fail "down after the up without a principal exited $RC"
-pass "up checks no identity at a listener that names no Dispatch principal, and says so"
+((RC == 0)) || fail "down after the up refused for no principal exited $RC"
+pass "up stops at a listener that names no Dispatch principal, naming the setting and why, and sends nothing"
 
 # A listener still starting answers 503 (its readiness passes on /healthz's "starting"): up sends
 # again 3 s later and goes on once it is taken.
@@ -4285,7 +4301,7 @@ pass "a replay types into the documents with the most agent writes in its sub-wi
     [ ! -f "$fake/sleep.log" ] || SLEEPS=$(tr '\n' ' ' <"$fake/sleep.log")
   }
   calls_after "$dial" -- psql_at postgres 'select version()'
-  { ((RC == 0)) && [ "$(cat "$tmp/retry.out")" = 'PostgreSQL 16.4 (fake)' ] && ((CALLS == 2)) && [ "$SLEEPS" = "5 " ]; } ||
+  { ((RC == 0)) && [ "$(cat "$tmp/retry.out")" = 'PostgreSQL 18.6 (fake)' ] && ((CALLS == 2)) && [ "$SLEEPS" = "5 " ]; } ||
     fail "a psql read did not retry once 5 s after a dial timeout: rc $RC, $CALLS calls, sleeps '$SLEEPS', output $(cat "$tmp/retry.out")"
   grep -qF "retrying once in 5 s" "$tmp/retry.err" || fail "the retry was not said: $(cat "$tmp/retry.err")"
   for e in 'The connection to the server 10.0.0.1:443 was refused - did you specify the right host or port?' \

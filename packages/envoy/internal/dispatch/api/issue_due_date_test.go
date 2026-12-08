@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/sjawhar/envoy/internal/dispatch/asof"
 	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/testwait"
@@ -553,6 +555,35 @@ func TestEveryRouteAnsweringAnIssueCarriesItsDueDate(t *testing.T) {
 					t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
 				}
 				assertDueDateMember(t, decodeBody[map[string]json.RawMessage](t, resp), want, "PATCH /api/v2/issues/{key}")
+			},
+		},
+		// The marked status write at /api/v1 moves the issue back to backlog and the one at /api/v2
+		// moves it to todo again, so the claims after them find the issue as the status change left
+		// it.
+		{
+			name: "POST /api/v1/issues/{key}/status-writes",
+			run: func(t *testing.T) {
+				resp := dispatchRequest(t, handler, http.MethodPost, "/api/v1/issues/"+key+"/status-writes", map[string]any{
+					"status": "backlog", "expected_sequence": readMarkedIssueState(t, database, key).lastSeq,
+					"write_id": uuid.NewString(),
+				}, "alice")
+				if resp.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+				}
+				assertDueDateMember(t, decodeBody[map[string]json.RawMessage](t, resp), want, "POST /api/v1/issues/{key}/status-writes")
+			},
+		},
+		{
+			name: "POST /api/v2/issues/{key}/status-writes",
+			run: func(t *testing.T) {
+				resp := dispatchRequest(t, handler, http.MethodPost, "/api/v2/issues/"+key+"/status-writes", map[string]any{
+					"status": "todo", "expected_sequence": readMarkedIssueState(t, database, key).lastSeq,
+					"write_id": uuid.NewString(),
+				}, "alice")
+				if resp.Code != http.StatusOK {
+					t.Fatalf("status=%d body=%s", resp.Code, resp.Body.String())
+				}
+				assertDueDateMember(t, decodeBody[map[string]json.RawMessage](t, resp), want, "POST /api/v2/issues/{key}/status-writes")
 			},
 		},
 		{

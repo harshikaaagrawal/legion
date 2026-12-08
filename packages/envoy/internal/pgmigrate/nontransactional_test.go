@@ -13,6 +13,7 @@ import (
 	"github.com/sjawhar/envoy/internal/clock/clocktest"
 	"github.com/sjawhar/envoy/internal/testpg"
 	"github.com/sjawhar/envoy/internal/testwait"
+	"github.com/sjawhar/envoy/lockwaittest"
 )
 
 func TestLoadNonTransactionalMigration(t *testing.T) {
@@ -20,6 +21,8 @@ func TestLoadNonTransactionalMigration(t *testing.T) {
 	for name, sql := range map[string]string{
 		"one index":         "create index concurrently if not exists things_kind on things (kind);",
 		"literal semicolon": "create index concurrently if not exists things_kind on things ((kind || ';')); -- ;\n",
+		"one dropped index": "drop index concurrently if exists things_kind;",
+		"a dropped index qualified by its schema, restrict written out": "drop index concurrently if exists public.things_kind restrict;",
 	} {
 		t.Run(name, func(t *testing.T) {
 			migrations, err := Load(fstest.MapFS{"migrations/0001_index.up.sql": {Data: []byte("-- pgmigrate:non-transactional\n" + sql)}}, "migrations")
@@ -82,15 +85,26 @@ func TestLoadRefusesTheNonTransactionalMarkerBelowTheFirstLine(t *testing.T) {
 	})
 }
 
+// Load refuses, naming the file, every marked statement but the two shapes, a non-unique
+// concurrent build and a concurrent drop of one index: each drop row below is a shape that can
+// hold off the table's reads (a plain drop), fails a retry (no IF EXISTS), drops what the
+// statement does not name (CASCADE), drops more than one object, drops no index, or stands beside
+// a second statement.
 func TestLoadRefusesUnsafeNonTransactionalMigrations(t *testing.T) {
 	t.Parallel()
 	for name, sql := range map[string]string{
-		"two statements":      "create index concurrently if not exists i on things (kind); select 1;",
-		"not idempotent":      "create index concurrently i on things (kind);",
-		"not concurrent":      "create index if not exists i on things (kind);",
-		"transaction control": "begin;",
-		"no statement":        "-- nothing\n",
-		"invalid SQL":         "create index concurrently if not exists",
+		"two statements":           "create index concurrently if not exists i on things (kind); select 1;",
+		"not idempotent":           "create index concurrently i on things (kind);",
+		"not concurrent":           "create index if not exists i on things (kind);",
+		"transaction control":      "begin;",
+		"no statement":             "-- nothing\n",
+		"invalid SQL":              "create index concurrently if not exists",
+		"a plain drop":             "drop index if exists things_kind;",
+		"a drop without if exists": "drop index concurrently things_kind;",
+		"a drop with cascade":      "drop index concurrently if exists things_kind cascade;",
+		"a drop of two indexes":    "drop index concurrently if exists things_kind, things_other;",
+		"a drop of a table":        "drop table if exists things;",
+		"a drop and a build":       "drop index concurrently if exists things_kind; create index concurrently if not exists i on things (kind);",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load(fstest.MapFS{"migrations/0001_index.up.sql": {Data: []byte("-- pgmigrate:non-transactional\n" + sql)}}, "migrations")
@@ -130,31 +144,41 @@ func TestLoadBuiltKeepsTheMarkerChecks(t *testing.T) {
 
 // A runner that reads its set with LoadBuilt reaches a marked migration's statement unchecked, so
 // ExecNonTransactional is what refuses the statements Load refuses (the two tests above), before
-// anything of them runs: each case's statement would build its relation, or open a transaction,
-// on the table it names, and after the refusal the relation is not there and the session is idle.
-// The control is the one statement Load admits, which the same call builds, so the check that
-// the relation is absent can see one that is there.
+// anything of them runs: each case's statement would build its relation, open a transaction, or
+// drop an index the row made, on the table it names, and after the refusal the relation it would
+// build is not there, the index it would drop still is, and the session is idle. The controls
+// are the two statements Load admits, which the same call runs, so the check that a relation is
+// absent can see one that is there, and the check that an index stands can see one dropped.
 func TestExecNonTransactionalRefusesWhatLoadRefuses(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, sql string
-		// relations are the relations the statement would make if it ran.
-		relations []string
+		// relations are the relations the statement would make if it ran, and dropped the
+		// indexes it would drop, which the row makes first.
+		relations, dropped []string
 	}{
-		{"two statements", "create index concurrently if not exists things_kind on things (kind); create table leaked (id integer);", []string{"things_kind", "leaked"}},
-		{"not idempotent", "create index concurrently things_kind on things (kind);", []string{"things_kind"}},
-		{"not concurrent", "create index if not exists things_kind on things (kind);", []string{"things_kind"}},
-		{"unique", "create unique index concurrently if not exists things_kind on things (kind);", []string{"things_kind"}},
-		{"not an index", "create table leaked (id integer);", []string{"leaked"}},
-		{"transaction control", "begin;", nil},
-		{"no statement", "-- nothing\n", nil},
-		{"invalid SQL", "create index concurrently if not exists", nil},
+		{"two statements", "create index concurrently if not exists things_kind on things (kind); create table leaked (id integer);", []string{"things_kind", "leaked"}, nil},
+		{"not idempotent", "create index concurrently things_kind on things (kind);", []string{"things_kind"}, nil},
+		{"not concurrent", "create index if not exists things_kind on things (kind);", []string{"things_kind"}, nil},
+		{"unique", "create unique index concurrently if not exists things_kind on things (kind);", []string{"things_kind"}, nil},
+		{"not an index", "create table leaked (id integer);", []string{"leaked"}, nil},
+		{"transaction control", "begin;", nil, nil},
+		{"no statement", "-- nothing\n", nil, nil},
+		{"invalid SQL", "create index concurrently if not exists", nil, nil},
+		{"a plain drop", "drop index things_kind;", nil, []string{"things_kind"}},
+		{"a drop with cascade", "drop index concurrently if exists things_kind cascade;", nil, []string{"things_kind"}},
+		{"a drop of two indexes", "drop index concurrently if exists things_kind, things_other;", nil, []string{"things_kind", "things_other"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			conn := connect(t, ctx, testpg.URL(t))
 			if _, err := conn.Exec(ctx, "create table things (kind text)"); err != nil {
 				t.Fatal(err)
+			}
+			for _, name := range tc.dropped {
+				if _, err := conn.Exec(ctx, "create index "+name+" on things (kind)"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			migration := Migration{Name: "0001_index.up.sql", SQL: tc.sql, NonTransactional: true}
 			err := ExecNonTransactional(ctx, conn, migration, nil)
@@ -166,12 +190,17 @@ func TestExecNonTransactionalRefusesWhatLoadRefuses(t *testing.T) {
 					t.Errorf("after the refusal %s is %+v, want no relation of that name: the statement ran", name, got)
 				}
 			}
+			for _, name := range tc.dropped {
+				if got := indexState(t, ctx, conn, name); got != (relation{OID: got.OID, Index: true, Valid: true, Table: "things"}) || got.OID == 0 {
+					t.Errorf("after the refusal %s is %+v, want the valid index on things the row made: the statement ran", name, got)
+				}
+			}
 			if status := conn.PgConn().TxStatus(); status != 'I' {
 				t.Errorf("after the refusal the session's transaction status is %q, want idle", status)
 			}
 		})
 	}
-	t.Run("control: the statement Load admits is built", func(t *testing.T) {
+	t.Run("control: the build Load admits is built", func(t *testing.T) {
 		ctx := context.Background()
 		conn := connect(t, ctx, testpg.URL(t))
 		if _, err := conn.Exec(ctx, "create table things (kind text)"); err != nil {
@@ -182,6 +211,19 @@ func TestExecNonTransactionalRefusesWhatLoadRefuses(t *testing.T) {
 		}
 		if got := indexState(t, ctx, conn, "things_kind"); !got.Index || !got.Valid {
 			t.Fatalf("things_kind = %+v, want a valid index", got)
+		}
+	})
+	t.Run("control: the drop Load admits drops", func(t *testing.T) {
+		ctx := context.Background()
+		conn := connect(t, ctx, testpg.URL(t))
+		if _, err := conn.Exec(ctx, "create table things (kind text); create index things_kind on things (kind)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ExecNonTransactional(ctx, conn, dropMigration(), nil); err != nil {
+			t.Fatalf("ExecNonTransactional = %v, want the index dropped", err)
+		}
+		if got := indexState(t, ctx, conn, "things_kind"); got != (relation{}) {
+			t.Fatalf("things_kind = %+v, want no relation of that name", got)
 		}
 	})
 }
@@ -370,6 +412,11 @@ func indexState(t *testing.T, ctx context.Context, conn *pgx.Conn, name string) 
 
 func indexMigration() Migration {
 	return Migration{Name: "0001_index.up.sql", SQL: "create index concurrently if not exists things_kind on things (kind)", NonTransactional: true}
+}
+
+// dropMigration is the marked concurrent drop of things_kind, the index indexMigration builds.
+func dropMigration() Migration {
+	return Migration{Name: "0002_drop.up.sql", SQL: "drop index concurrently if exists things_kind", NonTransactional: true}
 }
 
 // leaveInvalidIndex leaves a real INVALID index of the given name on the given table, the way a
@@ -737,17 +784,291 @@ func TestExecNonTransactionalReportsADropTimeoutAsALockTimeoutError(t *testing.T
 	}
 }
 
-// concurrentIndex (called by Load) and concurrentIndexOf (called by Census on already-parsed
-// statements) must preserve every refusal's exact error text and precedence: syntax errors wrap the
-// parser diagnostic; empty or multi-statement files fail the single-statement check; non-IndexStmt
-// statements fail the statement-kind check; UNIQUE is refused before the CONCURRENTLY / IF NOT
-// EXISTS checks, keeping the parsed indexStatement fields on post-read refusals; and a parser panic
-// maps through concurrentIndexParseError to the panic refusal.
+// ExecNonTransactional runs a marked concurrent drop under the settings it runs a build under and
+// gives the session each of them back. The session sets search_path to x, which holds no
+// things_kind, so a drop that resolved its name under the session's search_path would drop
+// nothing: the index is gone only because the drop ran under the search_path that RESET gives
+// (resetSettings). A drop builds nothing, so the session's maintenance_work_mem and
+// max_parallel_maintenance_workers are its own on return as well. The second run is the retry
+// after a version record that failed: IF EXISTS finds no index of that name, so it drops nothing
+// and returns nil, and things_other, the table's other index, stands through both runs.
+func TestExecNonTransactionalDropsAnIndexAndRestoresTheSession(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn := connect(t, ctx, testpg.URL(t))
+	if _, err := conn.Exec(ctx, `create table things (kind text, other text);
+		create index things_kind on things (kind); create index things_other on things (other);
+		create schema x;
+		set lock_timeout = '123ms'; set standard_conforming_strings = off; set backslash_quote = off; set client_encoding = 'SJIS';
+		set maintenance_work_mem = '7MB'; set max_parallel_maintenance_workers = 3; set search_path = x`); err != nil {
+		t.Fatal(err)
+	}
+	other := indexState(t, ctx, conn, "things_other")
+	for _, run := range []string{"the drop", "the drop again, once the index is gone"} {
+		if err := ExecNonTransactional(ctx, conn, dropMigration(), nil); err != nil {
+			t.Fatalf("%s: ExecNonTransactional = %v, want nil", run, err)
+		}
+		if got := indexState(t, ctx, conn, "things_kind"); got != (relation{}) {
+			t.Errorf("after %s things_kind is %+v, want no relation of that name", run, got)
+		}
+		if got := indexState(t, ctx, conn, "things_other"); got.OID == 0 || got != other {
+			t.Errorf("after %s things_other is %+v, want it untouched (%+v)", run, got, other)
+		}
+		for _, restored := range []setting{
+			{"lock_timeout", "123ms"},
+			{"standard_conforming_strings", "off"},
+			{"backslash_quote", "off"},
+			{"client_encoding", "SJIS"},
+			{"maintenance_work_mem", "7MB"},
+			{"max_parallel_maintenance_workers", "3"},
+			{"search_path", "x"},
+		} {
+			var value string
+			if err := conn.QueryRow(ctx, "select current_setting($1)", restored.name).Scan(&value); err != nil || value != restored.value {
+				t.Errorf("after %s %s = %q, %v; want %q, as the session set it", run, restored.name, value, err, restored.value)
+			}
+		}
+	}
+}
+
+// A concurrent drop marks its index INVALID, and commits that, before it waits for the
+// transactions that hold a lock on its table. One that gives up in that wait leaves the index
+// standing, INVALID, and the next attempt's drop, the same statement, finishes it. The holder's
+// transaction has read things, as a request's does, so it holds ACCESS SHARE on the table, and the
+// drop waits for it. The first attempt runs under a Locking whose Timeout is 30 s and whose
+// IndexBuildTimeout is 300 ms, while the session's own lock_timeout is 0, no bound at all. The
+// drop must give the wait up well before 30 s, a third of it at most: only the IndexBuildTimeout
+// that ExecNonTransactional sets for the drop ends the wait there, so a drop that waited under
+// Timeout, the bound PinSession sets first, takes 30 s and fails. The error is a
+// *LockTimeoutError naming the IndexBuildTimeout, which RetryLockTimeouts tries again. The second
+// attempt runs once the holder has ended. Both run on a fake clock the row never moves, so the
+// lock watch never dials the row's database.
+func TestExecNonTransactionalFinishesAConcurrentDropThatTimedOut(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	url := testpg.URL(t)
+	conn := connect(t, ctx, url)
+	if _, err := conn.Exec(ctx, "create table things (kind text); create index things_kind on things (kind); set lock_timeout = 0"); err != nil {
+		t.Fatal(err)
+	}
+	holder := connect(t, ctx, url)
+	tx, err := holder.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(ctx, "select count(*) from things"); err != nil {
+		t.Fatal(err)
+	}
+	fake := clocktest.New(time.Unix(0, 0).UTC())
+	short := Locking{Timeout: 30 * time.Second, IndexBuildTimeout: 300 * time.Millisecond, Clock: fake}
+	started := time.Now()
+	err = short.ExecNonTransactional(ctx, conn, dropMigration(), nil)
+	waited := time.Since(started)
+	var timedOut *LockTimeoutError
+	if !errors.As(err, &timedOut) || timedOut.Timeout != short.IndexBuildTimeout {
+		t.Fatalf("ExecNonTransactional = %v, want a *LockTimeoutError whose Timeout is %v, the Locking's IndexBuildTimeout", err, short.IndexBuildTimeout)
+	}
+	if waited >= short.Timeout/3 {
+		t.Fatalf("the drop gave up after %v, want well before the Locking's Timeout of %v: it waited under Timeout, not under the IndexBuildTimeout of %v", waited, short.Timeout, short.IndexBuildTimeout)
+	}
+	if want := "(the concurrent drop's 300ms)"; !timedOut.Drop || !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q, Drop %t, does not name the drop's bound as %q", err, timedOut.Drop, want)
+	}
+	left := indexState(t, ctx, conn, "things_kind")
+	if want := (relation{OID: left.OID, Index: true, Table: "things"}); left.OID == 0 || left != want {
+		t.Fatalf("after the timed-out drop things_kind = %+v, want the INVALID index on things it left", left)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Locking{Clock: fake}).ExecNonTransactional(ctx, conn, dropMigration(), nil); err != nil {
+		t.Fatalf("the next attempt: ExecNonTransactional = %v, want nil", err)
+	}
+	if got := indexState(t, ctx, conn, "things_kind"); got != (relation{}) {
+		t.Fatalf("after the next attempt things_kind = %+v, want no relation of that name", got)
+	}
+}
+
+// A marked concurrent drop waits for every transaction that holds a lock on its table, as a
+// request's transaction that has read the table does, and holds off no new read while it waits:
+// it holds SHARE UPDATE EXCLUSIVE on the table, which a read's ACCESS SHARE does not conflict
+// with. Each row starts its drop while a holder's open transaction has read things, and waits
+// until pg_blocking_pids says the drop waits behind the holder. Then a third session reads things,
+// and the row reads whichever comes first: the read ends, or pg_locks shows it waiting on a lock
+// (lockwaittest.Waiting). The concurrent drop, run by ExecNonTransactional, lets the read end
+// while the drop still waits. The control is a plain drop index, which asks ACCESS EXCLUSIVE on
+// the table: the read queues behind that request, which waits behind the holder. Then the holder
+// ends, and each drop finishes and leaves no index of its name. The Locking's clock is a fake the
+// row never moves, so the lock watch never dials the row's database.
+func TestAConcurrentDropHoldsOffNoReadOfItsTable(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		drop func(ctx context.Context, conn *pgx.Conn) error
+		// readWaits says the third session's read waits behind the drop.
+		readWaits bool
+	}{
+		{"a marked concurrent drop", func(ctx context.Context, conn *pgx.Conn) error {
+			return Locking{Clock: clocktest.New(time.Unix(0, 0).UTC())}.ExecNonTransactional(ctx, conn, dropMigration(), nil)
+		}, false},
+		{"control: a plain drop index", func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "drop index things_kind")
+			return err
+		}, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			url := testpg.URL(t)
+			conn := connect(t, ctx, url)
+			if _, err := conn.Exec(ctx, "create table things (kind text); insert into things values ('a'); create index things_kind on things (kind)"); err != nil {
+				t.Fatal(err)
+			}
+			watcher := connect(t, ctx, url)
+			holder := connect(t, ctx, url)
+			tx, err := holder.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { tx.Rollback(context.Background()) })
+			if _, err := tx.Exec(ctx, "select count(*) from things"); err != nil {
+				t.Fatal(err)
+			}
+			holderPID, dropPID := holder.PgConn().PID(), conn.PgConn().PID()
+			dropped := make(chan error, 1)
+			go func() { dropped <- row.drop(ctx, conn) }()
+			testwait.Until(t, "the drop to wait behind the holder's read of things", func() (struct{}, bool) {
+				select {
+				case err := <-dropped:
+					t.Fatalf("the drop ended (%v) before it waited behind the holder's read of things", err)
+				default:
+				}
+				var waits bool
+				if err := watcher.QueryRow(ctx, "select $2::int = any(pg_blocking_pids($1))", dropPID, holderPID).Scan(&waits); err != nil {
+					t.Fatalf("read whether the drop waits behind the holder: %v", err)
+				}
+				return struct{}{}, waits
+			})
+
+			reader := connect(t, ctx, url)
+			readerPID := reader.PgConn().PID()
+			read := make(chan error, 1)
+			go func() {
+				_, err := reader.Exec(ctx, "select count(*) from things")
+				read <- err
+			}()
+			ended := testwait.Until(t, "the third session's read of things to end or to wait on a lock", func() (bool, bool) {
+				select {
+				case err := <-read:
+					if err != nil {
+						t.Fatalf("the third session's read of things: %v", err)
+					}
+					return true, true
+				default:
+				}
+				var waits bool
+				if err := watcher.QueryRow(ctx, `select exists (select 1 from pg_stat_activity where pid = $1 and `+lockwaittest.Waiting+`)`, readerPID).Scan(&waits); err != nil {
+					t.Fatalf("read whether the third session's read waits: %v", err)
+				}
+				return false, waits
+			})
+			var dropWaits, readBehindDrop bool
+			if err := watcher.QueryRow(ctx, "select $2::int = any(pg_blocking_pids($1)), $4::int = any(pg_blocking_pids($3))",
+				dropPID, holderPID, readerPID, dropPID).Scan(&dropWaits, &readBehindDrop); err != nil {
+				t.Fatalf("read what the drop and the read wait behind: %v", err)
+			}
+			switch {
+			case !dropWaits:
+				t.Errorf("the drop (backend %d) no longer waits behind the holder (backend %d) once the read ended or queued, so the read did not overlap the drop's wait", dropPID, holderPID)
+			case row.readWaits && (ended || !readBehindDrop):
+				t.Errorf("the read (backend %d) ended %t and waits behind the drop (backend %d) %t, want it queued behind the plain drop's ACCESS EXCLUSIVE request", readerPID, ended, dropPID, readBehindDrop)
+			case !row.readWaits && !ended:
+				t.Errorf("the read (backend %d) waits on a lock while the concurrent drop (backend %d) waits behind the holder, behind the drop %t: the drop holds off a read of its table", readerPID, dropPID, readBehindDrop)
+			}
+
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := testwait.Receive(t, "the drop to end once the holder ended", dropped); err != nil {
+				t.Fatalf("the drop: %v", err)
+			}
+			if !ended {
+				if err := testwait.Receive(t, "the third session's read to end once the drop ended", read); err != nil {
+					t.Errorf("the third session's read of things: %v", err)
+				}
+			}
+			if got := indexState(t, ctx, watcher, "things_kind"); got != (relation{}) {
+				t.Errorf("after the drop things_kind = %+v, want no relation of that name", got)
+			}
+		})
+	}
+}
+
+// A marked concurrent drop of an index on a table above the census limit is admitted, as the
+// catalog-only drop index (catalogOnlyDrop) that reads no row of the table, and not as the
+// concurrent build's exception (ConcurrentIndex). The census runs with the limit at one byte, so
+// big, the table behind big_pad, is above it. The census judges the lock holders of big against
+// the index build's bound, five minutes, the one ExecNonTransactional runs the drop under, and
+// takes no first lock for it (firstLockTables); the control is the same drop unmarked, a plain
+// drop index in the runner's transaction, whose holders of big are judged against the two
+// seconds of the first lock the runner takes on big.
+func TestCensusAdmitsAMarkedConcurrentDropAboveTheTableLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn := catalogOnlyDatabase(t, ctx, 1)
+	const marked = "-- pgmigrate:non-transactional\ndrop index concurrently if exists big_pad"
+	entry := censusOf(t, ctx, conn, []string{marked})[0]
+	if len(entry.Refusals) != 0 || entry.TableSizeExemption != "drop index" || entry.ConcurrentIndex {
+		t.Fatalf("%s: refusals %q, exemption %q, concurrent index %v; want no refusal, exempt as drop index, and not a concurrent build", entry.Migration.Name, entry.Refusals, entry.TableSizeExemption, entry.ConcurrentIndex)
+	}
+	if _, ok := tableNamed(entry, "big"); !ok || !sizesATableAboveTheLimit(entry) {
+		t.Fatalf("%s sized no big above the limit, so the admission proved nothing: %+v", entry.Migration.Name, entry.Tables)
+	}
+
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var bigOID uint32
+	if err := tx.QueryRow(ctx, "select 'big'::regclass::oid").Scan(&bigOID); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		sql       string
+		setting   string
+		firstLock bool
+	}{
+		{marked, "300000ms", false},
+		{"drop index big_pad", "2000ms", true},
+	} {
+		migration := Migration{Version: 2, Name: "0002_row.up.sql", SQL: row.sql, NonTransactional: nonTransactionalHeader(row.sql)}
+		code := readMigration(row.sql).code
+		bounds, err := (Locking{}).lockBoundsOf(ctx, tx, &MigrationCensus{Migration: migration}, code, matchedTouches(code), nil)
+		if err != nil {
+			t.Fatalf("lockBoundsOf(%q): %v", row.sql, err)
+		}
+		if bound := bounds.forTable(bigOID); bound.setting != row.setting || bound.ofFirstLock != row.firstLock {
+			t.Errorf("the holders of big under %q are judged against %+v, want lock_timeout %s, of the first lock %t", row.sql, bound, row.setting, row.firstLock)
+		}
+	}
+}
+
+// concurrentIndex (called by Load and ExecNonTransactional) and concurrentIndexOf (called by
+// Census on already-parsed statements) must preserve every refusal's exact error text and
+// precedence: syntax errors wrap the parser diagnostic; empty or multi-statement files fail the
+// single-statement check, and statements that are neither an IndexStmt nor a DropStmt fail the
+// statement-kind check, each naming both admitted shapes; UNIQUE is refused before the
+// CONCURRENTLY / IF NOT EXISTS checks, keeping the parsed indexStatement fields on post-read
+// refusals; a drop of anything but one index, a drop with CASCADE and a drop without CONCURRENTLY
+// or IF EXISTS are each refused naming the drop's shape; and a parser panic maps through
+// concurrentIndexParseError to the panic refusal.
 func TestConcurrentIndexKeepsEachRefusal(t *testing.T) {
 	t.Parallel()
 
 	const marker = "-- pgmigrate:non-transactional\n"
-	makeIndex := func(name string, concurrent, ifNotExists, unique bool, schema, rel string) indexStatement {
+	makeIndex := func(name string, concurrent, ifNotExists, unique bool, schema, rel string) concurrentStatement {
 		idx := indexStatement{
 			Idxname:     name,
 			Concurrent:  concurrent,
@@ -756,14 +1077,24 @@ func TestConcurrentIndexKeepsEachRefusal(t *testing.T) {
 		}
 		idx.Relation.Schemaname = schema
 		idx.Relation.Relname = rel
-		return idx
+		return concurrentStatement{Build: idx}
 	}
+	const (
+		count       = "non-transactional migration must contain exactly one statement, CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+		kind        = "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+		buildFlags  = "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS"
+		dropFlags   = "non-transactional migration must be DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+		dropKind    = "non-transactional migration may drop nothing but an index, as DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+		dropCount   = "non-transactional migration must drop exactly one index, as DROP INDEX CONCURRENTLY IF EXISTS <one index>"
+		dropCascade = "non-transactional migration must drop with RESTRICT, the default, as DROP INDEX CONCURRENTLY IF EXISTS <one index>; CASCADE drops objects the statement does not name"
+	)
+	drop := concurrentStatement{Drop: true}
 
 	for _, tc := range []struct {
 		name      string
 		sql       string
 		syntaxErr bool
-		wantIndex indexStatement
+		want      concurrentStatement
 		wantErr   string
 	}{
 		{
@@ -778,56 +1109,52 @@ func TestConcurrentIndexKeepsEachRefusal(t *testing.T) {
 			syntaxErr: true,
 			wantErr:   "parse non-transactional migration: syntax error at end of input",
 		},
+		{name: "no statement", sql: marker + "-- only a comment\n", wantErr: count},
+		{name: "two statements", sql: marker + "create index concurrently if not exists i on t (a); select 1;", wantErr: count},
+		{name: "a drop and another statement", sql: marker + "drop index concurrently if exists i; select 1;", wantErr: count},
+		{name: "neither an IndexStmt nor a DropStmt", sql: marker + "create table t (a int)", wantErr: kind},
 		{
-			name:    "no statement",
-			sql:     marker + "-- only a comment\n",
-			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement",
+			name:    "unique index refused before concurrently",
+			sql:     marker + "create unique index if not exists i on t (a)",
+			want:    makeIndex("i", false, true, true, "", "t"),
+			wantErr: "non-transactional migration must create a non-unique index; UNIQUE builds cannot bypass the census size limit",
 		},
 		{
-			name:    "two statements",
-			sql:     marker + "create index concurrently if not exists i on t (a); select 1;",
-			wantErr: "non-transactional migration must contain exactly one CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS statement",
+			name:    "without concurrently",
+			sql:     marker + "create index if not exists i on t (a)",
+			want:    makeIndex("i", false, true, false, "", "t"),
+			wantErr: buildFlags,
 		},
 		{
-			name:    "not an IndexStmt",
-			sql:     marker + "create table t (a int)",
-			wantErr: "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS or DROP INDEX CONCURRENTLY IF EXISTS",
+			name:    "without if not exists",
+			sql:     marker + "create index concurrently i on t (a)",
+			want:    makeIndex("i", true, false, false, "", "t"),
+			wantErr: buildFlags,
 		},
 		{
-			name:      "unique index refused before concurrently",
-			sql:       marker + "create unique index if not exists i on t (a)",
-			wantIndex: makeIndex("i", false, true, true, "", "t"),
-			wantErr:   "non-transactional migration must create a non-unique index; UNIQUE builds cannot bypass the census size limit",
+			name: "admitted build",
+			sql:  marker + "create index concurrently if not exists idx_t_a on s.t (a)",
+			want: makeIndex("idx_t_a", true, true, false, "s", "t"),
 		},
-		{
-			name:      "without concurrently",
-			sql:       marker + "create index if not exists i on t (a)",
-			wantIndex: makeIndex("i", false, true, false, "", "t"),
-			wantErr:   "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS",
-		},
-		{
-			name:      "without if not exists",
-			sql:       marker + "create index concurrently i on t (a)",
-			wantIndex: makeIndex("i", true, false, false, "", "t"),
-			wantErr:   "non-transactional migration must be CREATE INDEX CONCURRENTLY IF NOT EXISTS",
-		},
-		{
-			name:      "admitted build",
-			sql:       marker + "create index concurrently if not exists idx_t_a on s.t (a)",
-			wantIndex: makeIndex("idx_t_a", true, true, false, "s", "t"),
-		},
+		{name: "a drop of a table", sql: marker + "drop table if exists t", want: drop, wantErr: dropKind},
+		{name: "a drop of two indexes", sql: marker + "drop index concurrently if exists i, j", want: drop, wantErr: dropCount},
+		{name: "a drop with cascade", sql: marker + "drop index concurrently if exists i cascade", want: drop, wantErr: dropCascade},
+		{name: "a drop without concurrently", sql: marker + "drop index if exists i", want: drop, wantErr: dropFlags},
+		{name: "a drop without if exists", sql: marker + "drop index concurrently i", want: drop, wantErr: dropFlags},
+		{name: "admitted drop", sql: marker + "drop index concurrently if exists s.i", want: drop},
+		{name: "admitted drop with restrict written out", sql: marker + "drop index concurrently if exists i restrict", want: drop},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gotIdx, err := concurrentIndex(tc.sql)
+			got, err := concurrentIndex(tc.sql)
 			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("concurrentIndex = %+v, %v; want nil error", gotIdx, err)
+					t.Fatalf("concurrentIndex = %+v, %v; want nil error", got, err)
 				}
 			} else if err == nil || err.Error() != tc.wantErr {
 				t.Fatalf("concurrentIndex err = %v, want %q", err, tc.wantErr)
 			}
-			if gotIdx != tc.wantIndex {
-				t.Errorf("concurrentIndex index = %+v, want %+v", gotIdx, tc.wantIndex)
+			if got != tc.want {
+				t.Errorf("concurrentIndex statement = %+v, want %+v", got, tc.want)
 			}
 
 			stmts, ok := parseStatements(tc.sql)
@@ -843,9 +1170,9 @@ func TestConcurrentIndexKeepsEachRefusal(t *testing.T) {
 			if !ok {
 				t.Fatalf("parseStatements(%q) ok=false, want true", tc.sql)
 			}
-			ofIdx, ofErr := concurrentIndexOf(stmts)
-			if ofIdx != gotIdx {
-				t.Errorf("concurrentIndexOf index = %+v, concurrentIndex = %+v", ofIdx, gotIdx)
+			of, ofErr := concurrentIndexOf(stmts)
+			if of != got {
+				t.Errorf("concurrentIndexOf statement = %+v, concurrentIndex = %+v", of, got)
 			}
 			if (ofErr == nil) != (err == nil) || (ofErr != nil && ofErr.Error() != err.Error()) {
 				t.Errorf("concurrentIndexOf err = %v, concurrentIndex err = %v", ofErr, err)

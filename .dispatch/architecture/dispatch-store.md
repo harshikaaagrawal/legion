@@ -18,6 +18,14 @@ The store also holds data that the related-item check reads and writes. The chec
 
 It holds the near-copy gate's record too: one `near_copy_checks` row for each answer the gate gives an issue create, unless the create is then refused for another reason or the row cannot be written (`20261115182525_near_copy_checks`), with the outcome, the reason a check was not made, the candidates it read with their scores, the two bars and the build's commit, how long the gate's read took and the step it was in when it answered or ended (`20261125005337_near_copy_checks_read_time`; both null on older rows), and the spec of a refused create alone, which no issue holds. A refusal's row is written before its `409`, a create's row after its commit or, for a refusal whose row could not be confirmed, in the create's own transaction, where it replaces a refused row under the same id; table checks keep a refused row free of an issue and every other row free of a spec.
 
+It holds what a person's Rewrite and Define record, in tables no earlier release names.
+`ask_rewrites` and `definitions` (`20261119050006_rewrites_and_definitions`) hold the latest Rewrite of each ask, the one run of it at a time, and each person's own definitions.
+`word_questions` (`20261119050003_word_questions`) holds one done row for each Define use, the person's question about those words (`store.RecordDefineUse`), and holds no text; `store.ReaderWords` reads a person's words from it.
+Its one-row cursor `word_records_cursor` is in the same migration, and nothing at this head moves it.
+`writing_check_events` (`20261119050001_writing_check_events` and `20261119050002_writing_check_events_reader`) holds one `rewrite_requested` row for each Rewrite a person asks for, with its route, its person as the reader and its project (`store.InsertWritingCheckEvent`), written in a transaction of its own outside the request's write (`store.WithoutBeforeCommit`).
+No sweep removes its rows at this head.
+None of them takes a lease, so the lease pool's count is unchanged.
+
 It holds the search record too, in two tables (`20261130120654_search_records`).
 `search_records` holds one row for each search Dispatch's search handles (`runSearch`), from the three search routes and from the answerer: the search's source, caller and client, its words (their first 1,000 UTF-16 units, with `words_cut` where they were longer), filters and page, its statement's shape, why it fell back to keywords, the vector set that answered, each step's time and outcome, its status and its pipeline version, and its ranked results as two parallel arrays of each result's kind and id, with no text, so the largest row stays under 9,000 bytes.
 `search_opened_hits` holds one row for each hit a person opened from a search in the command bar, at its rank, and references its search `on delete cascade`.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/dispatch/auth"
 	"github.com/sjawhar/envoy/internal/dispatch/mergewindow"
+	mergecancel "github.com/sjawhar/envoy/internal/dispatch/mergewindow/cancel"
 	"github.com/sjawhar/envoy/internal/dispatch/routes"
 	"github.com/sjawhar/envoy/internal/roles"
 	"github.com/sjawhar/envoy/listenfd"
@@ -61,7 +62,14 @@ type bootConfig struct {
 	// in a repository whose rules require it, as the window's evaluator judges
 	// (mergeWindowApprovalCheck); Name "" when unset, every repository then in review mode.
 	MergeWindowApprovalCheck mergewindow.ApprovalCheck
-	IdentityHeader           string
+	// MergeGroupCancels is DISPATCH_MERGE_GROUP_CANCELS, the repositories and workflow files the
+	// merge-group cancel acts on (mergeGroupCancels); empty turns the cancel off, and builds no
+	// cancel App client (mergeGroupCancelClient). It is apart from MergeWindowRepos.
+	MergeGroupCancels []mergecancel.Entry
+	// CancelApp is the merge-group cancel's own App, the DISPATCH_CANCEL_APP_* settings
+	// (cancelApp): set whenever MergeGroupCancels names an entry, and nil where no such setting is.
+	CancelApp      *auth.AppConfig
+	IdentityHeader string
 	// IAPAudience is DISPATCH_IAP_AUDIENCE under DISPATCH_IDENTITY=iap: the audience
 	// Identity-Aware Proxy signs each request's assertion for, which the assertion's aud must
 	// name; empty under any other identity. IAPKeySetURL is where IAP's signing keys are read,
@@ -342,6 +350,10 @@ type bootConfig struct {
 	// or DISPATCH_CHAT_* settings of the place it names), checked whole; an empty Place is no
 	// model configured, which the server says at boot rather than refusing to start.
 	Answerer answererConfig
+	// Writing is Rewrite and Define (DISPATCH_REVIEWER_RULES, the DISPATCH_REWRITE_DEFINE_MODEL_*
+	// settings and DISPATCH_MODEL_DEPLOYMENT_QUOTAS) and a test process's stand-in model and test
+	// models (DISPATCH_TEST_MODEL_URL and DISPATCH_TEST_MODELS*), checked whole.
+	Writing writingSettings
 }
 
 // resolveBootConfig is the server's configuration from what the settings table read (env),

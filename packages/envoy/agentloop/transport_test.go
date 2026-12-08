@@ -691,6 +691,7 @@ func TestA401IsSentOnceMoreWithTheTokenReadAgain(t *testing.T) {
 				t.Cleanup(server.Close)
 				transport := newModelTransport(Endpoint{Kind: kind, BaseURL: server.URL, Token: fileToken(path)},
 					nil, nil, clock.Real(), time.Time{})
+				transport.base = fixtureBase(t)
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(`{"model":"m"}`))
 				if err != nil {
 					t.Fatal(err)

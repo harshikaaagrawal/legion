@@ -5,7 +5,7 @@ Every top-level test of these packages, in every build unless the list names a b
 comment, why it cannot:
 
 - in `packages/envoy`: `internal/dispatch/api`, `internal/dispatch/docs`,
-  `internal/dispatch/delivery`, `internal/bus`, `cmd/listener`, the broker's
+  `internal/dispatch/delivery`, `internal/bus`, `internal/session`, `cmd/listener`, the broker's
   `internal/cipher/requests`, `internal/cipher/api`, `internal/cipher/oauth`, `cmd/cipherd` and
   `internal/cipher/natscallout`, the agent-secrets client's `internal/cipherclient`, the
   agent-secrets helper's `internal/cipher/helper`, and the 20 smaller packages of "[A test in
@@ -14,7 +14,8 @@ comment, why it cannot:
 
 - in `packages/envoy/cmd/dispatch`: the `memory` build;
 
-- in the envoy-infra module: `infra/gcp` (`packages/envoy/infra/gcp`);
+- in the envoy-infra module: `infra/core` (`packages/envoy/infra/core`) and `infra/gcp`
+  (`packages/envoy/infra/gcp`);
 
 - in `packages/daemon`: `internal/intake`, and `internal/daemon`, `internal/workflow`,
   `internal/store`, `internal/runtime/sandbox`, `internal/workspace`, `cmd/legion`,

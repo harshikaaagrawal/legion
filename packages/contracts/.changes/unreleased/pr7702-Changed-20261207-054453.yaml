@@ -1,0 +1,8 @@
+kind: Changed
+body: |-
+  The document change-set contract states that byte versions are not Markdown and that an
+  unavailable version is not empty text. The generated v1 and v2 documents name the existing
+  type and availability refusals without adding response fields.
+time: 2026-12-07T05:44:53Z
+custom:
+  Issue: pr7702

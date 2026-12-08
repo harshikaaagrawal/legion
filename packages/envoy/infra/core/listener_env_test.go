@@ -30,6 +30,7 @@ func requireInputError(t *testing.T, err error, input, msg string) {
 // is the one table of those refusals: a component that calls Check tests only that it does, and
 // where its refusal goes.
 func TestListenerConfigCheck(t *testing.T) {
+	t.Parallel()
 	type checkCase struct {
 		name  string
 		in    core.ListenerConfig
@@ -73,6 +74,7 @@ func TestListenerConfigCheck(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			err := c.in.Check()
 			env, envErr := c.in.Env([]string{"nats://127.0.0.1:4222"})
 			if c.err != "" {
@@ -91,6 +93,7 @@ func TestListenerConfigCheck(t *testing.T) {
 
 // Env runs Check, then renders the environment, and refuses the URLs itself.
 func TestListenerConfigEnv(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   core.ListenerConfig
@@ -167,6 +170,7 @@ func TestListenerConfigEnv(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := c.in.Env(c.urls)
 			if c.err != "" {
 				requireInputError(t, err, "natsUrls", c.err)
@@ -179,6 +183,7 @@ func TestListenerConfigEnv(t *testing.T) {
 }
 
 func TestListenerConfigSOCKS5Proxy(t *testing.T) {
+	t.Parallel()
 	config := core.ListenerConfig{
 		MachineID:   "example-dispatch",
 		Port:        core.DefaultListenerPort,
@@ -209,6 +214,7 @@ func TestListenerConfigSOCKS5Proxy(t *testing.T) {
 // on: none, and a rate from 1 to 60000 with or without a burst. Env runs Check, so a refused limit
 // renders nothing.
 func TestListenerConfigCheckRefusesASenderMessageLimitTheListenerRefuses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		rate, burst int
@@ -223,6 +229,7 @@ func TestListenerConfigCheckRefusesASenderMessageLimitTheListenerRefuses(t *test
 		{name: "a burst with no rate", burst: 8, input: "senderMessageBurst", err: "senderMessageBurst 8 is set with no senderMessagesPerMinute"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			config := core.ListenerConfig{MachineID: "m", Port: 9020, SenderMessagesPerMinute: c.rate, SenderMessageBurst: c.burst}
 			err := config.Check()
 			env, envErr := config.Env([]string{"nats://127.0.0.1:4222"})
@@ -243,6 +250,7 @@ func TestListenerConfigCheckRefusesASenderMessageLimitTheListenerRefuses(t *test
 // names are written out here rather than taken from bus, so a rename is seen in what the listener
 // reads.
 func TestListenerConfigEnvRendersTheSenderMessageLimit(t *testing.T) {
+	t.Parallel()
 	base := []string{"PORT=9020", "ENVOY_MACHINE_ID=m", "NATS_URLS=nats://127.0.0.1:4222"}
 	for _, c := range []struct {
 		name string
@@ -277,6 +285,7 @@ func TestListenerConfigEnvRendersTheSenderMessageLimit(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := c.in.Env([]string{"nats://127.0.0.1:4222"})
 			require.NoError(t, err)
 			require.Equal(t, c.want, got)
@@ -289,9 +298,11 @@ func TestListenerConfigEnvRendersTheSenderMessageLimit(t *testing.T) {
 // the input by the component's own path, prefix and all, and each limit it answers is one Check
 // takes, so the listener a component deploys boots on it.
 func TestCheckSenderLimitRefusesEachSenderMessageInputByItsPath(t *testing.T) {
+	t.Parallel()
 	n := func(v int) *int { return &v }
 	for _, prefix := range []string{"", "listener.", "tailnet.listener."} {
 		t.Run("prefix "+strconv.Quote(prefix), func(t *testing.T) {
+			t.Parallel()
 			for _, c := range []struct {
 				name                string
 				rate, burst         *int
@@ -329,6 +340,7 @@ func TestCheckSenderLimitRefusesEachSenderMessageInputByItsPath(t *testing.T) {
 				},
 			} {
 				t.Run(c.name, func(t *testing.T) {
+					t.Parallel()
 					rate, burst, err := core.CheckSenderLimit(prefix, c.rate, c.burst)
 					if c.err != "" {
 						requireInputError(t, err, prefix+c.input, fmt.Sprintf(c.err, prefix))

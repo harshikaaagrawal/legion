@@ -1746,31 +1746,43 @@ func (s *server) serveArtifactVersion(w http.ResponseWriter, r *http.Request, ar
 	s.serveFileVersion(w, r, artifact.ID, filename, number, download, content, contentType, sha, size)
 }
 
-// versionsMarkdown is the stored markdown of each of numbers that the document has, by number, in
-// one read; a number the document has no version of has no entry. The change set reads its two
-// versions' own text here (twoVersionsMarkdown).
-func (s *server) versionsMarkdown(ctx context.Context, artifactID string, numbers []int) (map[int]string, error) {
+// storedVersion is what one version of a document stores, as the change set and the footnote read
+// read it: its Markdown, nil for a version that stores none, and whether the version stores a
+// file's bytes instead, in its row or by its hash in the file store, which a document holds from
+// before a Markdown upload made the file or the image it was that document (storeArtifact). A
+// version that stores neither has no type its row records.
+type storedVersion struct {
+	markdown *string
+	file     bool
+}
+
+// versionsMarkdown is what each of numbers that the document has stores, by number, in one read
+// (storedVersion); a number the document has no version of has no entry. It reads whether a
+// version holds bytes or a hash and never the bytes, which are a whole file's. The change set
+// reads its two versions here (twoVersionsMarkdown), and the footnote read the version a pin names
+// (documentMarkdownAt).
+func (s *server) versionsMarkdown(ctx context.Context, artifactID string, numbers []int) (map[int]storedVersion, error) {
 	rows, err := s.deps.Store.Pool.Query(ctx, `
-		select number, coalesce(markdown, '') from artifact_versions
+		select number, markdown, content is not null or sha256 is not null from artifact_versions
 		where artifact_id = $1::uuid and number = any($2::int[])
 	`, artifactID, numbers)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	markdown := make(map[int]string, len(numbers))
+	stored := make(map[int]storedVersion, len(numbers))
 	for rows.Next() {
 		var number int
-		var text string
-		if err := rows.Scan(&number, &text); err != nil {
+		var version storedVersion
+		if err := rows.Scan(&number, &version.markdown, &version.file); err != nil {
 			return nil, err
 		}
-		markdown[number] = text
+		stored[number] = version
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return markdown, nil
+	return stored, nil
 }
 
 // deref is the string a nullable column holds, or "".

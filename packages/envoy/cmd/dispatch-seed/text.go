@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 
 	"github.com/sjawhar/envoy/internal/dispatch/model"
+	"github.com/sjawhar/envoy/internal/dispatch/refs"
 	"github.com/sjawhar/envoy/internal/dispatch/text"
 )
 
@@ -51,7 +53,13 @@ func (p *seedPlan) documentReference(index int) string {
 // the targets spreads the mentions over every arm the backlink count reads and over many targets,
 // so no one node carries them all.
 func (p *seedPlan) mentionText(kindIndex, nth int) string {
-	switch mentionKinds[kindIndex] {
+	kind := mentionKinds[kindIndex]
+	// At the smallest scales all asks or comments can belong to documents rather than issues.
+	if len(p.issueAsks) == 0 && (kind == "ask" || kind == "ask_block") ||
+		len(p.issueComments) == 0 && (kind == "comment" || kind == "comment_block") {
+		return p.documentReference(nth % len(p.documents))
+	}
+	switch kind {
 	case "issue":
 		return "dispatch://" + p.issues[nth%len(p.issues)].Key
 	case "artifact":
@@ -91,12 +99,9 @@ func (p *seedPlan) mentionText(kindIndex, nth int) string {
 // renderer reports no offset for.
 const firstParagraphBlock = "b2"
 
-// documentMarkdown is the markdown of one version of a document. Only the latest version carries
-// the shape the measurements read - a heading, seventeen paragraphs and two tables, twenty blocks
-// of which a tenth are tables - because only the latest version is block-indexed and only the latest
-// version is what search, the related-item check and every anchor read look at. An older version
-// is paragraphs alone, which is the bulk `artifact_versions` carries in production.
-func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes int) string {
+// documentMarkdown uses the same block layout for every indexed version of a document. Only
+// the latest version carries citations. Unindexed historical versions contain prose alone.
+func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes int, indexed bool) string {
 	document := p.documents[index]
 	latest := version == document.Versions
 	var builder strings.Builder
@@ -104,7 +109,7 @@ func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes
 	builder.WriteString("# ")
 	builder.WriteString(p.vocabulary.phrase(random, 5))
 	builder.WriteString("\n\n")
-	if !latest {
+	if !indexed {
 		for paragraph := range paragraphsPerVersion {
 			if paragraph > 0 {
 				builder.WriteString("\n\n")
@@ -114,16 +119,33 @@ func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes
 		builder.WriteString("\n")
 		return builder.String()
 	}
-	mentions := p.documentMentions(index)
+	var mentions []string
+	if latest {
+		mentions = p.documentMentions(index)
+	}
+	headMentions := len(mentions)
+	if p.sizes.expertPress {
+		// The first two citations, including both chain links, stay in the original head.
+		// Put the rest after the tables, where they cannot move a table-row anchor.
+		headMentions = min(len(mentions), max(2, len(mentions)-document.Tail))
+	}
+	paragraphBytes := bytes / (paragraphsPerVersion + document.Tail)
+	writeParagraph := func(citation int) {
+		if citation < len(mentions) {
+			builder.WriteString(mentions[citation])
+			builder.WriteByte(' ')
+		}
+		p.vocabulary.paragraph(&builder, random, paragraphBytes)
+	}
 	for paragraph := range paragraphsPerVersion {
 		if paragraph > 0 {
 			builder.WriteString("\n\n")
 		}
-		if paragraph < len(mentions) {
-			builder.WriteString(mentions[paragraph])
-			builder.WriteByte(' ')
+		if paragraph < headMentions {
+			writeParagraph(paragraph)
+		} else {
+			writeParagraph(len(mentions))
 		}
-		p.vocabulary.paragraph(&builder, random, bytes/paragraphsPerVersion)
 	}
 	for range tablesPerVersion {
 		builder.WriteString("\n\n| ")
@@ -136,6 +158,10 @@ func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes
 		builder.WriteString(p.vocabulary.phrase(random, 3))
 		builder.WriteString(" |")
 	}
+	for paragraph := range document.Tail {
+		builder.WriteString("\n\n")
+		writeParagraph(headMentions + paragraph)
+	}
 	builder.WriteString("\n")
 	return builder.String()
 }
@@ -146,6 +172,9 @@ func (p *seedPlan) documentMarkdown(index, version int, random *rand.Rand, bytes
 // (chainLength); every other document that carries a mention names one node of one kind.
 func (p *seedPlan) documentMentions(index int) []string {
 	document := p.documents[index]
+	if p.sizes.expertPress {
+		return p.expertPressDocumentMentions(index)
+	}
 	if document.Chain >= 0 {
 		return []string{
 			p.documentReference(document.Chain),
@@ -156,6 +185,39 @@ func (p *seedPlan) documentMentions(index int) []string {
 		return nil
 	}
 	return []string{p.mentionText(index%len(mentionKinds), index)}
+}
+
+// expertPressDocumentMentions fills two budgets. Distinct canonical targets give the document
+// its refs; repeating those targets in separate paragraphs adds only block_refs.
+func (p *seedPlan) expertPressDocumentMentions(index int) []string {
+	s := p.sizes
+	distinct := share(index, s.Documents, s.DocumentMentions)
+	repeats := share(index, s.Documents, s.DocumentBlockRefs-s.DocumentMentions)
+	mentions := make([]string, 0, distinct+repeats)
+	if chain := p.documents[index].Chain; chain >= 0 {
+		target := p.documentReference(chain)
+		mentions = append(mentions, target, refs.BlockRef(target, firstParagraphBlock))
+	}
+	if index == p.hub {
+		for _, project := range p.expertPressPrivateProjects() {
+			if project.Issues > 0 {
+				mentions = append(mentions, "dispatch://"+p.issues[project.FirstIssue].Key)
+			}
+		}
+	}
+	for slot := 0; len(mentions) < distinct; slot++ {
+		kind := (index + slot) % len(mentionKinds)
+		target := p.mentionText(kind, index+1+slot/len(mentionKinds))
+		// documentReference gives one spelling per document and block; the other kinds use
+		// full ids, so equal spellings here are precisely the collisions to skip.
+		if !slices.Contains(mentions, target) {
+			mentions = append(mentions, target)
+		}
+	}
+	for n := range repeats {
+		mentions = append(mentions, mentions[n%distinct])
+	}
+	return mentions
 }
 
 // itemBody is the body of a comment or a message: blocks paragraphs, the first of them opening

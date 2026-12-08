@@ -455,11 +455,12 @@ func PlanItemIndex(
 
 // NewItemPlan is the index of a body planned for an item that does not exist yet, so carries no
 // id and no time: the blocks the body splits into, their ids, their sums and excerpts, and the
-// links located's mentions write. For binds it to each new item it indexes. It is for a write that
-// makes many items of one body, a broadcast's copies, to plan that body once, before its
-// transaction takes a transaction id, rather than once an item after each insert: a write holds
-// its transaction id only for its database statements (INFRA-636). Its caller is the api piece's
-// broadcast, which today still calls IndexItem once a message (api/broadcasts.go).
+// links located's mentions write. For binds it to each new item it indexes. It lets a write plan
+// that body before its transaction takes a transaction id, rather than read and index the item
+// after its insert (IndexItem): a write holds its transaction id only for its database
+// statements. Its caller is the api piece's createStoredMessage (api/messages.go), which plans
+// the body of a direct message that has a fresh id and answers no message, and binds the plan to
+// the message's id and created_at in its write's batch.
 type NewItemPlan struct {
 	indexing ItemIndexing
 }

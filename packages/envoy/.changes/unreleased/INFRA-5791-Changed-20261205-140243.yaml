@@ -7,7 +7,7 @@ body: |-
   values equal to the issue's at the commit of each write, whichever build writes; a batched boot
   fill writes them onto the rows stored before the migration, and until that fill has recorded
   itself done the read takes them from `issues` as before. A partial index over the open issues in
-  flight, `issues_in_flight`, serves the first fault and the summary. On production's counts the
+  flight serves the first fault and the summary. On production's counts the
   full read takes about half the time it took, with the same answer. Deleting an issue now also
   deletes its rows of `priority_members`, and the fill deletes the rows of an issue deleted before
   that trigger existed.

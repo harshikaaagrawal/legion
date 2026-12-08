@@ -249,6 +249,34 @@
     "enableServiceLinks": false,
     "initContainers": [
       {
+        "command": [
+          "/bin/sh",
+          "-c",
+          "printf 'seed-stat reader uid=%s groups=%s\\n' \"$(id -u)\" \"$(id -G)\"; for path do stat -L -c 'seed-stat path=%n type=%F uid=%u gid=%g mode=%a' \"$path\" 2\u003e/dev/null || printf 'seed-stat path=%s stat=failed\\n' \"$path\"; done; exit 0",
+          "seed-stat",
+          "/var/run/secrets/envoy/nats-seed"
+        ],
+        "image": "example.invalid/envoy@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "name": "seed-stat",
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "4Gi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "4Gi"
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/envoy",
+            "name": "nats-seed",
+            "readOnly": true
+          }
+        ]
+      },
+      {
         "args": [
           "--private-ip",
           "--structured-logs",

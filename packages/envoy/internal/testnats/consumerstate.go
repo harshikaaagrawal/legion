@@ -75,6 +75,15 @@ type storedConsumer struct {
 // and the count of pending messages, each an unsigned varint (encodeConsumerState,
 // server/store.go:478-504).
 //
+// nats-server v2.10.29 writes the file in place: its writeState (server/filestore.go:10080-10112)
+// writes through writeFileWithOptionalSync (:10704-10713), which is os.WriteFile, or through
+// writeFileWithSync (:10715-10730) under SyncAlways, and each opens o.dat itself with O_TRUNC and
+// then writes the state, with no temporary file and no rename. A read between the truncate and the
+// end of that write can find the file empty, or holding only the start of the state. A file that
+// ends inside its header or inside one of its five fields (errStateFileCut) has not caught up yet,
+// and the wait reads it again. A file whose first byte is not 22, or whose second is there and is
+// not 2, is another format: a partial write cannot change the bytes already there.
+//
 // It waits only for state the server already holds: an ack still on its way when the info is read
 // changes the state after the wait returns, so a caller first waits for the acks it sent to be
 // taken. And it compares those five fields alone, so a write that changes none of them - a
@@ -86,7 +95,9 @@ type storedConsumer struct {
 // registered, when the server holds no connection by conn's client id, when the file is missing
 // or does not read that way (a consumer in memory storage, another format), naming the path, and
 // when the file has not caught up with the info by the end of a wait on a server's own fact
-// (until, testDeadline), whose failure prints the last position each held.
+// (until, testDeadline), whose failure prints the last position each held, or, when the last read
+// found the file not whole yet, that read's error, which names the path and where the file ended:
+// an earlier read may have found the file whole but behind the info.
 func AwaitConsumerStored(t testing.TB, conn *natsgo.Conn, stream, consumer string) {
 	t.Helper()
 	path := consumerStatePath(t, conn, stream, consumer)
@@ -107,12 +118,25 @@ func AwaitConsumerStored(t testing.TB, conn *natsgo.Conn, stream, consumer strin
 			t.Fatalf("testnats: read the info of consumer %s on stream %s: %v", consumer, stream, err)
 		}
 		want := positionOf(info.AckFloor.Consumer, info.AckFloor.Stream, info.Delivered.Consumer, info.Delivered.Stream, info.NumAckPending)
-		stored, err := readStoredConsumer(path)
-		if err != nil {
-			t.Fatalf("testnats: the state file of consumer %s on stream %s: %v", consumer, stream, err)
-		}
-		return fmt.Sprintf("the file held %+v, the server reports %+v", stored, want), stored == want
+		return stateFileHolds(t, path, stream, consumer, want)
 	})
+}
+
+// stateFileHolds is one read of AwaitConsumerStored's wait: whether the state file of consumer on
+// stream, at path, holds want, the position the server reports, and what the read found. A file
+// that a write in place has cut short (errStateFileCut) holds no position yet, and what the read
+// found is its error, which names the path, so a wait that gives up on such a file says why. Any
+// other error fails t.
+func stateFileHolds(t testing.TB, path, stream, consumer string, want storedConsumer) (string, bool) {
+	t.Helper()
+	stored, err := readStoredConsumer(path)
+	if errors.Is(err, errStateFileCut) {
+		return err.Error(), false
+	}
+	if err != nil {
+		t.Fatalf("testnats: the state file of consumer %s on stream %s: %v", consumer, stream, err)
+	}
+	return fmt.Sprintf("the file held %+v, the server reports %+v", stored, want), stored == want
 }
 
 // positionOf is the position a consumer's info reports, as its state file holds it.
@@ -306,12 +330,22 @@ func connectedServer(t testing.TB, conn *natsgo.Conn) (*Server, *natsserver.Serv
 	return server, srv, account
 }
 
+// errStateFileCut is a consumer state file that ends inside its header or inside one of its five
+// fields, as a read during nats-server v2.10.29's write of the file in place can find it
+// (AwaitConsumerStored).
+var errStateFileCut = errors.New("the file is not whole yet")
+
 // readStoredConsumer reads the position in the consumer state file at path (AwaitConsumerStored).
-// A file that is not there, or that does not read as that format, is an error naming it.
+// A file that is not there, or that does not read as that format, is an error naming it. The error
+// wraps errStateFileCut where the bytes the file holds start that format and end before its fifth
+// field does.
 func readStoredConsumer(path string) (storedConsumer, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return storedConsumer{}, err
+	}
+	if len(data) < 2 && (len(data) == 0 || data[0] == 22) {
+		return storedConsumer{}, fmt.Errorf("%s holds %d of the 2 bytes of its header, magic 22 and version 2: %w", path, len(data), errStateFileCut)
 	}
 	if len(data) < 2 || data[0] != 22 || data[1] != 2 {
 		return storedConsumer{}, fmt.Errorf("%s does not start with magic 22 and version 2: % x", path, data[:min(len(data), 2)])
@@ -319,8 +353,13 @@ func readStoredConsumer(path string) (storedConsumer, error) {
 	var fields [5]uint64
 	rest := data[2:]
 	for i := range fields {
+		// Uvarint reports 0 bytes read where rest ends before the varint does, an empty rest
+		// included, and a negative count where the varint runs past 64 bits.
 		value, n := binary.Uvarint(rest)
-		if n <= 0 {
+		if n == 0 {
+			return storedConsumer{}, fmt.Errorf("%s ends before field %d of 5 does: %w", path, i+1, errStateFileCut)
+		}
+		if n < 0 {
 			return storedConsumer{}, fmt.Errorf("%s: field %d of 5 is not an unsigned varint", path, i+1)
 		}
 		fields[i], rest = value, rest[n:]

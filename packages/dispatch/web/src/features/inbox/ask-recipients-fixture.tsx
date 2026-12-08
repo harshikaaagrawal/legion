@@ -1,6 +1,6 @@
 import { expect, spyOn } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -90,17 +90,11 @@ export async function renderRecipients({
   };
   const view = render(recipients(props));
   const user = userEvent.setup();
-  // The toggle names no count while the owner's subscriber read is out, so the harness waits for
-  // that read to answer, or to fail, and each test reads the card as that read left it.
+  // The heading names no count while the owner's subscriber read is out, so the harness waits for
+  // that read to answer, or to fail, and each test reads the card as that read left it. The
+  // routing list is open at rest, under its `Reaches N` heading, in the popover the asker's
+  // chevron opens on the card (`AskCard`).
   await waitFor(() => expect(queryClient.isFetching({ queryKey: ["subscribers"] })).toBe(0));
-  // The routing list is folded at rest; every assertion of the tests that render it is about
-  // what it holds, so the harness opens it once and each test reads the open list. The toggle
-  // reads `Reaches N`, or `Recipients` where the subscriber read failed.
-  await user.click(
-    within(screen.getByRole("region", { name: "Recipients" })).getByRole("button", {
-      name: /^(?:Reaches \d|Recipients$)/,
-    })
-  );
   return {
     getArtifactSubscribers,
     getIssueSubscribers,

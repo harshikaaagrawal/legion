@@ -78,6 +78,7 @@ export const THEME_COLORS = {
   "ink-muted": pair(P.SLATE_500, P.SLATE_400),
   "ink-muted-strong": pair(P.SLATE_600, P.SLATE_400),
   "ink-disabled": pair(P.SLATE_400, P.SLATE_600),
+  "split-action-refused-ink": pair(P.SLATE_400, P.SLATE_500),
   "status-pill-ink": pair(P.SLATE_800, P.SLATE_200),
   line: pair(P.SLATE_200, P.SLATE_800),
   "line-strong": pair(P.SLATE_300, P.SLATE_700),
@@ -96,6 +97,9 @@ export const THEME_COLORS = {
   "badge-info": pair(P.SKY_100, P.SKY_950),
   "badge-info-ink": pair(P.SKY_800, P.SKY_300),
   "badge-info-raised": pair(P.SKY_100, P.SKY_900),
+  "badge-info-hover": pair(P.SKY_200, P.SKY_900),
+  "badge-info-outline": pair(P.SKY_300, P.SKY_800),
+  "badge-info-edge": pair(P.SKY_200, P.SKY_800),
   danger: pair(P.ROSE_700, P.ROSE_400),
   "danger-hover": pair(P.ROSE_900, P.ROSE_300),
   "danger-hover-line": pair(P.ROSE_300, P.ROSE_800),
@@ -105,6 +109,7 @@ export const THEME_COLORS = {
   "badge-danger": pair(P.ROSE_100, P.ROSE_950),
   "badge-danger-ink": pair(P.ROSE_800, P.ROSE_300),
   "badge-danger-raised": pair(P.ROSE_100, P.ROSE_900),
+  "badge-danger-hover": pair(P.ROSE_200, P.ROSE_900),
   "diff-removed-ink": pair(P.ROSE_950, P.ROSE_100),
   "dot-danger": pair(P.ROSE_500, P.ROSE_400),
   "code-error": pair(P.WHITE, P.ROSE_950),
@@ -148,6 +153,9 @@ export const THEME_COLORS = {
   "rail-danger": pair(P.ROSE_300),
   "rail-badge": pair(P.SKY_500),
   "rail-needs-you": pair(P.AMBER_500),
+  "selection-bar": pair(P.NEUTRAL_900),
+  "selection-bar-ink": pair(P.NEUTRAL_100),
+  "selection-bar-key-ink": pair(P.NEUTRAL_300),
   "status-triage": pair(P.SKY_100),
   "status-icebox": pair(P.SKY_200),
   "status-backlog": pair(P.SKY_300),
@@ -160,8 +168,9 @@ export const THEME_COLORS = {
   "status-ink": pair(P.SKY_950),
 } as const satisfies Readonly<Record<string, ColorPair>>;
 
-/** The tint tokens a class utility names directly (translucent scrims, no OKLCH swatch). */
-export const THEME_TINTS = ["details-scrim"] as const;
+/** The tint tokens a class utility names directly (translucent scrims and rules, no OKLCH
+ *  swatch). */
+export const THEME_TINTS = ["details-scrim", "split-button-rule", "selection-bar-tint"] as const;
 
 // ---------------------------------------------------------------------------------------------
 // Canvas and surfaces
@@ -238,6 +247,9 @@ export const focusBorder = "focus:border-focus";
 /** `focusBorder` for a wrapper that paints the field of the control focused inside it. */
 export const focusWithinBorder = "focus-within:border-focus";
 export const focusRing = "focus:ring-focus";
+/** `focusVisibleRing` drawn on a mark inside its control (a `group`): the rewrite badge's pill,
+ *  whose button is a larger tap target around it. */
+export const groupFocusVisibleRing = "group-focus-visible:ring-2 group-focus-visible:ring-focus";
 /** `focusVisibleRing` for a wrapper whose focusable control is invisible inside it (e.g. a
  * native `<select>` laid over a badge): the ring shows on the wrapper when the control has
  * keyboard focus. */
@@ -405,6 +417,12 @@ export const successQuoteAccentBorder = "border-quote-accent-success";
  * it verbatim for their anchor blockquotes). */
 export const QUOTE_BODY_TEXT = THEME_COLORS["ink-muted-strong"];
 export const quoteBodyText = "text-ink-muted-strong";
+/** An ask's question as the card draws it: its first paragraph, which is the decision, in the
+ *  card's question type, and every paragraph after it - the facts and the recommendation a
+ *  question that stands alone carries - a step down, in body type and `TEXT_SECONDARY`, so the
+ *  decision reads first. */
+export const askQuestionProse =
+  "[&_p]:my-0 [&_p+p]:mt-2 [&_p:not(:first-child)]:text-sm [&_p:not(:first-child)]:leading-6 [&_p:not(:first-child)]:font-normal [&_p:not(:first-child)]:text-ink-secondary";
 /** A selected/active card's accent border and background — `CALLOUT_INFO_BG`'s shades reused
  * for the fill, with a slightly bolder sky-500/400 border than `FOCUS_ACCENT` uses for a focus
  * ring (this is a resting selected state, not a focus indicator). */
@@ -578,6 +596,21 @@ export const badgePrimary = {
   bg: "bg-badge-info",
   text: "text-badge-info-ink",
 };
+/** The ask card's rewrite badge is a control (it shows the original wording, or tries a failed
+ *  rewrite again), so each tone it wears darkens one step under the pointer. Decorative fills
+ *  behind the badge's own registered text pairs; the hover shades keep the same text. */
+export const badgePrimaryHoverBg = "hover:bg-badge-info-hover";
+export const badgeBlockingHoverBg = "hover:bg-badge-danger-hover";
+registerText(
+  "primary badge text on its hover",
+  BADGE_PRIMARY_TEXT,
+  THEME_COLORS["badge-info-hover"]
+);
+registerText(
+  "blocking badge text on its hover",
+  BADGE_BLOCKING_TEXT,
+  THEME_COLORS["badge-danger-hover"]
+);
 
 /** Priority is the only badge that uses a geometric tag rather than a pill. P2 and P3 stay
  * neutral so only genuinely urgent work competes with an ask's urgency accent. */
@@ -745,6 +778,68 @@ registerText(
  *  never `disabled` or refused itself. */
 export const secondaryButtonGroupHoverBorder = "group-not-refused:group-hover:border-accent";
 export const secondaryButtonGroupDisabledText = "group-refused:text-ink-disabled";
+
+/** The split button (`components/SplitButton.tsx`): one control in two halves, its
+ *  action and the chevron that opens the card's other actions, with a thin rule between them.
+ *  While the action can be pressed the control is the primary fill with a light rule; while it
+ *  cannot (no option picked yet) the control is an outline, the action in the disabled shade
+ *  and the chevron in secondary text, live, since the menu's actions wait on no answer. The
+ *  frame's border is drawn in both states, the fill's own colour while live, so the control
+ *  keeps its size. The rules are 1 px decorative lines, so no contrast check applies. */
+export const splitButtonLiveFrame = "border-primary";
+export const splitButtonRefusedFrame = "border-line-strong bg-surface";
+export const splitButtonRule = "bg-split-button-rule";
+export const splitButtonRuleRefused = "bg-line-strong";
+/** The action half while it is disabled or refused: the disabled shade, which WCAG does not hold
+ *  to a contrast ratio (SC 1.4.3 exempts an inactive control), so it is written under `refused:`. */
+export const splitButtonRefusedAction =
+  "refused:cursor-not-allowed refused:text-split-action-refused-ink";
+export const splitButtonRefusedLive = "text-ink-secondary hover:bg-surface-muted";
+registerText("split button chevron while the action is refused", TEXT_SECONDARY, SURFACE);
+registerText(
+  "split button chevron on its hover while the action is refused",
+  TEXT_SECONDARY,
+  SURFACE_MUTED
+);
+/** The rewrite badge while it shows the original wording: the Rewritten badge's own blue as an
+ *  outline, so it reads as the same control pressed rather than as a busy state. */
+export const badgePrimaryOutline =
+  "border border-badge-info-outline text-badge-info-ink hover:bg-callout-info";
+registerText("primary outline badge text on surface", BADGE_PRIMARY_TEXT, SURFACE);
+/** The Rewritten badge's own edge: a 1 px rule a step darker than its fill, so the badge keeps
+ *  its shape on a tinted surface (a selected comment, a decision block) where the fill alone is
+ *  almost the tint. Decorative; the badge's text pair is registered above. */
+export const badgePrimaryEdge = "border-badge-info-edge";
+
+/** A menu item's fill while the pointer or the focus is on it, and the rule between a menu's
+ *  groups (the card's actions menu). A refused item (`aria-disabled`, so it keeps the focus and
+ *  its tooltip says why) takes the disabled shade and lights under neither. */
+export const menuItemActiveBg = "not-refused:hover:bg-surface-muted focus-visible:bg-surface-muted";
+export const menuItemRefusedText = "refused:cursor-default refused:text-ink-disabled";
+export const menuRule = "bg-line";
+
+/** The bar over words a reader selected in an ask, a comment or a message
+ *  (`features/threads/SelectedWordsBar.tsx`): the document editor's own selection bar
+ *  (`.dispatch-action-bar`, `@legion/proof-editor`'s `lib.css`, `#1f1f1f` under `#f5f5f5`) drawn
+ *  again in the palette's nearest shades, the same neutral charcoal pill in either scheme, with
+ *  each action's key in a faint chip beside its name, as the card's menu draws its keys. The
+ *  chip's fill is a white tint over the pill, so its text is measured against the pill. */
+export const selectionBarBg = "border-selection-bar-tint bg-selection-bar";
+/** The bar's lift: `--color-contents-shadow`, black at 20%, the editor bar's own shadow. */
+export const selectionBarShadow = "shadow-[0_6px_18px_var(--color-contents-shadow)]";
+export const selectionBarText = "text-selection-bar-ink";
+export const selectionBarKey = "bg-selection-bar-tint text-selection-bar-key-ink";
+export const selectionBarButtonHoverBg = "hover:bg-selection-bar-tint";
+registerText(
+  "selection bar action",
+  THEME_COLORS["selection-bar-ink"],
+  THEME_COLORS["selection-bar"]
+);
+registerText(
+  "selection bar key",
+  THEME_COLORS["selection-bar-key-ink"],
+  THEME_COLORS["selection-bar"]
+);
 
 /** A text box that grows with its text up to half the height of the window (`field-sizing`), and
  *  past that scrolls. Below `xl` where a pointer is coarse, the touch floor's `min-height: 44px`

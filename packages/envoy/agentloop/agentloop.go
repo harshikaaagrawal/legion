@@ -363,6 +363,11 @@ type Step struct {
 	// word for it: stop, length, content-filter, tool-calls, error or other. A reply the
 	// provider cut at its token limit reads length, whatever the provider called it.
 	Finish string
+	// Model is the model id the provider's response says served the call, which can differ
+	// from Model.ID: an Azure deployment, a gateway alias or a provider's own versioned name
+	// answers with the model behind it. A provider whose response names no model leaves the
+	// id the call asked for.
+	Model string
 	// AskedAgain is the sentence the run sent the model, as a user message, after this
 	// step's reply, when Request.Check refused the value the reply held; the next step is
 	// the reply to it. It is empty on every other step, and on every step OnStep is given,

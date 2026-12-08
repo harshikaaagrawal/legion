@@ -193,6 +193,9 @@ type consumerRun struct {
 	names        *issueNames
 	remade       *remadeFailures
 	dropped      *droppedSettlements
+	// timing is the bounded sample of live consumer handlings. Replays and direct test deliveries
+	// have none, and do not enter that sample.
+	timing *consumerSample
 }
 
 // intakeMessage is the message of a delivery whose metadata parsed as the record keeps it, with

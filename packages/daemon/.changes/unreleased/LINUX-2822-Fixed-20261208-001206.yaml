@@ -1,0 +1,20 @@
+kind: Fixed
+body: |-
+    A worker whose retro of no phase (the retro after a close, or the retro beside the merge) was
+    already reported, and whose phase task is still queued behind that retro's turn, now gets its
+    phase completion refused `409 HANDOFF_STALE_GENERATION` where the issue moved on to a new run.
+    The refusal names the queued task and says the same `handoff_complete` is applied in that
+    task's turn. Before, the daemon read that completion, which carries no rating, as a second
+    report of the retro and refused it `400 PLAN_RATING_REQUIRED`, asking the worker to rate a
+    retro it had already rated. The retro's report sent again with its rating is still answered
+    `409 HANDOFF_ALREADY_RECORDED`, a late report of a retro that ended any other way is still
+    refused `409 RETRO_NOT_OPEN`, and an open retro's report with no rating is still refused
+    `400 PLAN_RATING_REQUIRED`.
+
+    On a `done` issue, the same completion with no rating from the agent whose retro after the
+    close was already reported is now refused `409 CHECK_LOOK_NOT_SERVED`, saying that retro
+    already holds its report and that a completion with no rating does not report it again,
+    rather than `400 PLAN_RATING_REQUIRED`.
+time: 2026-12-08T00:12:06Z
+custom:
+    Issue: LINUX-2822

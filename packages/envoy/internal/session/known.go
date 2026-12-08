@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/sjawhar/envoy/internal/bus"
+	envoyclock "github.com/sjawhar/envoy/internal/clock"
 	"github.com/sjawhar/envoy/internal/ctxlock"
 	"github.com/sjawhar/envoy/internal/kvchunk"
 	"github.com/sjawhar/envoy/internal/kvwatch"
@@ -132,6 +134,9 @@ type knownSessionsOpts struct {
 	replicas int
 	log      *slog.Logger
 	now      func() time.Time
+	// clock arms the background repair's waits between attempts (repairUntilStopped): the wall
+	// clock (clock.Real) unless a test sets a fake (withKnownSessionTimers, export_test.go).
+	clock envoyclock.Clock
 	// retryFirst and retryMax are the waits between the background repair's attempts,
 	// knownBucketRetryFirst and knownBucketRetryMax unless a test shortens them
 	// (withKnownSessionRetry, export_test.go).
@@ -167,6 +172,8 @@ func WithKnownSessionLogger(log *slog.Logger) KnownSessionsOption {
 // both the refresh age and the retention against; time.Now unless a test sets it. One clock drives
 // all three, so a test that drives heartbeats through the listener's own write path controls the
 // throttle with it. The cache watcher's stale bound is measured on its own clock (kvwatch.WithNow).
+// The background repair's waits between attempts run on the store's timer clock instead, the wall
+// clock unless a test sets a fake (withKnownSessionTimers).
 func WithKnownSessionClock(now func() time.Time) KnownSessionsOption {
 	return func(o *knownSessionsOpts) { o.now = now }
 }
@@ -227,7 +234,10 @@ func WithKnownSessionServeWait(d time.Duration) KnownSessionsOption {
 // carries a nil check.
 type KnownSessions struct {
 	now func() time.Time
-	log *slog.Logger
+	// clock arms the background repair's waits between attempts; nil, as in a store built from a
+	// struct literal, is the wall clock (repairUntilStopped).
+	clock envoyclock.Clock
+	log   *slog.Logger
 	// replicas is the copies the bucket is created with, kept for the attempts that follow a
 	// bucket that did not open, openWait the wait of each attempt's request for the bucket, and
 	// serveWait the wait of every bucket call through the handle an attempt opens; retryFirst and
@@ -322,6 +332,7 @@ type KnownSessions struct {
 func newKnownSessions(conn *nats.Conn, opts knownSessionsOpts) *KnownSessions {
 	s := &KnownSessions{
 		now:          opts.now,
+		clock:        opts.clock,
 		log:          opts.log,
 		replicas:     opts.replicas,
 		openWait:     opts.openWait,
@@ -527,8 +538,9 @@ const (
 // refuses, as one `envoy nats async error` at ERROR for the permissions violation
 // (internal/bus/connect.go); this loop writes nothing beside it.
 func (s *KnownSessions) repairUntilStopped() {
+	clk := cmp.Or[envoyclock.Clock](s.clock, envoyclock.Real())
 	for wait := s.retryFirst; ; {
-		timer := time.NewTimer(wait)
+		timer := clk.NewTimer(wait)
 		select {
 		case <-s.stopped:
 			timer.Stop()
@@ -537,7 +549,7 @@ func (s *KnownSessions) repairUntilStopped() {
 		case <-s.wake:
 			timer.Stop()
 			wait = s.retryFirst
-		case <-timer.C:
+		case <-timer.C():
 		}
 		result, err := s.retryRepair()
 		if err != nil {

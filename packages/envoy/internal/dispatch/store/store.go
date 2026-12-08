@@ -50,19 +50,20 @@ type Store struct {
 	// each lock wait of a transactional migration's statements, of the runner's own statements and
 	// of the store's census runs under; the runner's first lock waits under the lesser of it and
 	// pgmigrate.FirstLockTimeout; and it bounds the close of a connection the runner ends
-	// (closeBounded). Its IndexBuildTimeout is the lock_timeout each lock wait of a concurrent build
-	// and of the drop of its leftover runs under. Its Clock is the clock of the runner's pause
-	// between two attempts, its lock watch, the bounds of a holder's diagnosis and the bound on the
-	// restore of a concurrent build's session settings, which pgmigrate reads from it itself (a nil
-	// Clock as clock.Real()), and of lockMigrations' pause between two tries of the advisory key,
-	// of the held time a search items fill batch answers (fillSearchItemsBatch) and of the
-	// issue_sessions fill's retry pause after a batch's nowait lock failed (fillIssueSessionsBatch),
-	// which clk reads from the same field; closeBounded's bound does not read it and runs on the time
-	// package. A Store Open returns runs the zero Locking, pgmigrate's production discipline:
-	// pgmigrate.LockTimeout, pgmigrate.IndexBuildLockTimeout and the real clock. Only a test sets
-	// it, to shorten or lengthen a bound, such as a concurrent build's, and to run the runner's
-	// timers on a clocktest.Fake that it moves past the timer it waits out, so how long the machine
-	// takes decides nothing.
+	// (closeBounded). Its IndexBuildTimeout is the lock_timeout each lock wait of a concurrent
+	// build or drop, and of the drop of a build's leftover, runs under. Its Clock is the clock of
+	// the runner's pause between two attempts, its lock watch, the bounds of a holder's diagnosis
+	// and the bound on the restore of a concurrent build's or drop's session settings, which
+	// pgmigrate reads from it itself (a nil Clock as clock.Real()), and of lockMigrations' pause
+	// between two tries of the advisory key, of the held time a search items fill batch answers
+	// (fillSearchItemsBatch) and of the issue_sessions fill's retry pause after a batch's nowait
+	// lock failed (fillIssueSessionsBatch), which clk reads from the same field; closeBounded's
+	// bound does not read it and runs on the time package. A Store Open returns runs the zero
+	// Locking, pgmigrate's production discipline: pgmigrate.LockTimeout,
+	// pgmigrate.IndexBuildLockTimeout and the real clock. Only a test sets it, to shorten or
+	// lengthen a bound, such as a concurrent build's, and to run the runner's timers on a
+	// clocktest.Fake that it moves past the timer it waits out, so how long the machine takes
+	// decides nothing.
 	locking pgmigrate.Locking
 }
 
@@ -249,16 +250,17 @@ func declaresPoolSize(databaseURL string) (bool, error) {
 }
 
 // Migrate applies embedded migrations in version order. Unmarked files commit with their
-// version record in one transaction; marked concurrent indexes run outside a transaction under
-// the same advisory key until their version is recorded. Every wait for that key polls, for the
-// reason lockMigrations gives. It refuses a set pgmigrate.LoadBuilt refuses before touching the
-// database, refuses a database whose schema_migrations records a version under another file's
-// identity before applying anything (prepareVersionTable), and bounds every migration's lock
-// waits by the store's lock discipline (locking): each of a transactional migration by
-// pgmigrate.LockTimeout and each of a concurrent build and of the drop of its leftover by
-// pgmigrate.IndexBuildLockTimeout, in every deployment. A marked migration whose statement is not
-// one idempotent concurrent index build is refused at its turn, after the pending migrations
-// before it have been applied (pgmigrate.LoadBuilt says why the start reads the set that way).
+// version record in one transaction; marked concurrent index builds and drops run outside a
+// transaction under the same advisory key until their version is recorded. Every wait for that key
+// polls, for the reason lockMigrations gives. It refuses a set pgmigrate.LoadBuilt refuses before
+// touching the database, refuses a database whose schema_migrations records a version under
+// another file's identity before applying anything (prepareVersionTable), and bounds every
+// migration's lock waits by the store's lock discipline (locking): each of a transactional
+// migration by pgmigrate.LockTimeout and each of a concurrent build or drop and of the drop of a
+// build's leftover by pgmigrate.IndexBuildLockTimeout, in every deployment. A marked migration
+// whose statement is not one idempotent concurrent index build or drop is refused at its turn,
+// after the pending migrations before it have been applied (pgmigrate.LoadBuilt says why the
+// start reads the set that way).
 func (s *Store) Migrate(ctx context.Context) error {
 	return s.migrate(ctx, migrationFiles)
 }

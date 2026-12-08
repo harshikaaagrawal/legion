@@ -102,14 +102,14 @@ func TestStatementTimings(t *testing.T) {
 	listArguments[1] = []string{}
 	runner.Pair(t, "the issue list, unpaged",
 		benchtime.Statement{SQL: mainListIssuesQuery, Args: filters},
-		benchtime.Statement{SQL: listIssuesQuery, Args: listArguments})
+		benchtime.Statement{SQL: listingTextsV1.walk.unpaged, Args: listArguments})
 	// The paged read's before side is the one text the release before this change had: it
 	// answered a paged request by reading every matching issue, resolving all of them and
 	// cutting the page in Go, so the push-down is measured against the read it replaced rather
 	// than against itself.
 	runner.Pair(t, "the issue list, the first page of 20",
 		benchtime.Statement{SQL: mainListIssuesQuery, Args: filters},
-		benchtime.Statement{SQL: listIssuesPageQuery,
+		benchtime.Statement{SQL: listingTextsV1.walk.paged,
 			Args: slices.Concat(listArguments, []any{issueListTimingLimit, issueListTimingOffset})})
 
 	runner.Pair(t, "the project list",
@@ -558,11 +558,11 @@ const keyedMemberWalkQuery = `with recursive ` + keyedMemberTerms + `
 //   - the second fault of the priorities read's walking statement (priorityReadWalkQuery), over
 //     the arguments readPriorities binds for every live priority with no project named (ids,
 //     read by priorityReadSeed), as the newest event is measured;
-//   - the listing with ?moved=true (listIssuesQuery), over the arguments the listing route binds
-//     for `?project=<the largest project>&moved=true` (listIssues): the project of the subjects,
-//     the empty status list, no parent, no updated_since, the empty label list, open false, the
-//     empty priority list, the unset priority false, no closed window, the empty advances list,
-//     advances=none and advances=any false, moved true and own false;
+//   - the listing with ?moved=true (listingTextsV1.walk.unpaged), over the arguments the listing
+//     route binds for `?project=<the largest project>&moved=true` (listIssues): the project of the
+//     subjects, the empty status list, no parent, no updated_since, the empty label list, open
+//     false, the empty priority list, the unset priority false, no closed window, the empty
+//     advances list, advances=none and advances=any false, moved true and own false;
 //   - each walk over the members alone: main's (memberWalkQuery), which both statements of the
 //     read take, over the live priorities, and the walk keyed through issues_parent_key
 //     (keyedMemberWalkQuery), over their relations as two arrays (keys and priorities).
@@ -590,7 +590,7 @@ func measureBacklogMoveAndMemberWalk(t *testing.T, runner *benchtime.Runner, ids
 		t.Logf("%s: the listing of project %s, with no other filter, and moved true", backlogListingTiming, project)
 		for _, text := range []struct{ name, sql string }{
 			{backlogFaultTiming + ": priorityReadWalkQuery", priorityReadWalkQuery},
-			{backlogListingTiming + ": listIssuesQuery", listIssuesQuery},
+			{backlogListingTiming + ": listingTextsV1.walk.unpaged", listingTextsV1.walk.unpaged},
 			{memberWalkTiming + ": memberWalkQuery", memberWalkQuery},
 			{keyedMemberWalkTiming + ": keyedMemberWalkQuery", keyedMemberWalkQuery},
 		} {
@@ -608,8 +608,8 @@ func measureBacklogMoveAndMemberWalk(t *testing.T, runner *benchtime.Runner, ids
 		runner.PairWithin(t, backlogFaultTiming, []benchtime.Statement{faultBefore}, []benchtime.Statement{faultAfter})
 		pairBuffers(backlogFaultTiming, faultBefore, faultAfter)
 		listing := projectListingArguments(project, true)
-		listingBefore := benchtime.Statement{SQL: listIssuesQuery, Args: listing, Setup: withoutIndex}
-		listingAfter := benchtime.Statement{SQL: listIssuesQuery, Args: listing}
+		listingBefore := benchtime.Statement{SQL: listingTextsV1.walk.unpaged, Args: listing, Setup: withoutIndex}
+		listingAfter := benchtime.Statement{SQL: listingTextsV1.walk.unpaged, Args: listing}
 		runner.PairWithin(t, backlogListingTiming, []benchtime.Statement{listingBefore}, []benchtime.Statement{listingAfter})
 		pairBuffers(backlogListingTiming, listingBefore, listingAfter)
 		for _, walk := range []struct {

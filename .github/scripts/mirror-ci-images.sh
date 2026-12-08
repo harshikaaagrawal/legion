@@ -4,7 +4,7 @@
 # (sjawhar/legion#2512). `crane copy` keeps the manifest digest, so a copy's digest is its
 # upstream's digest, and every consumer names that one string. A row carrying `built:` where a
 # copied row carries `upstream:` is an image this repository builds rather than copies:
-# .github/workflows/browser-image.yaml builds and pushes it, this script copies nothing for it,
+# .github/workflows/ci-image-build.yaml builds and pushes it, this script copies nothing for it,
 # and the package mode of .github/scripts/check-ci-images.sh is what reads whether the package
 # holds it.
 #
@@ -104,7 +104,7 @@ for row in document["images"]:
         )
     kind, source = kind_and_source
     # A row this repository builds names a Dockerfile where a copied row names an upstream, and
-    # nothing here copies it: .github/workflows/browser-image.yaml builds and pushes it. That
+    # nothing here copies it: .github/workflows/ci-image-build.yaml builds and pushes it. That
     # Dockerfile goes in the source column, so the line the loop below prints names the thing
     # that exists, and the kind column is what keeps the row away from `crane copy`.
     if kind == BUILT:
@@ -158,7 +158,7 @@ copied=0
 built=0
 while IFS=$'\t' read -r registry tag digest source kind claimed_go; do
   if [ "$kind" = "built" ]; then
-    # Nothing to copy, and nothing to read: .github/workflows/browser-image.yaml builds this
+    # Nothing to copy, and nothing to read: .github/workflows/ci-image-build.yaml builds this
     # row's image and pushes it into the package, so this script writes no tag for it and
     # `crane digest` here would read one nothing writes. `check-ci-images.sh package` is what
     # reads whether the package holds this row, as it does for every other row.

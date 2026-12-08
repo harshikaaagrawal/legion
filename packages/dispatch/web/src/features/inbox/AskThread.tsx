@@ -1,7 +1,7 @@
 import { dispatchWritingBox } from "@legion/contracts/dispatch-writing-boxes";
-import type { UseQueryResult } from "@tanstack/react-query";
-import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useContext, useState } from "react";
+import type { MutationKey, UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useContext, useRef, useState } from "react";
 
 import { type ArtifactOwner, api, type WriteBounds, type WriteMethod } from "../../api/client";
 import { holdReadThrough } from "../../api/read-bound";
@@ -30,7 +30,7 @@ import {
   textSecondaryOnCanvas,
 } from "../../theme/shell-classes";
 import { appendToDraft, useDraftUpload } from "../artifacts/ArtifactUpload";
-import { MentionField } from "../conversation/MentionField";
+import { MentionField, type MentionFieldHandle } from "../conversation/MentionField";
 import { AgentName } from "../refs/AgentName";
 import { CopyRefButton } from "../refs/CopyRefButton";
 import { PostBody } from "../refs/PostBody";
@@ -41,6 +41,13 @@ import { Timestamp } from "../refs/Timestamp";
 import { textSourceOf } from "../refs/text-references";
 import type { DwellRef } from "../shell/useDwell";
 import { EarlierReplies } from "../threads/EarlierReplies";
+import {
+  type QuoteRef,
+  useFieldTextarea,
+  useQuoteIntake,
+  useQuotePlacement,
+  withQuote,
+} from "../threads/quote-reply";
 import { threadLayout } from "../threads/thread-layout";
 import type { ThreadOrder } from "../threads/thread-order";
 import { stoppedNote, useKeyedWrite } from "../writes/useKeyedWrite";
@@ -305,10 +312,15 @@ export function replyRefusal(reply: {
 export function AskReplyComposer({
   ask,
   createReply: reply = createReply,
+  quoteKey,
   uploadOwner,
 }: {
   ask: Ask;
   createReply?: CreateReply;
+  /** The name a Quote reply on the ask's record or its replies hands this box its words under
+   *  (`quoteInto` in `threads/quote-reply.ts`): the card's own, so the box beside the words takes
+   *  them where the page draws the ask twice. */
+  quoteKey?: MutationKey;
   /** Where a file pasted or dropped into the reply goes: the ask's issue, or its document's
    *  project. Without one the field takes a paste as text. */
   uploadOwner?: ArtifactOwner;
@@ -337,6 +349,21 @@ export function AskReplyComposer({
   // composer for the ask sees it in flight.
   const mutationKey = ["ask-reply", ask.id];
   const ownSending = useSending(mutationKey).sending;
+  // A Quote reply's words go at the end of the draft, and the cursor waits on the empty line
+  // under them once the field holds them (`useQuotePlacement`): one handed over while this box
+  // is mounted wakes it, and one that opened the box (`AskThreadDisclosure`) is taken as it
+  // mounts.
+  const fieldHandle = useRef<MentionFieldHandle | null>(null);
+  const placeQuote = useQuotePlacement(useFieldTextarea(fieldHandle), draft.text);
+  const quoteName = quoteKey === undefined ? undefined : hashKey(quoteKey);
+  useQuoteIntake(quoteName, (blocks) => {
+    setDraft((current) => {
+      const quoted = withQuote(current, blocks);
+      if (quoted === null) return current;
+      placeQuote(quoted);
+      return quoted.text;
+    });
+  });
   // What a reply's landing clears and reads again, inside an Inbox and outside it: its draft, and
   // the ask's thread.
   const landReply = (press: ReplyPress) => {
@@ -446,6 +473,7 @@ export function AskReplyComposer({
           <MentionField
             {...props}
             held={held}
+            fieldRef={fieldHandle}
             issueKey={ask.issue_key ?? undefined}
             label="Reply"
             labelClassName={
@@ -501,6 +529,10 @@ export interface AskThreadProps {
   /** The order the thread reads in: the reader's own choice, which the card holds
    *  (`threads/thread-order.ts`). */
   order: ThreadOrder;
+  /** An ask's thread as a text of Quote reply (`AskCard`): `ref` records the thread's replies as
+   *  words a reader may quote, and `key` names the reply box an answered or resolved ask's quote
+   *  goes to. */
+  quote?: { readonly key: MutationKey; readonly ref: QuoteRef };
   /** The ids of the replies the reader has not read (`unreadWrites` in
    *  `threads/thread-layout.ts`): an unread reply is never folded away. */
   unread?: ReadonlySet<string>;
@@ -538,6 +570,7 @@ export function AskThread({
   currentReplyId,
   owner,
   order,
+  quote,
   unread,
   repliesWhileOpen = false,
   threadOn,
@@ -595,7 +628,12 @@ export function AskThread({
   );
   const unsentReply = useUnsentReply(ask);
   const composer = !showComposer ? null : repliesWhileOpen || takesReply(ask) ? (
-    <AskReplyComposer ask={ask} createReply={reply} uploadOwner={uploadOwner} />
+    <AskReplyComposer
+      ask={ask}
+      createReply={reply}
+      quoteKey={quote?.key}
+      uploadOwner={uploadOwner}
+    />
   ) : unsentReply === "" ? null : (
     <UnsentReply text={unsentReply} />
   );
@@ -604,7 +642,11 @@ export function AskThread({
     <section
       aria-label="Replies"
       className={embedded ? "space-y-3" : `mt-4 space-y-3 border-t pt-4 ${borderDefault}`}
+      // The handle the card holding this thread tells its replies' words from the question's by:
+      // Define is offered over the question and the options alone (`AskBody`).
+      data-ask-thread=""
       data-testid={`thread-${ask.id}`}
+      ref={quote?.ref}
     >
       {/* Three slots, so a change of order moves the ends and leaves the replies where they
           are: the box the reader writes in sits next to the newest message, the fold over the

@@ -112,7 +112,7 @@
         },
         {
           "method": "GET",
-          "path": "/api/v1/agents/session-1/answers",
+          "path": "/api/v1/agents/session-1/answers?command_outcomes=true",
           "headers": {
             "Accept": "application/json",
             "Authorization": "Bearer secret",

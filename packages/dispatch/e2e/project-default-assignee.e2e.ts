@@ -35,10 +35,11 @@ import { asUser } from "./users";
  * of the issue (`inboxRowsOf`). `e2e/refetch-budget.e2e.ts` holds a third reader to what each
  * write costs her.
  *
- * The second row holds the issue page and the document page to the same move: each draws the
- * question's Asked-of badge from its own ask list, which the default write reads again when it
- * holds a question nobody handed on (`issueAskListsDecidedByDefault` and
- * `DOCUMENT_ASK_LISTS_DECIDED_BY_DEFAULT`, beside `inboxRowsDecidedByDefault`).
+ * The second row holds the issue page and the document page to the same move: each draws whose
+ * turn the question is, where it is not the reader's own, from its own ask list, which the
+ * default write reads again when it holds a question nobody handed on
+ * (`issueAskListsDecidedByDefault` and `DOCUMENT_ASK_LISTS_DECIDED_BY_DEFAULT`, beside
+ * `inboxRowsDecidedByDefault`).
  */
 
 /** The agent that asks the question: an autonomous session, which holds no issue and names
@@ -142,7 +143,7 @@ test("a question on an issue nobody holds follows its project's default assignee
 
 // SLOW(>=2s): two browser contexts and three pages, one of them the live document, then one live
 // move both open pages must follow with no reload.
-test("issue and document pages follow a default move: a question's Asked-of badge names the new default on the issue page and on the document page", async ({
+test("issue and document pages follow a default move: a question's card names the new default as the person it waits on, on the issue page and on the document page", async ({
   browser,
 }, testInfo) => {
   // CORE names alice, as the row above has it.
@@ -170,22 +171,26 @@ test("issue and document pages follow a default move: a question's Asked-of badg
   const alice = await asUser(browser, "alice");
   const bob = await asUser(browser, "bob");
   try {
-    // 1. Alice reads the issue's page and the document's page, two tabs of one context, and
-    // each names her as the person its question is asked of.
+    // 1. Alice reads the issue's page and the document's page, two tabs of one context. Each
+    // question waits on her, so neither card names whose turn it is: a card names the turn only
+    // where it is not the reader's own.
     const issuePage = await alice.newPage();
     const issueCard = await conversationCard(issuePage, issue.key, issueAsk.id);
     const docPage = await alice.newPage();
     await docPage.goto(`/projects/CORE/documents/${runbook.artifact.slug}`);
     const docCard = needsYouCards(docPage).getByTestId(`ask-${docAsk.id}`);
-    await expect(issueCard).toContainText("Asked of alice");
-    await expect(docCard).toContainText("Asked of alice");
+    await expect(issueCard).toBeVisible();
+    await expect(docCard).toBeVisible();
+    await expect(issueCard.getByTestId(`turn-${issueAsk.id}`)).toHaveCount(0);
+    await expect(docCard.getByTestId(`turn-${docAsk.id}`)).toHaveCount(0);
 
     // 2. Bob names himself CORE's default from the Settings page, in a page of his own.
     await nameDefaultFromSettings(await bob.newPage(), "alice", "bob");
 
-    // 3. Without a reload, each page names bob: the issue page first, then the document page.
-    await expect(issueCard).toContainText("Asked of bob");
-    await expect(docCard).toContainText("Asked of bob");
+    // 3. Without a reload, each page names bob as the person it now waits on: the issue page
+    // first, then the document page.
+    await expect(issueCard.getByTestId(`turn-${issueAsk.id}`)).toContainText("Waiting on bob");
+    await expect(docCard.getByTestId(`turn-${docAsk.id}`)).toContainText("Waiting on bob");
     for (const [name, page] of [
       ["issue", issuePage],
       ["document", docPage],

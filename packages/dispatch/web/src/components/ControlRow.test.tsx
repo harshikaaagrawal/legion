@@ -35,7 +35,6 @@ const HEIGHT_RULE_CSS =
   ".flex{display:flex}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-nowrap{flex-wrap:nowrap}.shrink-0{flex-shrink:0}.flex-1{flex:1 1 0%}.min-w-0{min-width:0}.gap-2{gap:0.5rem}.overflow-x-auto{overflow-x:auto}" +
   String.raw`.\[\&\>\*\]\:shrink-0>*{flex-shrink:0}`;
 
-/** A router's future flags, as the app's own router sets them. */
 const FUTURE = { v7_relativeSplatPath: true, v7_startTransition: true } as const;
 
 function row(): HTMLElement {

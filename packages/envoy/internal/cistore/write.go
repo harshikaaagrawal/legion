@@ -161,13 +161,16 @@ func (s *Store) write(ctx context.Context, identity State, b *batch) error {
 	}
 }
 
-// sealRecord makes st, a record its write changed, ready to write to key: it advances the
-// generation where an existing record's snapshot moved and no mutation advanced it (hash and
-// generation are the record's as read), encodes it, and answers boundsRefusal's error when the
-// record or its settlement would pass its bound.
+// sealRecord makes st, a record its write changed, ready to write to key: it clears SettledHash
+// where an existing record's snapshot moved, and advances the generation only if no mutation
+// advanced it (hash and generation are the record's as read). It then encodes st and answers
+// boundsRefusal's error when the record or its settlement would pass its bound.
 func sealRecord(key string, st *State, existing bool, hash string, generation uint64) ([]byte, error) {
-	if existing && st.Hash() != hash && st.Generation == generation {
-		bumpGeneration(st)
+	if existing && st.Hash() != hash {
+		st.SettledHash = ""
+		if st.Generation == generation {
+			bumpGeneration(st)
+		}
 	}
 	buf, err := encodeRecord(st)
 	if err != nil {

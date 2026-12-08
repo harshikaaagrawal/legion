@@ -1,0 +1,14 @@
+kind: Added
+body: |-
+  `GET /api/v1/words?reader=<login>` lists the words one person asked about, the most recent
+  first, each with how many of their records name it, once however its case differs, and when they
+  last asked. A record is a Define use of theirs. It answers one page of them as
+  `{items, total, limit, offset}`: `limit` is 1 to 200, 50 when the request names none, and
+  `total` counts every word.
+  Any agent's token may read any person's words, and Rewrite and Define read them. A person at a
+  browser reads only their own: another person's are `403 READER_WORDS_FORBIDDEN`. A query that
+  names no reader is `400 INVALID_QUERY`, and a bad `limit` or `offset` is `400 INVALID_LIMIT` or
+  `400 INVALID_OFFSET`.
+time: 2026-11-30T23:14:24Z
+custom:
+    Issue: pr6542

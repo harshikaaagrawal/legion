@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { connect } from "nats";
 import { agentStreamControlSubject } from "../../../packages/contracts/src/agent-stream";
+import type { Envelope } from "../../../packages/contracts/src/envelope";
 import { expect, PERSON, type Rig, sleep, until } from "./session-settings-common";
 
 /** The delivery every client this rig registers asks for: the session consumer a session is
@@ -12,6 +13,9 @@ import { expect, PERSON, type Rig, sleep, until } from "./session-settings-commo
  *  names no serving port is refused `409 {"reason":"not_requested"}`, with nothing written for it
  *  (dispatch://INFRA-771). */
 const DELIVERY_REQUEST = { consumer: true, epoch: crypto.randomUUID() } as const;
+
+/** An id as the listener mints one for an envelope it builds (id.New, 32 hex digits). */
+const newId = (): string => crypto.randomUUID().replaceAll("-", "");
 
 export interface StoredMessage {
   readonly id: string;
@@ -111,12 +115,17 @@ export class Services {
     });
   }
 
-  async #listener(path: string, body?: object): Promise<unknown> {
+  /** `path` asked of the listener with its shared token: a GET, or a POST of `body`. */
+  async #listenerCall(path: string, body?: object): Promise<{ status: number; body: unknown }> {
     const token = readFileSync(this.#rig.envoyTokenFile, "utf8").trim();
-    const answer = await this.#json(`${this.#rig.envoyUrl}${path}`, {
+    return this.#json(`${this.#rig.envoyUrl}${path}`, {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body), method: "POST" }),
     });
+  }
+
+  async #listener(path: string, body?: object): Promise<unknown> {
+    const answer = await this.#listenerCall(path, body);
     expect(
       answer.status === 200,
       `the listener answered ${path} with ${answer.status}: ${JSON.stringify(answer.body)}`
@@ -159,14 +168,18 @@ export class Services {
   }
 
   /** A Dispatch-shaped frame naming `messageId` at attempt 1 as alice's steer on no issue,
-   *  carrying `body`: what any holder of the listener token can write, sent to the session the
-   *  listener lists. */
+   *  carrying `body`, as a holder of the listener token would forge it. The listener's send route
+   *  takes the source `dispatch` from Dispatch's verified principal alone, which this rig's
+   *  listener names, so it must refuse the frame sent with that token: 403 whose `expected` is
+   *  `["source"]`, or the run fails. The same frame is then published on the session's agent
+   *  subject by a bare bus client, in the envelope the send route would have stored for it
+   *  (contracts.AgentSendEnvelope). Answers the refusal's text. */
   async forgeDispatchFrame(
     session: string,
     messageId: string,
     body: string,
     key: string
-  ): Promise<void> {
+  ): Promise<string> {
     const payload = JSON.stringify({
       delivery: { attempt: 1, mode: "steer" },
       event: {
@@ -185,24 +198,48 @@ export class Services {
         type: "message.created",
       },
     });
-    await this.#listener("/v1/messages/send", {
+    const refused = await this.#listenerCall("/v1/messages/send", {
       idempotency_key: key,
       message: body,
       payload,
       source: "dispatch",
       target_session: session,
     });
+    const refusal = refused.body as { error?: string; expected?: unknown } | null;
+    expect(
+      refused.status === 403 && JSON.stringify(refusal?.expected) === JSON.stringify(["source"]),
+      `the listener answered the forged frame sent with the listener token ${refused.status}: ${JSON.stringify(refused.body)}; want 403 naming source`
+    );
+    const subject = `notifications.agent.${session}`;
+    const envelope: Envelope = {
+      dedupe_key: `agent.${session}.${key}`,
+      event_id: newId(),
+      issued_at: Date.now(),
+      payload,
+      payload_summary: body,
+      source: "dispatch",
+      source_event_id: newId(),
+      topic: subject,
+      trace_id: newId(),
+    };
+    await this.#publish(subject, envelope);
+    return refusal?.error ?? "";
   }
 
   /** Publishes `frame` on the session's frames subject as a bare bus client. */
-  async publishFrame(session: string, frame: object): Promise<void> {
+  publishFrame(session: string, frame: object): Promise<void> {
+    return this.#publish(`agentstream.${session}.frames`, frame);
+  }
+
+  /** Publishes `message`, as JSON, on `subject` as a bare bus client: no listener in between. */
+  async #publish(subject: string, message: object): Promise<void> {
     const nc = await connect({
       name: "legion-e2e-session-settings",
       servers: this.#rig.natsUrl,
       timeout: 10_000,
     });
     try {
-      nc.publish(`agentstream.${session}.frames`, new TextEncoder().encode(JSON.stringify(frame)));
+      nc.publish(subject, new TextEncoder().encode(JSON.stringify(message)));
       await nc.flush();
     } finally {
       await nc.close();

@@ -46,9 +46,10 @@ func tokenClusteredHub(placement func(*gcp.ClusteredNatsHubArgs)) *gcp.Clustered
 // The token-mode listener's pod, whole, for clusteredArgs' tailnet.listener behind the auth
 // service: the seeded pod of clustered-hub-listener-pod.golden but for its NATS credential, the
 // token's file in NATS_NKEY_SEED_FILE's place (NATS_SERVICE_TOKEN_FILE) and the projected token of
-// the pod's own ServiceAccount for natsAudience in the seed Secret's volume's (nats-token). It
-// prints how many objects the hub rendered and how many containers that pod holds, as the seeded
-// pod's golden test does.
+// the pod's own ServiceAccount for natsAudience in the seed Secret's volume's (nats-token), and for
+// what the seed alone brings, the seed-stat init container and the pod's fsGroup. It prints how
+// many objects the hub rendered and how many containers that pod holds, as the seeded pod's golden
+// test does.
 func TestAClusteredHubsTokenListenerPodMatchesGolden(t *testing.T) {
 	t.Parallel()
 	args := clusteredArgs()

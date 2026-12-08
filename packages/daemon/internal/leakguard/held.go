@@ -140,12 +140,24 @@ func (g *Guard) commitTips(ctx context.Context, dir string, ids, env []string) (
 	return exclusions.String(), objects, missing, nil
 }
 
-// heldReadInherits drops GIT_DIR, which Git passes to a hook when run with --git-dir, and every
-// GIT_CONFIG entry, which could set an insteadOf rewrite. Transport settings such as SSH keys,
-// proxy variables and TLS certificates still reach the read through the environment.
-func heldReadInherits(_ []string) func(name, value string) bool {
-	return func(name, _ string) bool {
-		return name != "GIT_DIR" && !strings.HasPrefix(name, "GIT_CONFIG")
+// heldReadInherits filters transport for heldReadCredential's directory helper, even under caller
+// GH_TOKEN or GITHUB_TOKEN variables. It applies TokenChildKeeps with DirectoryToken and an empty
+// token without reading the directory token. See TokenChildKeeps for the transport policy.
+// It excludes GIT_DIR and every GIT_CONFIG* name. All other variables are unchanged.
+func heldReadInherits(base []string) func(name, value string) bool {
+	transport := TokenChildKeeps(base, DirectoryToken, "")
+	return func(name, val string) bool {
+		if name == "GIT_DIR" || strings.HasPrefix(name, "GIT_CONFIG") {
+			return false
+		}
+		switch name {
+		case "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+			"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",
+			"GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_NO_VERIFY", "SSLKEYLOGFILE":
+			return transport(name, val)
+		}
+		return true
 	}
 }
 

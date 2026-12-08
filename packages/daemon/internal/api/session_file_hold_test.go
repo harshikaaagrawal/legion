@@ -79,6 +79,9 @@ func TestAnOhMyPiSessionFileIsHeldToItsClaim(t *testing.T) {
 		resumes := len(h.runtime.CallsOf("Resume"))
 
 		recorder := h.operator(http.MethodPost, "/legion/v1/operator/claims/"+string(taker)+"/resume", nil)
+		// The answer is given once the start is written launching, and the start goes on past
+		// it (startUnderWay), so the runtime's calls are read once it has ended.
+		startEnded(h, taker)
 		for _, call := range h.runtime.CallsOf("Resume")[resumes:] {
 			if call.Spec.ResumeSessionFile == holderFile {
 				t.Errorf("the runtime was asked to resume %s's session file %s for %s (resume answered %d %s)",

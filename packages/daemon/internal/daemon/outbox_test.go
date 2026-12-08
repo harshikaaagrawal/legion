@@ -151,6 +151,54 @@ type outboxDispatch struct {
 	// issue's event log after any sequence (EventsAfter).
 	acceptanceWrites []dispatch.AcceptanceWrite
 	events           []json.RawMessage
+	// markedWrites is every marked status write sent (SetStatusMarked), beforeMarked what runs at
+	// each before it is answered (a write of someone else's that overtakes its read, or an earlier
+	// request of the row's that commits meanwhile), and markedAnswers the answer of each in turn
+	// (markedAnswer). With markedAnswers nil a marked write is answered as SetStatusAt answers;
+	// with it set, a marked write past its last answer is answered with an error naming it.
+	markedWrites  []markedWrite
+	beforeMarked  func(markedWrite)
+	markedAnswers []markedAnswer
+	// statusSeqs is the sequence each SetStatusAt was fenced on (dispatch.Issue.LastSeq).
+	statusSeqs []int64
+	// eventLog, where set, is the issue's whole event log, of which EventsAfter answers the events
+	// after the sequence it is asked for in place of events; a scripted marked write that lands
+	// appends its event to it. eventsErr is what EventsAfter fails with, and afters is each
+	// sequence it was asked for.
+	eventLog  []json.RawMessage
+	eventsErr error
+	afters    []int64
+	// issueRead runs at each issue read (IssueRow) before it answers: a change a test makes between
+	// a status row's read of its lease and its write.
+	issueRead func()
+}
+
+// markedWrite is one marked status write outboxDispatch took: the status, the UUID and the key's
+// round it carried, and the sequence it was fenced on.
+type markedWrite struct {
+	status, writeID string
+	seq             int64
+	round           int
+}
+
+// markedAnswer is one scripted answer of outboxDispatch's marked status write: err is what the
+// write answers, and landed whether Dispatch committed it, whatever err says (a reply lost after
+// the commit): the issue then shows the write's status at the sequence after the one it showed,
+// and the event log holds the write's event there, carrying its UUID.
+type markedAnswer struct {
+	err    error
+	landed bool
+}
+
+// markedStatusEvent is the event of key's Dispatch event log at seq that a write of status made, as
+// Dispatch's events route serves it: the daemon's, carrying writeID where the write was marked
+// with it, and no write_id where writeID is empty.
+func markedStatusEvent(key string, seq int64, status, writeID string) json.RawMessage {
+	payload := map[string]any{"key": key, "status": status, "changed": []string{"status"}, "last_seq": seq}
+	if writeID != "" {
+		payload["write_id"] = writeID
+	}
+	return issueEvent(key, seq, "issue.updated", dispatch.Actor{Kind: "session", ID: dispatch.DaemonSession(key)}, payload)
 }
 
 func (d *outboxDispatch) ListIssues(context.Context, string, []string) ([]dispatch.IssueSummary, error) {
@@ -160,14 +208,18 @@ func (d *outboxDispatch) ListChildren(context.Context, string) ([]dispatch.Issue
 	return nil, nil
 }
 func (d *outboxDispatch) IssueRow(context.Context, string) (dispatch.Issue, error) {
+	if d.issueRead != nil {
+		d.issueRead()
+	}
 	return d.issue, d.getErr
 }
 
 // SetStatusAt is the fenced write the outbox's status row makes, which this stand-in takes at any
 // sequence: a test that drives the sequence fence runs against the real Dispatch
 // (status_scratch_dispatch_test.go).
-func (d *outboxDispatch) SetStatusAt(_ context.Context, _ dispatch.Issue, status string) (dispatch.Issue, error) {
+func (d *outboxDispatch) SetStatusAt(_ context.Context, issue dispatch.Issue, status string) (dispatch.Issue, error) {
 	d.statuses = append(d.statuses, status)
+	d.statusSeqs = append(d.statusSeqs, issue.LastSeq)
 	if d.statusApplied {
 		d.issue.Status = status
 	}
@@ -180,6 +232,28 @@ func (d *outboxDispatch) SetStatusAt(_ context.Context, _ dispatch.Issue, status
 func (d *outboxDispatch) SetAcceptanceStatus(ctx context.Context, write dispatch.AcceptanceWrite) (dispatch.Issue, error) {
 	d.acceptanceWrites = append(d.acceptanceWrites, write)
 	return d.SetStatusAt(ctx, dispatch.Issue{Key: write.Issue, LastSeq: write.Sequence}, write.Status)
+}
+
+// SetStatusMarked is the marked write a next change's status row makes, answered as markedAnswers
+// says, or as this stand-in's own SetStatusAt where it says nothing.
+func (d *outboxDispatch) SetStatusMarked(ctx context.Context, issue dispatch.Issue, status, writeID string, keyRound int) (dispatch.Issue, error) {
+	write := markedWrite{status: status, writeID: writeID, seq: issue.LastSeq, round: keyRound}
+	d.markedWrites = append(d.markedWrites, write)
+	if d.beforeMarked != nil {
+		d.beforeMarked(write)
+	}
+	if d.markedAnswers == nil {
+		return d.SetStatusAt(ctx, issue, status)
+	}
+	if len(d.markedWrites) > len(d.markedAnswers) {
+		return dispatch.Issue{}, fmt.Errorf("outboxDispatch: marked write %d of %s at sequence %d has no scripted answer", len(d.markedWrites), issue.Key, issue.LastSeq)
+	}
+	answer := d.markedAnswers[len(d.markedWrites)-1]
+	if answer.landed {
+		d.issue.Status, d.issue.LastSeq = status, d.issue.LastSeq+1
+		d.eventLog = append(d.eventLog, markedStatusEvent(d.issue.Key, d.issue.LastSeq, status, writeID))
+	}
+	return d.issue, answer.err
 }
 func (d *outboxDispatch) HandOver(_ context.Context, issue dispatch.Issue, status string) error {
 	d.handOvers = append(d.handOvers, fmt.Sprintf("%s %s %v", issue.Key, status, issue.Labels))
@@ -196,8 +270,24 @@ func (d *outboxDispatch) PostMessage(_ context.Context, _ string, body string) e
 func (d *outboxDispatch) MessageBodiesSince(context.Context, string, time.Time) ([]string, error) {
 	return d.bodies, d.messageReadErr
 }
-func (d *outboxDispatch) EventsAfter(context.Context, string, int64) ([]json.RawMessage, error) {
-	return d.events, nil
+func (d *outboxDispatch) EventsAfter(_ context.Context, _ string, after int64) ([]json.RawMessage, error) {
+	d.afters = append(d.afters, after)
+	if d.eventsErr != nil || d.eventLog == nil {
+		return d.events, d.eventsErr
+	}
+	var events []json.RawMessage
+	for _, raw := range d.eventLog {
+		var event struct {
+			Seq int64 `json:"seq"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return nil, err
+		}
+		if event.Seq > after {
+			events = append(events, raw)
+		}
+	}
+	return events, nil
 }
 func (d *outboxDispatch) Approval(context.Context, string) (dispatch.Approval, error) {
 	return d.approval, d.approvalErr

@@ -47,7 +47,7 @@ func (c *Client) ArtifactZip(ctx context.Context, token, owner, repo string, id,
 	if c == nil {
 		return nil, 0, nil, ErrNoAppKey
 	}
-	target := c.base + repoPath(owner, repo) + "/actions/artifacts/" + strconv.FormatInt(id, 10) + "/zip"
+	target := c.base + RepoPath(owner, repo) + "/actions/artifacts/" + strconv.FormatInt(id, 10) + "/zip"
 	body, status, header, err := c.requestVia(ctx, c.oneTrip, c.TokenScope(token), http.MethodGet, target, "Bearer "+token, mediaTypeJSON, "", nil, responseLimit)
 	if err != nil {
 		return body, status, header, err

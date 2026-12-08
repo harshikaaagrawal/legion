@@ -121,6 +121,12 @@
   - TestAMachineLoginsOwnTokenIsRefusedAndNeverFilledInFromTheBody  # 0.8 s
   - TestAMalformedKeyIsRefusedBeforeAnythingRuns  # 0.2 s
   - TestAMarkAllOverTwoProjectsTakesTheirLocksInLockKeyOrder  # 2.1 s
+  - TestAMarkedStatusWriteAtAStaleSequenceAnswersAsPatchAndWritesNoEvent  # 2.3 s, from an issue pod's run without -race, not from the run the Times line names
+  - TestAMarkedStatusWriteRefusesWhomPatchRefuses  # 2.8 s, from an issue pod's run without -race, not from the run the Times line names
+  - TestAMarkedStatusWriteReusingAUUIDIsRefusedStillAfterTheWayBackOfItsTableRefuses  # 3.2 s, from an issue pod's run without -race, not from the run the Times line names
+  - TestAMarkedStatusWriteStoresItsUUIDOnItsEventAndPublishesIt  # 2.9 s, from an issue pod's run without -race, not from the run the Times line names
+  - TestAMarkedStatusWriteWhoseUUIDAnEventCarriesIsRefusedAndWritesNoEvent  # 4.5 s, from an issue pod's run without -race, not from the run the Times line names
+  - TestAMarkedStatusWriteWithNoUUIDIsRefusedAndWritesNothing  # 2.3 s, from an issue pod's run without -race, not from the run the Times line names
   - TestAMemberNeitherUploadShapeDeclaresIsIgnoredAndAMisspelledTokenIsRefused  # 1.0 s
   - TestAMentionQueuedForAStoppedSessionReachesItsPerson  # 1.5 s
   - TestAMentionQueuedPastALeaseHoldsItsCopyAndSettlesItWhenTheSendLands  # 2.9 s
@@ -922,6 +928,7 @@
   - TestTheResultsReadCarriesEachResultsObservedTree  # 0.8 s
   - TestTheRoleHoldersOfAnIssueReadInWorkflowOrder  # 0.7 s
   - TestTheRoleHoldersTableChecksTheLegionRoles  # 0.2 s
+  - TestTheRouteIndexListsTheMarkedStatusWrite  # 1.2 s, from an issue pod's run without -race, not from the run the Times line names
   - TestTheRuleJudgesOnlyThePairsAWriteChanges  # 0.3 s
   - TestTheScopedMeaningStatementReadsTheProjectIndex  # 2.2 s
   - TestTheSlowWriteHookDelaysEveryKeyedRunOfItsPath  # 2.3 s

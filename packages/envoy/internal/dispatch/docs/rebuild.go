@@ -316,16 +316,17 @@ func (s *Service) RebuildDocument(ctx context.Context, artifactID string, markdo
 // refused, ErrDocumentLive, and leaves that rebuild's mark in place; a failed read of the members
 // or of the live processes is ErrServiceUnavailable.
 //
-// Both rebuilds take it, and their checks differ. A person's (RebuildDocument) rebuilds a history
-// that cannot load, so no room anywhere can serve it: it tests this process by resident rooms
-// alone, and goes on past a process it could not ask. An upload's (rebuildUpload) rebuilds a
-// history that loads and that a room in any process may serve, and the edits such a room
-// acknowledges after the rebuild reach no store: it tests this process by every room resident or
-// loading (roomHeld), and is refused unless every live process is a member that answered. A member
-// is a process whose room-sync listener is connected (roomSyncMembership), so a process whose
-// listener is redialing or not yet up is live and no member, and a process of another build may
-// answer by an older rule (a room it is still loading answered as none) and refuses no retired
-// client: a deploy that rolls between builds holds an upload's rebuild off until it has ended.
+// Both rebuild paths take it, and their checks differ. A person's rebuild (RebuildDocument)
+// replaces a history that cannot load, so no room anywhere can serve it: it tests this process by
+// resident rooms alone, and goes on past a process it could not ask. An automatic rebuild
+// (rebuildUpload) replaces a history that loads and that a room in any process may serve, and the
+// edits such a room acknowledges after the rebuild reach no store: it tests this process by every
+// room resident or loading (roomHeld), and is refused unless every live process is a member that
+// answered. A member is a process whose room-sync listener is connected (roomSyncMembership), so a
+// process whose listener is redialing or not yet up is live and no member, and a process of another
+// build may answer by an older rule (a room it is still loading answered as none) and refuses no
+// retired client: a deploy that rolls between builds holds an automatic rebuild off until it has
+// ended.
 // Members and live processes are compared by count, each member counted once however many listener
 // connections it holds (roomQueryMembersStatement), since a member names its document service's
 // process id and a live process its registry instance: a member that no longer counts as live (a
@@ -379,8 +380,8 @@ func (s *Service) holdRoomForRebuild(ctx context.Context, tx pgx.Tx, artifactID 
 	return "", nil
 }
 
-// The causes and next steps of the rebuild refusals: liveRebuildRefusal's, a person's rebuild's,
-// and uploadRebuildRefused's, an upload's.
+// The shared causes of person-directed and automatic rebuild refusals, and the next steps of
+// liveRebuildRefusal and uploadRebuildRefused.
 const (
 	roomOpenHere       = "is open in this Dispatch process, or its last editor left it less than two minutes ago"
 	roomOpenElsewhere  = "is open in another Dispatch process, or its last editor left it less than two minutes ago"

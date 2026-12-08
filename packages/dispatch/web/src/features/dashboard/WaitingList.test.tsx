@@ -76,6 +76,7 @@ test("a stale approval draws the chip with the version approved and the newer on
     approval: {
       at: "2026-11-25T10:00:00Z",
       by: { id: "alice", kind: "user" },
+      carries_version: null,
       latest_version: 3,
       state: "stale",
       version: 2,

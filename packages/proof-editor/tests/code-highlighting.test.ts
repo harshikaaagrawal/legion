@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import type { CodeHighlighter, CodeToken } from "../src/code-highlighting";
 import { withMarksEditor } from "./marks-editor";
+import { placeCaret } from "./paste";
 
 interface Request {
   text: string;
@@ -153,6 +154,39 @@ test("synchronous host cache hits keep the latest edited code coloured and store
       const stored = ydoc.getXmlFragment("prosemirror").toString();
       expect(stored).toContain("new good");
       expect(stored).not.toContain("proof-code-token");
+    },
+    { highlightCode }
+  );
+});
+
+test("colours that arrive after a caret move ProseMirror has not read leave the caret where the page shows it", async () => {
+  const { highlightCode, requests } = fakeHighlighter();
+  await withMarksEditor(
+    fence("one\ntwo"),
+    async ({ view }) => {
+      const start = codePosition(view) + 1;
+      const lineOneEnd = start + "one".length;
+      // The browser reports a caret move a task later: a capturing listener holds each
+      // `selectionchange` back from ProseMirror's.
+      window.addEventListener("selectionchange", (event) => event.stopImmediatePropagation(), true);
+      view.focus();
+      placeCaret(view, start);
+      // The browser moves the caret to the end of the first line, as End does.
+      const { node, offset } = view.domAtPos(lineOneEnd);
+      view.dom.ownerDocument.getSelection()?.collapse(node, offset);
+      expect(view.state.selection.head, "ProseMirror has not read the move").toBe(start);
+
+      currentRequest(requests, "one\ntwo").answer(tokensFor("one\ntwo"));
+      await Promise.resolve();
+
+      expect(coloured(view)).toEqual(["one\ntwo"]);
+      // Without the read, the redraw writes ProseMirror's caret, the code's start, over the page's.
+      const page = view.dom.ownerDocument.getSelection();
+      expect(
+        page?.focusNode ? view.posAtDOM(page.focusNode, page.focusOffset) : -1,
+        "the page's caret is where the browser moved it"
+      ).toBe(lineOneEnd);
+      expect(view.state.selection.head, "ProseMirror has read the move").toBe(lineOneEnd);
     },
     { highlightCode }
   );

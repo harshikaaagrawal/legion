@@ -72,11 +72,12 @@ import (
 // create or enable one that the census does not see, or that the census cannot parse
 // (takesLaterExemptions, tableSizeExemption). Adding a kind is a reviewed edit with the same
 // argument for it; a kind that can scan or rewrite (an index on an existing table, other alter
-// table forms, a DO block, any DML) never belongs here. A marked concurrent index has a separate
-// size exception in Census: it scans rows without holding off ordinary writes, not catalog-only
-// work. So does a bounded write, an insert of literal rows or an update of rows by their primary
-// key (boundedWrites): it reads and writes only the rows it names, at a cost that does not grow
-// with the table, which is not catalog-only work either.
+// table forms, a DO block, any DML) never belongs here. A marked concurrent index build has a
+// separate size exception in Census: it scans rows without holding off ordinary writes, which is
+// not catalog-only work. A bounded write, an insert of literal rows or an update of rows by their
+// primary key (boundedWrites), has one too: it reads and writes only the rows it names, at a cost
+// that does not grow with the table, which is not catalog-only work either. A marked concurrent
+// drop of an index takes neither: it is the drop index above (catalogOnlyDrop).
 var catalogOnlyStatements = map[string]func(c *classifier, node *pg_query.Node) (kind string, err error){
 	"CreateFunctionStmt": (*classifier).catalogOnlyFunction,
 	"CreateTrigStmt":     always("create trigger"),
@@ -148,12 +149,15 @@ func (*classifier) catalogOnlyFunction(node *pg_query.Node) (string, error) {
 // catalogOnlyDrop names a drop's kind as the report names it, "drop trigger", "drop function",
 // "drop index" or "drop table", and answers "" for a drop of anything else (a view, a schema, a
 // procedure), for a drop with cascade, and for a node it cannot read. catalogOnlyStatements
-// argues all four. A concurrent drop is not singled out: it does the same catalog work, and no
-// migration the census reads can hold one anyway, since Postgres refuses CONCURRENTLY inside the
-// transaction a migration runs in and the non-transactional mode holds one CREATE INDEX
-// CONCURRENTLY alone (concurrentIndex). The runner does issue a DROP INDEX CONCURRENTLY of its
-// own, to clear the invalid index a failed build left behind (nontransactional.go), but that
-// statement is the runner's and stands in no migration the census parses.
+// argues all four. A concurrent drop is not singled out: it does the same catalog work, and the
+// time it holds its lock does not grow with the table either. Only a non-transactional migration
+// can hold one, since Postgres refuses CONCURRENTLY inside the transaction a migration runs in,
+// and such a migration holds it alone, as one DROP INDEX CONCURRENTLY IF EXISTS of one index
+// (concurrentIndex). Its lock is SHARE UPDATE EXCLUSIVE on the table where a plain drop index takes
+// ACCESS EXCLUSIVE, and its waits run under the index build's bound (lockBoundOf); neither changes
+// what the exemption argues. The runner also issues a DROP INDEX CONCURRENTLY of its own, to clear
+// the invalid index a failed build left behind (nontransactional.go), but that statement is the
+// runner's and stands in no migration the census parses.
 func (*classifier) catalogOnlyDrop(node *pg_query.Node) (string, error) {
 	drop := node.GetDropStmt()
 	if drop.GetBehavior() != pg_query.DropBehavior_DROP_RESTRICT {

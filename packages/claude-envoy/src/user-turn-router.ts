@@ -18,7 +18,11 @@
 // the body Dispatch answers with, never the frame's own text.
 import { comparableLines } from "@legion/contracts"
 import { mayHaveReachedServer } from "@legion/contracts/http-status"
-import type { DispatchDelivery, RenderInboundResult } from "@legion/envoy-client/delivery"
+import type {
+  DeliveryReplyArgs,
+  DispatchDelivery,
+  RenderInboundResult,
+} from "@legion/envoy-client/delivery"
 import {
   type DispatchClient,
   DispatchServiceError,
@@ -45,6 +49,7 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_PROVIDER, listedModels } from "./agent-str
 import { AGENT_STREAM_CALL_TIMEOUT_MS } from "./agent-stream-runner"
 import { rememberBounded } from "./bounded-set"
 import type { ChannelNotification, ChannelNotificationOutcome } from "./envoy-channel-server"
+import { ModRequestNotSentError, ModRequestUnansweredError } from "./mod-link"
 import { ComposerSendRefused, type ModSession } from "./mod-session"
 import type { UserTurnState } from "./user-turn-state"
 
@@ -250,14 +255,12 @@ export interface UserTurnRouterOptions {
   readonly dispatch: (ms: number) => Promise<DispatchClient | undefined>
   /** Answers a delivery on Dispatch: the reply the person reads, or the error that stopped it.
    *  `followUp` is the ask that Dispatch post this answer although the attempt is already
-   *  answered, which every answer to a delivery after the first carries (`post`). */
+   *  answered, which every answer to a delivery after the first carries (`post`). When reporting
+   *  a command outcome, `acceptingSessionId` names the original session of the Send or Aside. */
   readonly reply: (
     delivery: DispatchDelivery,
-    result: {
-      readonly body?: string
-      readonly error?: string
-      readonly followUp?: boolean
-    },
+    result: DeliveryReplyArgs,
+    acceptingSessionId?: string,
   ) => Promise<void>
   /**
    * Where a person's own message goes in a Legion pane: the bridge's inbox, which makes it a user
@@ -383,11 +386,12 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
 
   const accepted = (
     rendered: RenderInboundResult,
+    actorId: string,
     checkRecipient: () => void,
     frame: UserTurnAcceptFrame | undefined,
   ): Promise<AcceptedUserTurnDelivery | undefined> =>
     acceptUserTurn({
-      actorId: options.sessionId(),
+      actorId,
       checkRecipient,
       dispatch: () => options.dispatch(ACCEPT_TIMEOUT_MS),
       frame,
@@ -502,7 +506,8 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
    */
   const post = async (
     delivery: DispatchDelivery,
-    result: { readonly body?: string; readonly error?: string },
+    result: DeliveryReplyArgs,
+    acceptingSessionId?: string,
   ): Promise<void> => {
     const key = handledAttemptKey(delivery.id, delivery.attempt)
     const followUp = answered.has(key)
@@ -511,7 +516,7 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
       // attempt is inserted as the first reply anyway, so the record is kept either way.
       rememberBounded(answered, key, ANSWERED_DELIVERIES_MAX)
     }
-    await reply(delivery, { ...result, followUp })
+    await reply(delivery, { ...result, followUp }, acceptingSessionId)
   }
 
   /** Posts one reply to a delivery, naming on stderr how it ended (`replyWarning`): posted, where
@@ -519,9 +524,18 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
    *  message says what was made; may or may not have been posted, where `mayHaveBeenPosted` says
    *  an attempt may have reached Dispatch; and not posted otherwise, which Dispatch refused or
    *  never received. */
-  const answer = async (delivery: DispatchDelivery, body: string | undefined): Promise<void> => {
+  const answer = async (
+    delivery: DispatchDelivery,
+    body: string | undefined,
+    acceptingSessionId?: string,
+    outcome?: DeliveryReplyArgs["command_outcome"],
+  ): Promise<void> => {
     if (body === undefined) return
-    await post(delivery, { body }).catch((error: unknown) => {
+    await post(
+      delivery,
+      { body, ...(outcome === undefined ? {} : { command_outcome: outcome }) },
+      acceptingSessionId,
+    ).catch((error: unknown) => {
       warn(replyWarning(delivery.id, error))
     })
   }
@@ -572,7 +586,11 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
    * is the reply; a command still running after `waitingMs` is answered twice, the waiting reply
    * first.
    */
-  const runTyped = async (delivery: DispatchDelivery, body: string): Promise<void> => {
+  const runTyped = async (
+    delivery: DispatchDelivery,
+    body: string,
+    acceptingSessionId: string,
+  ): Promise<void> => {
     const typed = /^\/(\S+)/.exec(body)
     const name = typed?.[1] ?? ""
     const value = body.slice(typed?.[0].length ?? 0).trim()
@@ -581,6 +599,8 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
       await answer(
         delivery,
         typedInputReply(body, { error: "this session has no link to Claude Code" }),
+        acceptingSessionId,
+        "refused",
       )
       return
     }
@@ -597,6 +617,7 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
     }, waitingMs)
     waiting.unref()
     let said: string | undefined
+    let outcome: DeliveryReplyArgs["command_outcome"] = "ran"
     try {
       if (name === "model" && value !== "") said = await pickModel(value)
       else if (effort !== undefined) {
@@ -609,6 +630,12 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
         // The person sees this command once, as the message Dispatch stored: the row Claude
         // Code echoes the run in is drawn nowhere (`pickModel`), so no row is expected for it.
         const output = await session.runCommand(name, value, body)
+        if (
+          name === "effort" &&
+          /^Invalid argument: [^\r\n]+\. Valid options are: [^\r\n]+$/.test(output)
+        ) {
+          outcome = "refused"
+        }
         // A command that printed nothing is answered all the same: `typedInputReply` has
         // nothing to say for an empty output, and silence is what the person was left with.
         const printed = typedInputReply(body, { handled: "command", output })
@@ -616,6 +643,13 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
       }
     } catch (error) {
       said = typedInputReply(body, { error: messageFor(error) })
+      // A missing acknowledgment proves neither execution nor refusal.
+      outcome =
+        error instanceof ModRequestNotSentError
+          ? "not_sent"
+          : error instanceof ModRequestUnansweredError
+            ? undefined
+            : "refused"
     } finally {
       running = false
       clearTimeout(waiting)
@@ -623,7 +657,7 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
     // A pick has run by now: the header shows its new value before the reply that names it
     // reaches the page.
     options.refreshSettings()
-    await answer(delivery, said)
+    await answer(delivery, said, acceptingSessionId, outcome)
   }
 
   /** A BTW: one question of the model with the conversation as its context, answered on Dispatch.
@@ -662,7 +696,8 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
           },
         }
       }
-      const accept = await accepted(rendered, checkRecipient, frame)
+      const acceptingSessionId = options.sessionId()
+      const accept = await accepted(rendered, acceptingSessionId, checkRecipient, frame)
       if (accept === undefined) return undefined
       const { delivery, turn } = accept
       if (turn.body.startsWith("/")) {
@@ -670,7 +705,7 @@ export function createUserTurnRouter(options: UserTurnRouterOptions): UserTurnRo
         return {
           acceptedKind: "command",
           handoff: () => {
-            void runTyped(delivery, turn.body).catch((error: unknown) => {
+            void runTyped(delivery, turn.body, acceptingSessionId).catch((error: unknown) => {
               warn(`a command from Dispatch failed — ${messageFor(error)}`)
             })
           },

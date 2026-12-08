@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+  CI record writers preserve each check's App and merge-window mark, a claim's ID, and the last published settlement snapshot across writes.
+  They clear that snapshot on each change that re-arms the head, including a coalesced change that returns to the original values.
+  Restoring only a run's App neither invalidates a waiting claim nor restarts the quiet period.
+  This release marks no new run, mints no claim ID, sets no settlement snapshot, and still hashes every run.
+time: 2026-12-08T07:05:28Z
+custom:
+    Issue: pr7974

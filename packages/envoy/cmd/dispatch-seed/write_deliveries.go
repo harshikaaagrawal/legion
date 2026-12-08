@@ -169,7 +169,8 @@ func (r *seedRun) planDeliveries() []delivery {
 
 	var askPool []int
 	for index, ask := range plan.asks {
-		if ask.State == "open" && ask.BlockDoc < 0 && ask.CreatedAt.Before(before.from) {
+		if ask.State == "open" && ask.BlockDoc < 0 && ask.CreatedAt.Before(before.from) &&
+			!slices.Contains(plan.hotAskThreads, index) {
 			askPool = append(askPool, index)
 		}
 	}
@@ -273,7 +274,11 @@ func shuffle(random *rand.Rand, values []int) {
 // asks row, the ask's node and the index rows the transition wrote. A batch that answers and
 // declines no ask takes no lock.
 func (r *seedRun) writeDeliveries(ctx context.Context) error {
-	deliveries := r.planDeliveries()
+	deliveries := r.expertPressDeliveries
+	r.expertPressDeliveries = nil
+	if !r.sizes.expertPress {
+		deliveries = r.planDeliveries()
+	}
 	if len(deliveries) == 0 {
 		return nil
 	}

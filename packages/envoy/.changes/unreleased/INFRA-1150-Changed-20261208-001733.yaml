@@ -1,0 +1,14 @@
+kind: Changed
+body: |-
+  In a search at a past time, the meaning arm of comments applies its row filters (a creating
+  event at or before the cut, the author, `updated_since`, the project and the status at the cut)
+  before it reads the comment's version at the cut, and reads the comment's issue only for a
+  comment that passes the author and `updated_since` filters. So a search narrowed by
+  `updated_since` reads a version only for a window that passes its filters, where it read one
+  for each window it tested. The answers are the same.
+  The issue and document arms also apply their status filter at the cut and every other row
+  filter that needs no version before they read a version, so a window those filters drop
+  reads no version and the answers stay the same.
+time: 2026-12-08T00:17:33Z
+custom:
+    Issue: INFRA-1150

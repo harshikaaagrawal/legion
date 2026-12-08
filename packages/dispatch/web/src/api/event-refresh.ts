@@ -290,10 +290,10 @@ function inboxRowOfAsk(id: string): RefreshTarget {
 /** Whether an ask is an open question nobody handed on: the person it waits on is then its
  *  issue's assignee, or its project's default while nobody holds the issue or the ask is on a
  *  project document (`coalesce(a.asked_of, i.assignee, p.default_assignee)`), so an assignee move
- *  or a default move changes it. An answered or closed ask's card draws no Asked-of badge
- *  (`AskHandOn`, drawn for an open ask alone in `AskCard`), so neither move changes what a read of
- *  it shows. Every target below that tests a read for a question one of those moves carries
- *  tests it with this. */
+ *  or a default move changes it. An answered or closed ask's card names nobody it waits on
+ *  (`AskBody`'s turn line, which `askTurnHolder` draws for an open ask alone), so neither move
+ *  changes what a read of it shows. Every target below that tests a read for a question one of
+ *  those moves carries tests it with this. */
 function openAndNotHandedOn(ask: Pick<Ask, "asked_of" | "state">): boolean {
   return ask.state === "open" && ask.asked_of === null;
 }
@@ -658,7 +658,9 @@ function appendDocumentPanel(targets: RefreshTarget[], event: DispatchEvent): vo
 }
 
 // The ask lifecycle events, listed rather than matched on the `ask.` prefix so a new one falls
-// to the default branch instead of silently routing here.
+// to the default branch instead of silently routing here. A person's Rewrite starting or failing
+// (`ask.rewriting`, `ask.rewrite_failed`) moves the `rewrite` every read of the ask carries, so an
+// open card follows it; a Rewrite that is applied is the ask's `ask.edited`.
 function isAskEvent(event: DispatchEvent): boolean {
   return (
     event.type === "ask.opened" ||
@@ -669,7 +671,9 @@ function isAskEvent(event: DispatchEvent): boolean {
     event.type === "ask.answered" ||
     event.type === "ask.resolved" ||
     event.type === "ask.follower_added" ||
-    event.type === "ask.follower_removed"
+    event.type === "ask.follower_removed" ||
+    event.type === "ask.rewriting" ||
+    event.type === "ask.rewrite_failed"
   );
 }
 
@@ -1126,9 +1130,9 @@ function priorityWriteTargets(
  * - `version`: a new version of a document decides which `:::ask{#id}` blocks its latest version
  *   declares, and so can change that document's map.
  * - `ask`: an ask settling into a block, leaving one or moving - every ask event but a
- *   follower's arrival or departure and a hand-on to another person (`ask.asked_of`), which move
- *   no block - can change the map of its document and of each document whose copied block
- *   carries it.
+ *   follower's arrival or departure, a hand-on to another person (`ask.asked_of`) and a
+ *   Rewrite starting or failing (`ask.rewriting`, `ask.rewrite_failed`), which move no block -
+ *   can change the map of its document and of each document whose copied block carries it.
  * - `access`: a change of who may see a project can change every map the reader holds, and which
  *   document a source's text belongs to for that reader.
  * - `none`: every other event moves no question block.
@@ -1149,6 +1153,8 @@ export const QUESTION_MAP_RULES: Record<EventType, "none" | "version" | "ask" | 
   "ask.edited": "ask",
   "ask.follower_added": "none",
   "ask.follower_removed": "none",
+  "ask.rewriting": "none",
+  "ask.rewrite_failed": "none",
   "ask.handed_back": "ask",
   "ask.opened": "ask",
   "ask.resolved": "ask",

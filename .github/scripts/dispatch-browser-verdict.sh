@@ -8,12 +8,14 @@
 #   .github/scripts/dispatch-browser-verdict.sh <binaries> <dashboard> <shard> <alone>
 #       <multiprocess> <visual>
 #
-# The six are the results of six of the seven jobs the merge job needs, in that order:
+# The six are the results of six of the eight jobs the merge job needs, in that order:
 # `${{ needs.binaries.result }}`, `${{ needs.dashboard.result }}`, `${{ needs.shard.result }}`,
 # `${{ needs.alone.result }}`, `${{ needs.multiprocess.result }}` and
-# `${{ needs.visual.result }}`; the seventh, embedder, is not passed. Each is `success`,
-# `skipped`, `failure` or `cancelled`, and `failure` and `cancelled` are what this script fails
-# on, by job name.
+# `${{ needs.visual.result }}`. The other two, embedder and ask-card, are not passed: neither
+# uploads a blob report, a failure of either fails the ci.yaml job that calls this workflow,
+# whose result ci-ok reads, and reading three names it. Each result is `success`, `skipped`,
+# `failure` or `cancelled`, and `failure` and `cancelled` are what this script fails on, by job
+# name.
 #
 # The dashboard result is read apart, and `success` is the only one it admits, an empty argument
 # included. The jobs that run rows serve what that job built, and it carries no `if:`, so it runs

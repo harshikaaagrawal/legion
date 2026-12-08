@@ -1381,6 +1381,9 @@ test("the reader's own Ask back keeps the row under Waiting on you, unscrolled, 
     await user.clear(draft);
     await user.click(draft);
     await user.paste("Ship what, exactly?");
+    // Ask back is the card's menu's; the split button's action then reads Ask back.
+    await user.click(within(card).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Ask back" }));
     const askBack = within(card).getByRole("button", { name: "Ask back" });
     act(() => {
       askBack.focus();
@@ -1952,7 +1955,9 @@ test.each([false, true])(
       await user.click(await card.findByRole("radio", { name: "Ship" }));
       await user.click(card.getByRole("button", { name: "Answer" }));
       await waitFor(() => expect(answerAsk).toHaveBeenCalledTimes(1));
-      await user.click(card.getByRole("button", { name: "Decline to answer" }));
+      // Decline to answer is the card's menu's.
+      await user.click(card.getByRole("button", { name: "More actions" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Decline to answer" }));
       const dialog = screen.getByRole("dialog", { name: "Decline to answer" });
       const note = within(dialog).getByLabelText("Note (optional)");
       await user.type(note, "Not mine to decide.");
@@ -2026,6 +2031,9 @@ test("a later refused Retry of an older question back does not inherit an Answer
     const card = within(await screen.findByTestId("ask-ask-a"));
     await user.click(card.getByLabelText("Your answer"));
     await user.paste("Which shipment?");
+    // Ask back is the card's menu's; the split button's action then reads Ask back.
+    await user.click(card.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Ask back" }));
     await user.click(card.getByRole("button", { name: "Ask back" }));
     await waitFor(() => expect(createComment).toHaveBeenCalledTimes(1));
     await act(async () => {
@@ -2034,6 +2042,9 @@ test("a later refused Retry of an older question back does not inherit an Answer
     });
     const alert = await card.findByRole("alert");
     expect(alert).toHaveTextContent("Could not send your clarification.");
+    // Answer instead is the card's menu's; the split button's action then reads Answer again.
+    await user.click(card.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Answer instead" }));
     await user.click(card.getByRole("radio", { name: "Ship" }));
     await user.click(card.getByRole("button", { name: "Answer" }));
     await waitFor(() => expect(answerAsk).toHaveBeenCalledTimes(1));
@@ -3626,12 +3637,13 @@ function mockPeople() {
   return spyOn(api, "listUsers").mockResolvedValue([{ login: "alice" }, { login: "bob" }]);
 }
 
-/** Hands the question on from the hand-on list in `scope`, as a reader does: opens the list and
- *  presses `login`'s option, which the list holds once it has read the people as it opened. The
- *  list is portalled onto the body, so its options are reached from the screen. */
-async function handOnTo(user: UserEvent, scope: HTMLElement, login: string): Promise<void> {
-  await user.click(within(scope).getByRole("button", { name: pickNamed("Hand this question to") }));
-  await user.click(await screen.findByRole("option", { name: new RegExp(`^${login}\\b`) }));
+/** Hands the question of the card under `scope` to `login`, from the card's split-button menu
+ *  and the people picker it opens (`PeoplePicker`). */
+async function handOnFromMenu(user: UserEvent, scope: HTMLElement, login: string): Promise<void> {
+  await user.click(await within(scope).findByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Hand this question to/ }));
+  const picker = await screen.findByRole("dialog", { name: "Hand this question to" });
+  await user.click(await within(picker).findByRole("button", { name: new RegExp(`^${login}`) }));
 }
 
 /** The bar's one **Filter** button, which reveals the five fields it opens. The caller hands its
@@ -4477,7 +4489,7 @@ test("a refused hand-on keeps its row in the reader's own list, with the reason 
   const { unmount } = renderInbox("/", { pane: false });
   try {
     await screen.findByText("Hand this on?");
-    await handOnTo(user, rowOf("ask-mine"), "bob");
+    await handOnFromMenu(user, rowOf("ask-mine"), "bob");
     await waitFor(() => expect(handAskTo).toHaveBeenCalledWith("ask-mine", "bob", keyedAttempt));
     // Handed on optimistically, the row waits on somebody else - and stays.
     await waitFor(() => expect(screen.getByText("Handing on…")).toBeTruthy());
@@ -4512,11 +4524,11 @@ test("a refused hand-on keeps its row in the reader's own list, with the reason 
   }
 });
 
-// INFRA-3135, round 12: the hand-on keeps a press on its badge, or in its list, from the row under
-// it by stopping the press, and that also kept the press from the document, where every open panel
-// listened for a press outside it: the Filter panel stayed open under a press on a card's badge,
-// and two cards' lists could stand open at once. A panel reads that press in the capture phase.
-test("a press on a card's Asked of badge closes the open Filter panel, and another card's open hand-on list", async () => {
+// An open panel reads a press outside it in the capture phase, so a control that stops a press
+// from reaching the row under it cannot keep the Filter panel open, or let two cards' menus stand
+// open at once. The card's More actions opens its menu (`SplitButton`), which stops the presses
+// inside it.
+test("a press on a card's More actions closes the open Filter panel, and another card's open menu", async () => {
   const user = userEvent.setup();
   const rows = [
     issueAsk({ id: "ask-a", question: "First question?" }),
@@ -4531,29 +4543,28 @@ test("a press on a card's Asked of badge closes the open Filter panel, and anoth
   const getAsk = mockAskReads(rows);
   const people = mockPeople();
   const { unmount } = renderInbox("/", { pane: false });
-  const badge = (askId: string) =>
-    within(rowOf(askId)).getByRole("button", { name: pickNamed("Hand this question to") });
-  const handOnLists = () =>
-    screen.queryAllByRole("listbox", { name: "Hand this question to options" });
+  const moreActions = (askId: string) =>
+    within(rowOf(askId)).getByRole("button", { name: "More actions" });
+  const menus = () => screen.queryAllByRole("menu", { name: "More actions" });
   try {
     await screen.findByText("Second question?");
     await openFilterFields(user);
     expect(screen.getByRole("dialog", { name: "Filter" })).toBeTruthy();
-    await user.click(badge("ask-a"));
+    await user.click(moreActions("ask-a"));
     expect(
       screen.queryByRole("dialog", { name: "Filter" }),
-      "a press on the badge left the Filter panel open"
+      "a press on More actions left the Filter panel open"
     ).toBeNull();
-    await waitFor(() => expect(handOnLists()).toHaveLength(1));
-    const first = handOnLists()[0];
+    await waitFor(() => expect(menus()).toHaveLength(1));
+    const first = menus()[0];
 
-    await user.click(badge("ask-b"));
+    await user.click(moreActions("ask-b"));
     expect(
       first,
-      "a press on another card's badge left the first list open"
+      "a press on another card's More actions left the first menu open"
     ).not.toBeInTheDocument();
-    expect(handOnLists()).toHaveLength(1);
-    expect(badge("ask-b")).toHaveAttribute("aria-expanded", "true");
+    expect(menus()).toHaveLength(1);
+    expect(moreActions("ask-b")).toHaveAttribute("aria-expanded", "true");
   } finally {
     unmount();
     people.mockRestore();
@@ -5805,7 +5816,8 @@ test("a row's Snooze that lands while the reads are held names its row until a r
     await waitFor(() => expect(rowIds()).toEqual(["ask-b", "ask-c"]));
 
     const card = screen.getByTestId("ask-ask-b");
-    await user.click(within(card).getByRole("button", { name: "Decline to answer" }));
+    await user.click(within(card).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Decline to answer" }));
     const dialog = screen.getByRole("dialog", { name: "Decline to answer" });
     await user.click(within(dialog).getByRole("button", { name: "Decline to answer" }));
     await waitFor(() => expect(declineAsk).toHaveBeenCalledTimes(1));
@@ -7926,6 +7938,120 @@ test("a resolved-priority issue event moves an Inbox ask to its new priority ban
     getInbox.mockRestore();
   }
 });
+
+/** Whether the binding `id` of `scope` applies now, as `?` reads it. */
+function bindingApplies(scope: string, id: string): boolean {
+  return appKeymap
+    .describe()
+    .some((entry) => entry.scope === scope && entry.id === id && entry.enabled);
+}
+
+/** Draws the Inbox with the selected question's card where `width` puts it: the reading column
+ *  from 1280 px, or each row's own card, which the drawer's list draws (`DrawerHostedInbox`, in
+ *  the dialog's scope). Answers what undoes the width, and the scopes the card's keys and the
+ *  list's own keys are registered in there. */
+function inboxAt(width: "the reading column" | "a row's own card"): {
+  readonly cardScope: string;
+  readonly listScope: string;
+  readonly narrow: () => void;
+  readonly unmount: () => void;
+} {
+  const column = width === "the reading column";
+  const narrow = column ? widenToReadingPane() : () => {};
+  const { unmount } = renderInbox("/", { pane: column });
+  return {
+    cardScope: column ? "ask" : DIALOG_SCOPE,
+    listScope: column ? "inbox" : DIALOG_SCOPE,
+    narrow,
+    unmount,
+  };
+}
+
+// The card's keys reach the selected question from its row and from inside its card, and in each
+// scope no two bindings of one key can act at once: the
+// Inbox's own card keys stand down while the focus is inside a card, whose own keys act on it.
+for (const width of ["the reading column", "a row's own card"] as const) {
+  test(`with ${width}, no two bindings of a key act at once, from the row or inside the card`, async () => {
+    const rows = [
+      inboxIssue("ask-a", "CORE-1", "Which approach?", {
+        options: [{ label: "Ship" }, { label: "Hold" }],
+      }),
+    ];
+    const getInbox = spyOn(api, "getInbox").mockResolvedValue(rows);
+    const getAsk = mockAskReads(rows);
+    const getIssue = mockIssueReads();
+    const { cardScope, narrow, unmount } = inboxAt(width);
+    try {
+      const card = await screen.findByTestId("ask-ask-a");
+      const option = await within(card).findByRole("radio", { name: "Ship" });
+      act(() => shortRow("ask-a").focus());
+      expect(appKeymap.conflicts()).toEqual([]);
+      expect(bindingApplies(cardScope, "rewrite")).toBe(true);
+      expect(bindingApplies(cardScope, "option")).toBe(true);
+
+      act(() => option.focus());
+      expect(appKeymap.conflicts()).toEqual([]);
+      expect(bindingApplies(cardScope, "rewrite")).toBe(true);
+      expect(bindingApplies(cardScope, "option")).toBe(true);
+    } finally {
+      unmount();
+      narrow();
+      getAsk.mockRestore();
+      getInbox.mockRestore();
+      getIssue.mockRestore();
+    }
+  });
+}
+
+// Escape is one level out, and the selection is the outermost thing a row press made: with rows
+// marked for bulk snooze and the focus inside a card, Escape first takes the reader back to the
+// row, then off it, and only then clears what they marked - one binding at each step.
+for (const width of ["the reading column", "a row's own card"] as const) {
+  test(`with ${width} and rows marked, Escape from inside a card goes back to the row before it clears the selection`, async () => {
+    const user = userEvent.setup();
+    const rows = [
+      inboxIssue("ask-a", "CORE-1", "Which approach?", {
+        options: [{ label: "Ship" }, { label: "Hold" }],
+      }),
+    ];
+    const getInbox = spyOn(api, "getInbox").mockResolvedValue(rows);
+    const getAsk = mockAskReads(rows);
+    const getIssue = mockIssueReads();
+    const { listScope, narrow, unmount } = inboxAt(width);
+    try {
+      const card = await screen.findByTestId("ask-ask-a");
+      const option = await within(card).findByRole("radio", { name: "Ship" });
+      act(() => shortRow("ask-a").focus());
+      await user.keyboard("x");
+      await screen.findByText("1 selected");
+
+      act(() => option.focus());
+      expect(appKeymap.conflicts()).toEqual([]);
+      expect(bindingApplies(listScope, "back")).toBe(true);
+      expect(bindingApplies(listScope, "clear-selection")).toBe(false);
+
+      await user.keyboard("{Escape}");
+      expect(shortRow("ask-a")).toHaveFocus();
+      expect(screen.getByText("1 selected")).toBeTruthy();
+      expect(appKeymap.conflicts()).toEqual([]);
+
+      await user.keyboard("{Escape}");
+      expect(document.body).toHaveFocus();
+      expect(screen.getByText("1 selected")).toBeTruthy();
+      expect(appKeymap.conflicts()).toEqual([]);
+      expect(bindingApplies(listScope, "clear-selection")).toBe(true);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+    } finally {
+      unmount();
+      narrow();
+      getAsk.mockRestore();
+      getInbox.mockRestore();
+      getIssue.mockRestore();
+    }
+  });
+}
 
 test("a short row names its kind: a decision block, an approval request, and any other question", async () => {
   const narrow = widenToReadingPane();
@@ -10920,6 +11046,9 @@ function mockDocumentColumnReads(rows: readonly InboxRow[]) {
       version: null,
       unsettled: true,
     }),
+    // The card the column falls back to reads a decision block's own question from its document
+    // (`block-question.ts`); here it draws the ask's question.
+    spyOn(api, "getArtifactTextWithBlocks").mockRejectedValue(new Error("no document seeded")),
     spyOn(api, "getArtifactBlocks").mockResolvedValue([]),
     spyOn(api, "listIssueAsks").mockResolvedValue(
       rows.map((row) => ({ ...row, last_reply: null }))
@@ -11119,7 +11248,7 @@ test("a refused hand-on from the column's decision block keeps the row, with the
     });
     const card = await within(pane).findByTestId("ask-ask-mine");
 
-    await handOnTo(user, card, "bob");
+    await handOnFromMenu(user, card, "bob");
     await waitFor(() => expect(handAskTo).toHaveBeenCalledWith("ask-mine", "bob", keyedAttempt));
     // Handed on optimistically, the row waits on somebody else - and the column keeps the card
     // the reader pressed, which is the only surface the server's answer can reach.
@@ -11199,11 +11328,11 @@ test("a refused hand-on from a Reply-thread card leaves the reader's own list as
       if (found === null) throw new Error("the Reply row has not rendered");
       return found;
     });
-    await within(row).findByLabelText("Hand this question to");
+    await within(row).findByRole("button", { name: "More actions" });
     expect(rowIds()).toEqual(["reply:ask-theirs"]);
 
     // Handed back to the assignee of its own issue, from the thread card.
-    await handOnTo(user, row, "carol");
+    await handOnFromMenu(user, row, "carol");
     await waitFor(() =>
       expect(handAskTo).toHaveBeenCalledWith("ask-theirs", "carol", keyedAttempt)
     );
@@ -11869,7 +11998,7 @@ test("a hand-on from the column's card keeps its row while it is out after the s
 
   try {
     const pane = await screen.findByTestId("inbox-pane");
-    await handOnTo(user, pane, "bob");
+    await handOnFromMenu(user, pane, "bob");
     await waitFor(() => expect(handAskTo).toHaveBeenCalledTimes(1));
 
     await user.click(shortRow("ask-b"));
@@ -12017,8 +12146,8 @@ test("an answer from the column's card keeps its row while it is out after the s
 // decline is out by going Back, which the dialog does not stop; the dialog goes with the card.
 // The list keeps the row where the reader saw it while the decline is out, saying `Declining…`
 // on it, and a refusal puts the row back with its reason on it, and in the card drawn for it
-// again, under Decline to answer, whose dialog sends the refused note again. One that lands lets
-// the row go.
+// again, whose menu's Decline to answer opens the dialog on the refused note to send it again.
+// One that lands lets the row go.
 test("a decline from the column's card keeps its row while it is out after the selection moves, shows a refusal on the row and in the card drawn again, and lets the row go once it lands", async () => {
   const user = userEvent.setup();
   const narrow = widenToReadingPane();
@@ -12040,7 +12169,8 @@ test("a decline from the column's card keeps its row while it is out after the s
   try {
     const pane = await screen.findByTestId("inbox-pane");
     await waitFor(() => expect(selectedIds()).toEqual(["ask-a"]));
-    await user.click(await within(pane).findByRole("button", { name: "Decline to answer" }));
+    await user.click(await within(pane).findByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Decline to answer" }));
     const dialog = screen.getByRole("dialog", { name: "Decline to answer" });
     await user.type(within(dialog).getByLabelText("Note (optional)"), "Not mine to say.");
     await user.click(within(dialog).getByRole("button", { name: "Decline to answer" }));
@@ -12064,13 +12194,14 @@ test("a decline from the column's card keeps its row while it is out after the s
     expect(rowIds()).toEqual(["ask-a", "ask-b"]);
     expect(selectedIds()).toEqual(["ask-b"]);
 
-    // The card drawn for the question again shows the refusal under Decline to answer, which
+    // The card drawn for the question again shows the refusal, and its menu's Decline to answer
     // opens the dialog on the refused decline's note.
     await user.click(shortRow("ask-a"));
     await waitFor(() => expect(selectedIds()).toEqual(["ask-a"]));
     const card = screen.getByTestId("inbox-pane");
     expect(within(card).getByRole("alert")).toHaveTextContent("This ask is closed.");
-    await user.click(within(card).getByRole("button", { name: "Decline to answer" }));
+    await user.click(within(card).getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Decline to answer" }));
     const again = screen.getByRole("dialog", { name: "Decline to answer" });
     expect(within(again).getByRole("alert")).toHaveTextContent("This ask is closed.");
     expect(within(again).getByLabelText<HTMLTextAreaElement>("Note (optional)").value).toBe(
@@ -12124,7 +12255,7 @@ const REVIEWED_ROWS: readonly InboxRow[] = [
 /** `spec.md` awaiting review at version 4. */
 const REVIEWED_DOCUMENT: Artifact = {
   ...SPEC_DOCUMENT,
-  approval: { latest_version: 4, state: "awaiting" },
+  approval: { carries_version: null, latest_version: 4, state: "awaiting" },
   versions: [
     {
       authors: [{ id: "alice", kind: "user" }],
@@ -12141,6 +12272,7 @@ const REVIEW: ArtifactReview = {
   actor: { id: "alice", kind: "user" },
   artifact_id: "artifact-1",
   ask_id: "ask-c",
+  carries_version: null,
   content_sha256: null,
   content_sha256_source: null,
   created_at: "2026-09-11T00:00:00Z",
@@ -13027,7 +13159,10 @@ test("on a phone, Filter opened from Inbox options nests in its panel: a press i
   }
 });
 
-test("on a phone the reading strip holds the question's urgency", async () => {
+// On every surface but a decision block the ask card shows no urgency label - its coloured edge
+// keeps the urgency, and a screen reader still reads it - so the phone's reading strip holds none
+// either, and the card keeps the urgency in its name.
+test("on a phone the reading strip holds no urgency label, and the question's card names its urgency", async () => {
   const user = userEvent.setup();
   const done = await renderPhoneInbox();
   try {
@@ -13036,7 +13171,9 @@ test("on a phone the reading strip holds the question's urgency", async () => {
     const strip = view.querySelector<HTMLElement>("[data-inbox-reading-bar]");
     if (strip === null) throw new Error("the opened item is missing its strip");
     expect(within(strip).getByRole("button", { name: "Back to the Inbox list" })).toBeTruthy();
-    expect(await within(strip).findByText("HIGH")).toBeTruthy();
+    const card = await within(view).findByTestId("ask-ask-a");
+    expect(card).toHaveAttribute("aria-label", "Urgency: High");
+    expect(within(strip).queryByText("HIGH")).toBeNull();
   } finally {
     done();
   }
@@ -14029,7 +14166,7 @@ test("on a phone, a press held 100 ms on a marked card's held Snooze, which leav
 
 describe("the approval mark", () => {
   const approved: ApprovalGateLine = {
-    approval: { latest_version: 1, state: "approved", version: 1 },
+    approval: { carries_version: null, latest_version: 1, state: "approved", version: 1 },
     artifact_id: "artifact-1",
     step: "spec",
   };
@@ -14116,7 +14253,12 @@ describe("the approval mark", () => {
   test("a step word this build does not know draws the state alone and is counted as the first step not approved", async () => {
     const restore = answerGatedRows([
       {
-        approval: { latest_version: 1, state: "awaiting", waiting_on: "human" },
+        approval: {
+          carries_version: null,
+          latest_version: 1,
+          state: "awaiting",
+          waiting_on: "human",
+        },
         artifact_id: "artifact-9",
         step: "thresholds",
       },
@@ -14135,7 +14277,12 @@ describe("the approval mark", () => {
   test("an issue read with no gate field leaves the issue page's one chip", async () => {
     const spec: Artifact = {
       ...specArtifact,
-      approval: { latest_version: 1, state: "awaiting", waiting_on: "human" },
+      approval: {
+        carries_version: null,
+        latest_version: 1,
+        state: "awaiting",
+        waiting_on: "human",
+      },
     };
     const issue = { ...issueFixture, artifacts: [spec] };
     const projects: Project[] = [

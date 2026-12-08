@@ -684,8 +684,9 @@ func startRead(t *testing.T, handler http.Handler, target string) <-chan *httpte
 // the statement's start, so a statement a lock held in the database while the test moved the
 // clock would be cut at its 2 s budget by a test slow to let it go, and the read would end on the
 // out statement. The read gives its connection back: the pool then holds exactly the connections
-// it held with events locked, the lock's own among them. The control is the first read, before
-// the lock: the same request answers 200.
+// it held with events locked, the lock's own among them. That count is taken after CORE's
+// term-statistics refresh ends, so it cannot return a connection during the read. The control is
+// the first read, before the lock: the same request answers 200.
 //
 // The lock on events, not the bound's length, ends the loader's statement: it holds the statement
 // until the statement_timeout the read set, which Postgres keeps on its own clock in another
@@ -698,7 +699,7 @@ func TestIssueReferencesRefuseWhenALaterStatementReachesTheBound(t *testing.T) {
 	fake := clocktest.New(time.Now())
 	// No document settles during the test (pastTheRun), so no write of the server's own waits on
 	// events with a connection of the pool.
-	handler, database, _ := newTestServer(t, testServerOptions{settle: pastTheRun, clock: fake, tracer: trace})
+	handler, database, _, served := newRegisteredTestServer(t, testServerOptions{settle: pastTheRun, clock: fake, tracer: trace})
 	createReferenceAPIProject(t, handler, "CORE")
 	issue := createReferenceAPIIssue(t, handler, "CORE")
 	linked := requireCreatedIssue(t, createIssueRequest(t, handler, map[string]any{
@@ -709,6 +710,9 @@ func TestIssueReferencesRefuseWhenALaterStatementReachesTheBound(t *testing.T) {
 	if response := issueReferencesRequest(t, handler, issue.Key, ""); response.Code != http.StatusOK {
 		t.Fatalf("references before the lock: status=%d body=%s, want 200", response.Code, response.Body.String())
 	}
+	// The creates' related-item checks start CORE's refresh on this registered server. It holds
+	// a pool connection until its transaction ends; wait before recording the pool's count.
+	awaitTermStatsRefresh(t, served, "CORE")
 
 	// holdLock's cleanup releases events at the end, whatever the test found.
 	holdLock(t, database, "lock table events in access exclusive mode")

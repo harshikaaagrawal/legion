@@ -95,6 +95,9 @@ on an open issue instead; it is then posted on that issue as a comment that ment
 
 Press `Ctrl+Enter` (`⌘Enter` on a Mac) to send.
 
+Select words of a message in the row and choose **Quote reply** on the bar that appears over them, or press `q`.
+The message box then replies to that message, with the words quoted at the end of what it holds.
+
 A message straight to the agent that Dispatch has not confirmed after 30 seconds says **Still
 sending — Dispatch has not confirmed it yet. It keeps trying, and the message is delivered once.**
 The page keeps sending it under one key, so however many tries reach Dispatch, the agent gets the

@@ -54,3 +54,27 @@ func Contains(t testing.TB, name, content string, wants ...string) {
 		}
 	}
 }
+
+// SameLines fails the test where got differs from want, naming each line of file that differs:
+// its number, what it holds and what it should hold.
+func SameLines(t testing.TB, file, got, want string) {
+	t.Helper()
+	gotLines, wantLines := strings.Split(got, "\n"), strings.Split(want, "\n")
+	differs := false
+	for i := range max(len(gotLines), len(wantLines)) {
+		var g, w string
+		if i < len(gotLines) {
+			g = gotLines[i]
+		}
+		if i < len(wantLines) {
+			w = wantLines[i]
+		}
+		if g != w {
+			t.Errorf("line %d of %s is %q, want %q", i+1, file, g, w)
+			differs = true
+		}
+	}
+	if differs {
+		t.Fatalf("%s reads\n%s", file, got)
+	}
+}

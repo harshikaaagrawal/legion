@@ -753,6 +753,20 @@ type MessageMarked struct {
 	At    time.Time
 }
 
+// SignOffMarked is the daemon's word that the merger's start the move into merging owes after the
+// owner's sign-off reached this claim: the outbox runs a start row that carries the sign-off's mark
+// (record.SuperviseRequest.AfterSignOff). Row, At and Entry are the mark the store holds once the
+// daemon has written it there, At zero where that row's mark has ended (Claim.SignOffMarkRow,
+// markSignOff); whether it stands is the machine's to read. It writes nothing to the store, and
+// the daemon posts it before the start it belongs to asks for a launch, so the launch that start
+// raises joins the first queue, and a wake already waiting moves there by the mark alone.
+type SignOffMarked struct {
+	Claim claim.Token
+	Row   int64
+	At    time.Time
+	Entry int64
+}
+
 // RequestStop ends one claim. The tree's root claim is not one it can end: a root ends only with
 // its tree, so any other stop of it is refused, and suspending it is how its process is stopped.
 // By is who asks, and every stop names it (askedBy): SuspendedByOperator for the operator's own
@@ -1097,6 +1111,7 @@ func (RequestCompact) isEvent()       {}
 func (CompactEnded) isEvent()         {}
 func (ResumePause) isEvent()          {}
 func (MessageMarked) isEvent()        {}
+func (SignOffMarked) isEvent()        {}
 
 // eventKind is what the table is keyed on beside the state: an event's type, with a Timer split
 // by its kind, because each wait means a different thing.
@@ -1173,6 +1188,7 @@ const (
 	onResumePause eventKind = "resume_pause"
 
 	onMessageMarked eventKind = "message_marked"
+	onSignOffMarked eventKind = "sign_off_marked"
 
 	timerPrefix eventKind = "timer:"
 )
@@ -1263,6 +1279,8 @@ func kindOf(ev Event) eventKind {
 		return onResumePause
 	case MessageMarked:
 		return onMessageMarked
+	case SignOffMarked:
+		return onSignOffMarked
 	}
 	return ""
 }
@@ -1831,6 +1849,12 @@ func fillTable(t *builder) {
 	// (WakeQueue), so every state takes it and none moves: a wake that waits in the pacing's second
 	// queue moves to the first, and nothing else changes.
 	t.row(onMessageMarked, "a wake for a waiting message marks the claim: its paced wake goes to the message queue", messageMarked,
+		nil, slices.Concat(live, processless)...)
+
+	// The merger's start after the owner's sign-off reaching the claim (SignOffMarked), taken in
+	// every state as a message mark is. A retired claim takes it too: its mark stands only for the
+	// start row that brings the claim back (Claim.SignOffMarked), whose launch it puts first.
+	t.row(onSignOffMarked, "the merger's start after the owner's sign-off marks the claim: its paced wake goes to the first queue", signOffMarked,
 		nil, slices.Concat(live, processless)...)
 }
 

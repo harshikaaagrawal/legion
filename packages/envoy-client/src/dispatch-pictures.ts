@@ -40,6 +40,23 @@ export interface ToolImage {
   readonly mimeType: PictureType;
 }
 
+/** A picture file `images` names, checked and ready to upload. */
+export interface LocalPicture {
+  /** As the call wrote it, which is how every refusal names it. */
+  readonly path: string;
+  /** Its file name: the upload's name and the picture's caption. */
+  readonly name: string;
+  /** The file, typed as its bytes say. */
+  readonly file: Blob;
+}
+
+/** An upload an agent's conversation on the Agents page owns, as its reference names it. */
+export interface AgentArtifactRef {
+  readonly session: string;
+  readonly slug: string;
+  readonly version?: number;
+}
+
 /** How many leading bytes `sniffPictureType` reads: the 14 of WebP's `RIFF<size>WEBPVP`, the
  *  longest signature it tests. */
 export const PICTURE_SNIFF_BYTES = 14;

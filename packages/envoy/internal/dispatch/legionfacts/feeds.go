@@ -836,9 +836,7 @@ func lostMerges(ctx context.Context, q Querier, merges []time.Time) ([]touch, er
 
 // lostMergesQuery is lostMerges' read: the stored rows merged at one of $1 whose issue holds no
 // pull request the computation reads (one Dispatch can still fetch) merged at that moment. It
-// states issue_facts_merged's predicate, a merge that is not null, which `merged_at = any($1)`
-// implies only for the values it runs with, since pgx's cached statement settles on a generic
-// plan.
+// states issue_facts_merged's partial-index predicate, a merge that is not null, explicitly.
 const lostMergesQuery = `
 	select fact.project_key, fact.issue_key
 	from issue_facts fact

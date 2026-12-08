@@ -21,11 +21,12 @@ import (
 // reach and the holder's liveness, which only the route roster gives, now; it leaves out its
 // design gates and its backlink count, which keep no history; and both its open asks, the one
 // answered after the cut and the one that did not change, leave out their revision and their
-// options' part ids, which the present tables give now (reason P, leaveOutAskParts).
-// Progress counts the task items of the spec's version at the cut, not those of the version a
-// write after the cut stored a count for (decision 9). The present read gives every one of those
-// members, so the test cannot pass on an answer that leaves out nothing. A refusal at the cut, of
-// an issue no record holds, carries no Dispatch-As-Of: only an answer names the cut.
+// options' part ids, which the present tables give now (reason P, leaveOutAskParts), and their
+// rewrite, which ask_rewrites gives now (askFieldsAtTheCut). Progress counts the task items of
+// the spec's version at the cut, not those of the version a write after the cut stored a count
+// for (decision 9). The present read gives every one of those members but the rewrite, which no
+// Rewrite wrote here, so the test cannot pass on an answer that leaves out nothing. A refusal at
+// the cut, of an issue no record holds, carries no Dispatch-As-Of: only an answer names the cut.
 //
 // And a member that AbsentFields does not hold for the route makes the writer refuse the answer:
 // in a test build the handler panics, naming the member, rather than name a member the contract
@@ -89,7 +90,7 @@ func TestAPastTimeAnswerNamesItsCutAndItsAbsentFields(t *testing.T) {
 		"/route_status", "/route_holder", "/route_status_reason", "/holder_state", "/last_seen", "/takeable_at",
 		"/design_gates", "/referenced_by_count",
 		"/open_asks/*/referenced_by_count", "/open_asks/*/revision", "/open_asks/*/options/*/id",
-		"/pull_request",
+		"/open_asks/*/rewrite", "/pull_request",
 	})
 	if named := response.Header().Get(contracts.DispatchAsOfAbsentHeader); named != want {
 		t.Errorf("%s = %q, want %q", contracts.DispatchAsOfAbsentHeader, named, want)

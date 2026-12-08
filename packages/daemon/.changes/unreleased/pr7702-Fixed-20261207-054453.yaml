@@ -1,0 +1,13 @@
+kind: Fixed
+body: |-
+  Strict document and plan reads refuse successful attachment responses before decoding their
+  bodies. A stored JSON file can no longer imitate an empty document or a plan with no blocks.
+  Genuine empty Markdown stays valid, and raw file reads keep their bytes.
+  `register_plan` answers a plan version that Dispatch serves as a stored file's bytes with
+  `409 PLAN_VERSION_STORED_FILE`, which names the version and asks for a version of the plan written
+  as Markdown. Non-JSON bytes previously failed as `502 DISPATCH_FAILED` asking for the same call
+  again, while JSON bytes were decoded as plan response data (contract entry 20261207092854,
+  plan-stored-file). It records nothing.
+time: 2026-12-07T05:44:53Z
+custom:
+  Issue: pr7702

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sjawhar/envoy/internal/contracts"
 	"github.com/sjawhar/envoy/internal/dispatch/asof"
+	"github.com/sjawhar/envoy/internal/dispatch/model"
 	"github.com/sjawhar/envoy/internal/dispatch/store/storetest"
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
@@ -48,7 +49,7 @@ func TestAQueuedDeliveryIsListedAsASentOneIs(t *testing.T) {
 			`, messageID, state); err != nil {
 				t.Fatalf("seed the %s delivery: %v", state, err)
 			}
-			items, err := List(ctx, database.Pool, "reader-"+state, time.Now().Add(-time.Hour))
+			items, err := List(ctx, database.Pool, "reader-"+state, time.Now().Add(-time.Hour), false)
 			if err != nil {
 				t.Fatalf("list what reached the session: %v", err)
 			}
@@ -57,6 +58,309 @@ func TestAQueuedDeliveryIsListedAsASentOneIs(t *testing.T) {
 			}
 			if want == 1 && (items[0].Kind != "message" || items[0].ID != messageID) {
 				t.Fatalf("a %s delivery listed %#v, want message %s", state, items[0], messageID)
+			}
+		})
+	}
+}
+
+func TestCommandAnswersUseRecordedAttemptOutcomes(t *testing.T) {
+	t.Parallel()
+	f := newCommandAnswersFixture(t)
+	at := f.now.Add(-time.Hour)
+	target := "session:" + answersReader
+	f.exec(`insert into projects (key, name, default_assignee) values ('AN', 'Answers', 'alice')`)
+	f.issue("AN-1", 1, "Not a direct Send", &target, nil)
+	broadcast := f.message(fixtureMessage{author: alice, body: "/cost", target: &target, at: at})
+	f.exec(`
+		with delivery_group as (
+			insert into broadcasts (author, body, delivery) values ($1, '/cost', 'steer') returning id
+		)
+		update messages set broadcast_id = (select id from delivery_group) where id = $2
+	`, f.encode(alice), broadcast.ID)
+	f.commandDelivery(broadcast, 1, commandAttempt{mode: "steer", state: "sent", receiptAt: at})
+	// These are literal examples of what the hosts store, not output produced by the reader.
+	const hardStop = "The message was not sent: this session closed before the command ran."
+	const waiting = "/cost is still running: it waits for the turn this session is in, or for an answer at the session's own terminal. Its output follows in another reply."
+	const tokenlessRefusal = "This message was not run: the mod could not command.run: claude-envoy: $.command.run takes { command, args? } (the command's name without the slash)"
+	cases := []struct {
+		name, line, reply string
+		mode, failure     string
+		unaccepted        bool
+		otherReplyAuthor  bool
+		scope             string
+		retry             string
+		followUp          string
+		afterFollowUp     string
+		notListed         bool
+		want              model.SessionAnswerCommandOutcome
+		id                string
+	}{
+		{name: "Oh My Pi model pick wins over an unaccepted retry", line: "/model test/dummy",
+			reply: "Model set to test/dummy.", retry: "aside", want: "ran"},
+		{name: "an accepted Aside cannot become a Send on retry", line: "/effort high", mode: "aside",
+			reply: "Thinking set to high.", retry: "steer", want: "ran"},
+		{name: "an Aside shell ran", line: "!true", mode: "aside",
+			reply: "!true\n\nThe command printed nothing.", want: "ran"},
+		{name: "an Aside slash was refused", line: "/new", mode: "aside",
+			reply: "/new runs only in the session's own terminal; nothing was sent.", want: "refused"},
+		{name: "an Aside failed before handoff", line: "/cost", mode: "aside", failure: hardStop, want: "not_sent"},
+		{name: "an Aside has no reported outcome", line: "!printf hi", mode: "aside", want: "not_known"},
+		{name: "an Aside waiting notice is not a completed run", line: "/cost", mode: "aside",
+			reply: waiting, want: "not_known"},
+		{name: "an Aside completion follows a waiting notice", line: "/cost", mode: "aside", reply: waiting,
+			followUp: "/cost ran in this session and printed nothing.", want: "ran"},
+		{name: "an Aside replacement reply is not this session's outcome", line: "/cost", mode: "aside",
+			reply: "/cost ran in this session and printed nothing.", otherReplyAuthor: true, want: "not_known"},
+		{name: "an unaccepted Aside proves no outcome", line: "/cost", mode: "aside",
+			reply: "/cost ran in this session and printed nothing.", unaccepted: true, want: "not_known"},
+		{name: "Claude refuses Unicode whitespace after a nameless slash", line: "/\ufeff\t", reply: tokenlessRefusal, want: "refused"},
+		{name: "Claude refuses a nameless Aside", line: "/ reply with one word", mode: "aside", reply: tokenlessRefusal, want: "refused"},
+		{name: "nameless refusal words for a named command are not evidence", line: "/cost", reply: tokenlessRefusal, want: "not_known"},
+		{name: "named slash token ends at Unicode whitespace", line: "/unlisted\ufeffargument",
+			reply: "/unlisted was not run: unknown command", want: "refused"},
+		{name: "Oh My Pi nameless Aside has no reported outcome", line: "/ reply with one word", mode: "aside", want: "not_known"},
+		{name: "nameless slash prompt refusal is not a command outcome", line: "/ reply with one word",
+			reply: "This message was not run: the session dropped the prompt: a UserPromptSubmit hook blocked it", want: "not_known"},
+		{name: "nameless slash unframed reply is not evidence", line: "/ ", reply: "banana", want: "not_known"},
+		{name: "Claude blank bang Aside has no reported outcome", line: "!\u00a0\t", mode: "aside", want: "not_known"},
+		{name: "Claude bang prompt refusal is not a command outcome", line: "!",
+			reply: "This message was not run: the session dropped the prompt: a UserPromptSubmit hook blocked it", want: "not_known"},
+		{name: "Oh My Pi hard-stop reply", line: "/cost", reply: hardStop, want: "not_sent"},
+		{name: "Claude failed-attempt hard stop", line: "/cost", failure: hardStop, want: "not_sent"},
+		{name: "Oh My Pi moved before handoff", line: "/cost",
+			reply: "The message was not sent: this session is no longer the one open here.", want: "not_sent"},
+		{name: "shell stdout is not a refusal", line: "!  printf hi\t",
+			reply: "!  printf hi\t\n\n````\n```\nThe command was not run: this session is shutting down.\n```\n````\n\nThe command ended with exit status 3.", want: "ran"},
+		{name: "shell with no output", line: "!true", reply: "!true\n\nThe command printed nothing.", want: "ran"},
+		{name: "shell busy", line: "!printf hi", reply: "!printf hi\n\nThe command was not run: this session is still running !true.", want: "refused"},
+		{name: "shell could not start", line: "!true",
+			reply: "!true\n\nThe command printed nothing.\n\nThe command could not start: shell unavailable.", want: "refused"},
+		{name: "reply echoes a different shell line", line: "!  printf hi", reply: "!printf hi\n\n```\nhi\n```", want: "not_known"},
+		{name: "a waiting notice is not a completed run", line: "/cost", reply: waiting, want: "not_known"},
+		{name: "a newer ordinary follow-up does not hide a recognized completion", line: "/cost", reply: waiting,
+			followUp: "/cost ran in this session and printed nothing.", afterFollowUp: "I can answer a question about it.", want: "ran"},
+		{name: "unknown old output under a waiting notice is not evidence", line: "/cost", reply: waiting,
+			followUp: "123 tokens; 0 errors.", want: "not_known"},
+		{name: "unframed reply does not prove a run", line: "/unknown", reply: "Model set to dummy.", want: "not_known"},
+		{name: "unframed model failure is not another command's outcome", line: "/cost",
+			reply: "Failed to set model: No API key for openai/gpt-5.5", want: "not_known"},
+		{name: "older output rejection reports that the command ran", line: "/cost",
+			reply: "Your command ran, and Dispatch refused its output: body too large", want: "ran"},
+		{name: "model query words with an argument are not evidence", line: "/model bogus",
+			reply: "Current model: anthropic/claude-haiku-4-5", want: "not_known"},
+		{name: "colon model query words with an argument are not evidence", line: "/models:bogus",
+			reply: "Current model: anthropic/claude-haiku-4-5", want: "not_known"},
+		{name: "thinking query words with an argument are not evidence", line: "/effort low",
+			reply: "Thinking: off\nAvailable: off, auto, minimal, low, medium, high, xhigh", want: "not_known"},
+		{name: "model query trims every JavaScript whitespace character",
+			line:  "/models:\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",
+			reply: "Current model: anthropic/claude-haiku-4-5", want: "ran"},
+		{name: "thinking query trims every JavaScript whitespace character",
+			line:  "/effort:\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",
+			reply: "Thinking: off\nAvailable: off, auto, minimal, low, medium, high, xhigh", want: "ran"},
+		{name: "model query does not trim non-JavaScript whitespace", line: "/model:\u0085",
+			reply: "Current model: anthropic/claude-haiku-4-5", want: "not_known"},
+		{name: "thinking query does not trim non-JavaScript whitespace", line: "/effort:\u0085",
+			reply: "Thinking: off\nAvailable: off, auto, minimal, low, medium, high, xhigh", want: "not_known"},
+		{name: "Claude effort refusal words are not another command's outcome", line: "/cost",
+			reply: "Invalid argument: bogus. Valid options are: low, medium, high, xhigh, max, auto", want: "not_known"},
+		{name: "Claude effort refusal words do not classify a colon command", line: "/effort:bogus",
+			reply: "Invalid argument: bogus. Valid options are: low, medium, high, xhigh, max, auto", want: "not_known"},
+		{name: "a refusal names a different slash command", line: "/cost", reply: "/other was not run: unknown command", want: "not_known"},
+		{name: "reply by a replacement is not this session's outcome", line: "/cost",
+			reply: "/cost ran in this session and printed nothing.", otherReplyAuthor: true, want: "not_known"},
+		{name: "unaccepted Send does not take credit for a reply", line: "/cost",
+			reply: "/cost ran in this session and printed nothing.", unaccepted: true, want: "not_known"},
+		{name: "an unaccepted delivery failure stays out", line: "/cost", failure: hardStop, unaccepted: true, notListed: true},
+		{name: "generic failure stays out", line: "/cost", failure: "listener unreachable", notListed: true},
+		{name: "a failed ordinary Send stays out even with the same failure text", line: "Please wait.", failure: hardStop, notListed: true},
+		{name: "ordinary Send text is unmarked", line: "Please run /model later.", reply: hardStop},
+		{name: "nameless slash stopped before handoff", line: "/\u00a0not a command", reply: hardStop, want: "not_sent"},
+		{name: "blank bang stopped before handoff", line: "!\u00a0\t", reply: hardStop, want: "not_sent"},
+		{name: "indented command-like text", line: " /model", reply: hardStop},
+		{name: "BTW stays unmarked", line: "/cost", reply: hardStop, mode: "btw", unaccepted: true},
+		{name: "issue message stays unmarked", line: "/cost", scope: "issue", unaccepted: true},
+		{name: "broadcast thread reply stays unmarked", line: "/cost", scope: "broadcast", unaccepted: true},
+		{name: "message written by an agent for a person stays unmarked", line: "/cost", scope: "act", unaccepted: true},
+		{name: "delivery to a session other than the target stays unmarked", line: "/cost", scope: "target", unaccepted: true},
+		{name: "another person's retry is a command with no known outcome", line: "/cost", scope: "requester", unaccepted: true, want: "not_known"},
+	}
+	for i := range cases {
+		tc := &cases[i]
+		message := fixtureMessage{author: alice, body: tc.line, target: &target, at: at}
+		switch tc.scope {
+		case "issue":
+			message.issue = "AN-1"
+		case "broadcast":
+			message.inReplyTo = broadcast
+		case "act":
+			message.author.Act = &model.ActorAct{Session: answersAsker}
+		case "target":
+			message.target = new("session:" + answersAsker)
+		}
+		m := f.message(message)
+		tc.id = m.ID
+		a := commandAttempt{mode: tc.mode, state: "sent", failure: tc.failure, receiptAt: at}
+		if a.mode == "" {
+			a.mode = "steer"
+		}
+		if !tc.unaccepted {
+			a.acceptedAt = new(at.Add(time.Second))
+		}
+		if tc.failure != "" {
+			a.state, a.receiptAt = "failed", at.Add(2*time.Second)
+		}
+		if tc.reply != "" {
+			author := reader
+			if tc.otherReplyAuthor {
+				author = asker
+			}
+			a.reply = f.message(fixtureMessage{author: author, body: tc.reply, target: &target, inReplyTo: m, at: at.Add(2 * time.Second)})
+		}
+		f.commandDelivery(m, 1, a)
+		if tc.followUp != "" {
+			f.message(fixtureMessage{author: reader, body: tc.followUp, target: &target, inReplyTo: a.reply, at: at.Add(3 * time.Second)})
+		}
+		if tc.afterFollowUp != "" {
+			f.message(fixtureMessage{author: reader, body: tc.afterFollowUp, target: &target, inReplyTo: a.reply, at: at.Add(4 * time.Second)})
+		}
+		if tc.scope == "requester" {
+			f.exec(`update message_deliveries set requested_by = $2 where message_id = $1`, m.ID, f.encode(bob))
+		}
+		if tc.retry != "" {
+			// A later delivery exists but does not run the command; its reply is not evidence.
+			retry := f.message(fixtureMessage{author: reader, body: hardStop, target: &target, inReplyTo: m, at: at.Add(3 * time.Second)})
+			f.commandDelivery(m, 2, commandAttempt{mode: tc.retry, state: "sent", reply: retry, receiptAt: retry.CreatedAt})
+		}
+	}
+	f.send()
+	items, err := List(t.Context(), f.database.Pool, answersReader, f.now.Add(-72*time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]model.SessionAnswer, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	if item, listed := byID[broadcast.ID]; !listed || item.CommandOutcome != "" {
+		t.Fatalf("broadcast should be listed without a command outcome: %+v", item)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			item, listed := byID[tc.id]
+			if tc.notListed {
+				if listed {
+					t.Fatalf("undelivered item was listed: %+v", item)
+				}
+				return
+			}
+			if !listed || item.Text != tc.line || item.CommandOutcome != tc.want {
+				t.Fatalf("listed = %t, text = %q, outcome = %q; want %q, %q", listed, item.Text, item.CommandOutcome, tc.line, tc.want)
+			}
+			wire, err := json.Marshal(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(wire), `"command_outcome"`) != (tc.want != "") {
+				t.Fatalf("unexpected command_outcome presence in %s", wire)
+			}
+		})
+	}
+}
+
+//ci:reads packages/contracts/fixtures/command-reply-outcomes.json TestCommandReplyOutcomesMatchHostFixture os.ReadFile (../../../../contracts/fixtures): the SQL classifier agrees with actual host replies
+func TestCommandReplyOutcomesMatchHostFixture(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../../../contracts/fixtures/command-reply-outcomes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name    string                            `json:"name"`
+		Line    string                            `json:"line"`
+		Reply   string                            `json:"reply"`
+		Outcome model.SessionAnswerCommandOutcome `json:"outcome"`
+		id      string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("the shared command reply fixture is empty")
+	}
+	f := newCommandAnswersFixture(t)
+	at := f.now.Add(-time.Hour)
+	target := "session:" + answersReader
+	for i := range cases {
+		tc := &cases[i]
+		m := f.message(fixtureMessage{author: alice, body: tc.Line, target: &target, at: at})
+		tc.id = m.ID
+		var reply *writtenMessage
+		if tc.Reply != "" {
+			reply = f.message(fixtureMessage{author: reader, body: tc.Reply, target: &target, inReplyTo: m, at: at.Add(2 * time.Second)})
+		}
+		f.commandDelivery(m, 1, commandAttempt{
+			mode: "steer", state: "sent", acceptedAt: new(at.Add(time.Second)),
+			reply: reply, receiptAt: at.Add(2 * time.Second),
+		})
+	}
+	f.send()
+	items, err := List(t.Context(), f.database.Pool, answersReader, f.now.Add(-72*time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]model.SessionAnswer, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			got, listed := byID[tc.id]
+			if !listed || got.Text != tc.Line || got.CommandOutcome != tc.Outcome {
+				t.Fatalf("%q replied %q: listed %t, got %+v, want outcome %q", tc.Line, tc.Reply, listed, got, tc.Outcome)
+			}
+		})
+	}
+}
+
+func TestCommandAnswersRespectTheCut(t *testing.T) {
+	t.Parallel()
+	f := newCommandAnswersFixture(t)
+	at := f.now.Add(-time.Hour)
+	acceptedAt, outcomeAt := at.Add(time.Second), at.Add(3*time.Second)
+	target := "session:" + answersReader
+	run := f.message(fixtureMessage{author: alice, body: "/effort high", target: &target, at: at})
+	reply := f.message(fixtureMessage{author: reader, body: "Thinking set to high.", target: &target, inReplyTo: run, at: outcomeAt})
+	f.commandDelivery(run, 1, commandAttempt{mode: "steer", state: "sent", acceptedAt: &acceptedAt, reply: reply, receiptAt: at})
+
+	stopped := f.message(fixtureMessage{author: alice, body: "/cost", target: &target, at: at})
+	f.event(stopped.owner, "message.delivery", alice, model.MessageDeliveryEventPayload{
+		MessageID: stopped.ID, Attempt: 1, Delivery: "steer", SessionID: answersReader, State: "sent",
+	}, at)
+	f.commandDelivery(stopped, 1, commandAttempt{mode: "steer", state: "failed", acceptedAt: &acceptedAt,
+		failure: "The message was not sent: this session closed before the command ran.", receiptAt: outcomeAt})
+	f.send()
+
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want [2]model.SessionAnswerCommandOutcome
+	}{
+		{"before acceptance", at, [2]model.SessionAnswerCommandOutcome{"not_known", "not_known"}},
+		{"after acceptance but before the outcomes", at.Add(2 * time.Second), [2]model.SessionAnswerCommandOutcome{"not_known", "not_known"}},
+		{"once both outcomes are recorded", outcomeAt, [2]model.SessionAnswerCommandOutcome{"ran", "not_sent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items, err := List(asof.WithCut(t.Context(), asof.CutAt(tc.at)), f.database.Pool, answersReader, tc.at.Add(-72*time.Hour), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]model.SessionAnswerCommandOutcome{}
+			for _, item := range items {
+				got[item.ID] = item.CommandOutcome
+			}
+			if len(items) != 2 || got[run.ID] != tc.want[0] || got[stopped.ID] != tc.want[1] {
+				t.Fatalf("outcomes at the cut: %v; want run = %q, stopped = %q", got, tc.want[0], tc.want[1])
 			}
 		})
 	}
@@ -126,7 +430,7 @@ func TestTheCutAnswersReadBoundsPublicationEvidenceByTopicAndWindow(t *testing.T
 				statement.name, index, scans, explaintest.Outline(t, plan))
 		}
 	}
-	items, err := List(asof.WithCut(ctx, cut), database.Pool, session, since)
+	items, err := List(asof.WithCut(ctx, cut), database.Pool, session, since, true)
 	if !errors.Is(err, ErrPublicationAtCutUnknown) || items != nil {
 		t.Fatalf("the unconfirmed event should leave the items unknown, got %#v, %v", items, err)
 	}
@@ -138,7 +442,7 @@ func TestTheCutAnswersReadBoundsPublicationEvidenceByTopicAndWindow(t *testing.T
 	`, since, topic); err != nil {
 		t.Fatalf("replace the one qualifying event with a retraction: %v", err)
 	}
-	items, err = List(asof.WithCut(ctx, cut), database.Pool, session, since)
+	items, err = List(asof.WithCut(ctx, cut), database.Pool, session, since, true)
 	if err != nil || items == nil || len(items) != 0 {
 		t.Fatalf("the retraction and out-of-window events should give an empty list, got %#v, %v", items, err)
 	}
@@ -220,69 +524,67 @@ func TestTheReadOfASessionsMessageDeliveriesReadsItsWindowsRange(t *testing.T) {
 	defer tx.Rollback(ctx)
 	explain := func(statement string, args ...any) json.RawMessage {
 		t.Helper()
-		var plans []struct {
-			Plan json.RawMessage `json:"Plan"`
+		var raw []byte
+		if err := tx.QueryRow(ctx, "explain (format json) "+statement, args...).Scan(&raw); err != nil {
+			t.Fatalf("explain %s: %v", statement, err)
 		}
-		if err := tx.QueryRow(ctx, "explain (format json) "+statement, args...).Scan(&plans); err != nil || len(plans) != 1 {
-			t.Fatalf("explain %s: %v, want one plan", statement, err)
-		}
-		return plans[0].Plan
+		return explaintest.OnePlan(t, raw)
 	}
 
 	since := time.Now().Add(-72 * time.Hour)
-	if custom := explain(query, "session-1", since, "notifications.agent.session-1"); !readsWindow(t, custom) {
-		t.Errorf("the custom plan reads message deliveries other than by an index-only scan of message_deliveries_session_taken over the window's range:\n%s", custom)
-	}
+	const session, topic = "session-1", "notifications.agent.session-1"
+	requireMessageDeliveryPlan(t, explain(query, session, since, topic), "custom plan")
+	requireMessageDeliveryPlan(t, explain(commandQuery, session, since, topic), "capable custom plan")
+	// Move the message test outside the ordered subquery: the result is the same, but
+	// every command reads the recipient's window again before checking message IDs.
+	control := strings.NewReplacer(
+		"select attempt, delivery, session_id, state, created_at",
+		"select message_id, attempt, delivery, session_id, state, created_at",
+		"where message_id = m.id and accepted.session_id is null and cmd.head is not null",
+		"where accepted.session_id is null and cmd.head is not null"+
+			" and session_id = $1 and state in "+model.DeliveryTakenStatesSQL+" and created_at >= $2 - interval '1 hour'",
+		"where d.session_id = $1 and d.state in",
+		"where d.message_id = m.id and d.session_id = $1 and d.state in",
+	).Replace(query)
+	broad := explain(control, session, since, topic)
+	explaintest.RequireControlFails(t, "custom plan", "window scan on each command", "a window scan from a message-keyed probe",
+		broad, func(t testing.TB) { requireMessageDeliveryPlan(t, broad, "window scan on each command") })
 	if _, err := tx.Exec(ctx, "prepare session_answers (text, timestamptz, text) as "+query); err != nil {
 		t.Fatalf("prepare the read: %v", err)
 	}
 	if _, err := tx.Exec(ctx, "set local plan_cache_mode = force_generic_plan"); err != nil {
 		t.Fatalf("force generic plans: %v", err)
 	}
-	if generic := explain(`execute session_answers('session-1', now() - interval '72 hours', 'notifications.agent.session-1')`); !readsWindow(t, generic) {
-		t.Errorf("the generic plan reads message deliveries other than by an index-only scan of message_deliveries_session_taken over the window's range:\n%s", generic)
+	requireMessageDeliveryPlan(t, explain(`execute session_answers('session-1', now() - interval '72 hours', 'notifications.agent.session-1')`),
+		"generic plan")
+	if _, err := tx.Exec(ctx, "prepare command_session_answers (text, timestamptz, text) as "+commandQuery); err != nil {
+		t.Fatalf("prepare the capable read: %v", err)
 	}
+	requireMessageDeliveryPlan(t, explain(`execute command_session_answers('session-1', now() - interval '72 hours', 'notifications.agent.session-1')`),
+		"capable generic plan")
 }
 
-// readsWindow reports whether an EXPLAIN (FORMAT JSON) plan node, or a node under it, reads
-// message_deliveries exactly once, by an index-only scan of message_deliveries_session_taken,
-// the window's own index, whose index condition holds both the session and the window's start:
-// a condition on session_id alone is the same index read for every delivery the session ever
-// received. The index's predicate is the arm's own `state in ('sent', 'queued')`, which Postgres
-// drops from the scan, and it carries message_id, the one column the arm returns, so the read
-// touches no heap page.
-func readsWindow(t *testing.T, plan json.RawMessage) bool {
+// requireMessageDeliveryPlan permits only the source's one index-only scan of the window
+// and the two command probes keyed by message ID, not a window scan for each command.
+func requireMessageDeliveryPlan(t testing.TB, plan json.RawMessage, subject string) {
 	t.Helper()
-	reads, other := deliveryReads(t, plan)
-	return reads == 1 && !other
-}
-
-// deliveryReads counts the nodes under plan that read message_deliveries by an index-only scan of
-// the window's index over the window's range, and reports whether any node reads it another way.
-func deliveryReads(t *testing.T, plan json.RawMessage) (int, bool) {
-	t.Helper()
-	var node struct {
-		NodeType  string            `json:"Node Type"`
-		Relation  string            `json:"Relation Name"`
-		IndexName string            `json:"Index Name"`
-		IndexCond string            `json:"Index Cond"`
-		Plans     []json.RawMessage `json:"Plans"`
-	}
-	if err := json.Unmarshal(plan, &node); err != nil {
-		t.Fatalf("decode plan node: %v", err)
-	}
-	if node.Relation == "message_deliveries" {
-		if node.NodeType == "Index Only Scan" && node.IndexName == "message_deliveries_session_taken" &&
-			strings.Contains(node.IndexCond, "(session_id = ") && strings.Contains(node.IndexCond, "(created_at >= ") {
-			return 1, false
+	var windows, probes int
+	for _, node := range explaintest.Nodes(t, plan) {
+		if node.Relation != "message_deliveries" {
+			continue
 		}
-		return 0, true
+		switch {
+		case node.Alias == "md" && node.Type == "Index Only Scan" && node.Index == "message_deliveries_session_taken" &&
+			strings.Contains(node.IndexCond, "(session_id = ") && strings.Contains(node.IndexCond, "(created_at >= "):
+			windows++
+		case node.Alias != "md" && strings.Contains(node.IndexCond, "(message_id = "):
+			probes++
+		default:
+			t.Errorf("%s: %s (alias %s) reads deliveries on %q, want a bounded source or a message ID probe:\n%s",
+				subject, node, node.Alias, node.IndexCond, plan)
+		}
 	}
-	reads, other := 0, false
-	for _, child := range node.Plans {
-		childReads, childOther := deliveryReads(t, child)
-		reads += childReads
-		other = other || childOther
+	if windows != 1 || probes != 2 {
+		t.Errorf("%s: %d window scans, %d message ID probes; want 1 and 2:\n%s", subject, windows, probes, plan)
 	}
-	return reads, other
 }

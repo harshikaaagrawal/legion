@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+  The read of an issue no longer stalls for minutes when Postgres plans the count of its questions'
+  backlinks under statistics that an analyze made before the database held its document blocks,
+  as after a bulk load into a new database. The count kept reading `graph_nodes` by kind alone and
+  every block's tuples by their source kind, once for each block node and each part of a question.
+  Now it probes the source node by its key once for each tuple it reads, and reads the tuples by
+  the node they point at, whatever the statistics say.
+time: 2026-12-03T19:00:13Z
+custom:
+    Issue: INFRA-4741

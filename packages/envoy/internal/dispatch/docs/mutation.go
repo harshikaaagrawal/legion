@@ -112,9 +112,14 @@ type liveOperation struct {
 	// fork for whatever updates holds.
 	panicked bool
 	// upload is whether the operation replaces the whole document (ReplaceText, through
-	// applyLiveOperation's upload): the one write whose live state, refused at the decode cap, is
-	// stored as a fresh history instead (rebuildUpload).
+	// applyLiveOperation's upload), and may rebuild a live state refused at the decode cap
+	// (rebuildUpload).
 	upload bool
+	// decisionsStep gives only issueRestore's own writes the upload's rebuild permission
+	// (applyDecisionsStep), never an ordinary live write, whatever actor it names.
+	//
+	// kept for one release: decisions-step
+	decisionsStep bool
 	// logger is the logger of the service that opened the operation (Service.logger), which a
 	// panic of its change is logged to (recoverMutation).
 	logger *slog.Logger
@@ -194,25 +199,27 @@ func (op *liveOperation) change(mutate func() error) (*marginWatch, error) {
 // write's read point holds ahead of its own (Ledger.flushThrough), appends the update, refuses a
 // write whose room failed before that append, keeps the rendering on the transaction's write for a
 // version it writes later, and refreshes the document's anchors against the tree in the same
-// transaction (writeVersionTx). An upload (liveOperation.upload) whose live state
-// refuseUndecodable refuses is stored as a fresh history in place of the append, unless a room of
-// the document is open (rebuildUpload). Only once all of that is done is op recorded, so a refusal
-// anywhere in it leaves abandon to drop the fork and the rendering. rendering and marginRoom are
-// recorded beside the update, index for index (liveWrite.renderings, liveWrite.marginRooms), so
-// none of the three can fall out of step with the others: rendering is what the room's update
-// observer may take in place of rendering the room after the update (publishedRendering), the
-// zero value for a fork read cold; marginRoom is the room a margin write's fork was warm-built
-// from, which its publish tags the update against, and the zero pointer for every other write.
+// transaction (writeVersionTx). An upload (liveOperation.upload), or a write of the decisions step
+// (applyDecisionsStep), whose live state refuseUndecodable refuses is stored as a fresh history in
+// place of the append, unless a room of the document may be open (rebuildUpload). Only once all of
+// that is done is op recorded, so a refusal anywhere in it leaves abandon to drop the fork and the
+// rendering. rendering and marginRoom are recorded beside the update, index for index
+// (liveWrite.renderings, liveWrite.marginRooms), so none of the three can fall out of step with the
+// others: rendering is what the room's update observer may take in place of rendering the room
+// after the update (publishedRendering), the zero value for a fork read cold; marginRoom is the
+// room a margin write's fork was warm-built from, which its publish tags the update against, and
+// the zero pointer for every other write.
 func (s *Service) recordLiveOperation(ctx context.Context, op *liveOperation, actor model.Actor, rendered renderedTree, contentChanged bool, rendering publishedRendering, marginRoom weak.Pointer[crdt.Doc]) error {
 	// Every write is refused when the live state it leaves could not be decoded, the one check
-	// that decodes a whole second copy of the document, except an upload, which then rebuilds the
-	// document's history where nothing holds its room (rebuildUpload) and is refused otherwise.
+	// that decodes a whole second copy of the document, except an upload or the decisions step's
+	// own write, which rebuilds where nothing may hold its room (rebuildUpload) or is refused.
 	// The caller has let go of whatever tree it held from before the change, so the decode runs
 	// beside the fork and the tree the change left, not a third tree (LEGION-504).
 	var update []byte
 	var version persistence.Version
 	if refusal := refuseUndecodable(op.fork); refusal != nil {
-		if !op.upload {
+		// kept for one release: decisions-step
+		if !op.upload && !op.decisionsStep {
 			return refusal
 		}
 		var err error
@@ -278,11 +285,12 @@ func (s *Service) recordLiveOperation(ctx context.Context, op *liveOperation, ac
 //     do: an unjoined write would reach no transaction to be weighed and appended in.
 //   - It weighs what the write leaves, and refuses one that would grow the document past what one
 //     upload may hold (refuseGrowth) or that leaves a live state ygo could not decode
-//     (refuseUndecodable), before anything is appended. An upload past the decode cap is the one
-//     exception: it is stored as a rebuilt history where no room of the document may be open
-//     (applyLiveOperation's upload, rebuildUpload). applyLive takes every measure of the growth
-//     weigh; a margin record, which leaves the rendering and the anchor marks as they were, is
-//     weighed by the margin bound alone (applyMargin).
+//     (refuseUndecodable), before anything is appended. An upload past the decode cap is stored
+//     as a rebuilt history where no room of the document may be open (applyLiveOperation's
+//     upload, rebuildUpload), as the decisions step's own writes are (applyDecisionsStep).
+//     applyLive takes every measure of the growth weigh; a margin record, which leaves the
+//     rendering and the anchor marks as they were, is weighed by the margin bound alone
+//     (applyMargin).
 //   - applyLive refuses a write introducing a check block that breaks a rule of a check CI proves
 //     or of `ci_repo` (refuseCICheckText, then refuseCICheckBlocks for the recorded result) or a
 //     block pointer at a block the attribute may not name — one no document holds, one of a type
@@ -318,7 +326,7 @@ func (s *Service) recordLiveOperation(ctx context.Context, op *liveOperation, ac
 // attributes, and both trees render through pmdoc.RenderWithBlockOffsets - so either is the very
 // string the render would make. A fork no rendering is known for is rendered here.
 func (s *Service) applyLive(ctx context.Context, artifactID string, actor model.Actor, mutate func(doc *crdt.Doc, current pmdoc.ValidDocument, transact func(func(*crdt.Transaction))) error) error {
-	return s.applyLiveOperation(ctx, artifactID, actor, nil, mutate)
+	return s.applyLiveOperation(ctx, artifactID, actor, nil, false, mutate)
 }
 
 // applyLiveOperation is applyLive's body, run by every write applyLive runs and by an upload
@@ -331,15 +339,18 @@ func (s *Service) applyLive(ctx context.Context, artifactID string, actor model.
 // layout too (renderTreeWithLayout). A write that put another tree in the fork - an upload that
 // marked its replacement with the anchors it carried over - renders the fork here, as every other
 // write does. Passing upload also lets the write rebuild the document's stored history, with no
-// person, when its live state would pass the decode cap (liveOperation.upload, rebuildUpload): only
-// a whole replacement of the document may.
-func (s *Service) applyLiveOperation(ctx context.Context, artifactID string, actor model.Actor, upload *renderedTree, mutate func(doc *crdt.Doc, current pmdoc.ValidDocument, transact func(func(*crdt.Transaction))) error) error {
+// person, when its live state would pass the decode cap (liveOperation.upload, rebuildUpload).
+//
+// kept for one release: decisions-step
+func (s *Service) applyLiveOperation(ctx context.Context, artifactID string, actor model.Actor, upload *renderedTree, decisionsStep bool, mutate func(doc *crdt.Doc, current pmdoc.ValidDocument, transact func(func(*crdt.Transaction))) error) error {
 	op, err := s.openLiveOperation(ctx, artifactID)
 	if err != nil {
 		return err
 	}
 	defer op.abandon()
 	op.upload = upload != nil
+	// kept for one release: decisions-step
+	op.decisionsStep = decisionsStep
 	fork, write := op.fork, op.write
 	// The tree the operation starts from. One outside the Proof schema - the reader refuses it, or
 	// only the renderer does - is the document's own refusal (OutsideSchemaError), which every
@@ -888,7 +899,7 @@ func (s *Service) ReplaceText(ctx context.Context, artifactID, markdown string, 
 	// roomRead is the tree the write read, the room's browser edits no settlement has versioned
 	// among it, nil for a repair, whose tree has no readable blocks.
 	var roomRead *pmdoc.Node
-	err = s.applyLiveOperation(ctx, artifactID, actor, &written, func(doc *crdt.Doc, start pmdoc.ValidDocument, transact func(func(*crdt.Transaction))) error {
+	err = s.applyLiveOperation(ctx, artifactID, actor, &written, false, func(doc *crdt.Doc, start pmdoc.ValidDocument, transact func(func(*crdt.Transaction))) error {
 		fragment := doc.GetXmlFragment(fragmentName)
 		valid, err := startTree(start, doc)
 		current := valid.Node()

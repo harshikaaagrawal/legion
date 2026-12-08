@@ -2,6 +2,8 @@ Dispatch's answers to the reads HTTPClient.IssueRow makes of one issue, each bod
 served it, formatted by the repository's Biome (biome.json), which changes the whitespace and
 no JSON value. TestIssueRowReadsTheRowAndFallsBackOnADispatchWithoutIt (internal/dispatch's
 client_test.go) serves them to the client, which decodes them and reads no raw byte of them.
+TestTheRoutersAnswerToTheMarkedStatusWriteIsNoRoute (marked_status_write_test.go) reads
+no-route-status-writes-v2.json, issue-not-found.json and not-found-v1.json the same way.
 
 Captured on 2026-12-01 at 06:27Z from a deployed Dispatch whose healthz named commit 36267ca7,
 a build from before the `exclude` key of GET /api/v2/issues/{key}, with a Legion pod's Dispatch
@@ -19,6 +21,22 @@ bearer, for an issue key the deployment does not hold:
                                /api/v2 gives every /api/v2 path
   not-found-v1.json       404  GET /api/v1/issues/ACME-1, the /api/v1 detail's answer for an
                                issue that does not exist
+
+Captured on 2026-12-07 at 06:05Z from the deployed Dispatch, a build without the marked status
+write, for the same issue key, with the command above made a POST of an empty body:
+
+  printf 'Authorization: Bearer %s' "$(tr -d '\n' < "$DISPATCH_TOKEN_FILE")" |
+    curl -sS -H @- -H 'Accept: application/json' -H 'Content-Type: application/json' \
+      -X POST -d '{}' "$DISPATCH_URL/api/v2/issues/ACME-1/status-writes"
+
+The pod it ran in trades its Dispatch credential through the secrets broker and has no
+DISPATCH_TOKEN_FILE, so the request carried an empty bearer. The router answers a path it does
+not serve before any handler or credential check, so the request wrote nothing:
+
+  no-route-status-writes-v2.json  404  POST /api/v2/issues/ACME-1/status-writes, the /api/v2
+                                       router's answer to the marked status write
+                                       (HTTPClient.SetStatusMarked) of a Dispatch that does not
+                                       serve its route
 
 Captured on 2026-12-01 at 06:49Z from a Dispatch built from the change that adds the `exclude`
 key (packages/envoy, `go build ./cmd/dispatch`), run on a database of its own with

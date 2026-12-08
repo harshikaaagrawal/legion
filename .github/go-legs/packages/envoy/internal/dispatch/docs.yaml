@@ -8,12 +8,15 @@
 # Times: throwaway run 45669988563 on ubuntu-24.04-arm, this lane's own command, sampler and service: job 139402324250, read from its verbose lines.
 # Modelled leg time, serial tests' sum plus parallel tests' sum over 4: group 1 444 s, group 2 444 s, group 3 444 s.
 1:
+  - TestABackfillAfterARetirementLeavesTheRetiredDocumentsRowsAsTheyStood
   - TestABatchLeavesThePendingAuthorRowsOneAtATimeAppendsLeave  # 6.4 s
   - TestABatchNamesOnlyTheOperationsWhoseTextWentMissing  # 0.6 s
+  - TestABlockBatchThatWaitedOnARetirementWritesNoRowOfTheRetiredDocument
   - TestABlockMovedFromADocumentWhoseAskSettlementRetractedOpensItsOwnAsk  # 1.0 s
   - TestABlockPassThatLosesTheFenceLeavesTheFormsRowOwed
   - TestABlockPastedThenCutOpensItsAskOnTheDocumentItWasPastedInto  # 1.2 s
   - TestABlockPathReadThatCannotWaitFailsFastOnAFailedRoom  # 0.7 s
+  - TestABlockReferenceBatchThatWaitedOnARetirementWritesNoRowOfTheRetiredDocument
   - TestABrowserEditBeforeAVersionCommitsLeavesOnlyItsOwnAuthorOwed  # 0.8 s
   - TestABrowserOpeningADocumentMidColdWriteKeepsBothEdits  # 1.3 s
   - TestABrowserUpdateTheClosedIssuesGateCutsFromItsOwnBatchIsRefusedToItsSender
@@ -94,14 +97,18 @@
   - TestAReaderLeavingWhileAnOlderStateOfHersIsAnsweredToAQueryStillLeaves  # 1.4 s
   - TestAReaderOpeningSecondOnTheOtherProcessSeesTheFirstReadersAwareness  # 0.8 s
   - TestAReanchorErrorIsTheCallersOnlyWhenTheMarkIsNotAllowed  # 0.0 s
+  - TestARebuildAfterARetirementLeavesTheRetiredDocumentsRowsAsTheyStood
   - TestARebuildAnnouncesTheDocumentsChange  # 0.9 s
   - TestARebuildFromTheLatestVersionRestoresItWhateverItWeighs  # 3.6 s
+  - TestARebuildThatWaitedOnARetirementWritesNoReferenceOfTheRetiredDocument
   - TestARebuildWhoseSeedPassesTheItemCapIsRefusedAsTooLarge  # 13.1 s
   - TestAReconciledLinkKeepsItsPlaceInSince  # 1.1 s
   - TestARefusedPeerUpdateLeavesTheRoomAsItsOtherPeersHoldIt  # 0.8 s
   - TestARemoteUpdateCreditsNoLocalPeerAndAttributesNoAskBlock  # 1.1 s
   - TestAReopenedDocumentsNextVersionCreditsOnlyItsOwnAuthor  # 0.6 s
   - TestARepeatedBlockIDWritesPointersOnlyFromItsNode  # 1.2 s
+  - TestARetiredDocumentThatOwesItsBlockIndexHoldsNoRestoreBack
+  - TestARetiredDocumentsSettlementOpensNoAskForANewAskBlock
   - TestARetirementLeavesTheMarkOfASettlementRoomStillLoading  # 0.5 s
   - TestARetractedAsksBlockThatReturnsWhileClosedIsRestoredAtTheReopen  # 1.1 s
   - TestAReviewOfAVersionWithNoTextIsRecordedWithANullHash  # 0.8 s
@@ -409,8 +416,10 @@
   - TestStoredTextReadRendersAVersionOfAnotherRendererVersion  # 0.2 s
   - TestTaskProgressIsCountedAtStartAndThenNothingRuns  # 3.1 s
   - TestTheActsScopesAreTheSnapshotTakenWhenTheAnswerWasMade  # 2.1 s
+  - TestTheBackfillsStaleMarkLeavesARetiredDocumentUnmarked
   - TestTheBlockIndexArmsWaitForTheDocumentsOwnerLockHoldingNoTransactionID  # 1.3 s
   - TestTheBootsRestorationSettlesTheRestoredAsksOwnDocument  # 2.2 s
+  - TestTheCensusExcusesNoDifferenceOfARetiredDocumentThatHoldsDebtMarks
   - TestTheCompactionQueueComesBackToARetriedDocumentWhenItsYoungRowsComeDue  # 0.6 s
   - TestTheCompactionQueueKeepsANoteThatComesWhileItsDocumentsStepRuns  # 0.5 s
   - TestTheCompactionSweepFoldsADocumentTheRestartedServiceNeverOpened  # 0.8 s
@@ -419,6 +428,7 @@
   - TestTheCompactionSweepRunsOnceAnHourAcrossProcesses  # 0.2 s
   - TestTheConditionalEditQueueIsCappedAcrossProcesses  # 1.2 s
   - TestTheConnectionAndRoomCapsCountWithoutScanning  # 11.5 s
+  - TestTheDecisionsStepKeepsItsZeroWhileOnlyARetiredDocumentHoldsDebtMarks
   - TestTheExcerptLeaseHolderPassesOverDocumentsHoldingNewerContent  # 3.9 s
   - TestTheFirstKeystrokeOfARoomLoadedOnAStrandedPruneFinishesIt  # 0.7 s
   - TestTheFirstTickWithAProvenHorizonOwesTheObjectPassThoughATickBeforeAnyHorizonRanIt  # 0.2 s
@@ -428,6 +438,7 @@
   - TestTheObjectPassDebtCrossesProcessesAndClearsOnceThePassFinishes  # 0.5 s
   - TestTheReadBudgetFollowsTheGoMemoryLimit  # 0.0 s
   - TestTheRenderShadowReadsClassesForAParkedOnlyCommit  # 0.0 s
+  - TestTheRestoresFinderListsNoWorkOfARetiredSpec
   - TestTheServerStreamReaderTellsARevokedPagesEndsApart  # 0.0 s
   - TestTheSettlementAfterAReopenCreditsTheEditorTheClosedSettlementSaved  # 0.9 s
   - TestTheSettlementTreeReadOfARoomOutsideTheSchemaRefusesItAsTheReadPointDoes  # 0.0 s

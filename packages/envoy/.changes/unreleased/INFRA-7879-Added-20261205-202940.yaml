@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+  The public `mergegroupcancel` package decides which ci.yaml runs a merge-group event must
+  force-cancel. Its tests use the same case table as the Bash cancellation tests.
+time: 2026-12-05T20:29:40Z
+custom:
+    Issue: INFRA-7879

@@ -718,9 +718,10 @@
 # highest required Go version itself, so writing the workspace does not need that toolchain.
 # The module's go list uses the temporary workspace to resolve its toolchain.
 #
-# EXCLUDED leaves worker_image and browser_image to check-image-trigger-paths.sh, which proves
-# each covers every file its image build reads; each is a file of .github/ci-gates holding its
-# patterns. It holds dispatch_references, a file of .github/ci-gates too, to no job's reads (rule
+# EXCLUDED leaves worker_image, browser_image, pgvector_textsearch_image and merge_window_image
+# to check-image-trigger-paths.sh, which proves each covers every file its image build reads.
+# Each is a file of .github/ci-gates holding its patterns.
+# EXCLUDED holds dispatch_references, also a file of .github/ci-gates, to no job's reads (rule
 # 24 holds it to the references lane's spec files alone): that filter gates ci.yaml's
 # dispatch-references job, a pull-request preview of the reference rows that ci-ok does not need
 # (CI_OK_EXEMPT), and it names less than the job reads on purpose, since the dispatch_browser

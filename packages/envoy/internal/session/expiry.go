@@ -1,8 +1,11 @@
 package session
 
 import (
+	"cmp"
 	"container/heap"
 	"time"
+
+	envoyclock "github.com/sjawhar/envoy/internal/clock"
 )
 
 // expiryKind names what an expiry deadline ends for a session id.
@@ -110,9 +113,9 @@ func (r *SessionRegistry) setExpiryLocked(id string, kind expiryKind, deadline t
 // deadline later) is left alone: it fires early, finds nothing due, and re-arms. While the copy
 // does not follow its bucket the timer is armed no earlier than unfollowedRecheck from now, since
 // nothing may expire until a read restores following and a deadline already past would otherwise
-// re-arm it at once on every write. The timer is a time.AfterFunc, so no goroutine waits on it and
-// nothing has to stop with the watcher. The wait is measured on the registry's own clock, so a
-// test that moves that clock moves the deadlines with it. Callers must hold r.mu for writing.
+// re-arm it at once on every write. AfterFunc runs the callback without a goroutine waiting on a
+// timer channel, so nothing has to stop with the watcher. The wait is computed against r.now and
+// runs on the registry's timer clock, the wall clock by default. Callers must hold r.mu for writing.
 func (r *SessionRegistry) armExpiryLocked() {
 	if len(r.expiries) == 0 {
 		return
@@ -127,7 +130,7 @@ func (r *SessionRegistry) armExpiryLocked() {
 	}
 	wait := max(earliest.Sub(now), 0)
 	if r.expiryTimer == nil {
-		r.expiryTimer = time.AfterFunc(wait, r.expireDue)
+		r.expiryTimer = cmp.Or[envoyclock.Clock](r.clock, envoyclock.Real()).AfterFunc(wait, r.expireDue)
 	} else {
 		r.expiryTimer.Reset(wait)
 	}

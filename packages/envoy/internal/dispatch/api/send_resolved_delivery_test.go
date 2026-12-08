@@ -84,7 +84,9 @@ func TestSendResolvedDeliveryReportsNoEnvelopeWithAnyFailure(t *testing.T) {
 				// ends the call however long a loaded machine takes to end it.
 				window = 150 * time.Millisecond
 			}
-			s := &server{deps: Deps{Envoy: envoy.New(url, envoy.WithTimeout(window))}}
+			// Dispatch presents an identity of its own, as a deployment does: without one it refuses
+			// every send (envoy.ErrNoListenerIdentity). The stand-in listener checks no bearer.
+			s := &server{deps: Deps{Envoy: envoy.New(url, envoy.WithTimeout(window), envoy.WithAccountTokenFile(testEnvoyAccountTokenFile(t, url)))}}
 			ctx, cancel := context.WithCancel(context.Background())
 			answered, returned := make(chan sendOutcome, 1), make(chan struct{})
 			// Registered after the listener's Close, so it runs before it: the call's context ends,
@@ -127,7 +129,7 @@ func TestASendTheListenerCouldNotConfirmStoredIsRecordedAsPossiblyDelivered(t *t
 		t.Cleanup(listener.Close)
 		// A window past the run (pastTheRun): the listener answers at once, and a loaded machine
 		// that carries that answer slowly must not turn it into a receipt timeout.
-		s := &server{deps: Deps{Envoy: envoy.New(listener.URL, envoy.WithTimeout(pastTheRun))}}
+		s := &server{deps: Deps{Envoy: envoy.New(listener.URL, envoy.WithTimeout(pastTheRun), envoy.WithAccountTokenFile(testEnvoyAccountTokenFile(t, listener.URL)))}}
 		return s.sendResolvedDelivery(
 			context.Background(), live, "session:s1", "body", "m1:steer", nil, contracts.ExpectsReplyOptional, []byte(`{}`), false)
 	}
@@ -173,7 +175,7 @@ func TestASendTheListenerAnsweredWithAnOutageIsTriedAgain(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer listener.Close()
-			s := &server{deps: Deps{Envoy: envoy.New(listener.URL)}}
+			s := &server{deps: Deps{Envoy: envoy.New(listener.URL, envoy.WithAccountTokenFile(testEnvoyAccountTokenFile(t, listener.URL)))}}
 			outcome := s.sendResolvedDelivery(
 				context.Background(), live, "session:s1", "body", "m1:steer", nil, contracts.ExpectsReplyOptional, []byte(`{}`), false)
 			if outcome.failure == "" || outcome.envelopeID != nil {

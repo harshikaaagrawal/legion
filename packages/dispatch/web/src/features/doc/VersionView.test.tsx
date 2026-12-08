@@ -1,4 +1,4 @@
-import { beforeAll, expect, jest, test } from "bun:test";
+import { beforeAll, expect, jest, spyOn, test } from "bun:test";
 import type { ChangeDecorations, DocumentJSON } from "@legion/proof-editor";
 import type { ProseMirrorNode } from "@legion/proof-editor/display";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,7 +7,9 @@ import { MemoryRouter } from "react-router-dom";
 
 import { fakeDocumentRuntime, markedText } from "../../__tests__/document-runtime";
 import { realClock, tick } from "../../__tests__/fake-clock";
-import type { AuthenticatedUser, DisplayTree } from "../../api/types";
+import { api } from "../../api/client";
+import type { AuthenticatedUser, Definition, DisplayTree } from "../../api/types";
+import type { DefinitionPlace } from "../inbox/ask-rewrite";
 import { loadedEngine, warmMarkdownRenderer } from "../refs/markdown-engine";
 import { type ChangeBaseline, changeMarksAgainst } from "./change-marks";
 import type { CreateEditor, EditorHandle } from "./editor";
@@ -35,6 +37,7 @@ const signedIn: AuthenticatedUser = { event_head: "7", kind: "user", login: "ali
 function renderVersionView({
   changeBaseline,
   createEditor,
+  definePlace,
   highlight,
   markdown,
   markdownTree,
@@ -42,6 +45,8 @@ function renderVersionView({
 }: {
   changeBaseline?: ChangeBaseline;
   createEditor?: (inner: CreateEditor) => CreateEditor;
+  /** Where the version's words stand, for a row that defines them; none offers no Define. */
+  definePlace?: DefinitionPlace;
   highlight: { by: string; id: string; quote: string } | undefined;
   markdown: string;
   /** The server's reading of `markdown`, when a row needs the one it built itself; the page's
@@ -83,8 +88,10 @@ function renderVersionView({
             asks={[]}
             changeBaseline={changeBaseline}
             createdAt="2026-09-09T00:00:00Z"
+            definePlace={definePlace}
             highlight={shown}
             issueKey="CORE-1"
+            keyScope="document"
             owner={undefined}
             version={1}
           />
@@ -202,6 +209,51 @@ test("VersionView renders the version read-only with the highlighted quote focus
     expect(editors[0]?.options.awareness).toBeNull();
   } finally {
     view.unmount();
+  }
+});
+
+// A saved version is read where the reader reads it: the definition of its words names the
+// version the view draws, which Dispatch reads the document at, and not its latest one.
+test("VersionView's Define names the version it draws", async () => {
+  const definition: Definition = {
+    agent: { state: "none" },
+    artifact_id: "artifact-1",
+    ask_id: null,
+    calls: null,
+    created_at: "2026-10-08T00:00:00Z",
+    definitions: [{ links: null, meaning: "What the document says now.", words: "current" }],
+    id: "def-1",
+    inputs: null,
+    person: "alice",
+    version: 1,
+    words: ["current"],
+  };
+  const defineWords = spyOn(api, "defineWords").mockResolvedValue(definition);
+  const { editors, view } = renderVersionView({
+    definePlace: { document: "artifact-1" },
+    highlight: undefined,
+    markdown: "Read the current specification",
+  });
+  try {
+    await waitFor(() =>
+      expect(editors[0]?.root.textContent).toBe("Read the current specification")
+    );
+    const text = editors[0]?.root.firstChild;
+    if (!(text instanceof Text)) throw new Error("the version drew no text");
+    const range = document.createRange();
+    range.setStart(text, "Read the ".length);
+    range.setEnd(text, "Read the current".length);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    act(() => editors[0]?.options.onDefine?.());
+    expect(await within(document.body).findByText("What the document says now.")).toBeTruthy();
+    expect(defineWords.mock.calls.map(([input]) => input)).toEqual([
+      { document: "artifact-1", version: 1, words: ["current"] },
+    ]);
+  } finally {
+    view.unmount();
+    window.getSelection()?.removeAllRanges();
+    defineWords.mockRestore();
   }
 });
 

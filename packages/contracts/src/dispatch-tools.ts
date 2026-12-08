@@ -1902,7 +1902,9 @@ export const dispatchToolSpecs = [
       'closed in the document too. A reason beginning "removed from the document in version" is ' +
       "refused: that marks a retraction the document's own settlement wrote. Use retracted for an ask " +
       "a newer one replaces or the design made moot, resolved for one whose answer you found; an " +
-      "answered ask cannot be resolved, and resolving records no decision by a person. An issue's " +
+      "answered ask cannot be resolved, and resolving records no decision by a person. An approval " +
+      "request is closed only by the session that asked for it or by a credential holding the person " +
+      "scope; any other session is refused (403 NOT_AUTHOR). An issue's " +
       "close withdrew its open asks (kind withdrawn, which only Dispatch writes, never this tool); " +
       "a person who chose not to answer declined the ask on a route of their own (kind declined, " +
       "which only they write, never this tool); " +

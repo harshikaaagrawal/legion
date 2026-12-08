@@ -146,12 +146,13 @@ names holds, in a block between a `# BEGIN listed` and a `# END listed` line, th
 tree that its sources' tsc programs compile or bundles load, which the changes job lists with Bun
 (.github/scripts/ci_ts_listing.py).
 
-worker_image and browser_image are the two filters kept by hand, each in its own file of
-`.github/ci-gates` (`EXCLUDED = excluded(...)`): their judge is the image check,
-.github/scripts/check-image-trigger-paths.sh, which proves each covers every file its image build
-reads, and the .dockerignore drops packages/daemon's test files as it drops packages/envoy's, and
-every testdata directory (.github/ci-notes/ci-job-worker-image.md#why-the-filter-leaves-out-daemon-test-files-and-testdata). Their `!` patterns drop what the .dockerignore keeps out of the build
-context.
+`worker_image`, `browser_image`, `pgvector_textsearch_image` and `merge_window_image` are the
+image filters kept by hand. Each has its own file in `.github/ci-gates` (`EXCLUDED = excluded(...)`).
+The image check, .github/scripts/check-image-trigger-paths.sh, proves each filter covers every file
+its image build reads. The .dockerignore drops packages/daemon's test files as it drops
+packages/envoy's, and every testdata directory
+(.github/ci-notes/ci-job-worker-image.md#why-the-filter-leaves-out-daemon-test-files-and-testdata).
+The filters' `!` patterns drop what the .dockerignore keeps out of the build context.
 
 A sentence below that says a filter "names" a path, or holds an anchor, describes the committed
 file this computation replaced; what a job reads is its gate's, and the filter follows from it.
@@ -635,7 +636,8 @@ job and in no other, so that read is this gate's (ci_job_reads.py's dispatch_ui)
 
 The browser suite (dispatch-browser), which .github/workflows/dispatch-browser.yaml
 holds: the shards, the three `-alone` projects, the two-process job, the
-fake-embedder job, the visual review and the merge job. Every entry is something a
+fake-embedder job, the ask-card job, the visual review and the merge job.
+Every entry is something a
 browser row reads: the dashboard and its contracts, the Dispatch server its harness
 builds, and the two workflow files that hold the steps. The retired `dispatch` job's
 filter also held three fixture sets whose only readers are the dashboard's and the
@@ -1015,26 +1017,15 @@ here matches nothing.
 ## browser_image: Every file the browser image's build reads, for the browser-image
 
 Every file the browser image's build reads, for the browser-image job
-(.github/workflows/browser-image.yaml, which the build reads too): that build's
+(.github/workflows/ci-image-build.yaml, which the build reads too): that build's
 context is .github/docker, so every file under it reaches the build, and the
 Dockerfile it builds is the only file there today.
-.github/ci-images.yaml is deliberately not named. The build does read that file:
-its `row` step reads the registry and the digest of the row built from that
-Dockerfile out of it at run time, and its publish decision is that digest and the
-label the image at it carries. But .github/scripts/check-image-trigger-paths.sh
-reads what a build reads from its context and its Dockerfile alone, and it
-refuses a path matched by a filter that decides nothing but an image build and
-that no build reads by that reading: "browser_image matches
-.github/ci-images.yaml, which no image build reads, so a pull request or a merge group
-touching only that builds an image for nothing; narrow the filter". The worker_image filter
-leaves .github/scripts/repo-paths.sh out for that same reason, though its build
-job runs that script. That refusal does not reach this filter today: the steps of
-browser-image.yaml's build job are in no BUILD_PLUMBING_STEPS entry of that check
-and its `attest` job is in none either, so the check reads the browser-image job
-as doing more than build an image and leaves this filter's breadth unjudged
-("not checked for files no image build reads"). The file stays out all the same:
-the argument below is why, and a filter narrowed by hand needs no refusal to
-keep it narrow.
+.github/ci-images.yaml is deliberately not named.
+The `prepare` job reads the registry and the row's digest to decide whether it must build.
+That file does not supply build inputs.
+.github/scripts/check-image-trigger-paths.sh checks that the filter covers the inputs of
+every build leg. It does not check the filter for extra paths because the called workflow
+also has a `prepare` job that does not run a build.
 Nothing is lost by leaving it out. A change to the row alone builds nothing, and
 the digest a row names is one the package already holds: the ci-images job, whose
 filter does name that file, is what reads whether it does
@@ -1042,14 +1033,15 @@ filter does name that file, is what reads whether it does
 needs no build of its own: the image that row names was built and pushed by the
 earlier push, the one that changed the Dockerfile under .github/docker, which
 this filter does name. The `container:` jobs that run the image are in
-.github/workflows/dispatch-browser.yaml, and this file declares no `container:`.
+.github/workflows/dispatch-browser.yaml, and the build workflow declares no `container:`.
 That check also fails the build when this list misses a file the image build reads;
 it reads this filter only as a flat list, so the one anchor it names is ci_router,
 which stands for a single glob and leaves the list flat.
 .github/scripts/ci_images.py is named, and is the one file here the build does
 not read as a file: the build's `labels:` is
-legion.browser-image.source-sha256=<the row step's source output>, and that step
-computes the output with that file's recipe_sha256, so the file's own bytes
+<the row step's label output>=<the row step's source output>, the label being
+legion.browser-image.source-sha256 for this image, and that step computes both
+outputs with that file's BUILT_IMAGES and recipe_sha256, so the file's own bytes
 decide a label of the image this build pushes. Without it a change to the rule
 that defines the hash selected the ci-images job, whose rule 10 then refused the
 published image for carrying a hash this tree no longer computes, while no build
@@ -1099,11 +1091,11 @@ ci.yaml's ci-images job: the image copy (.github/scripts/mirror-ci-images.sh,
 through the crane .github/actions/install-crane installs), the package mode of
 .github/scripts/check-ci-images.sh, which reads ghcr.io, and the tool copy
 (.github/scripts/mirror-ci-tools.sh), which fills the second source of every tool
-install. These files are what decides what those three steps do, the built row's
-whole build recipe among them: the package mode hashes the recipe - the browser
-Dockerfile's own path, every file of .github/docker and
-.github/workflows/browser-image.yaml, folded by the recipe_sha256 of
-.github/scripts/ci_images.py - and holds the built row's published image to that
+install. These files are what decides what those three steps do, each built row's
+whole build recipe among them: the package mode hashes each recipe - the row's
+Dockerfile's own path, every file of the directory it sits in and
+.github/workflows/ci-image-build.yaml, folded by the recipe_sha256 of
+.github/scripts/ci_images.py - and holds each built row's published image to that
 hash. The gate's other half reads the whole tree and is a step of lint, which
 runs on every change.
 It names what this job reads and nothing else, the tool_fallback filter
@@ -1604,8 +1596,8 @@ existing pending job or workflow run in the same group is canceled"). It is keye
 not the commit, because main can stay at one commit for a day and a re-run of an older scheduled
 run keeps that run's id, so no two scheduled runs share a group either. No run of another event
 can have such a group: a pull request keys on its number, a merge group and a dispatch of main on
-a commit, and a dispatch of any other ref on that ref. browser-image.yaml's build job keys a
-scheduled run on its run id the same way (`browser-image-schedule-<run id>`), since a called
+a commit, and a dispatch of any other ref on that ref. ci-image-build.yaml's group keys a
+scheduled run on its run id the same way (`ci-image-build-<Dockerfile>-schedule-<run id>`), since a called
 workflow's `github` context is its caller's. ci-router-outputs.test.sh holds the group of a
 scheduled run, two scheduled runs at one commit, and a copy of this file whose group has no
 schedule arm, which keys a scheduled run on its commit.
@@ -2348,6 +2340,15 @@ names one of them: then that job's own `lane:<output>` stays on, since without
 it that job's own check run (`test`) concludes `skipped`, no job of the file it calls starts, and
 the run the check names (`test / test`) is absent.
 
+## The changes job's timeout
+
+The changes job's `timeout-minutes` of 40 is above the sum of its steps' own timeouts, 39
+minutes: the filter generation's 9 (ci-filters-generate.sh stops this tree's run at 300 s and
+kills it 15 s later, and bounds the base's fetch at 65 s and its install at 125 s, so it ends
+within 505 s), 3 each for the two cache restores, the checkout, the Go install, Bun's setup and
+install, the merge base, the upload and the paths filter, and 1 each for the ref, the scope and
+the statement of what decided each slow suite.
+
 ## The changes job says what decided each slow suite
 
 dorny/paths-filter's own log prints `Filter <name> = true` for each filter whose paths matched,
@@ -2585,8 +2586,8 @@ Two workflows make it:
     a time tests a head, unless GitHub refuses `lead`'s read, and later approvals of it, a third
     as much as a second, conclude as that run does. Two runs at once would meet in ci.yaml's
     concurrency group, which on this event is the merge commit (`ci-<sha>`), and in
-    browser-image.yaml's build group, keyed the same way: GitHub keeps one running and one
-    pending run per group, and a third arrival cancels the pending one, whatever
+    ci-image-build.yaml's workflow-level group for each image, keyed the same way: GitHub keeps one running
+    and one pending run per group, and a third arrival cancels the pending one, whatever
     cancel-in-progress says, which would leave a failed ci-ok with nothing failed. A second call
     that does start, after a refused read, lists no job while it waits in that group, so its own
     ci-ok fails 300 s after its `lead` ended. The group keeps that call waiting rather than
@@ -2596,8 +2597,8 @@ Two workflows make it:
     failed jobs are re-run (`gh run rerun <run> --failed`, which GitHub refuses with HTTP 403 while
     the run is still running); the new attempt concludes as the suites that ran did. Its `lead`'s
     warning and its hold's error say so. Keying those two groups per run on this event instead was
-    weighed and not taken: browser-image.yaml is part of the browser image's build recipe
-    (ci_images.py's recipe_sha256), so any edit of it rebuilds the image and moves its row, and
+    weighed and not taken: ci-image-build.yaml is part of every built image's build recipe
+    (ci_images.py's recipe_sha256), so any edit of it rebuilds those images and moves their rows, and
     following does the same work with no second run of the suites at all.
   - `approval` calls this file, through its `workflow_call` trigger, when `lead` says to run. A
     called workflow runs under its caller's event, and on pull_request_review the lane term
@@ -2630,7 +2631,7 @@ re-run attempt of a merge-group run" and "Hold a failing verdict until this grou
 the queue", and every ci-ok-report post are merge-group mechanics; ci-ok's step "Set every other
 ci-ok on this head to this job's conclusion" runs on an approval's run, as on a pull request's;
 and two payload reads take the pull request's values on an approval's run, where a merge group's
-take the group's: browser-image.yaml's BUILT_SHA
+take the group's: ci-image-build.yaml's BUILT_SHA
 (`github.event.pull_request.head.sha || github.sha`) builds the pull request's head, and
 ci-job-tool-fallback.yaml's checkout of the base checks out the pull request's `base.sha`. The
 tree an approval's run tests is the head merged with its base as GitHub last merged it, not with
@@ -3566,7 +3567,8 @@ Every browser row of the Dispatch suite, which .github/workflows/dispatch-browse
 holds: the binaries job that builds the Go commands the lanes run, the dashboard job that
 builds the SPA they serve, the shard legs, the three
 `-alone` projects a machine each, the two-process job, the fake-embedder job that runs on the
-pull-request and full lanes, the containerised visual review, and the merge job that joins the
+pull-request and full lanes, the ask-card job that runs on the pull-request lane alone, the
+containerised visual review, and the merge job that joins the
 shard and alone reports into one and posts its caller's ci-ok report. Three jobs of this file
 call it.
 
@@ -3635,6 +3637,7 @@ a pull request gets only under `lane:dispatch_browser`
 (.github/ci-notes/ci.md#the-browser-suites-two-outputs-one-per-lane). On the pull-request lane
 the alone, multiprocess and visual jobs of the called file are skipped by their own `if:`, as
 jobs of a lane it does not run, and on the references lane those three and the embedder job.
+The ask-card job's `if:` skips it on the full lane, whose shard job runs its rows, and on the references lane.
 No other job of this file passes a lane: a job runs all its steps wherever it runs, and a job
 that held a slow suite beside steps a pull request runs is two jobs now
 (.github/ci-notes/ci.md#the-fast-half-of-a-split-job-comes-back-on-every-push).
@@ -3937,12 +3940,14 @@ judges a document of 1 MB in bounded work
 of the judging thread's CPU time and of the process's heap allocation between a broken document and
 a clean one, which the detector's shadow memory and instrumentation change; and the documents
 package measures the heap a room keeps, which the detector's shadow memory and instrumentation
-move, and holds two regressions at a size that cannot shrink: an upload past the decode cap of
+move, and holds three regressions at a size that cannot shrink: an upload past the decode cap of
 1 << 20 items (TestAnUploadPastTheDecodeCapRebuildsTheDocument), which took 150.3 s and peaked at
-1.6 GiB under the detector, and a settlement that stamps 150,000 blocks, more than ygo's default
-pending queue of 100,000 (TestASettlementStampsMoreBlocksThanYgosDefaultQueue), which grew the
-binary by about 2.7 GB under it. Neither of the two starts a goroutine of its own, and the parallel
-tests of their code stay in the race build. Those are out of the race build altogether
+1.6 GiB under the detector; the decisions step's write past that same cap
+(TestTheDecisionsStepRebuildsASpecWhoseNextWritePassesTheDecodeCap); and a settlement
+that stamps 150,000 blocks, more than ygo's default pending queue of 100,000
+(TestASettlementStampsMoreBlocksThanYgosDefaultQueue), which grew the binary by about 2.7 GB under
+it. None starts a goroutine of its own, and the parallel tests of
+their shared code stay in the race build. Those are out of the race build altogether
 (//go:build !race), and the two render-reuse storms run fewer seeds and fewer edits under it
 (raceEnabled), so this is their full-size run. The API's two tests of the work of the walks of the
 list of terms read raceEnabled too: the race build walks each of their sizes and holds what each
@@ -3952,7 +3957,7 @@ Postgres, and runs the 1 MB bound. The API's second line runs the four on the
 Postgres the job's step "Start a Postgres that preloads pg_stat_statements" starts
 (DISPATCH_TEST_DATABASE_URL): the bound's test reads each statement's database time from
 pg_stat_statements, which a server loads only at its start, and the service starts on the one
-command line every Postgres service is held to, which preloads nothing. The four assert no time: the
+command line every Postgres service is held to, which does not preload that module. The four assert no time: the
 bound's test holds the answers of the reads it times, their shape under each plan (the statements,
 the round trips and the event probes) and each form's buffers on the generic plan against the plan
 for its values, and prints their times, which c-both-forms' step, outside CI, holds to the bound,
@@ -3996,12 +4001,16 @@ preloads pg_stat_statements (PG_STAT_STATEMENTS_TESTS in .github/scripts/ci_job_
 bound's test reads each statement's database time from it, and INFRA-5791's checks run the four
 on such a server. A server loads that module only at its start, and the job's Postgres service
 starts on the one command line .github/scripts/postgres-service-settings.sh --command prints,
-which check-workflow-files.sh's rule 7 holds every Postgres service to and which preloads
-nothing. So envoy-go-race-impossible's step "Start a Postgres that preloads pg_stat_statements"
-(.github/workflows/ci-job-envoy-go.yaml) starts one more Postgres, from the service's own image,
-which the runner already holds, on port 5433, with the settings those checks name, and holds it
-to preloading the module before the step "Test what the race build cannot run at all or at full
-size" runs the four on it. Its 3 minutes bound the seconds a server takes to start.
+which check-workflow-files.sh's rule 7 holds every Postgres service to and which does not load
+pg_stat_statements. So envoy-go-race-impossible's step "Start a Postgres that preloads
+pg_stat_statements" (.github/workflows/ci-job-envoy-go.yaml) starts one more Postgres, from the
+service's own image, which the runner already holds, on port 5433, with the settings those checks
+name, and holds it to preloading the module before the step "Test what the race build cannot run at
+all or at full size" runs the four on it. That image preloads pg_textsearch
+(.github/pgvector-textsearch/pgvector-textsearch.Dockerfile), and the step's
+-c shared_preload_libraries argument replaces the image's own preload, so the argument names both
+modules and the step's guard checks that exact list. Its 3 minutes bound the seconds a server takes
+to start.
 
 ## The round trips of each envoy-go job's Postgres
 
@@ -4651,7 +4660,7 @@ passing no `attest_digest`, leaves it empty, so the build job runs.
 
 ## Why the browser image's build runs on a merge group too
 
-The browser image's build: browser-image.yaml builds .github/docker/browser.Dockerfile and
+The browser image's build: ci-image-build.yaml builds .github/docker/browser.Dockerfile and
 pushes it when the package does not already hold an image built from it. Unlike the worker-image
 job, which runs on a merge group alone
 (.github/ci-notes/ci-job-worker-image.md#why-the-job-runs-on-merge-groups-only), this job has no
@@ -4661,13 +4670,44 @@ merged head's `container:` jobs pin — the shard and alone jobs of
 
 ## Why the browser-image job grants every scope the called workflow declares
 
-GitHub refuses a run whose calling job grants less than the called workflow's jobs declare,
-whatever their `if:`: its workflow-level block (the build's packages: write, and the
-actions: read and checks: write of its ci-ok-report step) and its `attest` job's id-token
-and attestations: write. That `attest` job runs whenever the build pushed, whatever the
-event, a pull request's run included, because the two-push order .github/ci-images.yaml's
-header describes has a pull request's run push the image the rows then pin
-(`.github/workflows/browser-image.yaml#attest` job says why).
+GitHub refuses a run whose calling job grants less than the called workflow declares,
+even if a job that needs the scope would skip.
+The browser-image and pgvector-textsearch-image callers grant `contents: read` for checkout
+and `packages: write` for the build and publish jobs.
+The `prepare`, `build` and `publish` jobs need `actions: read` and `checks: write` for the ci-ok
+report step that ends each job.
+The `attest` job needs `id-token: write` and `attestations: write`.
+It runs after a successful publish even on a pull request, because a later push pins the digest
+from that run in .github/ci-images.yaml.
+
+## Why the pgvector-textsearch image build has its own filter
+
+.github/ci-gates/pgvector-textsearch-image.py selects this build on pull requests and merge
+groups. Its context is separate from .github/docker so its files do not change the browser
+image's recipe hash. The filter covers the context, the workflow, the router, the filter
+itself and .github/scripts/ci_images.py, which supplies the registered platforms and the recipe
+hash every build leg writes as a label.
+The `prepare` job reads the row once and compares the amd64 image config's label with that hash.
+A row-only change does not prompt a build. The ci-images job checks that the row's digest
+exists and that each registered platform carries the correct recipe hash.
+
+Both image jobs call the same workflow to stay inside the reusable-workflow limit.
+Each call passes its own Dockerfile, context and job ID. The concurrency key includes
+the Dockerfile so one call cannot cancel the other.
+
+## Why the CI images build on native runners
+
+Each pgvector-textsearch build leg uses a runner of its own architecture: `ubuntu-24.04` for
+`linux/amd64` and `ubuntu-24.04-arm` for `linux/arm64`.
+Each leg pushes its manifest by digest and uploads the digest as an artifact.
+The publish job reads both artifacts and creates one index. It reads the index digest from
+Buildx's metadata, not from the mutable staging tag. It gives that digest the row's tag and
+reports it for the next push to record. The attestation covers that index digest.
+
+The browser build still uses one amd64 runner. Its row keeps the manifest digest, with no
+index. Jobs that run the browser image all use amd64 today, while some jobs that run the
+pgvector-textsearch service use arm64.
+Standard hosted runners are not billed for this public repository.
 
 ## The merge window worker's image is built on every change to what it builds from
 

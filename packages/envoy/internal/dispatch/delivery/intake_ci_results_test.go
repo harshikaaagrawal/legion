@@ -218,7 +218,7 @@ func TestIntakeReadsNoOtherWorkflowRunAsACIResultsRun(t *testing.T) {
 			pool := ciResultsIntakePool(t)
 			github := newCIResultsGitHub(t)
 			intake := newIntake(tuningFor(t), nil, pool, nil, github.client, events.NewBroker(), nil, unrenamed())
-			handled, err := intake.route(t.Context(), nil, ciResultsEnvelope(t, row.repo, row.path, row.action, "1"))
+			handled, err := intake.route(t.Context(), nil, &contracts.Envelope{Payload: ciResultsEnvelope(t, row.repo, row.path, row.action, "1")})
 			if handled || err != nil {
 				t.Fatalf("route = %v, %v; want not handled and no error", handled, err)
 			}
@@ -242,7 +242,7 @@ func TestIntakeRefusesARunOfARepositoryTwoProjectsDefaultTo(t *testing.T) {
 	seedProjectRepository(t, t.Context(), pool, "CIRT", "CI results too", deliveryRepo)
 	github := newCIResultsGitHub(t)
 	intake := newIntake(tuningFor(t), nil, pool, nil, github.client, events.NewBroker(), nil, unrenamed())
-	if handled, err := intake.route(t.Context(), nil, ciResultsEnvelope(t, deliveryRepo, contracts.CIResultsPushPath, "completed", "1")); handled || err != nil {
+	if handled, err := intake.route(t.Context(), nil, &contracts.Envelope{Payload: ciResultsEnvelope(t, deliveryRepo, contracts.CIResultsPushPath, "completed", "1")}); handled || err != nil {
 		t.Fatalf("route = %v, %v; want not handled and no error", handled, err)
 	}
 	stored, found := storedReadOf(t, pool, deliveryRepo)

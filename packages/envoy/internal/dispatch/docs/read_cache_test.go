@@ -271,10 +271,10 @@ func TestALoadedDocumentIsTheLoadedStateDecoded(t *testing.T) {
 // one state a rebuild repairs (ErrDocumentUnloadable), and so does a read of it, not wrapped in
 // the unavailable service any failed room or store answers.
 func TestAnUndecodableHistoryLoadsAsDocumentUnloadable(t *testing.T) {
-	// Not parallel: under the race detector this test grows the binary by about 4.4 GB
-	// (envoy-go-race-docs job 137302424274, whose memory sampler ran it alone), and beside
-	// the package's other tests that took the binary past the step's RACE_MEM_LIMIT_KB. It also
-	// lets the cold read's fold run past coldReadTimeout (letTheColdFoldFinish).
+	// Not parallel: it writes the package variable coldReadTimeout (letTheColdFoldFinish).
+	// It also adds hundreds of megabytes: with oversizedHistory it peaks at 543 MB of HeapInuse
+	// without the race detector; the detector multiplies that, and beside the package's other
+	// tests that would take the binary toward the step's RACE_MEM_LIMIT_KB.
 	database := storetest.Open(t)
 	artifactID := createDocument(t, database, "before\n")
 	versioned := NewPgVersioned(database)
@@ -293,12 +293,10 @@ func TestAnUndecodableHistoryLoadsAsDocumentUnloadable(t *testing.T) {
 // letTheColdFoldFinish lets a cold read's fold of the stored history run until the test binary's
 // deadline, less a margin to fail in, rather than coldReadTimeout's minute, until t ends. The fold
 // of oversizedHistory replays eleven rows of 100,000 items each and merges them before ygo's item
-// cap refuses the result (documentThrough, mergedThrough): CPU work that took 20 s under the race
-// detector alone and more than the minute on a runner whose cores other work was taking
-// (envoy-go-race-docs at 12 busy loops), where the read then answered a timeout instead of the
-// refusal it is asked for. A test that reads such a history waits on that fold's end, which is its
-// subject, and not on how fast the machine is. It writes a package variable, so its caller does
-// not run in parallel.
+// cap refuses the result (documentThrough, mergedThrough): CPU work whose length depends on the
+// machine. A test that reads such a history waits on that fold's end, which is its subject, and
+// not on how fast the machine is. It writes a package variable, so its caller does not run in
+// parallel.
 func letTheColdFoldFinish(t *testing.T) {
 	t.Helper()
 	old := coldReadTimeout

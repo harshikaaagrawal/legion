@@ -15,9 +15,13 @@ type RequestCounter struct {
 	requests map[requestKey]int
 }
 
+// requestKey is what one count is kept under: the fields RequestCount names, and no other field of
+// the RequestAnswer counted, so that the rate-limit headers, which change from one answer to the
+// next, never split one endpoint's count.
 type requestKey struct {
-	repository string
-	RequestAnswer
+	repository, method, pathTemplate string
+	installation                     int64
+	answer                           int
 }
 
 // RequestCount is one endpoint's count in a merge-window pass log.
@@ -32,12 +36,16 @@ type RequestCount struct {
 // Observe counts requests on ctx under repository, using the configured spelling.
 func (counter *RequestCounter) Observe(ctx context.Context, repository string) context.Context {
 	return WithRequestObserver(ctx, func(answer RequestAnswer) {
+		key := requestKey{
+			repository: repository, method: answer.Method, pathTemplate: answer.PathTemplate,
+			installation: answer.Installation, answer: answer.Answer,
+		}
 		counter.mu.Lock()
 		defer counter.mu.Unlock()
 		if counter.requests == nil {
 			counter.requests = make(map[requestKey]int)
 		}
-		counter.requests[requestKey{repository: repository, RequestAnswer: answer}]++
+		counter.requests[key]++
 	})
 }
 
@@ -47,12 +55,12 @@ func (counter *RequestCounter) Counts() []RequestCount {
 	counts := make([]RequestCount, 0, len(counter.requests))
 	for key, count := range counter.requests {
 		var installation string
-		if key.Installation != 0 {
-			installation = strconv.FormatInt(key.Installation, 10)
+		if key.installation != 0 {
+			installation = strconv.FormatInt(key.installation, 10)
 		}
 		counts = append(counts, RequestCount{
-			Endpoint: key.Method + " " + key.PathTemplate, Repository: key.repository,
-			Installation: installation, Answer: key.Answer, Count: count,
+			Endpoint: key.method + " " + key.pathTemplate, Repository: key.repository,
+			Installation: installation, Answer: key.answer, Count: count,
 		})
 	}
 	counter.mu.Unlock()

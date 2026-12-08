@@ -48,9 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   ASK_APPROVAL_WORDS,
-  ASK_DECLINE_WORDS,
   ASK_FORM_WORDS,
-  ASK_HAND_ON_WORDS,
   ASK_LINE_WORDS,
 } from "../web/src/features/ask-body/ask-body-words";
 import {
@@ -1039,7 +1037,8 @@ test("every text Dashboard draws carries one mark, the page's on its labels and 
     const waiting = waitingOf(issuePage(page));
     const roles = SEEDED_LEGION.roles.filter((role) => role.state !== "retired");
     // Dashboard's own words, and the words of the ask body, the decision card and a thread item
-    // that the first five items draw between them.
+    // that the first five items draw between them. The ask body draws no "Asked of" label: its
+    // hand-on is an item of its split button's menu.
     const labels = [
       DASHBOARD_WORDS.parts.phase,
       DASHBOARD_WORDS.parts.waiting,
@@ -1052,7 +1051,6 @@ test("every text Dashboard draws carries one mark, the page's on its labels and 
       PRESET_NAMES.verification,
       ASK_APPROVAL_WORDS.requested,
       ASK_LINE_WORDS.kind,
-      ASK_HAND_ON_WORDS.asked_of,
       ASK_FORM_WORDS.answer,
       DECISION_STATE_WORDS.waiting_review,
       DECISION_ACT_WORDS.keep,
@@ -1137,7 +1135,8 @@ function offPalette(page: Page): Promise<{ items: string[]; off: string[] }> {
 // On the new page at 1440 px, with every item drawn,
 // Dashboard uses only page colours. First check that the controls are present:
 // the decision's heading, author, dot, time, state, statement link and actions; the ask's
-// options, descriptions and Decline action. On the old runtime these draw off the palette.
+// options, descriptions and its split button - Answer, and the chevron whose menu holds Decline
+// to answer. On the old runtime these draw off the palette.
 // SLOW(>=2s): the whole Dashboard seed, then one load of the bare address, one press of the
 // control under the first five, and in each scheme a read polled until its colours settle.
 test("Dashboard draws only the page's colours, in light and in dark", async ({ browser }) => {
@@ -1168,7 +1167,8 @@ test("Dashboard draws only the page's colours, in light and in dark", async ({ b
         ask.getByRole("radio", { exact: true, name: `${label} ${description}` }),
         ask.getByText(description, { exact: true }).first(),
       ]),
-      ask.getByRole("button", { exact: true, name: ASK_DECLINE_WORDS.decline }),
+      ask.locator("[data-ask-action]"),
+      ask.getByRole("button", { exact: true, name: "More actions" }),
     ]) {
       await expect(drawn).toBeVisible();
     }

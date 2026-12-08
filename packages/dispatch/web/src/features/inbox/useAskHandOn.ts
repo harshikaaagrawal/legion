@@ -198,11 +198,12 @@ export function useAskHandOnWrites(): AskHandOnWrites {
  * A question written as a decision block is drawn in the reading column by the document page's
  * own components - `ReadingPane` -> `DocumentPane` (which lives in `PaneDocument.tsx`) ->
  * `ProofDocument` -> `AskBlockCard` - which carry no prop of the Inbox's, and threading one
- * through them would leave the next host free to omit it exactly as that path did. `AskHandOn`
- * reads the writes from here instead, so every card under an Inbox has them and no host can be
- * written without them. The reader's answer, decline, question back and reply reach the Inbox's
- * writes the same way (`outstanding-answers.ts`), and so does every row's snooze
- * (`useAskSnoozeWrites`) and every Assign to me (`AskAssignWritesProvider`).
+ * through them would leave the next host free to omit it exactly as that path did. The card's
+ * menu (`ask-body/useAskCardMenu.tsx`) and `AskHandOn` read the writes from here instead, so
+ * every card under an Inbox has them and no host can be written without them. The reader's
+ * answer, decline, question back and reply reach the Inbox's writes the same way
+ * (`outstanding-answers.ts`), and so does every row's snooze (`useAskSnoozeWrites`) and every
+ * Assign to me (`AskAssignWritesProvider`).
  *
  * Reaching every card is also why the Inbox holds only rows it drew. Many cards under it speak
  * for an ask it draws no row for: the card of a Reply row's thread, whose ask can be one the

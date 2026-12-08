@@ -40,11 +40,16 @@ type KindBackfill struct {
 	// for the block kind alone: those whose rows it named the nodes of, and those another
 	// release indexed after the store last stated them (markStaleDocuments).
 	Owed int64
-	// Complete is whether every row of the kind the store can hold now names its node, which
-	// is when the arm of graph_edges over that kind's table answers nothing: each of the four
-	// old arms answers a row only while that row names no node (migration 20261109215947).
+	// Complete is whether every row of the kind the store can hold now names its node, a
+	// retired document's rows aside, which is when the arm of graph_edges over that kind's table
+	// answers nothing but those: each of the four old arms answers a row only while that row
+	// names no node (migration 20261109215947). A retired document takes no new version (docs'
+	// retiredWriteRefusal), and the run names no node on its document_blocks and block_refs rows
+	// (backfillBlocks, backfillBlockRefs), so a row of it that names no node is left to that arm,
+	// and is no work the run leaves undone.
 	Complete bool
-	// Remaining is how many rows of the kind still name no node.
+	// Remaining is how many rows of the kind still name no node, a retired document's rows
+	// aside.
 	Remaining int64
 }
 

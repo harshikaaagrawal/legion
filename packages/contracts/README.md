@@ -63,7 +63,7 @@ granularity they need using wildcard patterns.
 | PR check settlement | `notifications.github.{owner}.{repo}.pr.{number}.checks` |
 | PR comment | `notifications.github.{owner}.{repo}.pr.{number}.comment` |
 | PR review | `notifications.github.{owner}.{repo}.pr.{number}.review` |
-| Merge group checks requested or destroyed | `notifications.github.{owner}.{repo}.merge_group` |
+| Merge group checks requested or destroyed (a `destroyed` payload has an optional `reason`: `dequeued`, `invalidated` or `merged`) | `notifications.github.{owner}.{repo}.merge_group` |
 | Issue event | `notifications.github.{owner}.{repo}.issue.{number}` |
 | Issue comment | `notifications.github.{owner}.{repo}.issue.{number}.comment` |
 | Mention (repo-level) | `notifications.github.{owner}.{repo}.mention` |

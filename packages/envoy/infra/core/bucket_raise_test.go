@@ -24,6 +24,7 @@ import (
 // is recorded and answers the raise (bus.ErrPublishDenied); a connection no client owns would read
 // the refusal as an update nothing answered and send it again until the start's hang guard.
 func TestListenerPermissionsRaiseABucketOnACluster(t *testing.T) {
+	// Not parallel: the took < 3*time.Second assertion with a 2 s JetStream MaxWait can fail on a loaded runner.
 	grant := core.ListenerPermissions("example-host-a")
 	withoutUpdate := grant
 	withoutUpdate.Publish.Allow = slices.DeleteFunc(slices.Clone(grant.Publish.Allow), func(entry string) bool {
@@ -60,8 +61,7 @@ func TestListenerPermissionsRaiseABucketOnACluster(t *testing.T) {
 	cluster.CreateKeyValue(t, listener, bucket(1))
 	testnats.AwaitStreamCopies(t, adminJS, bucketStream, 1)
 
-	t.Setenv("NATS_NKEY_SEED", refusedSeed)
-	refused, err := bus.Connect(cluster.URLs())
+	refused, err := bus.Connect(cluster.URLs(), bus.WithEnvironment(testnats.SeedOnly(refusedSeed)))
 	require.NoError(t, err)
 	t.Cleanup(refused.Close)
 	refusedJS, err := refused.Conn.JetStream(natsgo.MaxWait(2 * time.Second))

@@ -4,13 +4,13 @@
 # worker pod (INFRA-598). It installs the copy from manifests/, seeds it, runs loadgen steps from a
 # runner pod inside it, samples every copy container's cgroup, collects, and removes the copy.
 #
-#   cluster.sh up --namespace NS --storage-class SC --dispatch-commit SHA --pg-major 16|18
+#   cluster.sh up --namespace NS --storage-class SC --dispatch-commit SHA --pg-major 18
 #                 --production-repo OWNER/REPO [--pg-volume 100Gi] [--listener-image REF]
 #                 [--stored-order-source SHA | --stored-order-checker-commit SHA]
 #                 [--browsertype-commit SHA] [--dispatch-memory 32Gi]
 #       Refuses, before it creates anything, a commit with no ghcr.io envoy:<commit> image (naming
-#       the newest first-parent ancestor that has one), a --pg-major other than the production
-#       repository's dispatch/main.go databaseVersion, an image tag that does not resolve to a
+#       the newest first-parent ancestor that has one), a --pg-major other than 18 or one that
+#       differs from production's dispatch/main.go databaseVersion, an image tag that does not resolve to a
 #       digest, a stored-order checker it cannot build (below: a --dispatch-commit that this
 #       checkout's git store does not hold; a dispatch tree without the stored-order command and
 #       no --stored-order-source, or with it and a --stored-order-source; a source without
@@ -409,7 +409,8 @@ ROLE_LABEL=dispatch-loadtest/role
 SESSION_LABEL=theorem.dev/omp-session
 LEGION_REPO=cybermonklabs/legion
 ENVOY_IMAGE_REPO=ghcr.io/cybermonklabs/legion/envoy
-PG_IMAGE_PREFIX=mirror.gcr.io/pgvector/pgvector:0.8.1-pg
+# PostgreSQL 18 with pgvector and pg_textsearch 1.3.1 preloaded (.github/ci-images.yaml).
+PG_IMAGE=ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
 SOCAT_IMAGE=mirror.gcr.io/alpine/socat:1.8.0.3
 RUNNER_IMAGE=mirror.gcr.io/library/debian:bookworm-slim
 # Dispatch's identity token at the copy's listener (mint_identity): its audience, the listener's
@@ -1969,17 +1970,18 @@ IDENTITY_PROBE_SCRIPT='printf "Authorization: Bearer %s\n" "$(cat "$ENVOY_ACCOUN
 # which says it admitted the token and neither takes nor refuses the mark. A 503 is a listener
 # still starting (its readiness probe passes on /healthz's "starting", before /v1 serves) or one
 # that cannot read its issuer, so the send is made again every 3 s for IDENTITY_CHECK_SECONDS
-# before it counts. A listener whose Deployment names no ENVOY_DISPATCH_PRINCIPAL takes no mark
-# from anyone, so there is nothing to check, and it says so.
+# before it counts. A listener whose Deployment names no ENVOY_DISPATCH_PRINCIPAL takes a send's
+# source dispatch from no one, so it refuses every send Dispatch makes, and Dispatch sends no direct
+# message through its send route (a message to a session that no store of the listener knows still
+# goes, since Dispatch publishes it on the session's subject itself, queueForUnknownSession): up
+# stops there, naming the setting and why, and makes no send.
 IDENTITY_CHECK_SECONDS=120
 check_dispatch_identity() {
   local principal pod answer status body ran deadline=$(($(now) + IDENTITY_CHECK_SECONDS))
   principal=$(kube get deployment listener -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="ENVOY_DISPATCH_PRINCIPAL")].value}') ||
     die "reading the listener's ENVOY_DISPATCH_PRINCIPAL (kubectl get deployment listener) failed"
-  if [ -z "$principal" ]; then
-    note "the listener names no ENVOY_DISPATCH_PRINCIPAL, so it takes no send's role mark from anyone: Dispatch's identity is not checked"
-    return 0
-  fi
+  [ -n "$principal" ] ||
+    die "the listener names no ENVOY_DISPATCH_PRINCIPAL (kubectl -n $NS get deployment listener), so it takes a send's source dispatch from no one: it refuses every send Dispatch makes, and Dispatch sends no direct message through its send route (a message to a session no store of the listener knows still goes, as Dispatch publishes it itself). manifests/listener.yaml sets it to Dispatch's principal"
   pod=$(find_pod dispatch) && [ -n "$pod" ] || die "found no running Dispatch pod to check Dispatch's identity at the listener from"
   # A send that did not run (an API server error, kubectl's own time-out, curl's exit 7 or 28)
   # wrote nothing, so it is made again every 3 s until the deadline, as a 503 is.
@@ -4524,9 +4526,9 @@ up_run() {
   [ -n "$commit" ] || die "up: --dispatch-commit is required: the 40-hex commit whose envoy image Dispatch runs"
   valid commit "$commit" || die "up: --dispatch-commit '$commit' is not a full 40-hex commit sha"
   case $major in
-    16 | 18) ;;
-    "") die "up: --pg-major is required: 16 or 18, production's Postgres major" ;;
-    *) die "up: --pg-major '$major' is not 16 or 18" ;;
+    18) ;;
+    "") die "up: --pg-major is required: 18, production's Postgres major" ;;
+    *) die "up: --pg-major '$major' is not 18, the only major with a pinned pgvector-textsearch image" ;;
   esac
   [ -n "$PRODUCTION_REPO" ] || die "up: --production-repo is required: the owner/repo whose main pins production's Dispatch"
   valid repo "$PRODUCTION_REPO" || die "up: --production-repo '$PRODUCTION_REPO' is not owner/repo"
@@ -4556,10 +4558,9 @@ up_run() {
   fi
 
   # Every image by digest, before anything is created.
-  local dispatch_image listener_image pg_image socat_image runner_image nats_images
+  local dispatch_image listener_image socat_image runner_image nats_images
   dispatch_image=$(image_for_commit "$commit")
   listener_image=$(resolve_image "$listener_ref") || die "up: the listener image does not resolve"
-  pg_image=$(resolve_image "$PG_IMAGE_PREFIX$major") || die "up: the Postgres image does not resolve"
   socat_image=$(resolve_image "$SOCAT_IMAGE") || die "up: the pprof sidecar image does not resolve"
   runner_image=$(resolve_image "$RUNNER_IMAGE") || die "up: the runner image does not resolve"
   nats_images=$(nats_manifest_images) || die "up: manifests/nats.yaml names an image that does not resolve"
@@ -4616,7 +4617,7 @@ up_run() {
     --arg repo "$PRODUCTION_REPO" --arg created "$(utc_now)" --arg holder "$HOLDER_POD" --arg pidns "$(pid_ns)" \
     --arg session "$RUN_SESSION" --arg dispatch_memory "$dispatch_memory" \
     --arg dispatch "$dispatch_image" --arg listener "$listener_image" --arg listener_ref "$listener_ref" \
-    --arg pg "$pg_image" --arg socat "$socat_image" --arg runner "$runner_image" --argjson nats "$nats_images" \
+    --arg pg "$PG_IMAGE" --arg socat "$socat_image" --arg runner "$runner_image" --argjson nats "$nats_images" \
     --argjson tier "$tier" --rawfile pgpw <(random_hex 24) --rawfile dt <(random_hex 32) --rawfile lt <(random_hex 32) \
     --rawfile sk <(random_hex 32) '{namespace: $ns, run: $run, storage_class: $sc, dispatch_commit: $commit, oidc_issuer: $issuer,
       pg_major: $major, production_repo: $repo, created: $created, holder_pod: $holder, pid_ns: $pidns,

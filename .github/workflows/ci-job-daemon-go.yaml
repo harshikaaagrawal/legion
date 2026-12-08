@@ -118,8 +118,8 @@ jobs:
     timeout-minutes: 88
     services:
       postgres:
-        # ghcr.io/cybermonklabs/legion/ci, the copy of pgvector/pgvector (.github/ci-images.yaml)
-        image: ghcr.io/cybermonklabs/legion/ci@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+        # pgvector with pg_textsearch 1.3.1 preloaded (.github/ci-images.yaml's pgvector-textsearch row).
+        image: ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
         env:
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]
@@ -407,8 +407,8 @@ jobs:
     timeout-minutes: 75
     services:
       postgres:
-        # ghcr.io/cybermonklabs/legion/ci, the copy of pgvector/pgvector (.github/ci-images.yaml)
-        image: ghcr.io/cybermonklabs/legion/ci@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11
+        # pgvector with pg_textsearch 1.3.1 preloaded (.github/ci-images.yaml's pgvector-textsearch row).
+        image: ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2
         env:
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]
@@ -499,13 +499,13 @@ jobs:
       # that key signs, and writes the source list itself, since the runner image deletes its own
       # pgdg.list once it has installed 16. No main cluster is made (createcluster.conf): the
       # tests make theirs with initdb, and a main cluster would be one more server, beside the
-      # service, that nothing here reads. legion-testpg picks the newest major under
-      # /usr/lib/postgresql, so its check, which prints the server's version and pgvector's, is
-      # the step's verdict that 18 with pgvector is the server the tests run on. It runs in leg 4
-      # alone, the race leg .github/go-legs.yaml gives internal/launcher. It took 15 s in job
-      # 141467141200 of run 46299134442, and its 5-minute bound holds the key's fetch, the update
-      # and the install.
-      - name: Install PostgreSQL 18 and pgvector (the launcher's TestPGDisk tests)
+      # service, that nothing here reads. The step builds pg_textsearch 1.3.1 against PGDG's 18
+      # headers from the commit the worker image builds. legion-testpg picks the newest major
+      # under /usr/lib/postgresql. Its check is the verdict that this is PostgreSQL 18 with both
+      # extensions installed: TestPGDisk uses pgvector and legion-testpg preloads pg_textsearch
+      # and creates it in template1. This runs only in leg 4, which runs internal/launcher.
+      # The install and build took 30 s in leg 4 of run 46692840556 (job 142808248789).
+      - name: Install PostgreSQL 18, pgvector and pg_textsearch (the launcher's TestPGDisk tests)
         if: matrix.leg == 4
         timeout-minutes: 5
         run: |
@@ -513,6 +513,11 @@ jobs:
           sha256=$(sed -n 's/^ARG PGDG_KEY_SHA256=//p' "$dockerfile")
           if ! [[ $sha256 =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error file=$dockerfile::$dockerfile holds no ARG PGDG_KEY_SHA256=<64 hex>, the SHA-256 of apt.postgresql.org's signing key (it read '$sha256')" >&2
+            exit 1
+          fi
+          textsearch_commit=$(sed -n 's/^ARG PG_TEXTSEARCH_COMMIT=//p' "$dockerfile")
+          if ! [[ $textsearch_commit =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error file=$dockerfile::$dockerfile holds no ARG PG_TEXTSEARCH_COMMIT=<40 hex>, the pg_textsearch source commit (it read '$textsearch_commit')" >&2
             exit 1
           fi
           sudo install -d -m 0755 /etc/apt/keyrings /etc/postgresql-common
@@ -524,7 +529,17 @@ jobs:
           echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-18 postgresql-18-pgvector
+          sudo apt-get install -y --no-install-recommends postgresql-18 postgresql-18-pgvector postgresql-server-dev-18 build-essential
+          source_dir=$(mktemp -d)
+          trap 'rm -rf -- "$source_dir"' EXIT
+          (
+            cd "$source_dir"
+            git init
+            git fetch --depth 1 https://github.com/timescale/pg_textsearch.git "$textsearch_commit"
+            git checkout --detach FETCH_HEAD
+            make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config with_llvm=no
+            sudo make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config with_llvm=no install
+          )
           bash packages/daemon/docker/legion-testpg check
 
       # internal/launcher's workspace-bundle and git-lock tests drive the real jj and its

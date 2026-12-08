@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, expect, type Mock, spyOn, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor, within } from "@testing-library/react";
+import { act, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -16,7 +16,10 @@ import type {
   MyAnswerRow,
   MyAnswersResponse,
 } from "../../api/types";
+import { selectWords } from "../inbox/inbox-fixture";
 import { warmMarkdownRenderer } from "../refs/markdown-engine";
+import { KeymapProvider } from "../shell/KeymapProvider";
+import { appKeymap } from "../shell/keymap";
 import { AnswersPage } from "./AnswersPage";
 
 // A row builds the trees it hands the page with `displayTree`, which parses with the page's own
@@ -561,5 +564,73 @@ test("a reply row whose comment was edited says so on its label, and one nobody 
   } finally {
     view.unmount();
     listMyAnswers.mockRestore();
+  }
+});
+
+// The card a Change answer opens offers Quote reply and Define over its question, and the
+// selection bar names their keys. A selection made with the mouse leaves the focus where the
+// press put it, outside the card, whose own keys then do not act: the page's `q` and `d` do. The
+// row reads `d` from the keymap, which says it applies over the words: the popover Define opens
+// places itself from measures happy-dom does not take.
+test("q and d act on the selected words of the card a Change answer opens, the focus outside it", async () => {
+  const user = userEvent.setup();
+  const listMyAnswers = spyOn(api, "listMyAnswers").mockResolvedValue(page([answerRow()]));
+  const getAsk = spyOn(api, "getAsk").mockResolvedValue({
+    answers: [shipAnswer],
+    ask: answeredAsk(shipAnswer),
+    claimant: null,
+    edits: [],
+    followers: [],
+    replies: [],
+    route: null,
+    route_status: null,
+    route_holder: null,
+    route_status_reason: null,
+  });
+  const view = render(
+    <MemoryRouter initialEntries={["/answers"]}>
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+          })
+        }
+      >
+        <KeymapProvider>
+          <AnswersPage />
+        </KeymapProvider>
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
+  try {
+    await user.click(await view.findByRole("button", { name: "Change answer" }));
+    const box = (await view.findByLabelText("Your answer")) as HTMLTextAreaElement;
+    const card = view.container.querySelector<HTMLElement>('[data-answer-card="ask-1"]');
+    if (card === null) throw new Error("Change answer opened no card");
+    // The question's words are drawn by the Markdown engine, a module loaded on first use, into an
+    // element that is mounted before they are: the row waits for the words, since a selection of
+    // the element alone selects nothing to quote or define.
+    await waitFor(() => {
+      const question = card.querySelector("[data-ask-question] .dispatch-markdown");
+      if (question?.textContent !== "Which release path?") {
+        throw new Error("the question's words have not rendered");
+      }
+    });
+    const outside = view.getByRole("link", { name: "← Inbox" });
+
+    act(() => outside.focus());
+    selectWords(card, "[data-ask-question] .dispatch-markdown");
+    const define = appKeymap
+      .describe()
+      .find((key) => key.scope === "answers" && key.id === "define-selected-ask-words");
+    expect(define).toEqual(expect.objectContaining({ enabled: true, keys: ["d"] }));
+    await user.keyboard("q");
+    // The box holds the answer's note, which the change seeds it with, and then the quote.
+    await waitFor(() => expect(box.value).toBe("Go now.\n\n> Which release path?\n\n"));
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    view.unmount();
+    listMyAnswers.mockRestore();
+    getAsk.mockRestore();
   }
 });

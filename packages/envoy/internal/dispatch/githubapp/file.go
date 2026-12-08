@@ -35,7 +35,7 @@ func (c *Client) File(ctx context.Context, token, owner, repo, sha, path string)
 		parts[i] = url.PathEscape(part)
 	}
 	repoFull := owner + "/" + repo
-	target := c.base + repoPath(owner, repo) + "/contents/" + strings.Join(parts, "/") + "?ref=" + url.QueryEscape(sha)
+	target := c.base + RepoPath(owner, repo) + "/contents/" + strings.Join(parts, "/") + "?ref=" + url.QueryEscape(sha)
 	body, status, header, err := c.request(ctx, c.TokenScope(token), http.MethodGet, target, "Bearer "+token, mediaTypeObject, "", nil, blobResponseLimit)
 	if err != nil {
 		return nil, err

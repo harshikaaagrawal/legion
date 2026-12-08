@@ -109,6 +109,12 @@ type Ledger struct {
 	// took the block of out of that document, by ask id (answerDroppedAnsweredAsks), which the
 	// version the write leaves states on the ask's node (removalsOf).
 	removals map[string]map[string]heldRemoval
+	// stepRebuilt is each document whose history a decisions step write of this transaction
+	// rebuilt past the decode cap (rebuildUpload), which the step reports once its pass has
+	// committed, or ended as a dry run (DecisionStep.restoreIssue).
+	//
+	// kept for one release: decisions-step
+	stepRebuilt []RebuiltDocument
 	// queue is the transaction's write phase (WriteStep): every write its operations and its
 	// caller made, in the order they made them, which Commit sends as one batch before it commits.
 	// sealed is set once the write phase has begun or the ledger was discarded, after which

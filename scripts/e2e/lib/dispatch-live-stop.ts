@@ -65,6 +65,7 @@ import {
 type LiveStopRig = Omit<Rig, "models" | "defaultLevel" | "unkeyedModel"> & {
   readonly basePlugin: string;
   readonly oldDispatchUrl: string;
+  readonly releasedPlugin: string;
   readonly queueControlPlugin: string;
   readonly noResponderDispatchUrl: string;
   readonly claude?: ClaudeInputs;

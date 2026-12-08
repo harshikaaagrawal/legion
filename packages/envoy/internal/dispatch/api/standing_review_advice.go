@@ -30,14 +30,14 @@ type standingReview struct {
 	// Version is the version the review is pinned to, which is the document's newest.
 	Version int `json:"version"`
 	// Reason is the reviewer's reason cut at standingReviewReasonLimit characters, empty when
-	// the review carries none, which an approval may. A carried review's reason is Dispatch's
-	// own carry sentence rather than anything the person wrote.
+	// the review carries none, which an approval may, and on a carried review, whose reason is
+	// Dispatch's own carry sentence rather than anything the person wrote.
 	Reason string `json:"reason,omitempty"`
 	// CarriedFromVersion is set exactly when the review is one Dispatch carried forward to this
-	// version rather than one the person gave on it, and is the version the carry's reason
-	// names: the version the person reviewed, or, where a carry followed a carry, the version
-	// the carry before it named. It is omitted from every other review, which is what says the
-	// person reviewed this version himself.
+	// version rather than one the person gave on it, and is the version the carry recorded
+	// (model.ArtifactReview.CarriesVersion): the version the person reviewed, however many
+	// carries stand between. It is omitted from every other review, whatever its reason says,
+	// which is what says the person reviewed this version himself.
 	CarriedFromVersion int `json:"carried_from_version,omitempty"`
 }
 
@@ -117,13 +117,14 @@ func standingSpecReview(ctx context.Context, q queryer, ledger *docs.Ledger, iss
 	}
 	// A carried review's stored reason is Dispatch's own carry sentence rather than anything
 	// the person wrote, so the carry is reported and the sentence is not: a reader that printed
-	// it would quote Dispatch back to the sender as the reviewer's words.
-	if review.Reason != nil {
-		if from, carried := docs.CarriedFromVersion(*review.Reason); carried {
-			standing.CarriedFromVersion = from
-		} else {
-			standing.Reason = firstCharacters(*review.Reason, standingReviewReasonLimit)
-		}
+	// it would quote Dispatch back to the sender as the reviewer's words. The carry is the one
+	// the review records, never one its reason's words suggest: a person's own reason can hold a
+	// carry's sentence, and it is shown as the person's.
+	switch {
+	case review.CarriesVersion != nil:
+		standing.CarriedFromVersion = *review.CarriesVersion
+	case review.Reason != nil:
+		standing.Reason = firstCharacters(*review.Reason, standingReviewReasonLimit)
 	}
 	return standing, nil
 }

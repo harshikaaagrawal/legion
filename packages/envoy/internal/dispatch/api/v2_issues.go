@@ -51,7 +51,7 @@ var (
 )
 
 // The refusals of the members an issue's create and its patch both read (createIssueFrom,
-// patchIssueAs), and of the filters the lists of issues read (answerIssueListV2),
+// answerIssueWrite), and of the filters the lists of issues read (answerIssueListV2),
 // and of an owner/repo#n reference of another shape (externalRef), which POST
 // /api/v2/issues (external) and GET /api/v2/issues (ref=) read.
 var (
@@ -810,10 +810,10 @@ func (s *server) openIssueAsksV2(ctx context.Context, r *http.Request, key, inDo
 }
 
 // patchIssueV2 answers PATCH /api/v2/issues/{key}: the write PATCH /api/v1/issues/{key} makes
-// (patchIssueAs), with the design gates PUT /api/v1/issues/{key}/design-gates wrote stored in the
-// same transaction where the body names them; a body setting a status option or dry_run to true
-// makes the status change POST /api/v1/issues/{key}/status-change makes (changeIssueStatusFrom)
-// instead.
+// (answerIssueWrite), with the design gates PUT /api/v1/issues/{key}/design-gates wrote stored in
+// the same transaction where the body names them; a body setting a status option or dry_run to
+// true makes the status change POST /api/v1/issues/{key}/status-change makes
+// (changeIssueStatusFrom) instead.
 func (s *server) patchIssueV2(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuthenticated(w, r) || !s.requireIssueV2(w, r, r.PathValue("key")) {
 		return
@@ -837,7 +837,7 @@ func (s *server) patchIssueV2(w http.ResponseWriter, r *http.Request) {
 		}
 		gates = valid
 	}
-	s.patchIssueAs(w, r, body.updateIssueInput, gates)
+	s.answerIssueWrite(w, r, issueWriteCall{fields: body.updateIssueInput, gates: gates})
 }
 
 // releaseIssueClaimV2 answers DELETE /api/v2/issues/{key}/claim: the release DELETE

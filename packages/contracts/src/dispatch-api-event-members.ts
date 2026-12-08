@@ -16,6 +16,8 @@ export const EVENT_TYPE_MEMBERS: Record<EventType, true> = {
   "ask.answered": true,
   "ask.asked_of": true,
   "ask.edited": true,
+  "ask.rewrite_failed": true,
+  "ask.rewriting": true,
   "ask.follower_added": true,
   "ask.follower_removed": true,
   "ask.handed_back": true,

@@ -346,8 +346,10 @@ func writeBoundMessages(t *testing.T, database *store.Store, issue string, items
 }
 
 // writeBoundAsks inserts asks in batches, each batch in one transaction with the ask.opened event
-// of each ask, which every read of an ask resolves (events.OpenedEventIDs). The events take their
-// sequences from issues.last_seq, as events.Append does, so the issue's counter stays the highest.
+// of each ask, which every read of an ask resolves: api's loadAsk in the ask's own row statement
+// (events.AskOpenedEventIDSQL), and every other read by events.OpenedEventIDs's statement. The
+// events take their sequences from issues.last_seq, as events.Append does, so the issue's counter
+// stays the highest.
 func writeBoundAsks(t *testing.T, database *store.Store, issue string, items []boundItem) {
 	t.Helper()
 	ctx := context.Background()

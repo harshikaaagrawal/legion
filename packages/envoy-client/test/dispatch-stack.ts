@@ -1,10 +1,10 @@
 import { mkdirSync } from "node:fs";
 import * as path from "node:path";
-import { bunCacheOff } from "@legion/test-fixtures/bun-child-environment";
 import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { ownDatabase } from "@legion/test-fixtures/postgres";
 import { temporaryDirectory } from "@legion/test-fixtures/temporary-directories";
 import type { Subprocess } from "bun";
+import { dispatchServerEnvironment } from "./dispatch-child-environment";
 import {
   awaitReady,
   buildGoBinaries,
@@ -63,7 +63,7 @@ export interface DispatchStackOptions {
    */
   readonly work: string;
   /**
-   * Settings the server is given beside the ones below, for a row that needs a deployment the
+   * Settings the server is given beside the stack's own, for a row that needs a deployment the
    * default stack is not: `DISPATCH_OIDC_ISSUER` and `DISPATCH_OIDC_AUDIENCE` make a server that
    * verifies projected service-account tokens, and an issuer nothing serves makes every such
    * verification answer `503 OIDC_ISSUER_UNAVAILABLE`
@@ -105,7 +105,7 @@ export function testDatabaseServer(): string {
  * The server runs with NATS off and with header identity on (`X-Dispatch-User`), as
  * `startScratchDispatchOn` runs it for the daemon's own tests: no event leaves the process, and a
  * person's write is the header alone. Nothing of the caller's Dispatch, Envoy or NATS environment
- * reaches it, since the child is given the environment below, with `options.env` over it, and
+ * reaches it, since the child is given `dispatchServerEnvironment`, with `options.env` over it, and
  * nothing else. It serves on a
  * socket the stack holds from the choice of its port (`DISPATCH_LISTEN_FD`, {@link startOnHeldPort}),
  * so no other program can take the port before it serves.
@@ -147,21 +147,14 @@ export async function startDispatchStack(options: DispatchStackOptions): Promise
       "DISPATCH_LISTEN_FD",
       options.portChosen,
       (port) => {
-        const settings: Record<string, string> = {
-          ...bunCacheOff,
-          PATH: SHELL_PATH,
-          HOME: home,
-          DATABASE_URL: database.url,
-          DISPATCH_AGENT_TOKEN: token,
-          DISPATCH_IDENTITY: "header:X-Dispatch-User",
-          DISPATCH_IDENTITY_HEADER_TRUSTED: "1",
-          DISPATCH_NATS_DISABLED: "1",
-          // With DISPATCH_LISTEN_FD these name the held socket's address, which the server checks.
-          DISPATCH_LISTEN_HOST: "127.0.0.1",
-          DISPATCH_PORT: String(port),
-          DISPATCH_SERVER_URL: `http://127.0.0.1:${port}`,
-          DISPATCH_WEB_DIST: WEB_DIST,
-        };
+        const settings = dispatchServerEnvironment({
+          path: SHELL_PATH,
+          home,
+          databaseUrl: database.url,
+          token,
+          port,
+          webDist: WEB_DIST,
+        });
         for (const [name, value] of Object.entries(options.env ?? {})) {
           if (name in settings && name !== "DISPATCH_SERVER_URL") {
             throw new Error(

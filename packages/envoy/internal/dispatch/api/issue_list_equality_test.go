@@ -179,8 +179,8 @@ func TestTheIssueListAnswersWhatMainsStatementDid(t *testing.T) {
 		pinnedBy   string
 		leadColumn int
 	}{
-		{name: "the listing", oracle: mainListIssuesQuery, paged: listIssuesPageQuery, unpaged: listIssuesQuery},
-		{name: "the pinned listing", oracle: mainListPinnedIssuesQuery, paged: listPinnedIssuesPageQuery, unpaged: listPinnedIssuesQuery, pinnedBy: "alice"},
+		{name: "the listing", oracle: mainListIssuesQuery, paged: listingTextsV1.walk.paged, unpaged: listingTextsV1.walk.unpaged},
+		{name: "the pinned listing", oracle: mainListPinnedIssuesQuery, paged: listingTextsV1.walk.pinnedPaged, unpaged: listingTextsV1.walk.pinned, pinnedBy: "alice"},
 	} {
 		t.Run(listing.name, func(t *testing.T) {
 			// Main's statement carries the eight filters it had, where the listing carries nine
@@ -222,8 +222,8 @@ func TestTheIssueListAnswersWhatMainsStatementDid(t *testing.T) {
 // The four listing statements as main wrote them at 8d354c25, the commit the byte order of the
 // listing's component terms (issueComponentsTermsWith) is built on, with the due_date column
 // (to_char(i.due_date, 'YYYY-MM-DD'), over i.due_date in the unpaged forms' filtered rows) added:
-// the unpaged text (listIssuesQuery), the paged one (listIssuesPageQuery) and the pinned forms of
-// both (listPinnedIssuesQuery, listPinnedIssuesPageQuery), each frozen in testdata (sha256
+// the unpaged walking text (listingTextsV1.walk.unpaged), the paged one (.paged) and the pinned
+// forms of both (.pinned, .pinnedPaged), each frozen in testdata (sha256
 // debfd635…, c1f77132…, 662851a8… and a818bf46…) so no change to the package moves them. They take
 // the arguments today's texts take: $1 to $17, the pinned forms' login at $18, and the paged texts'
 // page after them.

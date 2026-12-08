@@ -14,15 +14,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The 23 module notes of the module order, and the existing notes that the modules took under them,
+// The 24 module notes of the module order, and the existing notes that the modules took under them,
 // each with the module note that is its parent.
 var (
 	moduleNoteIDs = []string{
 		"dispatch-agents", "dispatch-api", "dispatch-app", "dispatch-architecture", "dispatch-asks", "dispatch-checks",
 		"dispatch-deploys", "dispatch-documents", "dispatch-github", "dispatch-going", "dispatch-graph",
-		"dispatch-identity", "dispatch-issues", "dispatch-legion", "dispatch-lib", "dispatch-loadtest", "dispatch-model",
-		"dispatch-platform", "dispatch-posts", "dispatch-priorities", "dispatch-projects", "dispatch-search",
-		"dispatch-usecases",
+		"dispatch-identity", "dispatch-issues", "dispatch-legion", "dispatch-lib", "dispatch-live", "dispatch-loadtest",
+		"dispatch-model", "dispatch-platform", "dispatch-posts", "dispatch-priorities", "dispatch-projects",
+		"dispatch-search", "dispatch-usecases",
 	}
 	notesUnderModules = map[string]string{
 		"dispatch-auth": "dispatch-identity", "dispatch-delivery": "dispatch-deploys", "dispatch-docs": "dispatch-documents",

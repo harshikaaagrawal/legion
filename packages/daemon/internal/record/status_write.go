@@ -3,8 +3,8 @@ package record
 // A Dispatch status write is the one outbox payload whose retry is judged differently for each
 // thing a write can be for, so what it is for is a value of its own (StatusRowKind), stored in
 // the row and set by one constructor per kind. They live here rather than beside the other
-// payloads because they are a vocabulary in their own right: five kinds, five constructors and
-// the rule that every reader of the list is held to the same five.
+// payloads because they are a vocabulary in their own right: six kinds, six constructors and
+// the rule that every reader of the list is held to the same six.
 
 // StatusRowKind is what a status row is for, and the one thing that decides the rule the outbox
 // judges its retry by (the daemon's stillWanted). It is stored in the payload rather than worked
@@ -54,19 +54,29 @@ const (
 	// lingers and frees its slot. Its own rule asks the question that matters instead: the close
 	// still stands in the record at the generation the row names.
 	CloseStatusRow StatusRowKind = "close"
+	// NextChangeStatusRow is the todo that starts an issue's next change (the workflow's
+	// StartNextChange, through its nextChangeStatus). Its event can come back after the record has
+	// moved on from todo, and would then read as a new todo that starts a second run. So the
+	// outbox gives each row of it a UUID, which it commits (StatusWriteID, status_write_ids) before
+	// it sends the write on Dispatch's marked status write, and Dispatch stores the UUID on the
+	// write's own event, so the consumer tells that event by it from any other todo and records it
+	// with no move (the workflow's dispatchIssue). It is not "next-change", which is a notice kind
+	// already.
+	NextChangeStatusRow StatusRowKind = "next-change-todo"
 )
 
 // StatusRowKinds is every kind of status row, listed once. The daemon's rule switch, the
 // migration that gave the stored rows their kind and the tests of both packages read this list,
-// so a kind is added in one place and every reader of it is held to the same five.
-var StatusRowKinds = []StatusRowKind{OrdinaryStatusRow, PersonHandoverStatusRow, ReassertStatusRow, HandOverStatusRow, CloseStatusRow}
+// so a kind is added in one place and every reader of it is held to the same six.
+var StatusRowKinds = []StatusRowKind{OrdinaryStatusRow, PersonHandoverStatusRow, ReassertStatusRow, HandOverStatusRow, CloseStatusRow, NextChangeStatusRow}
 
 // StatusWrite is a Dispatch status the daemon writes. ObservedStatus is the status Dispatch shows
 // until the write runs: the runner writes Status only while Dispatch still shows ObservedStatus, so a
 // move someone else made since the write was queued stands. Kind is what the write is for, set by
 // the constructor its queueing site goes through — OrdinaryStatusWrite, PersonHandoverStatusWrite,
-// ReassertStatusWrite, HandOverStatusWrite or CloseStatusWrite — which are the only places one is
-// built, so no row reaches the outbox without a kind (validateOutboxPayload refuses one that does).
+// ReassertStatusWrite, HandOverStatusWrite, CloseStatusWrite or NextChangeStatusWrite — which are
+// the only places one is built, so no row reaches the outbox without a kind (validateOutboxPayload
+// refuses one that does).
 type StatusWrite struct {
 	Kind           StatusRowKind `json:"kind"`
 	Status         string        `json:"status"`
@@ -148,4 +158,10 @@ func HandOverStatusWrite(status, observed, tree string, linger uint64) StatusWri
 func CloseStatusWrite(status, observed, reason string, generation uint64) StatusWrite {
 	return StatusWrite{Kind: CloseStatusRow, Status: status, ObservedStatus: observed, Reason: reason,
 		CloseGeneration: generation}
+}
+
+// NextChangeStatusWrite is the todo that starts an issue's next change, to status from the
+// observed status Dispatch shows until the write runs (NextChangeStatusRow).
+func NextChangeStatusWrite(status, observed string) StatusWrite {
+	return StatusWrite{Kind: NextChangeStatusRow, Status: status, ObservedStatus: observed}
 }

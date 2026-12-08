@@ -374,6 +374,43 @@ func IssueChainTerm(chain, from string) string {
 	)`
 }
 
+// IssueComponentOwnerTerms are chain, the term comp_chain, and comp_owner over it: for each
+// subject, the nearest issue of its own project on its parent chain (itself first) with an
+// issue_components row, as owner_key, and that row's mode and reason. chain is comp_chain's text:
+// api's walk of its own (issueComponentsWalk), whose step is IssueParentInProject, or
+// IssueComponentChainOn an IssueChainTerm the statement defines before it. byteOrder sorts the
+// subjects' keys in byte order rather than under the database's collation, which picks the same
+// owner of each subject and costs another sort (api's issueComponentsTermsWith says which
+// statements take which order, and why).
+//
+// This is the server's one component-owner rule: api's component terms resolve each issue's
+// attachment through it (issueComponentsTerms, and the listing's issueComponentsTermsOn), and
+// graphcensus.CensusIssueResolved holds each stored component_owner of issue_resolved to it, so
+// the census and the reads cannot come to disagree on whose attachment an issue takes.
+func IssueComponentOwnerTerms(chain string, byteOrder bool) string {
+	start := `c.start`
+	if byteOrder {
+		start = `c.start collate "C"`
+	}
+	return chain + `, comp_owner as (
+		select distinct on (` + start + `) c.start as key, c.key as owner_key, ic.mode, ic.reason
+		from comp_chain c join issue_components ic on ic.issue_key = c.key
+		order by ` + start + `, c.depth
+	)`
+}
+
+// IssueComponentChainOn is comp_chain read from chain, an IssueChainTerm the statement defines
+// before it, rather than walked: the rows of chain that api's components walk makes, those whose
+// every issue up from the subject is of the subject's project (in_project), with its columns.
+// comp_owner reads it once (IssueComponentOwnerTerms), so Postgres plans it inside comp_owner.
+func IssueComponentChainOn(chain string) string {
+	return `comp_chain as (
+		select c.start, c.project_key, c.key, c.parent_key, c.depth
+		from ` + chain + ` c
+		where c.in_project
+	)`
+}
+
 // IssueRepoJoin attaches IssueRepoTerms' answer to the issue aliased `i` in the enclosing query,
 // with the project row of every project those issues belong to, for its default repository. One
 // row per issue: a key that is no issue has no chain and no row, which the columns below read as

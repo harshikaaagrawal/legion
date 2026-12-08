@@ -13,7 +13,7 @@ offers.
 second. While you wait, the keys pressed so far show in the bottom right corner.
 
 While you type, single-letter page shortcuts do not interrupt your typing.
-Text fields keep their own send, close, reference-picker and list keys.
+Text fields keep their own send, close, reference-picker and list keys, and a document also keeps `Ctrl+Alt+M` and `Ctrl+Alt+Y`.
 
 ## The help and the palette
 
@@ -82,6 +82,28 @@ If a step cannot reach another row, no ticks change.
 no snooze, so they do nothing on one. An agent-message row has no `dispatch://` reference, so `y`
 does nothing on one either.
 
+## Ask card
+
+These act on the ask card in hand: the card that holds the focus, or the card of the row the Inbox has selected.
+`?` lists them first, under **Ask card**.
+Inside the card's answer box only the last two work, so the other letters type text.
+
+| Keys | Action |
+| --- | --- |
+| `1` – `9` | Pick option 1–9 |
+| `Enter` | Put the cursor in the answer box |
+| `r` | Rewrite the question |
+| `b` | Ask back |
+| `a` | Hand this question to… |
+| `n` | Decline to answer |
+| `d` | Define the words selected in the question |
+| `q` | Quote the words selected in the question in your answer |
+| `w` | Show or hide the original wording of a rewritten question |
+| `Ctrl+Enter` | Send the answer, or the question back |
+| `Escape` | Close a definition, or stop asking back |
+
+`r` and `n` do nothing on an approval request, which is not rewritten and cannot be declined.
+
 ## Project
 
 | Keys | Action |
@@ -149,6 +171,7 @@ On the List table, `j` and `k` follow the current sorted, filtered page, skip co
 
 `0` – `3` and `Shift+P` do nothing while focus is in an ask's card or on a checkbox or option,
 where the key belongs to that control.
+In an ask's card, the [Ask card](#ask-card) keys are the card's own.
 
 ## Document
 
@@ -157,11 +180,19 @@ These work in an issue's documents and in a project's documents.
 | Keys | Action |
 | --- | --- |
 | `Ctrl+Alt+M` | Comment on the selected text |
+| `Ctrl+Alt+Y` | Define the selected words, while you edit the document |
+| `d` | Define the selected words of a document you are reading |
 
 `Ctrl+Alt+M` is the shortcut Google Docs uses. It does what the selection bar's **Comment** does:
 it opens a comment on the text you selected and puts the cursor in it. It works while the cursor is
 in the document and text is selected. With nothing selected, in a comment you are writing, or on a
 document you cannot edit, it does nothing.
+
+## Threads
+
+| Keys | Action |
+| --- | --- |
+| `q` | Quote the selected words of an ask, a comment, a reply or a message in the box that answers them |
 
 ## Agents
 

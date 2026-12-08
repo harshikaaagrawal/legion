@@ -470,10 +470,11 @@ type child struct {
 	// can depend on another, as ALL_PROXY does on what HTTPS_PROXY names (TokenChildKeeps). The
 	// guard's own names and env go on top either way. Nil keeps the whole base. The anonymous
 	// Git reads for visibility and the fork parent (anonymousGit) use lsRemoteInherits. The curl
-	// read (Guard.CurlGet) uses TokenChildKeeps, and the destination read (Guard.advertised) uses
-	// heldReadInherits. The read of the push's configuration (Guard.pushConfiguration) keeps all
-	// of the base but GIT_CONFIG (withoutConfigFile), and the read of git's own exec path
-	// (Guard.ownExecPath) keeps all of the base but GIT_EXEC_PATH (withoutExecPath).
+	// read (Guard.CurlGet) uses TokenChildKeeps. The destination read (Guard.advertised) uses
+	// heldReadInherits for its transport policy and its GIT_DIR and GIT_CONFIG* exclusions.
+	// The read of the push's configuration (Guard.pushConfiguration) keeps all of the base but
+	// GIT_CONFIG (withoutConfigFile). The read of git's own exec path (Guard.ownExecPath) keeps all
+	// of the base but GIT_EXEC_PATH (withoutExecPath).
 	inherit func(base []string) func(name, value string) bool
 	// stdin is the child's standard input, nil for none.
 	stdin io.Reader

@@ -64,18 +64,19 @@ import (
 // absent until the process's first tick has run.
 //
 // A tick with no work reads no table whole (probe): it reads the live processes, the newest event
-// and whether any document's block index is owed, each one probe of an index, and where events were
-// appended since its last read, a mark of the event log and whether one of them is of a write that
-// can move the count of what the restore and the conversion owe (recountOwed), which reads those
-// events through their primary key, and the document each version among them names by its key.
-// graphcensus.AsksOwed reads its kinds' tables to the end when nothing is owed, so it runs at
-// boot, on a tick that owes a catch-up, and after a tick that saw another build live, until it
-// finds nothing: this build's own create sites write their nodes and markers, so only another
-// build writes a row it finds. The count reads whole tables too, so
-// where it read zero it is read again only when something can have made it non-zero: another build
-// live, a phase of the step run, a block index owed, or an event of a write that can
-// (decisionStepOwedMoved). The events of every other write, which a fleet appends all the time, a
-// version of any document but an issue's spec among them, leave the count standing.
+// and whether any document that is not retired owes its block index, each through an index, and
+// where events were appended since its last read, a mark of the event log and whether one of them
+// is of a write that can move the count of what the restore and the conversion owe (recountOwed),
+// which reads those events through their primary key, and the document each version among them
+// names by its key. graphcensus.AsksOwed reads its kinds' tables to the end when nothing is owed,
+// so it runs at boot, on a tick that owes a catch-up, and after a tick that saw another build
+// live, until it finds nothing: this build's own create sites write their nodes and markers, so
+// only another build writes a row it finds. The count reads whole tables too, so where it read
+// zero it is read again only when something can have made it non-zero: another build live, a
+// phase of the step run, a block index a document that is not retired owes, or an event of a
+// write that can (decisionStepOwedMoved). The events of every other write, which a fleet appends
+// all the time, a version of any document but an issue's spec among them, leave the count
+// standing.
 //
 // The runner takes a session advisory lock of its own (decisionStepLock) for phases 1 and 2, so
 // two processes do not run them both at once. A booting process waits for it only while phase 1
@@ -131,7 +132,8 @@ type DecisionStep struct {
 	// build live, and after a tick that ran a phase, which states facts under events already
 	// appended. countedThrough is the writer floor of the event log read before the last count, or
 	// before a later read that found no event since able to move it (decisionStepOwedMoved), and
-	// countedIndexOwed whether a document's block index was owed when the count ran.
+	// countedIndexOwed whether a document that is not retired owed its block index when the count
+	// ran.
 	recount          bool
 	countedThrough   int64
 	countedIndexOwed bool
@@ -185,7 +187,8 @@ func (s *DecisionStep) OwedTotal() *int64 {
 //     (graphcensus.ReadRestoreWork, graphcensus.RestoreReturns): an answered `question` ask, as
 //     its node holds it, whose row names its issue's spec and whose block id no `document_blocks`
 //     row of type `ask` holds in that spec and that no person removed from it (removed_by),
-//     leaving out a spec whose block index is owed, whose blocks are not known yet - the second
+//     leaving out a spec whose block index is owed, whose blocks are not known yet, and a retired
+//     spec, which the restore reads none of (restoreIssueDecisions) - the second
 //     shape's asks stand in a decisions document, which the first part counts;
 //   - a list of gated steps that holds `decisions` is a projects row whose gated_steps does.
 //
@@ -552,14 +555,27 @@ const retiredDecisionsOwed = `select exists (
 	where ` + refs.RetiredOwedAgain + `
 )`
 
+// recountProbe is recountOwed's first read: the id of the newest event, and whether any document
+// that is not retired owes its block index (refs.DocumentRetired).
+// kept for one release: decisions-step
+var recountProbe = `
+		select coalesce((select id from events order by id desc limit 1), 0),
+		       exists (select 1 from document_block_versions owed
+		               where owed.version is null and not ` + refs.DocumentRetired(`owed.artifact_id`) + `)
+	`
+
 // recountOwed counts what the restore and the conversion owe (countDecisionStepOwed). It reads
 // the full count while debt remains, after seeing another build live or running a phase
 // (recount), or when a bounded probe finds new debt.
 // A spec whose block index is owed is left out. That debt can move without an event, so the
-// count is read again while any index is owed, and once more after. Before keeping a cached
-// zero, the tick checks for debt on retired decisions documents, even without an event
-// (retiredDecisionsOwed). If that probe finds nothing and no event was appended since
-// countedThrough, it leaves the last count standing.
+// count is read again while any document that is not retired owes its block index, and once
+// more after (recountProbe). A retired document is left out of that probe (refs.DocumentRetired):
+// it takes no new version (retiredWriteRefusal), and the block index's owed pass is to leave it as
+// it stands, so its null version would read the count again on every tick for as
+// long as the document stands. A retired decisions document that a later edit made owed again is
+// found by a probe of its own: before keeping a cached zero, the tick checks for debt on retired
+// decisions documents, even without an event (retiredDecisionsOwed). If that probe finds nothing
+// and no event was appended since countedThrough, it leaves the last count standing.
 //
 // If an event was appended, it marks the event log (writerFloor) and checks whether an event
 // above countedThrough can move the count (decisionStepOwedMoved), which reads only the events
@@ -571,10 +587,7 @@ const retiredDecisionsOwed = `select exists (
 func (s *DecisionStep) recountOwed(ctx context.Context, other bool) error {
 	var newest int64
 	var indexOwed bool
-	if err := s.database.Pool.QueryRow(ctx, `
-		select coalesce((select id from events order by id desc limit 1), 0),
-		       exists (select 1 from document_block_versions where version is null)
-	`).Scan(&newest, &indexOwed); err != nil {
+	if err := s.database.Pool.QueryRow(ctx, recountProbe).Scan(&newest, &indexOwed); err != nil {
 		return fmt.Errorf("read whether the decisions step's count can have moved: %w", err)
 	}
 	last := s.owed.Load()

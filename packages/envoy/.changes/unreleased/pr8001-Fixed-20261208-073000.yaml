@@ -1,0 +1,5 @@
+kind: Fixed
+body: The comment gate-name test logs that all names are declared only when no declaration is missing. Its failure assertion and source scan are unchanged.
+time: 2026-12-08T07:30:00Z
+custom:
+    Issue: pr8001

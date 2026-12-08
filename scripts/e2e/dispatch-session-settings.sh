@@ -7,15 +7,33 @@
 # header, serves the SPA this checkout builds. One held-open Chromium page, signed in by that header,
 # reads and drives the header. Every value the page shows is compared with oracles that do not read
 # the page: the session's own RPC answers (get_state, get_available_models, the command output of
-# an `/effort` prompt), its session file, and Dispatch's stored messages.
+# an `/effort` prompt), its session file, and Dispatch's stored messages. The listener names
+# Dispatch's principal and Dispatch presents its identity there (lib/dispatch-identity.sh), as a
+# deployment gives it one, so the send route takes the source dispatch from Dispatch alone: the
+# check forged-switch-changes-nothing sends its forged frame with the listener token, requires the
+# 403 naming source, and puts the same frame on the session's agent subject with a bare bus client.
+#
+# The run starts no session on a pi-envoy released before the settings frame: the listener
+# refuses every Oh My Pi session on a pi-envoy below 14.1.0 (consumerPluginMinimumVersion,
+# packages/envoy/cmd/listener/session_delivery.go), and every release it admits sends the settings
+# frame, so no session can reach the state such a check would prove. The page's notice for a
+# session that sends no settings frame stays proven by
+# packages/dispatch/web/src/features/agent-view/conversation.test.ts ("a replay with no settings
+# frame asks for a restart on a newer pi-envoy") and SessionSettings.test.tsx ("a session that
+# cannot switch here shows what it reports, no picker, and why").
 #
 # This script is setup and cleanup only. The checks are lib/dispatch-session-settings.ts's: each
 # prints `== <name>`, what it observed and `ok <name>`, and the first that fails ends the run
-# non-zero naming it. Run it from a checkout on a Linux host with go, bun, jq, curl, psql and
-# python3, no docker, tmux or root needed, as
+# non-zero naming it. Run it from a checkout on a Linux host with go, bun, jq, curl, psql, python3
+# and perl (the driver starts each Oh My Pi through it), no docker, tmux or root needed, as
 #
 #   LEGION_TEST_PG_DSN=postgres://<user>@127.0.0.1:<port>/<database>?sslmode=disable \
 #     ANTHROPIC_API_KEY=… OPENAI_API_KEY=… bash scripts/e2e/dispatch-session-settings.sh
+#
+# or through a model gateway, with the gateway's key in the provider's key variable, as
+#
+#   LEGION_TEST_PG_DSN=… ANTHROPIC_API_KEY=<gateway key> SESSION_SETTINGS_ANTHROPIC_BASE_URL=<gateway> \
+#     SESSION_SETTINGS_MODELS="anthropic/<id> anthropic/<id>" bash scripts/e2e/dispatch-session-settings.sh
 #
 # Inputs, each refused when missing, naming it:
 #   LEGION_TEST_PG_DSN          a loopback PostgreSQL with pgvector, as child-adoption.sh takes it;
@@ -33,6 +51,13 @@
 #                               provider; taken out of the environment before the run starts
 #                               anything and given back to the driver alone, which passes them to
 #                               Oh My Pi and to nothing else; never printed
+#   SESSION_SETTINGS_ANTHROPIC_BASE_URL, SESSION_SETTINGS_OPENAI_BASE_URL   optional: each one set
+#                               is the baseUrl the run's models.yml gives its provider (anthropic,
+#                               openai), such as a model gateway's; an http:// or https:// URL of
+#                               letters, digits and :/._~- alone (model_base_url_refusal,
+#                               lib/model-endpoint.sh). Taken out of the environment with the keys
+#                               and never printed: the note says only whether each is set, and the
+#                               evidence's copy of models.yml names the input in place of its URL
 #   SESSION_SETTINGS_EVIDENCE_DIR   default a fresh directory under TMPDIR; kept and printed: the
 #                               transcript, every service's log, each Oh My Pi's stderr and log, the
 #                               session files, and one screenshot per check
@@ -58,13 +83,16 @@ done
 anthropic_key=${ANTHROPIC_API_KEY:-}
 openai_key=${OPENAI_API_KEY:-}
 unset ANTHROPIC_API_KEY OPENAI_API_KEY
+# The base URLs leave it too: Oh My Pi reads each from the run's models.yml alone, and no line of
+# the run prints one. (anthropic_base_url is lib/model-endpoint.sh's, Anthropic's own endpoint.)
+anthropic_url=${SESSION_SETTINGS_ANTHROPIC_BASE_URL:-}
+openai_url=${SESSION_SETTINGS_OPENAI_BASE_URL:-}
+unset SESSION_SETTINGS_ANTHROPIC_BASE_URL SESSION_SETTINGS_OPENAI_BASE_URL
 
 # The nats-server the run installs when the caller names none: v2.15.1, the version
 # packages/envoy/go.mod pins and the VM hub runs, as child-adoption.sh installs it. The Envoy
 # listener refuses a nats-server below v2.11.12, v2.12.4 or v2.14.0 (packages/envoy/natsversion).
 nats_version=v2.15.1
-# The pi-envoy the older-plugin session runs: a release before the settings frame.
-older_pi_envoy=10.24.0
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 started=$SECONDS
@@ -102,6 +130,8 @@ fail() { echo "FAIL $check: $*" >&2; exit 1; }
 . "$root/scripts/e2e/lib/dispatch-identity.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/omp-home.sh
 . "$root/scripts/e2e/lib/omp-home.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/model-endpoint.sh
+. "$root/scripts/e2e/lib/model-endpoint.sh"
 
 # stop_omp PID ends one Oh My Pi the driver started, and only while it still carries the run's mark
 # (names_dir and run_marks, lib/process-tree.sh), so a pid the kernel gave to another process since
@@ -117,8 +147,16 @@ stop_omp() {
 
 # cleanup stops what the run started, drops its database, and prints its last line through
 # lib/run-verdict.sh: PASS only for a run that reached run_end, the script's last statement.
+# stop_pid stops each process with SIGSTOP before it ends it (lib/process-tree.sh), and a check
+# stops the main Oh My Pi so too. gVisor hangs up an orphaned process group that holds a stopped
+# member when another member exits (lib/own-group.ts), and the group of every command an issue
+# pod's bash tool runs is orphaned. So each process the run stops leads a process group of its
+# own, whose stops reach nothing of the caller's: this script starts each service through
+# start_process (lib/rig.sh), and the driver each Oh My Pi through ownGroup (lib/own-group.ts).
+# The cleanup ignores SIGHUP first, so a second signal, a hangup, does not cut it short.
 cleanup() {
   local status=$? pid start
+  trap '' HUP
   set +e
   # Each line is a pid and its start, which the driver read as it started it (session-settings-omp.ts).
   if [ -f "$work/omp.pids" ]; then
@@ -149,7 +187,7 @@ trap 'exit 143' TERM
 echo "== setup"
 [ -n "${LEGION_TEST_PG_DSN:+set}" ] ||
   fail "LEGION_TEST_PG_DSN is required: a loopback PostgreSQL with pgvector (postgres://<user>@127.0.0.1:<port>/<database>?sslmode=disable) the run creates its own database in. This script starts no database; docs/solutions/testing/the-real-dispatch-stack-runs-inside-a-legion-pod-with-no-postgres-no-docker-and-no-root-INFRA-42.md starts one without root."
-for tool in go bun jq curl psql tar python3; do
+for tool in go bun jq curl psql tar python3 perl; do
   command -v "$tool" >/dev/null || fail "$tool is required and is not on PATH"
 done
 # The database's name is only this shell's pid and random bytes, so the run has it here, and the
@@ -174,6 +212,12 @@ for model in "${models[@]}"; do
     openai) [ -n "$openai_key" ] || fail "OPENAI_API_KEY is required for $model (SESSION_SETTINGS_MODELS)" ;;
   esac
 done
+# Each base URL is refused naming its input and never quoting it (model_base_url_refusal), so what
+# models.yml gives the provider is one plain YAML scalar.
+refusal=${anthropic_url:+$(model_base_url_refusal "$anthropic_url")}
+[ -z "$refusal" ] || fail "SESSION_SETTINGS_ANTHROPIC_BASE_URL $refusal"
+refusal=${openai_url:+$(model_base_url_refusal "$openai_url")}
+[ -z "$refusal" ] || fail "SESSION_SETTINGS_OPENAI_BASE_URL $refusal"
 chromium=${SESSION_SETTINGS_CHROMIUM:-/usr/bin/chromium}
 [ -x "$chromium" ] || fail "SESSION_SETTINGS_CHROMIUM names $chromium, which is not an executable file; name the Chromium Playwright launches"
 nats_bin=${LEGION_E2E_NATS_BIN:-}
@@ -196,6 +240,10 @@ fi
 note "Oh My Pi $omp ($("$omp" --version 2>/dev/null | head -1)); nats-server $("$nats_bin" --version); Chromium $chromium"
 note "models ${models[0]} (the profile's default) and ${models[1]}; LEGION_TEST_PG_DSN set (not printed)"
 note "keys: ANTHROPIC_API_KEY ${#anthropic_key} chars, OPENAI_API_KEY ${#openai_key} chars (passed to Oh My Pi only)"
+anthropic_url_note='unset' openai_url_note='unset'
+[ -z "$anthropic_url" ] || anthropic_url_note='set'
+[ -z "$openai_url" ] || openai_url_note='set'
+note "base URLs: SESSION_SETTINGS_ANTHROPIC_BASE_URL $anthropic_url_note, SESSION_SETTINGS_OPENAI_BASE_URL $openai_url_note (a set one is its provider's baseUrl in models.yml; neither is printed)"
 
 # ---- builds ------------------------------------------------------------------------------------------
 (cd "$root" && bun install --frozen-lockfile >"$evidence/logs/bun-install.log" 2>&1) || fail "bun install failed; see $evidence/logs/bun-install.log"
@@ -209,19 +257,14 @@ tarball=$(bash "$root/scripts/e2e/lib/pack-plugin.sh" pi-envoy "$work/pack" 2>"$
   fail "pi-envoy did not pack; see $evidence/logs/pack-pi-envoy.log"
 mkdir -p "$work/pi-envoy"
 tar xzf "$tarball" -C "$work/pi-envoy" --strip-components=1
-# A pi-envoy released before the settings frame, for the session that shows the older-plugin notice.
-# Pinned, not the newest release: once this pi-envoy is released, the newest reports its settings.
-mkdir -p "$work/released"
-printf '{"name":"legion-e2e-session-settings-released","private":true}\n' >"$work/released/package.json"
-(cd "$work/released" && bun add "@sjawhar/pi-envoy@$older_pi_envoy" >"$evidence/logs/bun-add-released.log" 2>&1) ||
-  fail "bun add @sjawhar/pi-envoy@$older_pi_envoy failed; see $evidence/logs/bun-add-released.log"
-note "pi-envoy $(jq -r .version "$work/pi-envoy/package.json") from this checkout; released pi-envoy $(jq -r .version "$work/released/node_modules/@sjawhar/pi-envoy/package.json")"
+note "pi-envoy $(jq -r .version "$work/pi-envoy/package.json") from this checkout"
 
 # ---- services ----------------------------------------------------------------------------------------
+# start_process (lib/rig.sh) appends to the service's log, so the nats-server's is emptied first: an
+# evidence directory an earlier run used would show that run's ready line and port.
 mkdir -p "$work/nats-store"
-"$nats_bin" -js -a 127.0.0.1 -p -1 -sd "$work/nats-store" >"$evidence/logs/nats.log" 2>&1 &
-nats_pid=$!
-record_start "$nats_pid" || true
+: >"$evidence/logs/nats.log"
+start_process nats "$nats_bin" -js -a 127.0.0.1 -p -1 -sd "$work/nats-store"
 until_true 60 "the nats-server to be ready" grep -q 'Server is ready' "$evidence/logs/nats.log"
 nats_url="nats://127.0.0.1:$(awk -F: '/Listening for client connections on/ {print $NF; exit}' "$evidence/logs/nats.log")"
 
@@ -265,15 +308,15 @@ start_held dispatch dispatch_port DISPATCH_LISTEN_FD -- \
 until_true 120 "Dispatch to serve, with NATS" sh -c "curl -fsS http://127.0.0.1:$dispatch_port/healthz | jq -e '.ok and .nats'"
 
 # The broken provider's port: bound and never listened on, by a process of the run's own, so every
-# connection to it is refused for the whole run and nothing else can take it.
-python3 -c 'import socket, sys, time
+# connection to it is refused for the whole run and nothing else can take it. start_process sends
+# the process's output to its log, so it writes the port into the file it is given and closes that
+# file before it sleeps.
+start_process holder python3 -c 'import socket, sys, time
 s = socket.socket()
 s.bind(("127.0.0.1", 0))
-print(s.getsockname()[1], flush=True)
-sys.stdout.close()
-time.sleep(1e9)' >"$work/broken-port" &
-holder_pid=$!
-record_start "$holder_pid" || true
+with open(sys.argv[1], "w") as port:
+    print(s.getsockname()[1], file=port)
+time.sleep(1e9)' "$work/broken-port"
 until_true 30 "the broken provider's port to be held" test -s "$work/broken-port"
 broken_port=$(cat "$work/broken-port")
 
@@ -287,7 +330,12 @@ ln -sfT "$natives" "$work/home/.omp/natives"
 # rig-broken answers nothing: its one model is the fallback check's, and retry.fallbackChains (the
 # key the fork's session/retry-fallback-chains.ts reads) sends a failed request on it to the first
 # model. Every role is the first model, so no side request (a title, a summary) reaches another.
-cat >"$work/agent/models.yml" <<EOF
+# models_yml ANTHROPIC OPENAI prints the profile's models.yml: rig-broken, and for each of ANTHROPIC
+# and OPENAI that is not empty, that provider's baseUrl, which overrides the provider's own
+# endpoint for its catalog models. The run writes it once with the base URLs and once, for the
+# evidence, with the inputs' names in their place, so no URL reaches the evidence.
+models_yml() {
+  cat <<EOF
 providers:
   rig-broken:
     baseUrl: http://127.0.0.1:$broken_port/v1
@@ -297,6 +345,10 @@ providers:
       - id: broken-model
         name: Rig broken model
 EOF
+  [ -z "$1" ] || printf '  anthropic:\n    baseUrl: %s\n' "$1"
+  [ -z "$2" ] || printf '  openai:\n    baseUrl: %s\n' "$2"
+}
+models_yml "$anthropic_url" "$openai_url" >"$work/agent/models.yml"
 {
   echo "defaultThinkingLevel: low"
   echo "modelRoles:"
@@ -308,14 +360,15 @@ EOF
   echo "    rig-broken/broken-model:"
   echo "      - ${models[0]}"
 } >"$work/agent/config.yml"
-cp "$work/agent/models.yml" "$work/agent/config.yml" "$evidence/logs/"
+models_yml "${anthropic_url:+SESSION_SETTINGS_ANTHROPIC_BASE_URL}" "${openai_url:+SESSION_SETTINGS_OPENAI_BASE_URL}" \
+  >"$evidence/logs/models.yml"
+cp "$work/agent/config.yml" "$evidence/logs/"
 
 jq -n --arg work "$work" --arg evidence "$evidence" --arg omp "$omp" --arg chromium "$chromium" \
   --arg dispatch "http://127.0.0.1:$dispatch_port" --arg envoy "http://127.0.0.1:$envoy_port" --arg nats "$nats_url" \
-  --arg a "${models[0]}" --arg b "${models[1]}" --arg plugin "$work/pi-envoy" \
-  --arg released "$work/released/node_modules/@sjawhar/pi-envoy" '{
+  --arg a "${models[0]}" --arg b "${models[1]}" --arg plugin "$work/pi-envoy" '{
     work: $work, evidence: $evidence, omp: $omp, chromium: $chromium, dispatchUrl: $dispatch,
-    envoyUrl: $envoy, natsUrl: $nats, models: [$a, $b], plugin: $plugin, releasedPlugin: $released,
+    envoyUrl: $envoy, natsUrl: $nats, models: [$a, $b], plugin: $plugin,
     home: ($work + "/home"), agentDir: ($work + "/agent"), sessionCwd: ($work + "/session"),
     tmp: ($work + "/tmp"), envoyTokenFile: ($work + "/envoy-token"),
     dispatchTokenFile: ($work + "/dispatch-token"), pidFile: ($work + "/omp.pids"),

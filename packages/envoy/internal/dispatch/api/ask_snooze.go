@@ -221,15 +221,32 @@ func (s *server) commitAskSnooze(ctx context.Context, tx pgx.Tx, event *model.Ev
 	return nil
 }
 
-// askProjectRead is the project of the ask $1 names, its issue's or its document's, which owns the
-// event a snooze or an un-snooze of the ask appends (askSnoozeEvent). Each reads it as a scalar
-// subquery, null where no ask has that id.
+// askProjectRead is the project of the ask $1 names, its issue's or its document's: the project
+// that owns the event a snooze or an un-snooze of the ask appends (askSnoozeEvent), and the one a
+// person's Rewrite or Define of the ask is recorded on. It is read in two ways. A snooze and an
+// un-snooze read it as a scalar subquery, `select (` + askProjectRead + `)`, whose one row holds
+// null where no ask has that id. readAskProject reads it as a whole statement, which answers no
+// row there, pgx.ErrNoRows.
 const askProjectRead = `
 	select coalesce(i.project_key, ar.project_key)
 	from asks a
 	left join issues i on i.key = a.issue_key
 	left join artifacts ar on ar.id = a.artifact_id
 	where a.id = $1`
+
+// readAskProject is the project of the ask id, read on q as askProjectRead's whole statement: ""
+// for an ask on no project, and pgx.ErrNoRows where no ask has the id. A person's Rewrite
+// (startAskRewrite) and Define (defineSubject) read it.
+func readAskProject(ctx context.Context, q queryer, id string) (string, error) {
+	var project *string
+	if err := q.QueryRow(ctx, askProjectRead, id).Scan(&project); err != nil {
+		return "", err
+	}
+	if project == nil {
+		return "", nil
+	}
+	return *project, nil
+}
 
 // askSnoozeEvent is the `user_state.updated` a snooze or an un-snooze of an ask appends, owned by
 // the ask's project (askProjectRead) as every `user_state.updated` is. It carries the writer's

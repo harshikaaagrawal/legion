@@ -85,6 +85,7 @@ func requireAbsent(t *testing.T, r *SessionRegistry, key, what string) {
 // answers S_priv's machine and projects under that key; it names S_priv's key, so the registry
 // reads it as no record.
 func TestASessionRecordNamingAnotherKeyReadsAbsent(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	if err := r.Put("ses_priv", SessionEntry{MachineID: "edge-a", Title: "priv", Projects: []string{"PRIV"}}); err != nil {
@@ -125,6 +126,7 @@ func TestASessionRecordNamingAnotherKeyReadsAbsent(t *testing.T) {
 // a delete fenced on it is refused with wrong last sequence at every attempt; the delete is
 // fenced on the revision the copy is stored at instead, and the source's record is not touched.
 func TestADeleteRemovesASessionRecordNamingAnotherKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	if err := r.Put("ses_priv", SessionEntry{MachineID: "edge-a", Title: "priv", ClientInstanceID: "instance-priv", Projects: []string{"PRIV"}}); err != nil {
@@ -171,6 +173,7 @@ func TestADeleteRemovesASessionRecordNamingAnotherKey(t *testing.T) {
 // with no previous revision and its copy carries that expectation, so the stream stores the copy
 // only on a session key that holds no record yet.
 func TestASessionsOwnInterestRowReadsAbsentAtItsSessionKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	js, err := client.Conn.JetStream()
@@ -206,6 +209,7 @@ func TestASessionsOwnInterestRowReadsAbsentAtItsSessionKey(t *testing.T) {
 // Control: the stored record's unknown keys carried with no binding check (stampClaim before this
 // row) store the forged key of both bodies that name no key.
 func TestARegistrationCarriesUnknownKeysOnlyFromARecordBoundToItsKey(t *testing.T) {
+	t.Parallel()
 	client := setupNATS(t)
 	r := openBindingRegistry(t, client)
 	now := strconv.FormatInt(time.Now().UnixMilli(), 10)

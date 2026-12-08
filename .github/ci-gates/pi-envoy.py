@@ -11,6 +11,7 @@ GATE = gate("pi_envoy", "pi-envoy", reads=reads(
     ("packages/envoy-client/bin/dispatch.ts", "`packages/pi-envoy/package.json#build-dispatch-cli.sh dist`, its build, and `scripts/pi-plugin-prepack.sh#build-dispatch-cli.sh` run build-dispatch-cli.sh, entry bin/dispatch.ts"),
     ("packages/envoy-client/scripts/build-dispatch-cli.sh", "`packages/pi-envoy/package.json#build-dispatch-cli.sh dist`; `scripts/pi-plugin-prepack.sh#build-dispatch-cli.sh`"),
     (CONTRACTS_SRC, f"{at('pi-envoy', 'Build contracts for pi-envoy')}; tsconfig paths @legion/contracts"),
+    (f"{FIX}/command-reply-outcomes.json", "`packages/pi-envoy/extensions/envoy.test.ts#commandReplies` reads it"),
     (f"{FIX}/dispatch-targeted-delivery.json", "`packages/pi-envoy/extensions/envoy.test.ts#targetedDispatchPayload`"),
     (f"{FIX}/envelope-without-role.json", "`packages/pi-envoy/extensions/envoy.test.ts#envelopeWithoutRole`"),
     (f"{FIX}/session-grant.json", "packages/pi-envoy/extensions/envoy.test.ts's reply-grant row runs sessionGrantConfig, which `packages/envoy-client/test/nats-server.ts#sessionGrantFixture` imports it for"),

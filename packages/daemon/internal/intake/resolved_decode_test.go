@@ -60,6 +60,26 @@ import (
 // resolved-only.json, whose other project was OTHER), so each issue keeps its number; every other
 // value is as the stack sent it, alice and the two sessions included, and the files were then
 // formatted with `bunx biome format --write`.
+//
+// write-id.json was captured on 2026-12-07 from a Dispatch built from the change that adds the
+// marked status write, POST /api/v2/issues/{key}/status-writes, which stores its caller's UUID as
+// `write_id` on the write's own issue event: `go build ./cmd/dispatch` in
+// packages/envoy, run on a Postgres database of its own with
+// DISPATCH_IDENTITY=header:X-Dispatch-User and DISPATCH_IDENTITY_HEADER_TRUSTED=1, URL being its
+// server. As alice, it created the project ACME and the issue ACME-1, which stood in triage at
+// sequence 1, made the marked write at that sequence, a PATCH of another status and a comment, and
+// read the log:
+//
+//	curl -sS -H 'X-Dispatch-User: alice' -H 'Content-Type: application/json' -X POST -d '{"key":"ACME","name":"Acme"}' "$URL/api/v1/projects"
+//	curl -sS -H 'X-Dispatch-User: alice' -H 'Content-Type: application/json' -X POST -d '{"project":"ACME","title":"Marked status write"}' "$URL/api/v1/issues"
+//	curl -sS -H 'X-Dispatch-User: alice' -H 'Content-Type: application/json' -X POST -d '{"status":"todo","expected_sequence":1,"write_id":"d9e0bd5c-a681-40bf-9f41-f18232c0e366"}' "$URL/api/v2/issues/ACME-1/status-writes"
+//	curl -sS -H 'X-Dispatch-User: alice' -H 'Content-Type: application/json' -X PATCH -d '{"status":"in_progress"}' "$URL/api/v1/issues/ACME-1"
+//	curl -sS -H 'X-Dispatch-User: alice' -H 'Content-Type: application/json' -X POST -d '{"body":"Work on the change starts."}' "$URL/api/v1/issues/ACME-1/comments"
+//	curl -sS -H 'X-Dispatch-User: alice' "$URL/api/v1/issues/ACME-1/events?after=0&limit=20"
+//
+// The answer's events from the first write on, sequences 2 to 4, went through the filter above with
+// `write_id` added to the keys it keeps of each payload; every other value is as the server sent
+// it, and the file was then formatted with `bunx biome format --write`.
 const dispatchResolvedDir = "testdata/dispatch-resolved"
 
 // resolvedHTTPDir holds the HTTP bodies of the listing and the detail read (internal/dispatch's

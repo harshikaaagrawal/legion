@@ -33,6 +33,7 @@ func (kv absentCopyKV) Get(key string) (natsgo.KeyValueEntry, error) {
 // for, each stop deletes nothing and DeleteIf answers EntryDeleted, so a row fails only for an
 // entry that stayed.
 func TestAStopRightAfterARegistrationDeletesTheEntryACopyBehindAnswersAbsent(t *testing.T) {
+	t.Parallel()
 	const instance = "4f1c2a9e8b7d6c5a4f1c2a9e8b7d6c5a"
 	for _, tc := range []struct {
 		name       string
@@ -45,6 +46,7 @@ func TestAStopRightAfterARegistrationDeletesTheEntryACopyBehindAnswersAbsent(t *
 		{"control: an unconditional stop of a session with no entry (Delete)", false, unconditionalStop},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			reg := openRegistryForInstanceDelete(t)
 			const sessionID = "ses_stop_copy_behind"
 			if tc.registered {
@@ -89,6 +91,7 @@ func (kv olderCopyKV) Get(key string) (natsgo.KeyValueEntry, error) {
 // deleted:false) while the leader still held the entry the stop was asked to delete. Control: with
 // a current copy the same stop deletes the entry, so the row fails only for the copy behind.
 func TestAConditionalStopDeletesTheEntryACopyOneWriteBehindAnswers(t *testing.T) {
+	t.Parallel()
 	const (
 		instance  = "7a2e9c4b1d8f6a3e7a2e9c4b1d8f6a3e"
 		sessionID = "ses_stop_copy_one_write_behind"
@@ -101,6 +104,7 @@ func TestAConditionalStopDeletesTheEntryACopyOneWriteBehindAnswers(t *testing.T)
 		{"control: the copy answers the heartbeat, the entry the leader holds", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			reg := openRegistryForInstanceDelete(t)
 			putForInstanceDelete(t, reg, sessionID, instance)
 			registration, err := reg.watcher.KV().Legacy().Get(sessionID)
@@ -137,6 +141,7 @@ func TestAConditionalStopDeletesTheEntryACopyOneWriteBehindAnswers(t *testing.T)
 // record stood until it expired. Control: with a current copy holding the other instance's
 // registration, the stop keeps it.
 func TestAConditionalStopDeletesItsOwnEntryWhereACopyBehindHoldsAnotherInstances(t *testing.T) {
+	t.Parallel()
 	const (
 		stopping  = "3c8e1a5f9b2d7c4e3c8e1a5f9b2d7c4e"
 		other     = "9d4b2f7a1c6e8b3d9d4b2f7a1c6e8b3d"
@@ -150,6 +155,7 @@ func TestAConditionalStopDeletesItsOwnEntryWhereACopyBehindHoldsAnotherInstances
 		{"control: a current copy holds the other instance's registration", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			reg := openRegistryForInstanceDelete(t)
 			putForInstanceDelete(t, reg, sessionID, other)
 			others, err := reg.watcher.KV().Legacy().Get(sessionID)

@@ -974,7 +974,7 @@ func (r *retrying) ran(retry bootprobe.Retry) {
 // isDue is whether at, a job's due time, has come by now; a zero at never does.
 func isDue(at, now time.Time) bool { return !at.IsZero() && !at.After(now) }
 
-// refreshRepositories is the refresher: one goroutine that runs seven jobs until ctx ends, each
+// refreshRepositories is the refresher: one goroutine that runs eight jobs until ctx ends, each
 // started by its own cause, and none of them a read of a repository mapping, which Dispatch
 // keeps for no daemon any longer.
 //
@@ -1001,6 +1001,10 @@ func isDue(at, now time.Time) bool { return !at.IsZero() && !at.After(now) }
 //  7. The recorded issues' follow of Dispatch's resolution (followRecorded), at once when a
 //     request wakes it (followWake; requestFollowOf says which requests do), and on
 //     reads().retry while one is owed (followReasons).
+//  8. The retry after the boot of each recorded issue a listing left out of admission on a read of
+//     the write of its listed status that failed on Dispatch's side (retryListedWritesOnce), on
+//     reads().retry while any is owed (owesListedWrites). Only the boot's listing, before the
+//     refresher starts, and the job's own passes change what is owed, so no wake asks for it.
 //
 // Each job's clock is its own (retrying), so a wake of one never moves another's wait. The jobs
 // share the goroutine, so one waits while another runs: a recovery woken during the first job's
@@ -1013,7 +1017,7 @@ func (w *workflowRuntime) refreshRepositories(ctx context.Context) {
 	}
 	w.prepareAtStart(ctx)
 	retry := w.reads().retry
-	var reread, recovery, heard, live, follow retrying
+	var reread, recovery, heard, live, follow, listedWrites retrying
 	liveFailed := false
 	for {
 		now := time.Now()
@@ -1025,13 +1029,14 @@ func (w *workflowRuntime) refreshRepositories(ctx context.Context) {
 		live.stand(liveFailed, now, retry)
 		owed := w.followReasons()
 		follow.stand(len(owed) != 0, now, retry)
+		listedWrites.stand(w.owesListedWrites(), now, retry)
 		recoverAt, cut := recovery.due, false
 		if left, due := w.recoveryHoldLeft(); due && !recoverAt.IsZero() && now.Add(left).Before(recoverAt) {
 			recoverAt, cut = now.Add(left), true
 		}
 		heldAt := w.heldDue()
 		var next time.Time
-		for _, at := range []time.Time{reread.due, recoverAt, heard.due, live.due, heldAt, follow.due} {
+		for _, at := range []time.Time{reread.due, recoverAt, heard.due, live.due, heldAt, follow.due, listedWrites.due} {
 			if !at.IsZero() && (next.IsZero() || at.Before(next)) {
 				next = at
 			}
@@ -1089,6 +1094,10 @@ func (w *workflowRuntime) refreshRepositories(ctx context.Context) {
 					"waiting", owed, "waited", follow.wait.String())
 				w.followRecorded(ctx)
 				follow.ran(retry)
+			}
+			if isDue(listedWrites.due, now) {
+				w.retryListedWritesOnce(ctx)
+				listedWrites.ran(retry)
 			}
 		}
 	}
@@ -1377,7 +1386,7 @@ func (w *workflowRuntime) recoverRepositories(ctx context.Context) {
 	var refused []string
 	if err == nil {
 		scope := recoveredOn(repos, silenced, issues)
-		refused, err = w.reconcileListing(attempt, issues, func(records map[string]*record.Issue, summary dispatch.IssueSummary) bool {
+		refused, _, err = w.reconcileListing(attempt, issues, func(records map[string]*record.Issue, summary dispatch.IssueSummary) bool {
 			repo, in := scope(records, summary)
 			if !in {
 				return false
@@ -2769,13 +2778,14 @@ func (w *workflowRuntime) prepareArtifact(ctx context.Context, fact intake.Dispa
 	return fact, nil
 }
 
-// prepareListed readies an issue of a listing — the boot's (reconcile, boot set) or a recovery's
-// (recoverRepositories) — as prepareRepository readies an event's, from the listing the daemon has
-// just read: a recorded issue, whatever its status, as a recorded issue's event is
-// (prepareRecorded), keeping the repository the listing resolves it to, and an unrecorded todo's
-// repository as an unrecorded issue's event's is (prepareUnrecorded), with no read of Dispatch's
-// view. Its Dispatch chain is read up walk, the one cache over the listing (listingAncestry), and
-// no other root's is read again: the listing holds every queued root's own todo.
+// prepareListed readies an issue of a listing — the boot's (reconcile, boot set), a recovery's
+// (recoverRepositories) or the retry's after the boot (retryListedWritesOnce) — as prepareRepository
+// readies an event's, from the listing the daemon has just read: a recorded issue, whatever its
+// status, as a recorded issue's event is (prepareRecorded), keeping the repository the listing
+// resolves it to, and an unrecorded todo's repository as an unrecorded issue's event's is
+// (prepareUnrecorded), with no read of Dispatch's view. Its Dispatch chain is read up walk, the one
+// cache over the listing (listingAncestry), and no other root's is read again: the listing holds
+// every queued root's own todo.
 //
 // The boot's listing reads GitHub for no repository. The reconcile has one deadline
 // (admissionReconcileBound), and per-repository installation reads would spend that budget
@@ -2783,13 +2793,17 @@ func (w *workflowRuntime) prepareArtifact(ctx context.Context, fact intake.Dispa
 // (leaveForRecovery), and the refresher reads it outside the boot deadline and takes the
 // issue from its own listing (recoverRepositories).
 // A recorded issue the listing resolves to another repository waits for the follow the
-// boot requests (prepareRecorded), since the recovery takes no recorded issue.
+// boot requests (prepareRecorded), since the recovery takes no recorded issue. The retry after the
+// boot takes the recorded issues the boot's listing left out, whose preparation reads GitHub as an
+// event's does, and owes each a follow whose correction's reads GitHub did not answer, as an
+// event's preparation does (requestFollowOf).
 func (w *workflowRuntime) prepareListed(ctx context.Context, records map[string]*record.Issue, walk ancestry, issue intake.DispatchIssue, boot bool) (intake.DispatchIssue, error) {
 	recorded := records[issue.Key]
 	if recorded != nil {
-		// The boot's listing reads nothing for a recorded issue (prepareRecorded asks for the
-		// follow instead), and a recovery's takes none (recoveredOn), so no follow here is owed.
-		issue, _ = w.prepareRecorded(ctx, issue, recorded, boot, nil)
+		var owesFollow bool
+		if issue, owesFollow = w.prepareRecorded(ctx, issue, recorded, boot, nil); owesFollow {
+			w.requestFollowOf(issue.Key)
+		}
 	} else {
 		prepared, err := w.prepareUnrecorded(ctx, issue, boot)
 		if err != nil {

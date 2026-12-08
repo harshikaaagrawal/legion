@@ -77,6 +77,8 @@ export function isNoAnswersRoute(error: unknown): boolean {
  * question, cut to 200 characters, on an answer, on a decline and on a reply in an ask's thread;
  * on an answer, `Selected:` with the options chosen or `none`; on a decline, `Dispatch's words:`
  * with the sentences Dispatch wrote for the asking agent; then the person's words in full.
+ * A command instead shows its outcome and the indented command line. `not_known` explicitly
+ * says that the session recorded no outcome.
  *
  * The person's own words and Dispatch's stand on lines of their own, the label naming whose
  * each is, so nobody reads Dispatch's instruction as something the person wrote. The words print
@@ -88,6 +90,19 @@ export function renderSessionAnswerItem(item: SessionAnswer): string {
 }
 
 function renderSessionAnswerItemAt(item: SessionAnswer, asOf: string | undefined): string {
+  if (item.command_outcome !== undefined) {
+    return [
+      `${item.at} · ${actorActText(`user ${item.author.id}`, item.author.act)} · sent a command`,
+      `Command history ${item.id}, on no issue · outcome: ${
+        item.command_outcome === "not_known"
+          ? "not known (the session recorded no outcome)"
+          : item.command_outcome.replaceAll("_", " ")
+      }`,
+      "Command line:",
+      item.text.replace(/^/gm, "    "),
+    ].join("\n");
+  }
+
   const phrase = sessionAnswerRelationPhrase(item.relation);
   const relation = `${phrase}${item.replaced === true ? " (replaces an earlier answer)" : ""}`;
   const head = [item.at, actorActText(`user ${item.author.id}`, item.author.act), relation];
@@ -154,7 +169,7 @@ function windowEnd(asOf: string | undefined, now: () => number): number {
 
 /**
  * What the people wrote in each of `items`, and what each is to the session, one string per item:
- * its kind, id, author and times, the options chosen, the words and its relation.
+ * its kind, id, author and times, the options chosen, the words, its relation and any command outcome.
  * `readSessionAnswers` gives it for every item Dispatch sent inside the read's 72-hour window,
  * the ones its list shows and the ones the character cap left out, so a host comparing two reads
  * (`sessionAnswersChanged`) tells a new item, an answer, comment or message a person changed, or
@@ -176,8 +191,8 @@ function windowEnd(asOf: string | undefined, now: () => number): number {
  * another's. The fourth field is the item's time, which `sessionAnswersChanged` reads back.
  */
 export function sessionAnswersWords(items: readonly SessionAnswer[]): string[] {
-  return items.map((item) =>
-    JSON.stringify([
+  return items.map((item) => {
+    const fields = [
       item.kind,
       item.id,
       actorActText(item.author.id, item.author.act),
@@ -187,8 +202,10 @@ export function sessionAnswersWords(items: readonly SessionAnswer[]): string[] {
       item.selected ?? null,
       item.text,
       item.relation,
-    ])
-  );
+    ];
+    if (item.command_outcome !== undefined) fields.push(item.command_outcome);
+    return JSON.stringify(fields);
+  });
 }
 
 /** The identity and time carried by one `sessionAnswersWords` string. A missing or invalid kind
@@ -750,6 +767,7 @@ export async function readSessionAnswers(
         {
           ...(atCut ? {} : { since: new Date(now() - SESSION_ANSWERS_WINDOW_MS).toISOString() }),
           maxChars: SESSION_ANSWERS_MAX_CHARS,
+          commandOutcomes: true,
         },
         cut
       );

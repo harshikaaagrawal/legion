@@ -310,7 +310,10 @@ func TestAFreshSessionStartsEveryClaimThatIsNotInATurn(t *testing.T) {
 					return
 				}
 				// The daemon started the claim itself, and with no recorded session the launch
-				// is a spawn rather than a resume of the session being dropped.
+				// is a spawn rather than a resume of the session being dropped. The answer is
+				// given once the start is written launching, and the start goes on past it
+				// (startUnderWay), so the runtime's calls are read once it has ended.
+				startEnded(h, token)
 				launches := h.runtime.Calls()[calls:]
 				if len(launches) == 0 {
 					t.Fatalf("the fresh session asked the runtime nothing, want the claim launched again")
@@ -543,6 +546,9 @@ func TestAFreshSessionStartsTheClaimWhenThePhaseRestartIsRefused(t *testing.T) {
 				if after.State != supervise.StateLaunching || after.Session != "" || after.SessionFile != "" {
 					t.Errorf("the claim is %s recording session %q (%q), want it launching in a new session", after.State, after.Session, after.SessionFile)
 				}
+				// The answer is given once the start is written launching, and the start goes on
+				// past it (startUnderWay), so the runtime's calls are read once it has ended.
+				startEnded(h, token)
 				if got := len(h.runtime.CallsOf("Spawn")); got != spawns+1 {
 					t.Errorf("the fresh session made %d spawns, want one more than the %d before it", got, spawns)
 				}

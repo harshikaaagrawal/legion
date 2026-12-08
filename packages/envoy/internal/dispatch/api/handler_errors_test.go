@@ -74,6 +74,17 @@ func routeLines(t *testing.T, logged *logBuffer, method, route string) []string 
 	return lines
 }
 
+// oneRouteLine is the one request line logged holds for method and route; any other count fails t.
+func oneRouteLine(t *testing.T, logged *logBuffer, method, route string) string {
+	t.Helper()
+	named := routeLines(t, logged, method, route)
+	if len(named) != 1 {
+		t.Fatalf("%d access-log lines name %s %s, want 1:\n%s",
+			len(named), method, route, strings.Join(accessLines(t, logged), "\n"))
+	}
+	return named[0]
+}
+
 // A search whose client closes it while its meaning statement waits, as the web bar closes each
 // search it replaces while a person types, is no server fault: its request line reads 499, it
 // writes one debug line and no level=ERROR line, and it is still answered the 500 it met, which a

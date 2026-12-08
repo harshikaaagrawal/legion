@@ -21,28 +21,12 @@ import (
 	"runtime/debug"
 	"runtime/metrics"
 	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
-// Process is this process's total CPU time, user and system, since it started
-// (getrusage(RUSAGE_SELF)). It counts every goroutine, so a test that times one call by it runs
-// no other measured work beside that call: such a test does not call t.Parallel, and go test
-// starts a run's parallel tests only once every serial test of that run has ended, so none of them
-// runs beside it.
-func Process() time.Duration {
-	var usage syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
-		panic(fmt.Sprintf("getrusage(RUSAGE_SELF): %v", err))
-	}
-	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
-}
-
 // OnThread runs op with the calling goroutine locked to its OS thread and returns the CPU time,
-// user and system, that thread spent while op ran (clock_gettime(CLOCK_THREAD_CPUTIME_ID)). It
-// counts op's own goroutine alone. Every other goroutine runs on other threads and is left out:
+// user and system, that thread spent while op ran (thread). It counts op's own goroutine alone.
+// Every other goroutine runs on other threads and is left out:
 // the garbage collector's mark workers, which mark the whole process's heap whenever a collection
 // falls due during op, and whatever other work the process runs. The collector work the runtime
 // does on op's own goroutine stays in: the mark assists its allocation is charged, the sweeping
@@ -56,16 +40,6 @@ func OnThread(op func()) time.Duration {
 	start := thread()
 	op()
 	return thread() - start
-}
-
-// thread is the CPU time of the OS thread the calling goroutine runs on; a caller that reads it
-// twice and subtracts holds the goroutine on that thread between the readings (OnThread).
-func thread() time.Duration {
-	var now unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &now); err != nil {
-		panic(fmt.Sprintf("clock_gettime(CLOCK_THREAD_CPUTIME_ID): %v", err))
-	}
-	return time.Duration(now.Nano())
 }
 
 // resolution and threadResolution are the smallest steps Process and the thread clock move in on

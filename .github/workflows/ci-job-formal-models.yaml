@@ -105,8 +105,10 @@ jobs:
       cancel-in-progress: false
     services:
       postgres:
-        # An empty image disables the service. This is the pinned pgvector copy in ci-images.yaml.
-        image: ${{ matrix.model.postgres && 'ghcr.io/cybermonklabs/legion/ci@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11' || '' }}
+        # An empty image disables the service. Otherwise pgvector with pg_textsearch 1.3.1
+        # preloaded (.github/ci-images.yaml's pgvector-textsearch row): the leg hands it to a
+        # model's Go tests as DISPATCH_TEST_DATABASE_URL, the database Dispatch's migrations run on.
+        image: ${{ matrix.model.postgres && 'ghcr.io/cybermonklabs/legion/ci@sha256:f3132e7720936689d36686dec48fda7c61e39e159391d729b5f3bd314caba3e2' || '' }}
         env:
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]

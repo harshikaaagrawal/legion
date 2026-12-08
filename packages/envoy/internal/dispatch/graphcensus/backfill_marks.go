@@ -16,11 +16,11 @@ import (
 // The release before this one, indexing a version of a document the store has stated, deletes
 // the rows of the blocks and the links that version drops and states no node gone and retracts
 // no tuple; it leaves store_version, which only this release's index pass writes, below
-// the version it wrote (migration 20261116221539). That is the whole of what this reads: the two
-// versions the document's row records, and no row of either side of a projection, so no document
-// is chosen by reading its blocks against its tuples. The reconciliation's index pass over the
-// marked document's latest version then states each such block gone and retracts each such link,
-// as its render decides (refs.IndexBlocks).
+// the version it wrote (migration 20261116221539). That, and whether the document is retired, is
+// the whole of what this reads: the two versions the document's row records, and no row of either
+// side of a projection, so no document is chosen by reading its blocks against its tuples. The
+// reconciliation's index pass over the marked document's latest version then states each such
+// block gone and retracts each such link, as its render decides (refs.IndexBlocks).
 //
 // A document the store has never stated (store_version null) is no document of this pass: the
 // store holds nothing of it for a deletion to strand, and its rows name no node, which the block
@@ -28,6 +28,14 @@ import (
 // indexes it finds the store stale by the same two versions. A second run finds nothing a first
 // one marked, and nothing once the reconciliation has indexed the documents it marked, since that
 // pass sets store_version to the version it indexed.
+//
+// A retired document (refs.DocumentRetired) is no document of this pass either: it takes no new
+// version (docs' retiredWriteRefusal) and keeps its rows as they stood when it was retired, so a
+// mark would owe it an index that the block index's owed pass is to leave undone for it. The
+// selection leaves it out (StaleDocumentsStatement). The mark itself does
+// not read it again (StaleBatchMarkStatement): a mark writes no row of the document's blocks or
+// links, so a document retired between the selection and the mark may take one, as any writer
+// that only marks may mark a retired document.
 func markStaleDocuments(ctx context.Context, database *store.Store, rule int) ([]string, error) {
 	var marked []string
 	after := "00000000-0000-0000-0000-000000000000"
@@ -56,13 +64,19 @@ func markStaleDocuments(ctx context.Context, database *store.Store, rule int) ([
 }
 
 // StaleDocumentsStatement is markStaleDocuments' selection: at most $2 documents past $1, in id
-// order, that another release indexed after this release's store last stated them and that hold
-// no mark of the marking rule $3 or a higher one. A mark of a lower rule is read as no mark
-// (refs.OwedMarkAbsent), so markStaleBatch raises it to $3.
+// order, that another release indexed after this release's store last stated them, that are not
+// retired (refs.DocumentRetired) and that hold no mark of the marking rule $3 or a higher one. A
+// mark of a lower rule is read as no mark (refs.OwedMarkAbsent), so markStaleBatch raises it to
+// $3.
+//
+// It reads the debt marks (refs.OwedMarkAbsent), so it is one of the statements that decide what
+// this build marks (docs' markingStatements). The retirement clause moves only retired documents,
+// which take no new version, out of what it selects, so the marking rule stays, with its digest
+// recorded anew (docs' markingStatementDigests).
 var StaleDocumentsStatement = `
 	select artifact_id::text from document_block_versions
 	where store_version < version and ` + refs.OwedMarkAbsent("", "$3::integer") + `
-	  and artifact_id > $1::uuid
+	  and artifact_id > $1::uuid and not ` + refs.DocumentRetired(`document_block_versions.artifact_id`) + `
 	order by artifact_id
 	limit $2
 `

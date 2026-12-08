@@ -1,4 +1,5 @@
-// Package apitest holds what tests in other packages share to call the API's routes.
+// Package apitest holds what tests in other packages share to call the API's routes, and to seed
+// by SQL a row no route writes.
 package apitest
 
 import (

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 
-import { isText } from "../../api/artifact-version";
+import { comparedTexts } from "../../api/artifact-version";
 import { api } from "../../api/client";
 import type { AskApproval } from "../../api/types";
 import { ChevronIcon, DisclosureToggle } from "../../components/DisclosureToggle";
@@ -57,10 +57,12 @@ function ApprovedChangeView({
     queryKey: ["artifact", artifactId, "version", version],
     queryFn: () => api.getArtifactVersion(artifactId, version),
   });
+  const compared = comparedTexts(before, after);
   // The cut runs once per fetched pair, not once per render: the card re-renders on every
-  // keystroke in its reason field while the diff stays open.
-  const beforeMarkdown = isText(before.data) ? before.data.markdown : undefined;
-  const afterMarkdown = isText(after.data) ? after.data.markdown : undefined;
+  // keystroke in its reason field while the diff stays open. It is keyed by the two texts, never
+  // by the object `comparedTexts` answers, which is new at every render.
+  const beforeMarkdown = typeof compared === "string" ? undefined : compared.before;
+  const afterMarkdown = typeof compared === "string" ? undefined : compared.after;
   const cut = useMemo(
     () =>
       beforeMarkdown === undefined || afterMarkdown === undefined
@@ -68,7 +70,7 @@ function ApprovedChangeView({
         : { after: cutDecisionBlocks(afterMarkdown), before: cutDecisionBlocks(beforeMarkdown) },
     [afterMarkdown, beforeMarkdown]
   );
-  if (before.isError || after.isError) {
+  if (compared === "failed") {
     return (
       <p className={`text-sm ${tones.failed}`} {...marks?.pageChrome}>
         {ASK_APPROVAL_WORDS.diff_failed}

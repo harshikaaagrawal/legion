@@ -1537,7 +1537,10 @@ func TestSenderLimitCost(t *testing.T) {
 // TestSenderLimitSenders is check a-senders: the limit counts the session a secrets-broker token
 // proves, else the request's source_session, and only for a message whose source is agent or
 // absent. A message with no sender takes nothing, and so does one from Dispatch, a person (source
-// human) or Envoy itself, with a secrets-broker token or without one.
+// human) or Envoy itself, with a secrets-broker token or without one. A session's token cannot
+// publish under Dispatch's source at all: the publish route refuses source dispatch from every
+// caller, Dispatch's own principal included, unless the publish carries Dispatch's post
+// (publisherSourceRefusal), before the count is read, so the refusal takes nothing either.
 func TestSenderLimitSenders(t *testing.T) {
 	t.Parallel()
 	t.Run("a sender a secrets-broker token proves is counted and named in the field sender", func(t *testing.T) {
@@ -1589,14 +1592,19 @@ func TestSenderLimitSenders(t *testing.T) {
 					return serveLimited(t, rig.handler, rig.logs.String, brokerTokenRequest(t, rig.caller, http.MethodPost, "/v1/messages/publish", token, body))
 				}
 				// Two messages past a burst of 1, the first naming the token's session and the
-				// second no session: each answers 200, and its line names no sender.
+				// second no session: each answers 200, or 400 naming source for source dispatch,
+				// and its line names no sender.
 				for i, fields := range []map[string]any{
 					{"source": source, "source_session": bound},
 					{"source": source},
 				} {
 					what := fmt.Sprintf("the token's %s message %d", source, i+1)
 					message := publish(fields)
-					message.requireStatus(t, what, http.StatusOK)
+					if source == "dispatch" {
+						requireRefusalNaming(t, what, message.status, message.raw, http.StatusBadRequest, "source")
+					} else {
+						message.requireStatus(t, what, http.StatusOK)
+					}
 					message.requireUnnamed(t, what)
 				}
 				// The count is still full: the token's next message, with no source, takes it.
@@ -1645,7 +1653,7 @@ func TestSenderLimitSenders(t *testing.T) {
 		requireUncounted(t, "notice", notices)
 	})
 
-	for _, source := range []string{"dispatch", "envoy", "human"} {
+	for _, source := range []string{"envoy", "human"} {
 		t.Run("source "+source+" with a source_session is not counted", func(t *testing.T) {
 			rig.limit(4, 1)
 			sender := "ses_senders_" + source
@@ -1657,4 +1665,23 @@ func TestSenderLimitSenders(t *testing.T) {
 			rig.requireCount(t, sender, true)
 		})
 	}
+
+	// Dispatch's message under its own source, from its own verified principal, is a send: the
+	// publish route takes source dispatch on Dispatch's delivery of a post alone, which names no
+	// source session.
+	t.Run("source dispatch from Dispatch's own principal with a source_session is not counted", func(t *testing.T) {
+		rig.limit(4, 1)
+		useDispatchPrincipal(rig.deps, rigDispatchPrincipal)
+		const sender, target = "ses_senders_dispatch", "ses_senders_dispatch_target"
+		rig.live(t, target, nil)
+		var messages []limitedAnswer
+		for range 2 {
+			request := postJSON("/v1/messages/send", messageJSON(t, map[string]any{
+				"target_session": target, "source": "dispatch", "source_session": sender, "message": countedMessage,
+			}, nil))
+			messages = append(messages, serveLimited(t, rig.mux, rig.harness.logs.String, request.WithContext(withVerifiedPrincipal(request.Context(), rigDispatchPrincipal))))
+		}
+		requireUncounted(t, "Dispatch's message", messages)
+		rig.requireCount(t, sender, true)
+	})
 }

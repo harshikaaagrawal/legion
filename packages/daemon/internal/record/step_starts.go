@@ -61,14 +61,14 @@ type StepStart struct {
 // startStep) — which the roll forward of a rollback ends the record under where an earlier
 // release ended the run (store migration 20261117064152_step_starts_roll_forward). It clears the
 // start totals the run before kept (KeepStartTotals): the new run's end counts from its own start.
-// The new run starts with no owner-step of it told to any claim (MarkOwnerStepTold) and no
-// owner-step of it ended (MarkOwnerStepEnded). It is called in the transaction that writes the
-// start's record.
+// The new run starts with no owner-step of it told to any claim (MarkOwnerStepTold), no
+// owner-step of it ended (MarkOwnerStepEnded) and no sign-off of the place owed (MarkSignedOff).
+// It is called in the transaction that writes the start's record.
 func (s *Postgres) RaiseStepStarts(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, run func(starts int64) StepRecord) (StepRecord, error) {
 	var starts int64
 	if err := tx.QueryRow(ctx, `insert into step_starts (issue, task, kind, place, starts, agent, run) values ($1, $2, $3, $4, 1, '', 'open')
 		on conflict (issue, task, kind, place) do update set starts = step_starts.starts + 1, run = 'open', start_totals = null,
-		owner_told_launch = 0, owner_told_session = '', owner_notice_ended_at = null
+		owner_told_launch = 0, owner_told_session = '', owner_notice_ended_at = null, sign_off_generation = null, sign_off_unproved = null
 		returning starts`, issue, place.Task, place.Kind, place.Place).Scan(&starts); err != nil {
 		return StepRecord{}, fmt.Errorf("count a start of %s %s/%s/%d: %w", issue, place.Task, place.Kind, place.Place, err)
 	}
@@ -127,6 +127,76 @@ func (s *Postgres) StepStarts(ctx context.Context, tx pgx.Tx, issue string, plac
 		return StepStart{}, fmt.Errorf("read the starts of %s %s/%s/%d: %w", issue, place.Task, place.Kind, place.Place, err)
 	}
 	return start, nil
+}
+
+// MarkSignedOff writes generation as the sign-off owed on place, the acceptance's place, and ends
+// any sign-off the backfill could not prove there (TakeSignOff). A place with no row, a run no
+// start counted and no boot opened, gets one at the count 0 with its run ended, which the next
+// start counts on from as from no row.
+func (s *Postgres) MarkSignedOff(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, generation uint64) error {
+	if _, err := tx.Exec(ctx, `insert into step_starts (issue, task, kind, place, starts, agent, run, sign_off_generation)
+		values ($1, $2, $3, $4, 0, '', 'ended', $5)
+		on conflict (issue, task, kind, place) do update set sign_off_generation = excluded.sign_off_generation, sign_off_unproved = null`,
+		issue, place.Task, place.Kind, place.Place, int64(generation)); err != nil {
+		return fmt.Errorf("mark the sign-off of %s %s/%s/%d: %w", issue, place.Task, place.Kind, place.Place, err)
+	}
+	return nil
+}
+
+// SignOffTaken is what the move into merging found on the acceptance's place (TakeSignOff).
+type SignOffTaken struct {
+	// Owed is a sign-off of the move's generation: the merger's start it owes carries the mark.
+	Owed bool
+	// Unproved is the reason the records prove neither that an earlier release's sign-off of that
+	// generation was still owed nor that a move into merging used it (store migration
+	// 20261206053940_sign_off_wake), and "" for none. Such a start carries no mark.
+	Unproved string
+}
+
+// TakeSignOff clears what place holds of a sign-off and answers what it held of generation. The
+// read locks the row and the clear runs in the same statement, so two moves cannot both take it,
+// and the caller's rollback leaves it. A sign-off of another generation is cleared and answers
+// the zero SignOffTaken.
+func (s *Postgres) TakeSignOff(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, generation uint64) (SignOffTaken, error) {
+	var (
+		was      int64
+		unproved *string
+	)
+	err := tx.QueryRow(ctx, `with held as (
+			select sign_off_generation, sign_off_unproved from step_starts
+			where issue = $1 and task = $2 and kind = $3 and place = $4 and sign_off_generation is not null
+			for update),
+		taken as (
+			update step_starts set sign_off_generation = null, sign_off_unproved = null
+			where issue = $1 and task = $2 and kind = $3 and place = $4 and exists (select 1 from held))
+		select sign_off_generation, sign_off_unproved from held`,
+		issue, place.Task, place.Kind, place.Place).Scan(&was, &unproved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SignOffTaken{}, nil
+	}
+	if err != nil {
+		return SignOffTaken{}, fmt.Errorf("take the sign-off of %s %s/%s/%d: %w", issue, place.Task, place.Kind, place.Place, err)
+	}
+	switch {
+	case was != int64(generation):
+		return SignOffTaken{}, nil
+	case unproved != nil:
+		return SignOffTaken{Unproved: *unproved}, nil
+	}
+	return SignOffTaken{Owed: true}, nil
+}
+
+// UnprovedSignOffs is how many issues of project stand at their generation on a sign-off the
+// backfill could prove neither owed nor used (SignOffTaken.Unproved), and are not done: a finished
+// issue's run owes no merger start.
+func (s *Postgres) UnprovedSignOffs(ctx context.Context, tx pgx.Tx, project string) (int64, error) {
+	var count int64
+	if err := tx.QueryRow(ctx, `select count(*) from step_starts s join issues i on i.key = s.issue
+		where i.project = $1 and i.phase <> 'done' and s.sign_off_unproved is not null
+			and s.sign_off_generation = i.generation`, project).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count the unproved sign-offs of %s: %w", project, err)
+	}
+	return count, nil
 }
 
 // OwnerTold is whom the owner-step of a step's run reached (MarkOwnerStepTold): the session the
@@ -266,7 +336,7 @@ func (s *Postgres) EndStepStart(ctx context.Context, tx pgx.Tx, issue string, pl
 func (s *Postgres) OpenUncountedStep(ctx context.Context, tx pgx.Tx, issue string, place StepPlace, run func(starts int64) StepRecord) (bool, error) {
 	var starts int64
 	err := tx.QueryRow(ctx, `update step_starts set starts = starts + 1, run = 'open', start_totals = null, owner_told_launch = 0, owner_told_session = '',
-		owner_notice_ended_at = null
+		owner_notice_ended_at = null, sign_off_generation = null, sign_off_unproved = null
 		where issue = $1 and task = $2 and kind = $3 and place = $4 and run = 'uncounted'
 		returning starts`, issue, place.Task, place.Kind, place.Place).Scan(&starts)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -1,0 +1,14 @@
+kind: Fixed
+body: |-
+    The leak guard's read of what a push's destination holds, which carries the role's own GitHub
+    credential helper, no longer takes a trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+    `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`), `GIT_SSL_NO_VERIFY` or `SSLKEYLOGFILE`
+    from the caller's environment. Where `HTTPS_PROXY` or `https_proxy` names the secrets broker's
+    airlock, it also keeps no proxy variable that names the airlock and no `ALL_PROXY` or
+    `all_proxy`, whatever `GH_TOKEN` or `GITHUB_TOKEN` the caller names, as the guard's curl read
+    does for a gh directory's real token. Every other variable it kept before still reaches it. A
+    deployment whose proxy inspects TLS with a CA of its own must install that CA in the system's
+    trust store for this read too.
+time: 2026-12-08T03:03:26Z
+custom:
+    Issue: pr7886

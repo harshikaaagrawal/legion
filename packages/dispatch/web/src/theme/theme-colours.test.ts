@@ -52,6 +52,7 @@ const THEME_TOKENS: readonly TokenRow[] = [
   ["ink-muted", "slate-500", "slate-400"],
   ["ink-muted-strong", "slate-600", "slate-400"],
   ["ink-disabled", "slate-400", "slate-600"],
+  ["split-action-refused-ink", "slate-400", "slate-500"],
   ["status-pill-ink", "slate-800", "slate-200"],
   ["line", "slate-200", "slate-800"],
   ["line-strong", "slate-300", "slate-700"],
@@ -70,6 +71,9 @@ const THEME_TOKENS: readonly TokenRow[] = [
   ["badge-info", "sky-100", "sky-950"],
   ["badge-info-ink", "sky-800", "sky-300"],
   ["badge-info-raised", "sky-100", "sky-900"],
+  ["badge-info-hover", "sky-200", "sky-900"],
+  ["badge-info-outline", "sky-300", "sky-800"],
+  ["badge-info-edge", "sky-200", "sky-800"],
   ["danger", "rose-700", "rose-400"],
   ["danger-hover", "rose-900", "rose-300"],
   ["danger-hover-line", "rose-300", "rose-800"],
@@ -79,6 +83,7 @@ const THEME_TOKENS: readonly TokenRow[] = [
   ["badge-danger", "rose-100", "rose-950"],
   ["badge-danger-ink", "rose-800", "rose-300"],
   ["badge-danger-raised", "rose-100", "rose-900"],
+  ["badge-danger-hover", "rose-200", "rose-900"],
   ["diff-removed-ink", "rose-950", "rose-100"],
   ["dot-danger", "rose-500", "rose-400"],
   ["code-error", "white", "rose-950"],
@@ -122,6 +127,9 @@ const THEME_TOKENS: readonly TokenRow[] = [
   ["rail-danger", "rose-300"],
   ["rail-badge", "sky-500"],
   ["rail-needs-you", "amber-500"],
+  ["selection-bar", "neutral-900"],
+  ["selection-bar-ink", "neutral-100"],
+  ["selection-bar-key-ink", "neutral-300"],
   ["status-triage", "sky-100"],
   ["status-icebox", "sky-200"],
   ["status-backlog", "sky-300"],
@@ -258,13 +266,14 @@ const SCRIPT_READ_TOKENS: readonly TokenRow[] = [
   ["presence-6", "#4338ca"],
 ];
 
-/** The tint tokens: the translucent shadows and the scrim, fixed in both schemes, in `@theme`. */
 const TINT_TOKENS: readonly TokenRow[] = [
   ["header-shadow", "rgb(28 25 23 / 0.06)"],
   ["composer-shadow", "rgb(28 25 23 / 0.07)"],
   ["margin-shadow", "rgb(28 25 23 / 0.14)"],
   ["menu-shadow", "rgb(28 25 23 / 0.18)"],
   ["details-scrim", "rgb(28 25 23 / 0.25)"],
+  ["split-button-rule", "rgb(255 255 255 / 0.35)"],
+  ["selection-bar-tint", "rgb(255 255 255 / 0.12)"],
   ["contents-shadow", "rgb(0 0 0 / 0.2)"],
   ["sheet-shadow", "rgb(15 23 42 / 0.08)"],
 ];
@@ -460,6 +469,36 @@ const TINT_CONSUMERS: readonly (readonly [
     "details-scrim",
     "bg-details-scrim",
     classes.detailsBackdrop25,
+  ],
+  [
+    "theme/classes.ts splitButtonRule",
+    "split-button-rule",
+    "bg-split-button-rule",
+    classes.splitButtonRule,
+  ],
+  [
+    "theme/classes.ts selectionBarBg",
+    "selection-bar-tint",
+    "border-selection-bar-tint",
+    classes.selectionBarBg,
+  ],
+  [
+    "theme/classes.ts selectionBarKey",
+    "selection-bar-tint",
+    "bg-selection-bar-tint",
+    classes.selectionBarKey,
+  ],
+  [
+    "theme/classes.ts selectionBarButtonHoverBg",
+    "selection-bar-tint",
+    "hover:bg-selection-bar-tint",
+    classes.selectionBarButtonHoverBg,
+  ],
+  [
+    "theme/classes.ts selectionBarShadow",
+    "contents-shadow",
+    "var(--color-contents-shadow)",
+    classes.selectionBarShadow,
   ],
   ["features/issue-page/IssueHeader.tsx", "header-shadow", "var(--color-header-shadow)"],
   ["features/margin/Margin.tsx", "margin-shadow", "var(--color-margin-shadow)"],
@@ -1676,9 +1715,9 @@ describe("the colour tokens of the web app's classes", () => {
   });
 
   test("every THEME_COLORS token matches styles.css light and dark declarations", () => {
-    // 62 class-role tokens that switch with the scheme, 28 fixed in both.
-    expect(THEME_TOKENS.filter(([, , dark]) => dark !== undefined)).toHaveLength(62);
-    expect(THEME_TOKENS).toHaveLength(90);
+    // 67 class-role tokens that switch with the scheme, 31 fixed in both.
+    expect(THEME_TOKENS.filter(([, , dark]) => dark !== undefined)).toHaveLength(67);
+    expect(THEME_TOKENS).toHaveLength(98);
     const problems: string[] = [];
     for (const row of THEME_TOKENS) {
       const [token, light, dark = light] = row;
@@ -1739,10 +1778,10 @@ describe("the colour tokens of the web app's classes", () => {
     expect(problems).toEqual([]);
   });
 
-  test("every script-read, shadow/scrim, prose, and CSS-rule token matches styles.css light and dark declarations", () => {
+  test("every script-read, tint, prose, and CSS-rule token matches styles.css light and dark declarations", () => {
     expect(
       [SCRIPT_READ_TOKENS, TINT_TOKENS, PROSE_TOKENS, RULE_TOKENS].map(({ length }) => length)
-    ).toEqual([25, 7, 12, 18]);
+    ).toEqual([25, 9, 12, 18]);
     const problems = [
       ...SCRIPT_READ_TOKENS.flatMap(([token, light, dark]) =>
         tokenProblems(token, "@theme static", light, dark)
@@ -1789,8 +1828,8 @@ describe("the colour tokens of the web app's classes", () => {
     expect(problems).toEqual([]);
   });
 
-  test("each tint consumer draws its assigned shadow or scrim token", () => {
-    expect(TINT_CONSUMERS).toHaveLength(9);
+  test("each tint consumer draws its assigned tint token", () => {
+    expect(TINT_CONSUMERS).toHaveLength(14);
     const problems: string[] = [];
     for (const [consumer, token, mark, exportClasses] of TINT_CONSUMERS) {
       const text =

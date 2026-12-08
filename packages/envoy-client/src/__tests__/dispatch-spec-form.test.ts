@@ -134,7 +134,7 @@ function artifactBody(issue: StubIssue, artifact: StubArtifact) {
       artifact.latest === undefined || artifact.latest === 0
         ? []
         : [{ number: artifact.latest, created_at: "2026-11-16T08:00:00Z" }],
-    approval: { state: "draft", latest_version: artifact.latest ?? 0 },
+    approval: { state: "draft", latest_version: artifact.latest ?? 0, carries_version: null },
   };
 }
 
@@ -335,7 +335,7 @@ const server = Bun.serve({
               question: `Approve spec.md (version 12)? ${sent.summary}`,
               waiting_on_person: PERSON,
             },
-            approval: { state: "awaiting", latest_version: 12, version: 12 },
+            approval: { state: "awaiting", latest_version: 12, version: 12, carries_version: null },
             artifact_id: artifact[1],
             coverage: null,
             version: 12,

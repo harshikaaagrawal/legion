@@ -527,9 +527,11 @@ test.each([
     return;
   }
 
-  // The host's cursor moved older, so the press reads on without an error. Round 11's rule 2
-  // makes reading on the press's state, not the top's: the top takes the continuation as a plain
-  // page, and the press owes the read of it.
+  // The host's cursor moved older, so the press reads on without an error. Reading on is the
+  // press's state, not the top's: a press of the top reads on, whatever cursor it reads, until a
+  // page adds a turn, a read fails, the session's first record is reached, or a page gives back a
+  // cursor the press has read. So the top takes the continuation as a plain page, and the press
+  // owes the read of it.
   const next = dueTopRead(duplicates.history);
   if (next === undefined) throw new Error("expected the press to read on at the continuation");
   const continuation = { before: earlier, beforeTurnId: "t3", kind: "page", replay: 2 } as const;
@@ -1057,9 +1059,9 @@ test("an expired top still requests replay with a pending gap and accepts proof 
   expect(historyTopControl(recovered.history)).toBeUndefined();
 });
 
-// Review thread PRRT_kwDORFy7ds7AKJ8o, round 10. The host's order once U is published: u10, a20,
-// U at 20005, r1–r60 (a20's tool results), a100. The host puts U into its ring only when it
-// publishes it, after the batch, so a replay taken during the batch gave a20 and r1 side by side.
+// The host's order once U is published: u10, a20, U at 20005, r1–r60 (a20's tool results), a100.
+// The host puts U into its ring only when it publishes it, after the batch, so a replay taken
+// during the batch gives a20 and r1 side by side.
 const steeredBatch = {
   a100: turn(100_000, "a100"),
   a20: turn(20_000, "a20"),

@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  The daemon API fixtures of the state carry `settings.plan_guidance`, the path of a deployment's
+  plan guidance file, which the daemon serves only where `legion.yaml` sets the key. The schemas
+  read `settings` loosely, so the contract number does not change.
+time: 2026-11-21T21:01:42Z
+custom:
+    Issue: pr5996

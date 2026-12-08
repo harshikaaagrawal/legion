@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+    The `legion` tool's `register_plan` description names `PLAN_VERSION_STORED_FILE`, the daemon's refusal of a plan version that Dispatch serves as a stored file's bytes rather than Markdown, and says to give a version of the plan written as Markdown.
+time: 2026-12-07T09:53:15Z
+custom:
+    Issue: pr7702

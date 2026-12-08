@@ -294,14 +294,17 @@ func answerDecisionBlock(t *testing.T, handler http.Handler, askID, login string
 }
 
 // servedReview is one review as GET /api/v1/artifacts/{id}/reviews serves it, its actor kept as
-// the JSON the route wrote so two reviews' actors compare byte for byte.
+// the JSON the route wrote so two reviews' actors compare byte for byte. CarriesVersion is the
+// version of the approval the person gave that Dispatch carried to it, nil on a review that is no
+// carry.
 type servedReview struct {
-	ID      string          `json:"id"`
-	Version int             `json:"version"`
-	State   string          `json:"state"`
-	Actor   json.RawMessage `json:"actor"`
-	Reason  *string         `json:"reason"`
-	AskID   *string         `json:"ask_id"`
+	ID             string          `json:"id"`
+	Version        int             `json:"version"`
+	State          string          `json:"state"`
+	Actor          json.RawMessage `json:"actor"`
+	Reason         *string         `json:"reason"`
+	AskID          *string         `json:"ask_id"`
+	CarriesVersion *int            `json:"carries_version"`
 }
 
 // documentReviews is the document's reviews, newest first.
@@ -316,8 +319,9 @@ func documentReviews(t *testing.T, handler http.Handler, artifactID string) []se
 
 // requireReviewCarriedWith fails t unless the document's newest review is the carry of the
 // approval of version from to version: approved, in the approving actor's name byte for byte, with
-// reason and askID, and unless the document now reads approved at version, which is its latest.
-// It returns that review.
+// reason and askID, recorded as the carry of the approval the person gave (carries_version: from,
+// or, where the approval of version from is itself a carry, the version that one records), and
+// unless the document now reads approved at version, which is its latest. It returns that review.
 func requireReviewCarriedWith(t *testing.T, handler http.Handler, artifactID string, version, from int, reason string, askID *string) servedReview {
 	t.Helper()
 	reviews := documentReviews(t, handler, artifactID)
@@ -340,6 +344,13 @@ func requireReviewCarriedWith(t *testing.T, handler http.Handler, artifactID str
 	}
 	if carried.Reason == nil || *carried.Reason != reason {
 		t.Fatalf("carried review reason = %v, want %q", carried.Reason, reason)
+	}
+	carries := from
+	if approval.CarriesVersion != nil {
+		carries = *approval.CarriesVersion
+	}
+	if carried.CarriesVersion == nil || *carried.CarriesVersion != carries {
+		t.Fatalf("carried review carries_version = %s, want %d, the version of the approval the person gave", showLegionValue(carried.CarriesVersion), carries)
 	}
 	if !reflect.DeepEqual(carried.AskID, askID) {
 		t.Fatalf("carried review ask_id = %v, want %v", carried.AskID, askID)

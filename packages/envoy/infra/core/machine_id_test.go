@@ -16,6 +16,7 @@ import (
 // names replace it with a hyphen, and a dot, a wildcard or a path separator, which both names
 // escape. A refused character is never echoed unless it is a printable delimiter.
 func TestCheckMachineID(t *testing.T) {
+	t.Parallel()
 	const carry = ", which a hub's grant entries or the watchdog's files cannot carry"
 	const escape = " holds '%', which starts an escape in the listener's NATS names, so another machine id can give the same names"
 	for _, row := range []struct {
@@ -41,6 +42,7 @@ func TestCheckMachineID(t *testing.T) {
 		{name: "a dotted id whose escapes make the durable too long", id: strings.Repeat("a.", 41) + strings.Repeat("a", 83), want: "users[0].machineId makes the durable name listener-<id> 256 bytes long, over NATS's 255-byte limit for a consumer name"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			err := core.CheckMachineID("users[0].machineId", row.id)
 			if row.want == "" {
 				require.NoError(t, err)

@@ -55,8 +55,9 @@ type settlementReconciliation struct {
 	// indexedAskBlocks are the blocks this settlement indexed or found indexed, whose author the
 	// room forgets as it commits (consumeAskAuthorsLocked) and whose durable author its transaction
 	// deletes (deleteSettledAskAuthors). A copy is neither: its author is kept for the ask it opens
-	// once its source is retracted. Nor is a new block a closed issue's settlement leaves with no
-	// row: its author is kept for the ask it opens once the issue reopens (reconcileAskBlocks).
+	// once its source is retracted. Nor is a new block a closed issue's or a retired document's
+	// settlement leaves with no row: its author is kept for the ask a later settlement opens
+	// (reconcileAskBlocks).
 	indexedAskBlocks []string
 	// invalid is the reason each ask whose block settlement could not read fails the strict read
 	// for (readAskBlockStrictly), by ask id, where the block has an ask row; readable is each ask
@@ -770,6 +771,17 @@ func closeWithdrawn(ask model.Ask) bool {
 // the block of an ask the close withdrew keeps the wording a person gave it while the issue was
 // closed, the row keeps the question it was asked, and the settlement after the reopen takes the
 // block's wording into the restored ask, as it takes an open ask's.
+//
+// A retired document (artifact_retirements, RetireDocument) takes the closed issue's branch for a
+// new block: no ask opens, the block is written as unindexedAskWrite writes it, and its author is
+// recorded in tx as above. Whether the document is retired is owner.Retired, read in the statement
+// after the settlement's owner lock (lockArtifactOwner), the lock the retirement takes, so a
+// retirement either committed before that read or commits after this settlement. A retired
+// document takes no new version (retiredWriteRefusal), and its settlement writes none of its block
+// rows: settlement stores the typing its room holds and writes no version of it (commitVersion),
+// and an ask opened from that typing would write the block_refs rows of the retired document all
+// the same, its block's shaped ties (writeOpenedAskTies). Every other branch reads a retired
+// document as it reads a live one.
 func (s *Service) reconcileAskBlocks(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -850,8 +862,9 @@ func (s *Service) reconcileAskBlocks(
 	// The sources, with the durable record read above, are what the version this settlement writes
 	// reads the authors of its decisions and readings from (typedSources).
 	reconciled := settlementReconciliation{sources: credit.askSources}
-	// unindexed are the authors of the new blocks a closed issue's settlement leaves with no row,
-	// where the durable record holds none yet, recorded once the blocks are reconciled.
+	// unindexed are the authors of the new blocks a closed issue's or a retired document's
+	// settlement leaves with no row, where the durable record holds none yet, recorded once the
+	// blocks are reconciled.
 	var unindexed map[string]model.Actor
 	for _, invalid := range invalidBlocks {
 		reason := invalid.reason.Error()
@@ -928,11 +941,12 @@ func (s *Service) reconcileAskBlocks(
 			if !known {
 				continue
 			}
-			if issueClosed {
+			if issueClosed || owner.Retired {
 				// No ask on a closed issue: the block reads resolved, as the close left the
 				// issue's asks (unindexedAskWrite), and it keeps its author for the ask the
 				// reopen's settlement opens. An author the durable record holds already stays
-				// (askAuthorsStatement keeps it).
+				// (askAuthorsStatement keeps it). No ask on a retired document either: one opened
+				// here would write the retired document's block_refs rows (writeOpenedAskTies).
 				reconciled.repair(block.node, block.id, unindexedAskWrite(twoBuilds))
 				if _, stored := credit.askSources.recorded[block.id]; !stored {
 					if unindexed == nil {
@@ -1687,12 +1701,12 @@ func clearAskInvalidAttribute(node *pmdoc.Node) bool {
 	return pmdoc.AskOf(node).ClearInvalid()
 }
 
-// unindexedAskWrite is settlement's write to a readable ask block of a closed issue's document
-// that no row indexes: resolved while another build serves (resolveUnindexedAskBlock), and none
-// of the seven attributes a version can store once the fleet is one build, as the close's sweep
-// leaves such a block (unindexedAskResolution). The block reads, so it carries no `invalid`
-// either way. The one-build write is R10's and stays; the roll window's branch is
-// unindexedAskResolution's and goes with it.
+// unindexedAskWrite is settlement's write to a readable ask block of a closed issue's document,
+// or of a retired document, that no row indexes: resolved while another build serves
+// (resolveUnindexedAskBlock), and none of the seven attributes a version can store once the fleet
+// is one build, as the close's sweep leaves such a block (unindexedAskResolution). The block
+// reads, so it carries no `invalid` either way. The one-build write is R10's and stays; the roll
+// window's branch is unindexedAskResolution's and goes with it.
 func unindexedAskWrite(twoBuilds bool) func(*pmdoc.Node) bool {
 	resolve := unindexedAskResolution(twoBuilds)
 	return func(node *pmdoc.Node) bool {

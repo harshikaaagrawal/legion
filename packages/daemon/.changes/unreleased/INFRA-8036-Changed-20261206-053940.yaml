@@ -1,0 +1,38 @@
+kind: Changed
+body: |-
+    The merger's start after an architect signs off an issue now waits in the wake pacing's first
+    queue, beside a wake for a role with an Envoy message waiting and the relaunch of a role whose
+    own process died, so it is no longer started behind the whole of a restart's backlog. Before,
+    it waited in the second queue, and in busy hours a merger waited about half an hour to start.
+    Every other start keeps the queue it had: a tester's, a reviewer's, an implementer's, a
+    planner's, an architect's, and a later start of the merger in `merging`, such as one for a
+    merge forward, a CI settlement, a held merge's retry or a move back into `merging` with no new
+    sign-off. The rate does not change, and the second queue keeps one turn in four while both
+    queues hold wakes.
+
+    The daemon records the sign-off on the acceptance's step, and the first move into `merging` of
+    that run takes it, wherever the acceptance stands in the task and across a hold for children;
+    no clock decides it. The daemon stores the merger's mark on its claim, so a restart, or a pause
+    before the merger starts, keeps it in the first queue; the mark ends when the merger's session
+    is ready or takes a turn, when a later start row runs against the claim, or when the marked
+    launch fails, its issue leaves the start or the claim retires. The start a pause writes for the
+    merger's stopped launch keeps the mark only while the issue still stands in `merging` on that
+    start's entry. The line `supervise: wake ran` of a wake the first queue let out names why it
+    went ahead in `reason`: `sign-off`, `message` or `death`. A line of the second queue names no
+    reason.
+
+    Store migration `20261206053940_sign_off_wake` adds `claims.sign_off_mark_at`,
+    `claims.sign_off_mark_row`, `claims.sign_off_mark_entry`, `step_starts.sign_off_generation` and
+    `step_starts.sign_off_unproved`. It reads each sign-off an earlier release made from the store's
+    records alone: a sign-off they prove outstanding is owed, and one they prove used is not. Where
+    they prove neither, the merger's start carries no sign-off mark, so it gets no sign-off
+    priority; a waiting message or a charged death still puts it first. The daemon names that start
+    once, at Warn, after its move into `merging` commits: `workflow: the merger's start has no
+    proved sign-off priority: ...`, with the issue, its generation, the merger's claim, the reason
+    and `sinceBoot`, the count of such starts since the daemon booted. Each boot logs the count of
+    such sign-offs still standing, zero included. A new sign-off of the same run ends that state. A
+    rollback to a release before it runs the way back in that migration's header first, with every
+    daemon of the database stopped; the roll forward runs the migration again.
+time: 2026-12-06T05:39:40Z
+custom:
+    Issue: INFRA-8036

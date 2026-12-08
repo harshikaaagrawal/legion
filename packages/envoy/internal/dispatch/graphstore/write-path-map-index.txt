@@ -1,19 +1,150 @@
 # The index of the writes of the graph store: one write to a line, with the row of
 # write-path-map.md that covers it. write-path-map.md, "The index", gives the six tab-separated
-# fields (kind, file, function, write, row, quote) and the rules each field follows. It holds the
-# writes of packages graphstore, refs, docs and store, with the store's migrations.
+# fields (kind, file, function, write, row, quote), the rules each field follows and the
+# twenty-three queues whose drains write graph facts. It holds every graph write outside tests
+# across the repository and every statement, COPY, migration and trigger function giving those queues work at
+# 5f38fc74b966fd82f7a4f125c4661574a24e112e.
+call	api/artifact_removal.go	server.removeArtifact	graphstore.QueueNodes#1	W9	`removeArtifact` (`api/artifact_removal.go:87`)
+call	api/artifact_removal.go	server.removeArtifact	graphstore.Write#1	W9	`removeArtifact` (`api/artifact_removal.go:87`)
+call	api/artifact_removal.go	server.removeArtifact	graphstore.WriteState#1	W9	`removeArtifact` (`api/artifact_removal.go:87`)
+call	api/artifacts.go	server.commitArtifactVersionEvent	graphstore.QueueCaused#1	W2	`commitArtifactVersionEvent` writes `artifact.version` and the block index's caused facts (`api/artifacts.go:1786-1807`)
+call	api/artifacts.go	server.storeArtifact	graphstore.QueueCaused#1	W1	`storeArtifact` (`api/artifacts.go:819,926-929`)
+call	api/artifacts.go	server.storeArtifact	graphstore.QueueCaused#2	W1	`storeArtifact` (`api/artifacts.go:819,926-929`)
+sql	api/artifacts.go	server.storeArtifact	update artifacts#1	W1	`storeArtifact` (`api/artifacts.go:819,926-929`)
+sql	api/artifacts.go	server.storeArtifact	update artifacts#2	W1	`storeArtifact` (`api/artifacts.go:819,926-929`)
+call	api/ask_transitions.go	server.closeAskTx	graphstore.QueueCaused#1	W13	`closeAskTx` indexes answer parts/references, appends `ask.answered` and then its caused facts (`api/ask_transitions.go:624-665`)
+call	api/asks.go	server.openAsk	graphstore.QueueCaused#1	W15	`openAsk` (`api/asks.go:149`, `:204`)
+call	api/asks.go	server.openAsk	graphstore.QueueCaused#2	W15	`openAsk` (`api/asks.go:149`, `:204`)
+call	api/asks.go	server.openAsk	graphstore.QueueNodes#1	W15	`openAsk` (`api/asks.go:149`, `:204`)
+sql	api/asks.go	server.openAsk	insert into asks#1	W15	`openAsk` (`api/asks.go:149`, `:204`)
+call	api/asks.go	server.rewordAsk	graphstore.QueueCaused#1	W12	`rewordAsk` (`api/asks.go:479-500`)
+call	api/asks.go	server.rewordAsk	graphstore.QueueNodes#1	W12	`rewordAsk` (`api/asks.go:479-500`)
+call	api/broadcasts.go	server.writeBroadcast	graphstore.QueueNodes#1	W31	`sendBroadcast` (`api/broadcasts.go:163-185`) → `writeBroadcast :468`
+sql	api/broadcasts.go	server.writeBroadcast	insert into message_deliveries#1	W31	`sendBroadcast` (`api/broadcasts.go:163-185`) → `writeBroadcast :468`
+sql	api/broadcasts.go	server.writeBroadcast	insert into messages#1	W31	`sendBroadcast` (`api/broadcasts.go:163-185`) → `writeBroadcast :468`
+call	api/comment_actions.go	server.editCommentAs	graphstore.QueueCaused#1	W21	`editCommentAs` (`api/comment_actions.go:247-267`)
+call	api/comment_actions.go	server.editCommentAs	graphstore.QueueNodes#1	W21	`editCommentAs` (`api/comment_actions.go:247-267`)
+call	api/comment_create.go	queueCommentRow	graphstore.QueueNodes#1	W20	`queueCommentRow`, `api/comment_create.go:1331-1385`
+sql	api/comment_create.go	queueCommentRow	insert into comments#1	W20	`queueCommentRow`, `api/comment_create.go:1331-1385`
+call	api/comment_create.go	server.queueCommentCreated	graphstore.QueueAuthored#1	W20	`queueCommentCreated` (`api/comment_create.go:1428-1481`)
+call	api/comment_create.go	server.queueCommentCreated	graphstore.QueueCaused#1	W20	`queueCommentCreated` (`api/comment_create.go:1428-1481`)
+sql	api/comment_create.go	server.writeComment	insert into comment_deliveries#1	W20	`writeComment` (`api/comment_create.go:324-326,867-881`)
+call	api/comment_delete.go	server.deleteCommentAs	graphstore.QueueCaused#1	W8	`deleteCommentAs` (`api/comment_delete.go:39,59`)
+call	api/comment_delete.go	server.deleteCommentAs	graphstore.QueueNodes#1	W8	`deleteCommentAs` (`api/comment_delete.go:39,59`)
+sql	api/comment_delivery.go	claimedCommentDelivery.standDown	update comment_deliveries#1	W24	`claimedCommentDelivery.standDown` (`api/comment_delivery.go:486-495`
+sql	api/comment_delivery.go	openCommentDeliveryAttempt	insert into comment_deliveries#1	W24	`openCommentDeliveryAttempt`, `api/comment_delivery.go:299-316`
+call	api/comment_delivery.go	queueAnsweredDelivery	graphstore.QueueSessionRecorded#1	W23	`queueAnsweredDelivery` (`api/comment_delivery.go:1895-1914`)
+call	api/comment_delivery.go	queueAnsweredDelivery	graphstore.QueueWrite#1	W23	`queueAnsweredDelivery` (`api/comment_delivery.go:1895-1914`)
+call	api/comment_delivery.go	server.answerCommentDelivery	graphstore.QueueAuthored#1	W23	`answerCommentDelivery` (`api/comment_delivery.go:1473-1493`)
+call	api/comment_delivery.go	server.answerCommentDelivery	graphstore.QueueCaused#1	W23	`answerCommentDelivery` (`api/comment_delivery.go:1473-1493`)
+call	api/comment_delivery.go	server.answerCommentDelivery	graphstore.QueueNodes#1	W23	`answerCommentDelivery` (`api/comment_delivery.go:1473-1493`)
+sql	api/comment_delivery.go	server.answerCommentDelivery	insert into comments#1	W23	`answerCommentDelivery` (`api/comment_delivery.go:1473-1493`)
+sql	api/comment_delivery.go	server.answerCommentDelivery	update comment_deliveries#1	W23	`answerCommentDelivery` (`api/comment_delivery.go:1473-1493`)
+sql	api/comment_delivery.go	server.awaitMentionRoleHolder	update comment_deliveries#1	W24	`server.awaitMentionRoleHolder` (`api/comment_delivery.go:979-1003`
+call	api/comment_delivery.go	server.completeCommentDelivery	graphstore.QueueReached#1	W76	`completeCommentDelivery` (`api/comment_delivery.go:523`, update `:537`, graph `QueueReached :572`)
+sql	api/comment_delivery.go	server.completeCommentDelivery	update comment_deliveries#1	W76	`completeCommentDelivery` (`api/comment_delivery.go:523`, update `:537`, graph `QueueReached :572`)
+sql	api/comment_mention_claims.go	server.releaseMentionClaims	update comment_deliveries#1	W76	`server.releaseMentionClaims` (`api/comment_mention_claims.go:322-332`
+call	api/decisions.go	server.keepDecisionNode	graphstore.QueueCaused#1	W19	`keepDecisionNode` (`api/decisions.go:372-446`)
+call	api/decisions.go	server.keepDecisionNode	graphstore.QueueNodes#1	W19	`keepDecisionNode` (`api/decisions.go:372-446`)
+call	api/going.go	appendGoingEvent	graphstore.QueueFrameTuple#1	W117	`appendGoingEvent` / `endGoingRun` (`api/going.go:266,388`)
+call	api/going.go	goRunGone	graphstore.WriteState#1	W120	`goRunGone` (`api/going.go:632-633,745-758,820-863`)
+call	api/going.go	lockGoingRun	graphstore.WriteRun#1	W117	`lockGoingRun` (`api/going.go:358-375`)
+call	api/going.go	server.recordGoingRequest	graphstore.Write#1	W116	`recordGoingRequest` (`api/going.go:133-161`)
+sql	api/going.go	server.recordGoingRequest	insert into going_requests#1	W116	`recordGoingRequest` (`api/going.go:133-161`)
+call	api/issue_ask_lifecycle.go	server.recordRestoredAsksTx	graphstore.QueueCaused#1	W71	`recordRestoredAsksTx :330`, `api/issue_ask_lifecycle.go:357`
+call	api/issue_ask_lifecycle.go	server.recordRestoredAsksTx	graphstore.QueueCaused#2	W71	`recordRestoredAsksTx :330`, `api/issue_ask_lifecycle.go:357`
+call	api/issue_ask_lifecycle.go	server.recordWithdrawnAsksTx	graphstore.QueueCaused#1	W71	`recordWithdrawnAsksTx :304`, `api/issue_ask_lifecycle.go:159`
+call	api/issue_create.go	server.createIssueFrom	graphstore.QueueCaused#1	W11	`createIssueFrom` (`api/issue_create.go:90`)
+call	api/issue_create.go	server.createIssueFrom	graphstore.QueueCaused#2	W11	`createIssueFrom` (`api/issue_create.go:90`)
+call	api/issue_create.go	server.createIssueFrom	graphstore.QueueNodes#1	W11	`createIssueFrom` (`api/issue_create.go:90`)
+sql	api/issue_create.go	server.createIssueFrom	insert into artifacts#1	W11	`createIssueFrom` (`api/issue_create.go:90`)
+sql	api/issue_create.go	server.createIssueFrom	insert into issues#1	W11	`createIssueFrom` (`api/issue_create.go:90`)
+call	api/issue_patch.go	server.writeIssue	graphstore.QueueCaused#1	W34	`writeIssue` (`api/issue_patch.go:74-99,237`)
+call	api/issue_patch.go	server.writeIssue	graphstore.QueueNodes#1	W34	`writeIssue` (`api/issue_patch.go:74-99,237`)
+sql	api/issue_patch.go	server.writeIssue	update issues#1	W34	`writeIssue` (`api/issue_patch.go:74-99,237`)
+sql	api/issue_patch.go	server.writeIssue	update issues#2	W34	`writeIssue` (`api/issue_patch.go:74-99,237`)
+call	api/message_corrections.go	server.deleteMessageAs	graphstore.QueueCaused#1	W27	`deleteMessageAs` (`api/message_corrections.go:106-128`, `:213-239`)
+call	api/message_corrections.go	server.deleteMessageAs	graphstore.QueueNodes#1	W27	`deleteMessageAs` (`api/message_corrections.go:106-128`, `:213-239`)
+call	api/message_corrections.go	server.editMessageAs	graphstore.QueueCaused#1	W27	`editMessageAs` and `deleteMessage` / `deleteMessageAs` (`api/message_corrections.go:106-128`, `:213-239`)
+call	api/message_corrections.go	server.editMessageAs	graphstore.QueueNodes#1	W27	`editMessageAs` and `deleteMessage` / `deleteMessageAs` (`api/message_corrections.go:106-128`, `:213-239`)
+call	api/message_delivery.go	server.completeMessageDelivery	graphstore.QueueReached#1	W30	`completeMessageDelivery` (`api/message_delivery.go:797-830`)
+sql	api/message_delivery.go	server.insertMessageDeliveryAttempt	insert into message_deliveries#1	W30	`server.insertMessageDeliveryAttempt` (`api/message_delivery.go:756-776`
+call	api/message_delivery.go	server.insertSessionReply	graphstore.QueueNodes#1	W28	`answerMessageDelivery` (`api/message_delivery.go:1144-1166`) → `insertSessionReply :1486`
+sql	api/message_delivery.go	server.insertSessionReply	insert into messages#1	W28	`answerMessageDelivery` (`api/message_delivery.go:1144-1166`) → `insertSessionReply :1486`
+sql	api/message_delivery.go	server.releaseMessageDeliveryClaim	update message_deliveries#1	W30	`server.releaseMessageDeliveryClaim` (`api/message_delivery.go:1092-1117`
+call	api/messages.go	server.createStoredMessage	graphstore.QueueCaused#1	W25	`postIssueMessage` (`api/messages.go:73-92`) → `createStoredMessage :418`
+call	api/messages.go	server.createStoredMessage	graphstore.QueueNodes#1	W25	`postIssueMessage` (`api/messages.go:73-92`) → `createStoredMessage :418`
+sql	api/messages.go	server.createStoredMessage	insert into message_deliveries#1	W25	`postIssueMessage` (`api/messages.go:73-92`) → `createStoredMessage :418`
+sql	api/messages.go	server.createStoredMessage	insert into messages#1	W25	`postIssueMessage` (`api/messages.go:73-92`) → `createStoredMessage :418`
+call	api/reasoning_write.go	writeNodeState	graphstore.WriteState#1	W113	`writeNodeState` (`api/reasoning_write.go:511-539`)
+call	api/reasoning_write.go	writeReasoningNodes	graphstore.Write#1	W108	`writeReasoningNodes` (`api/reasoning_write.go:181-269`)
+call	api/reasoning_write.go	writeReasoningPointer	graphstore.Retarget#1	W112	`writeReasoningPointer` (`api/reasoning_write.go:409-444`)
+call	api/reasoning_write.go	writeReasoningPointer	graphstore.Write#1	W112	`writeReasoningPointer` (`api/reasoning_write.go:409-444`)
+call	api/reasoning_write.go	writeReasoningPointer	graphstore.Write#2	W112	`writeReasoningPointer` (`api/reasoning_write.go:409-444`)
+sql	api/request_keys.go	requestKeyRecoveryUpdate	update request_keys#1	W141	`requestKeyRecoveryUpdate` (`api/request_keys.go:1819-1822`
+sql	api/request_keys.go	server.releaseRequestKey	update request_keys#1	W141	`server.releaseRequestKey` (`api/request_keys.go:1699-1714`
+call	api/reviews.go	server.openApprovalAsk	graphstore.QueueCaused#1	W16	`openApprovalAsk` (`api/reviews.go:685,963`)
+call	api/reviews.go	server.openApprovalAsk	graphstore.QueueNodes#1	W16	`openApprovalAsk` (`api/reviews.go:685,963`)
+sql	api/reviews.go	server.openApprovalAsk	insert into asks#1	W16	`openApprovalAsk` (`api/reviews.go:685,963`)
+call	api/reviews.go	server.renewApprovalAsk	graphstore.QueueCaused#1	W48	`renewApprovalAsk` (`api/reviews.go:1098`)
+call	api/server.go	server.appendCausingEvent	graphstore.QueueCaused#1	W47	`appendCausingEvent` (`api/server.go:2927-2936`)
+call	asks/followers.go	CatchUpFollower	graphstore.Write#1	W58	`asks.CatchUpFollower` (`:371`; `asks/followers.go:355`)
+call	asks/followers.go	CatchUpFollower	graphstore.Write#2	W58	`asks.CatchUpFollower` (`:371`; `asks/followers.go:355`)
+sql	asks/followers.go	CatchUpFollower	update ask_followers#1	W58	`asks.CatchUpFollower` (`:371`; `asks/followers.go:355`)
+call	asks/followers.go	Follow	graphstore.Write#1	W45	Applied in direct `Follow`, queued planned follow and marked `Unfollow` (`asks/followers.go:86-91,317-322,340-355`)
+call	asks/followers.go	PlannedFollow.Queue	graphstore.QueueWrite#1	W45	`PlannedFollow.Queue` (`asks/followers.go:299-322`)
+call	asks/followers.go	queueFollow	graphstore.WriteArms#1	W45	`queueFollow` (`asks/followers.go:135-167`)
+call	asks/followers.go	queueFollow	graphstore.WriteArmsUncaused#1	W45	`queueFollow` (`asks/followers.go:135-167`)
+sql	asks/followers.go	queueFollow	insert into ask_followers#1	W45	`queueFollow` (`asks/followers.go:135-167`)
+call	asks/invalid.go	PlanInvalidReasons	graphstore.QueueWrite#1	W5	`PlanInvalidReasons` (`asks/invalid.go:28-83`, `graphstore.QueueWrite :81`)
+call	asks/settle.go	Settled.Queue	graphstore.QueueCaused#1	W13	`Settled.Queue` (`asks/settle.go:277-285`)
+call	asks/settle.go	Settled.Queue	graphstore.QueueNodes#1	W13	`Settled.Queue` (`asks/settle.go:277-285`)
+sql	asks/settle.go	Settled.Queue	update asks#1	W13	`Settled.Queue` (`asks/settle.go:277-285`)
+sql	delivery/deliveryseed/deliveryseed.go	seeding.writeIssues	insert into issues#1	W139	`seeding.writeIssues` (`delivery/deliveryseed/deliveryseed.go:737-764`
 call	docs/approval_carry.go	answerApprovalAsk	graphstore.QueueCaused#1	W131	`answerApprovalAsk` (`docs/approval_carry.go:866-940`)
 call	docs/ask_blocks.go	createAskBlock	graphstore.QueueNodes#1	W5	`createAskBlock` (`docs/ask_blocks.go:1541-1548`)
+sql	docs/ask_blocks.go	createAskBlock	insert into asks#1	W5	`createAskBlock` (`docs/ask_blocks.go:1541-1548`)
 call	docs/ask_blocks.go	settlementReconciliation.claimCopies	graphstore.WriteArms#1	W130	`settlementReconciliation.claimCopies` (`docs/ask_blocks.go:257-343`)
 call	docs/ask_blocks.go	settlementReconciliation.planRemovalRetractions	graphstore.QueueWrite#1	W63	planRemovalRetractions retracts removed_by on asks whose blocks are readable again (`docs/ask_blocks.go:353-391`)
 call	docs/block_index.go	Service.indexOwedDocument	graphstore.QueueCaused#1	W39	also reached by `indexOwedDocument` (`docs/block_index.go:1126`)
+sql	docs/block_index.go	oweDocumentIndexStatement	insert into document_block_versions#1	W39	`oweDocumentIndexStatement` (`docs/block_index.go:1003-1009`)
+sql	docs/block_index_roll.go	Service.readEventsAfterCursor	insert into block_index_event_cursors#1	W73	`readEventsAfterCursor` (`docs/block_index_roll.go:220`, called `docs/block_index.go:306`)
+sql	docs/block_index_roll.go	Service.startAgainFromTheFirstEvent	update block_index_event_cursors#1	W73	`startAgainFromTheFirstEvent`, `docs/block_index_roll.go:461-473`
+sql	docs/block_index_roll.go	markVersionedDocuments	update document_block_versions#1	W73	`block_index_event_cursors` (`docs/block_index_roll.go:301-310`); store marks on `document_block_versions` of every document the events name (`markVersionedDocuments :115`, queued `:319`)
+sql	docs/decision_restore.go	issueRestore.moveRows	update asks#1	W59	`moveRows`, `docs/decision_restore.go:706`
 call	docs/decision_restore.go	issueRestore.writeFacts	graphstore.WriteArms#1	W59	event `artifact.version` (`docs/decision_restore.go:742`); `refs.Stamp` (`:749`); the block-index facts, caused under that event (`:752`). Also `graph_nodes`/`graph_tuples` for `moved_to`, `removed_by` of declined asks, ask claims and converted Keeps (`writeFacts :809`, `graphstore.WriteArms :893`)
 call	docs/decision_restore.go	issueRestore.writeVersion	graphstore.Caused#1	W59	a rollback edit settled first at `docs/decision_restore.go:566-571`; `writeVersion :727-756`
 call	docs/new_document.go	QueueNewArtifact	graphstore.QueueNodes#1	W1	New artifact node and row through `docs.QueueNewArtifact` (`docs/new_document.go:113-185`)
+sql	docs/new_document.go	QueueNewArtifact	insert into artifacts#1	W1	New artifact node and row through `docs.QueueNewArtifact` (`docs/new_document.go:113-185`)
+sql	docs/pending_authors.go	settlementPendingStatement	insert into doc_settlements_pending#1	W4	`settlementPendingStatement` (`docs/pending_authors.go:588-613`)
 call	docs/removed_by.go	queueRemovals	graphstore.QueueNodes#1	W63	or `queueRemovals` does for an unrendered version (`docs/removed_by.go:206-218`
 call	docs/retire.go	retireDocument	graphstore.Caused#1	W60	`docs.RetireDocument` (`docs/retire.go:123`) → `retireDocument` (`:129`)
+sql	docs/retire.go	retireDocument	update artifacts#1	W60	`docs.RetireDocument` (`docs/retire.go:123`) → `retireDocument` (`:129`)
 call	docs/retire.go	writeRetiredNode	graphstore.QueueNodes#1	W60	`writeRetiredNode` (`docs/retire.go:161,321-346`)
 call	docs/settlement.go	settlement.appendEvents	graphstore.QueueCaused#1	W5	`appendEvents`, `docs/settlement.go:724-741`
+sql	events/broker.go	Broker.QueueAppendWithLogins	insert into events#1	W107	`Broker.QueueAppendWithLogins` (`events/broker.go:185-307`
+sql	graphcensus/backfill.go	recordBackfillHorizon	insert into graph_backfill_horizon#1	W50	`recordBackfillHorizon` (`graphcensus/backfill.go:284-301`, `insert into graph_backfill_horizon`)
+call	graphcensus/backfill.go	writeEndedPreventions	graphstore.Write#1	W50	`writeEndedPreventions` (`graphcensus/backfill.go:652-676`)
+call	graphcensus/backfill.go	writeGoneRun	graphstore.WriteState#1	W50	`writeGoneRun` (`graphcensus/backfill.go:554-582`)
+call	graphcensus/backfill.go	writeOwedRun	graphstore.WriteRun#1	W50	`writeOwedRun` (`graphcensus/backfill.go:409-422`)
+call	graphcensus/backfill.go	writeRunFrames	graphstore.Write#1	W50	`writeRunFrames` (`graphcensus/backfill.go:475-509`)
+call	graphcensus/backfill.go	writeRunFrames	graphstore.WriteRun#1	W50	`writeRunFrames` (`graphcensus/backfill.go:475-509`)
+call	graphcensus/backfill_asks.go	writeAskBatch	graphstore.Write#1	W57	`graphcensus/backfill_asks.go:140`, batch `writeAskBatch :177`
+sql	graphcensus/backfill_asks.go	writeAskBatch	update asks#1	W57	`graphcensus/backfill_asks.go:140`, batch `writeAskBatch :177`
+call	graphcensus/backfill_asks.go	writeAskFollowerBatch	graphstore.Write#1	W57	`graphcensus/backfill_asks.go:140`, batch `writeAskBatch :177`) and `backfillAskFollowers` (`:318`, batch `writeAskFollowerBatch :353`
+sql	graphcensus/backfill_asks.go	writeAskFollowerBatch	update ask_followers#1	W57	`graphcensus/backfill_asks.go:140`, batch `writeAskBatch :177`) and `backfillAskFollowers` (`:318`, batch `writeAskFollowerBatch :353`
+call	graphcensus/backfill_block_refs.go	writeBlockRefBatch	graphstore.Write#1	W50	`writeBlockRefBatch` (`graphcensus/backfill_block_refs.go:162-211`)
+sql	graphcensus/backfill_blocks.go	BlockBatchMarkStatement	update document_block_versions#1	W50	`BlockBatchMarkStatement` (`graphcensus/backfill_blocks.go:276-280`, updating `document_block_versions.store_owed_at`)
+call	graphcensus/backfill_blocks.go	writeBlockBatch	graphstore.Write#1	W50	`writeBlockBatch` (`graphcensus/backfill_blocks.go:207-268`)
+sql	graphcensus/backfill_marks.go	StaleBatchMarkStatement	update document_block_versions#1	W50	`StaleBatchMarkStatement` (`graphcensus/backfill_marks.go:102-107`, updating `document_block_versions.store_owed_at`)
+call	graphcensus/backfill_roles.go	writeRoleBatch	graphstore.WriteArms#1	W50	`writeRoleBatch` (`graphcensus/backfill_roles.go:99-124`)
+call	graphcensus/backfill_sessions.go	writeSessionBatch	graphstore.WriteArms#1	W50	`writeSessionBatch` (`graphcensus/backfill_sessions.go:92-105`)
+call	graphcensus/orphans.go	StateOrphanedGone	graphstore.Caused#1	W46	`StateOrphanedGone` (`graphcensus/orphans.go:81`)
+call	graphcensus/orphans.go	StateOrphanedGone	graphstore.QueueNodes#1	W46	`StateOrphanedGone` (`graphcensus/orphans.go:81`)
+call	graphcensus/orphans.go	StateStaleLensesGone	graphstore.WriteState#1	W46	`StateStaleLensesGone` (`graphcensus/orphans.go:217-257`)
+call	graphcensus/projects_backfill.go	writeObjectBatch	graphstore.Caused#1	W50	`writeObjectBatch` (`graphcensus/projects_backfill.go:565-646`)
+call	graphcensus/projects_backfill.go	writeObjectBatch	graphstore.QueueNodes#1	W50	`writeObjectBatch` (`graphcensus/projects_backfill.go:565-646`)
+call	graphcensus/projects_backfill.go	writeScopeBatch	graphstore.FillScopes#1	W50	`writeScopeBatch` (`graphcensus/projects_backfill.go:814-832`)
 sql	graphstore/append.go	queueAppendStatement	insert into graph_tuples#1	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
 sql	graphstore/append.go	queueAppendStatement	insert into graph_tuples#2	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
 sql	graphstore/append.go	queueAppendStatement	update graph_nodes#1	W132	`queueAppendStatement` (`graphstore/append.go:199-286`)
@@ -42,18 +173,75 @@ call	graphstore/write.go	WriteState	Write#1	W132	`WriteState` (`graphstore/write
 sql	graphstore/write.go	nodeMove, keptCauseNodeMove	insert into graph_tuples#1	W132	`nodeMove, keptCauseNodeMove` (`graphstore/write.go:721-794`)
 sql	graphstore/write.go	nodeMove, keptCauseNodeMove	update graph_nodes#1	W132	`nodeMove, keptCauseNodeMove` (`graphstore/write.go:721-794`)
 sql	graphstore/write.go	queueNodes	insert into graph_nodes#1	W132	`queueNodes` (`graphstore/write.go:580-719`)
+copy	legion/legionbench/infra.go	copyEvents	copy into events#1	W139	`copyEvents` (`legion/legionbench/infra.go:520-523`
+copy	legion/legionbench/infra.go	copyIssues	copy into issues#1	W139	`copyIssues` (`legion/legionbench/infra.go:416-447`
+sql	legion/legiontest/legiontest.go	insertEvents	insert into events#1	W138	`insertEvents` (`legion/legiontest/legiontest.go:1496-1515`
+sql	legion/legiontest/legiontest.go	seeding.write	insert into issues#1	W138	`seeding.write` (`legion/legiontest/legiontest.go:1373-1472`
+sql	mergewindow/mergewindowtest/harness.go	Harness.Issue	insert into issues#1	W138	`Harness.Issue` (`mergewindow/mergewindowtest/harness.go:507-518`
+sql	outbox/mentions.go	fallbackRecordWrites	update comment_fallback_copies#1	W76	`fallbackRecordWrites` (`outbox/mentions.go:1883-1901`
+sql	outbox/mentions.go	mentionComment.holdFallbackCopy	insert into comment_fallback_copies#1	W76	`mentionComment.holdFallbackCopy` (`outbox/mentions.go:1073-1085`
+call	outbox/mentions.go	recordFallbackCopies	graphstore.WriteArms#1	W44	`recordFallbackCopies` (`outbox/mentions.go:1937-2002`, `graphstore.WriteArms :1968`)
+call	outbox/publisher.go	recordBatch	graphstore.WriteArms#1	W44	`recordBatch` (`outbox/publisher.go:951-1080`, `graphstore.WriteArms :1007`)
+sql	outbox/role_expiry.go	expiryRecordQuery	update outbox_role_copy_expiries#1	W75	`expiryRecordQuery` (`outbox/role_expiry.go:492-512`
+sql	outbox/role_expiry_notices.go	recordExpiry	insert into outbox_role_copy_expiries#1	W75	`recordExpiry` (`outbox/role_expiry_notices.go:368-401`, `insert into outbox_role_copy_expiries`)
+sql	outbox/role_undelivered_notes.go	noteUndelivered	insert into outbox_role_undelivered_notes#1	W75	`noteUndelivered` (`outbox/role_undelivered_notes.go:58-97`, `insert into outbox_role_undelivered_notes`)
+copy	packages/envoy/cmd/dispatch-seed/write_core.go	seedRun.writeIssues	copy into issues#1	W49	`writeIssues` (`packages/envoy/cmd/dispatch-seed/write_core.go:124`)
+call	packages/envoy/cmd/dispatch-seed/write_core.go	seedRun.writeIssues	graphstore.Write#1	W49	`writeIssues` (`packages/envoy/cmd/dispatch-seed/write_core.go:124`)
+copy	packages/envoy/cmd/dispatch-seed/write_deliveries.go	seedRun.writeDeliveries	copy into events#1	W106	`writeDeliveries` (`packages/envoy/cmd/dispatch-seed/write_deliveries.go:275`)
+call	packages/envoy/cmd/dispatch-seed/write_docs.go	seedRun.writeDocument	graphstore.Caused#1	W49	`writeDocument` (`packages/envoy/cmd/dispatch-seed/write_docs.go:22,39`)
+call	packages/envoy/cmd/dispatch-seed/write_docs.go	seedRun.writeDocument	graphstore.Write#1	W49	`writeDocument` (`packages/envoy/cmd/dispatch-seed/write_docs.go:22,39`)
+sql	packages/envoy/cmd/dispatch-seed/write_docs.go	seedRun.writeDocument	insert into artifacts#1	W49	`writeDocument` (`packages/envoy/cmd/dispatch-seed/write_docs.go:22,39`)
+copy	packages/envoy/cmd/dispatch-seed/write_events.go	seedRun.writeEvents	copy into events#1	W49	`seedRun.writeEvents` (`packages/envoy/cmd/dispatch-seed/write_events.go:520-571`
+copy	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeAsks	copy into ask_followers#1	W49	`writeAsks` (`packages/envoy/cmd/dispatch-seed/write_items.go:60`)
+copy	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeAsks	copy into events#1	W49	`writeAsks` (`packages/envoy/cmd/dispatch-seed/write_items.go:60`)
+call	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeAsks	graphstore.Write#1	W49	`writeAsks` (`packages/envoy/cmd/dispatch-seed/write_items.go:60`)
+sql	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeAsks	insert into asks#1	W49	`writeAsks` (`packages/envoy/cmd/dispatch-seed/write_items.go:60`)
+call	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeComments	graphstore.Write#1	W49	`writeComments` / `writeMessages` (`packages/envoy/cmd/dispatch-seed/write_items.go:46,340,531`)
+sql	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeComments	insert into comments#1	W49	`writeComments` / `writeMessages` (`packages/envoy/cmd/dispatch-seed/write_items.go:46,340,531`)
+call	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeMessages	graphstore.Write#1	W49	`writeMessages` (`packages/envoy/cmd/dispatch-seed/write_items.go:46,340,531`)
+sql	packages/envoy/cmd/dispatch-seed/write_items.go	seedRun.writeMessages	insert into messages#1	W49	`writeMessages` (`packages/envoy/cmd/dispatch-seed/write_items.go:46,340,531`)
+call	packages/envoy/cmd/dispatch-seed/write_items.go	writeFollowerNodes	graphstore.Write#1	W49	`writeAsks` (`packages/envoy/cmd/dispatch-seed/write_items.go:60`) with `askStoreWrite` (`:326`) and `writeFollowerNodes` (`:429`)
 call	refs/blocks.go	BlockIndexing.Queue	graphstore.QueueNodes#1	W128	`BlockIndexing.Queue` (`refs/blocks.go:806-877`)
 call	refs/blocks.go	BlockIndexing.Queue	graphstore.QueueNodes#2	W128	`BlockIndexing.Queue` (`refs/blocks.go:806-877`)
+sql	refs/blocks.go	BlockIndexing.Queue	insert into document_blocks#1	W128	`BlockIndexing.Queue` (`refs/blocks.go:806-877`)
 call	refs/comment_nodes.go	CommentWrite.Queue	graphstore.QueueWrite#1	W129	`CommentWrite.Queue` (`refs/comment_nodes.go:162-173`)
+sql	refs/comment_nodes.go	CommentWrite.Queue	update comments#1	W129	`CommentWrite.Queue` (`refs/comment_nodes.go:162-173`)
 call	refs/decision_nodes.go	DecisionIndexing.Queue	graphstore.QueueNodes#1	W62	`refs.PlanDecisionNodes` (`refs/decision_nodes.go:485`) → `DecisionIndexing.Queue` (`:593`
+sql	refs/rebuild.go	RebuildMarkStatement	insert into document_block_versions#1	W52	`RebuildMarkStatement` (`refs/rebuild.go:169-175`)
+migration	store/migrations/0009_project_artifacts.up.sql	-	-	W140	`store/migrations/0009_project_artifacts.up.sql:23`
+migration	store/migrations/0029_ask_followers.up.sql	-	-	W140	`store/migrations/0029_ask_followers.up.sql:12-23`
+migration	store/migrations/0035_drop_action_asks.up.sql	-	-	W140	`store/migrations/0035_drop_action_asks.up.sql:6`
+migration	store/migrations/0121_block_graph.up.sql	-	-	W54	`store/migrations/0121_block_graph.up.sql:55`
+trigger	store/migrations/0122_artifact_versions_block_index_trigger.up.sql	document_block_versions_owe	insert into document_block_versions#1	W87	`store/migrations/0122_artifact_versions_block_index_trigger.up.sql:15-16`), function `document_block_versions_owe` (`:8-11`)
+migration	store/migrations/20261102110000_artifact_document_roles.up.sql	-	-	W140	`store/migrations/20261102110000_artifact_document_roles.up.sql:32-34`
+trigger	store/migrations/20261103205037_refs_grammar_owed.up.sql	refs_grammar_owe	insert into refs_grammar_owed#1	W90	`refs_grammar_owe`, `refs_grammar_owe_version`, `refs_grammar_owe_ask_scope` (`store/migrations/20261103205037_refs_grammar_owed.up.sql:39-42`, `:50-54`, `:63-72`)
+trigger	store/migrations/20261103205037_refs_grammar_owed.up.sql	refs_grammar_owe_ask_scope	insert into refs_grammar_owed#1	W90	`refs_grammar_owe_ask_scope` (`store/migrations/20261103205037_refs_grammar_owed.up.sql:39-42`, `:50-54`, `:63-72`)
+trigger	store/migrations/20261103205037_refs_grammar_owed.up.sql	refs_grammar_owe_ask_scope	insert into refs_grammar_owed#2	W90	`refs_grammar_owe_ask_scope` (`store/migrations/20261103205037_refs_grammar_owed.up.sql:39-42`, `:50-54`, `:63-72`)
+trigger	store/migrations/20261103205037_refs_grammar_owed.up.sql	refs_grammar_owe_version	insert into refs_grammar_owed#1	W90	`refs_grammar_owe_version`, `refs_grammar_owe_ask_scope` (`store/migrations/20261103205037_refs_grammar_owed.up.sql:39-42`, `:50-54`, `:63-72`)
+migration	store/migrations/20261103205042_refs_grammar_seed.up.sql	-	-	W90	`store/migrations/20261103205042_refs_grammar_seed.up.sql:13`
+trigger	store/migrations/20261108070000_document_block_versions_windows_owed.up.sql	document_block_versions_owe	insert into document_block_versions#1	W87	`document_block_versions_owe` (`:8-11`), replaced to set `windows_owed_at` too (`store/migrations/20261108070000_document_block_versions_windows_owed.up.sql:63-66`)
 migration	store/migrations/20261109051232_graph_supertags.up.sql	-	-	W53	`store/migrations/20261109051232_graph_supertags.up.sql:239-299`
 migration	store/migrations/20261113230000_graph_supertags_check_ci_check.up.sql	-	-	W53	`store/migrations/20261113230000_graph_supertags_check_ci_check.up.sql:38-113`
 migration	store/migrations/20261115130000_graph_supertags_element_versions.up.sql	-	-	W53	`store/migrations/20261115130000_graph_supertags_element_versions.up.sql:41-57`
+trigger	store/migrations/20261117025900_refs_forms_owed.up.sql	refs_forms_owe	insert into refs_forms_owed#1	W91	`refs_forms_owe`, `refs_forms_owe_version` (`store/migrations/20261117025900_refs_forms_owed.up.sql:46-49`, `:55-58`)
+trigger	store/migrations/20261117025900_refs_forms_owed.up.sql	refs_forms_owe_version	insert into refs_forms_owed#1	W91	`refs_forms_owe_version` (`store/migrations/20261117025900_refs_forms_owed.up.sql:46-49`, `:55-58`)
+migration	store/migrations/20261117025905_refs_forms_seed.up.sql	-	-	W91	`store/migrations/20261117025905_refs_forms_seed.up.sql:17`
+trigger	store/migrations/20261117025906_refs_forms_delete_trigger.up.sql	refs_forms_owe_deleted	insert into refs_forms_owed#1	W91	`refs_forms_owe_deleted` (`store/migrations/20261117025906_refs_forms_delete_trigger.up.sql:39-47`)
+trigger	store/migrations/20261117025907_block_refs_refs_forms_delete_trigger.up.sql	refs_forms_owe_deleted_block_refs	insert into refs_forms_owed#1	W91	`refs_forms_owe_deleted_block_refs` (`store/migrations/20261117025907_block_refs_refs_forms_delete_trigger.up.sql:20-27`)
+trigger	store/migrations/20261117025908_comment_block_refs_refs_forms_delete_trigger.up.sql	refs_forms_owe_deleted_comment_block_refs	insert into refs_forms_owed#1	W91	`refs_forms_owe_deleted_comment_block_refs` (`store/migrations/20261117025908_comment_block_refs_refs_forms_delete_trigger.up.sql:13-20`)
+trigger	store/migrations/20261117025909_message_block_refs_refs_forms_delete_trigger.up.sql	refs_forms_owe_deleted_message_block_refs	insert into refs_forms_owed#1	W91	`refs_forms_owe_deleted_message_block_refs` (`store/migrations/20261117025909_message_block_refs_refs_forms_delete_trigger.up.sql:11-18`)
+trigger	store/migrations/20261117025910_ask_block_refs_refs_forms_delete_trigger.up.sql	refs_forms_owe_deleted_ask_block_refs	insert into refs_forms_owed#1	W91	`refs_forms_owe_deleted_ask_block_refs` (`store/migrations/20261117025910_ask_block_refs_refs_forms_delete_trigger.up.sql:15-22`)
 migration	store/migrations/20261122230406_interaction_source.up.sql	-	-	W121	Migration `20261122230406_interaction_source.up.sql` (`store/migrations/20261122230406_interaction_source.up.sql:33-49`)
 migration	store/migrations/20261123080000_graph_supertags_plan_task_steps.up.sql	-	-	W53	`store/migrations/20261123080000_graph_supertags_plan_task_steps.up.sql:63-118`
 migration	store/migrations/20261123174710_lens_catalogue.up.sql	-	-	W122	`store/migrations/20261123174710_lens_catalogue.up.sql:67-304`
 migration	store/migrations/20261123174720_lens_catalogue_further_kinds.up.sql	-	-	W122	`store/migrations/20261123174720_lens_catalogue_further_kinds.up.sql:40-166`
 migration	store/migrations/20261125125701_graph_supertags_check_subject.up.sql	-	-	W53	`store/migrations/20261125125701_graph_supertags_check_subject.up.sql:60-130`
+trigger	store/migrations/20261126040100_refs_forms_decisions_relay_trigger.up.sql	refs_decisions_forms_relay	insert into refs_decisions_forms_owed#1	W66	`refs_decisions_forms_relay` (`store/migrations/20261126040100_refs_forms_decisions_relay_trigger.up.sql:40-56`)
+trigger	store/migrations/20261126040200_block_refs_decisions_forms_insert_trigger.up.sql	refs_decisions_forms_owe_inserted_block_refs	insert into refs_decisions_forms_owed#1	W66	`refs_decisions_forms_owe_inserted_block_refs` (`store/migrations/20261126040200_block_refs_decisions_forms_insert_trigger.up.sql:30-38`)
+trigger	store/migrations/20261126040300_comment_block_refs_decisions_forms_insert_trigger.up.sql	refs_decisions_forms_owe_inserted_comment_block_refs	insert into refs_decisions_forms_owed#1	W66	`refs_decisions_forms_owe_inserted_comment_block_refs` (`store/migrations/20261126040300_comment_block_refs_decisions_forms_insert_trigger.up.sql:12-20`)
+trigger	store/migrations/20261126040400_message_block_refs_decisions_forms_insert_trigger.up.sql	refs_decisions_forms_owe_inserted_message_block_refs	insert into refs_decisions_forms_owed#1	W66	`refs_decisions_forms_owe_inserted_message_block_refs` (`store/migrations/20261126040400_message_block_refs_decisions_forms_insert_trigger.up.sql:11-20`)
+trigger	store/migrations/20261126040500_ask_block_refs_decisions_forms_insert_trigger.up.sql	refs_decisions_forms_owe_inserted_ask_block_refs	insert into refs_decisions_forms_owed#1	W66	`refs_decisions_forms_owe_inserted_ask_block_refs` (`store/migrations/20261126040500_ask_block_refs_decisions_forms_insert_trigger.up.sql:12-20`)
+migration	store/migrations/20261126040600_refs_decisions_forms_seed.up.sql	-	-	W67	`store/migrations/20261126040600_refs_decisions_forms_seed.up.sql:33-42`
 migration	store/migrations/20261127114415_graph_supertags_plan_task_parent.up.sql	-	-	W53	`store/migrations/20261127114415_graph_supertags_plan_task_parent.up.sql:66-123`
 migration	store/migrations/20261128205540_graph_supertags_plan_task_owner.up.sql	-	-	W82	`store/migrations/20261128205540_graph_supertags_plan_task_owner.up.sql:65-122`
 migration	store/migrations/20261129030553_graph_supertags_plan_task_merges.up.sql	-	-	W82	`store/migrations/20261129030553_graph_supertags_plan_task_merges.up.sql:20-64`
@@ -61,3 +249,7 @@ migration	store/migrations/20261129151022_graph_supertags_decision_reading.up.sq
 migration	store/migrations/20261201075933_graph_supertags_plan_role.up.sql	-	-	W82	`store/migrations/20261201075933_graph_supertags_plan_role.up.sql:76-216`
 migration	store/migrations/20261201081635_graph_supertags_check_ci_repo.up.sql	-	-	W82	`store/migrations/20261201081635_graph_supertags_check_ci_repo.up.sql:88-201`
 migration	store/migrations/20261201193844_graph_supertags_version_15.up.sql	-	-	W82	`store/migrations/20261201193844_graph_supertags_version_15.up.sql:105-162`
+trigger	store/migrations/20261206140100_refs_forms_store_relay_trigger.up.sql	refs_store_forms_relay	insert into refs_store_forms_owed#1	W127	`store/migrations/20261206140100_refs_forms_store_relay_trigger.up.sql:37-56` adds function `refs_store_forms_relay()`
+sql	store/storetest/send_request_key_column.go	SendRequestKeyColumnInsert	insert into messages#1	W138	`SendRequestKeyColumnInsert` (`store/storetest/send_request_key_column.go:32-34`
+sql	textversions/textversionstest/textversionstest.go	InsertIssue	insert into artifacts#1	W138	`InsertIssue` (`textversions/textversionstest/textversionstest.go:210-234`
+sql	textversions/textversionstest/textversionstest.go	InsertIssue	insert into issues#1	W138	`InsertIssue` (`textversions/textversionstest/textversionstest.go:210-234`

@@ -1,0 +1,11 @@
+kind: Fixed
+body: |-
+  The decisions step can rebuild a document's history when its own next write would pass the
+  fixed CRDT decode cap because earlier versions left deleted items in that history. It uses
+  the upload's rebuild and refuses wherever a Dispatch process may hold a room, another build
+  serves, or a rebuild is in progress. A refusal rolls the issue's pass back and keeps it owed
+  for the next tick. The rebuild keeps every saved version, current block id, anchor mark and
+  margin record. Ordinary live writes gain no rebuild permission.
+time: 2026-12-08T05:58:23Z
+custom:
+    Issue: pr7962
