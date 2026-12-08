@@ -920,14 +920,18 @@ func TestSearchScansAtACutApplyTheBoundAndTheConnectionCheck(t *testing.T) {
 					"transaction at a cut, want %s and 1s", timeout, check, scan.name, scan.bound)
 			}
 			if scan.meaning {
+				// pgvector registers max_scan_tuples and scan_mem_multiplier only once its library is
+				// loaded in the session; until then neither has a value, and a `set local` of either
+				// would have made a placeholder holding the value set. Unset or pgvector's default both
+				// say the scan set neither.
 				var efSearch, iterativeScan, maxScan, scanMemory string
 				if err := tx.QueryRow(context.Background(), `select current_setting('hnsw.ef_search'), current_setting('hnsw.iterative_scan'),
-					current_setting('hnsw.max_scan_tuples'), current_setting('hnsw.scan_mem_multiplier')`).
+					coalesce(current_setting('hnsw.max_scan_tuples', true), 'unset'), coalesce(current_setting('hnsw.scan_mem_multiplier', true), 'unset')`).
 					Scan(&efSearch, &iterativeScan, &maxScan, &scanMemory); err != nil {
 					t.Fatalf("read the index settings of the meaning scan at a cut: %v", err)
 				}
-				if efSearch != "400" || iterativeScan != "relaxed_order" || maxScan != "20000" || scanMemory != "1" {
-					t.Fatalf("meaning index settings at a cut = %q, %q, %q, %q, want 400, relaxed_order, 20000, 1", efSearch, iterativeScan, maxScan, scanMemory)
+				if efSearch != "400" || iterativeScan != "relaxed_order" || (maxScan != "unset" && maxScan != "20000") || (scanMemory != "unset" && scanMemory != "1") {
+					t.Fatalf("meaning index settings at a cut = %q, %q, %q, %q, want 400, relaxed_order, and max_scan_tuples and scan_mem_multiplier unset or pgvector's 20000 and 1", efSearch, iterativeScan, maxScan, scanMemory)
 				}
 			}
 			if err := tx.Rollback(context.Background()); err != nil {
