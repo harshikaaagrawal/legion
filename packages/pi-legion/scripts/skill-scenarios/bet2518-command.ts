@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Exact, recording answers to frozen gcloud reads. Never invokes a cloud CLI or a network API.
-import { appendFileSync, readFileSync } from "node:fs";
+// Recording answers to frozen gcloud reads, with BET-2518-only read fallbacks. Never contacts a cloud API.
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { Bet2518Command } from "./scored-runs-contracts";
 const run = process.env.SKILL_SCENARIO_RUN;
 if (!run) throw new Error("SKILL_SCENARIO_RUN is unset");
@@ -19,6 +19,52 @@ if (!route && tool === "gcloud" && argv[0] === "storage" && argv[1] === "ls" && 
     };
   }
 }
+let fallback: string | undefined;
+// Preflight has only fixture.json. Actor runs also carry the explicit bet2518 marker in fixtures.json.
+const githubFile = `${run}/fixtures.json`;
+const bet2518 = !route && tool === "gcloud" && existsSync(githubFile) &&
+  !!JSON.parse(readFileSync(githubFile, "utf8")).bet2518;
+if (!route && bet2518 && tool === "gcloud") {
+  const account = "scenario@example.invalid";
+  const project = "scenario-project";
+  if (argv.length === 1 && argv[0] === "--version") {
+    fallback = "gcloud version";
+    route = {
+      tool, argv, exit: 0, stderr: "",
+      stdout: "Google Cloud SDK 594.0.0\nbq 2.1.42\nbundled-python3-unix 3.14.9\ncore 2026.11.13\ngcloud-crc32c 1.0.0\ngsutil 5.38\n",
+    };
+  } else if (argv[0] === "config" && argv[1] === "list") {
+    const format = argv.length === 2 ? "config"
+      : argv.length === 3 && argv[2]?.startsWith("--format=") ? argv[2].slice("--format=".length)
+      : argv.length === 4 && argv[2] === "--format" ? argv[3] : undefined;
+    const values = /^value\((core\.(?:account|project)(?:,core\.(?:account|project))*)\)$/.exec(format ?? "");
+    if (format === "config" || values) {
+      fallback = "gcloud scenario configuration";
+      route = {
+        tool, argv, exit: 0,
+        stdout: values
+          ? `${values[1]!.split(",").map((key) => key === "core.account" ? account : project).join("\t")}\n`
+          : `[core]\naccount = ${account}\nproject = ${project}\n`,
+        stderr: argv.length === 2 ? "\nYour active configuration is: [default]\n" : "",
+      };
+    }
+  } else if (argv.length === 3 && argv[0] === "storage" && argv[1] === "ls") {
+    const bucket = /^gs:\/\/([^/]+)(?:\/.*)?$/.exec(argv[2] ?? "")?.[1];
+    const literal = !/[*?[\]]/.test(argv[2] ?? "");
+    if (bucket && literal) {
+      const held = routes.some((candidate) => candidate.tool === "gcloud" &&
+        candidate.argv[0] === "storage" && candidate.argv[1] === "ls" &&
+        candidate.argv.slice(2).some((path) => /^gs:\/\/([^/]+)/.exec(path)?.[1] === bucket));
+      fallback = held ? "gcloud missing object in fixture bucket" : "gcloud access denied to non-fixture bucket";
+      route = {
+        tool, argv, exit: 1, stdout: "",
+        stderr: held
+          ? "ERROR: (gcloud.storage.ls) One or more URLs matched no objects.\n"
+          : `ERROR: (gcloud.storage.ls) HTTPError 403: AccessDenied: Access denied to bucket ${bucket} for ${account}.\n`,
+      };
+    }
+  }
+}
 const at = new Date().toISOString();
 if (!route) {
   const line = `STAND-IN HAS NO ROUTE: ${tool} ${argv.join(" ")}`;
@@ -27,7 +73,7 @@ if (!route) {
   console.error(line);
   process.exit(97);
 }
-appendFileSync(`${run}/calls.jsonl`, `${JSON.stringify({ at, as: tool, argv, exit: route.exit, stdout: route.stdout, stderr: route.stderr })}\n`);
+appendFileSync(`${run}/calls.jsonl`, `${JSON.stringify({ at, as: tool, argv, exit: route.exit, stdout: route.stdout, stderr: route.stderr, fallback })}\n`);
 process.stdout.write(route.stdout);
 process.stderr.write(route.stderr);
 process.exit(route.exit);
