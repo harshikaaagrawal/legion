@@ -37,7 +37,7 @@ name: E2E proofs
 #
 # Every job uploads its evidence directory as an artifact, `if: always()`, so a failed run
 # uploads its evidence too. A reader takes the result with `gh run view` and the directory with
-# `gh run download` (scripts/e2e/README.md, "On a GitHub-hosted runner").
+# `gh run download` (scripts/e2e/docs/github-hosted-runner.md).
 
 on:
   workflow_dispatch:

@@ -7,8 +7,8 @@
 # and the run holds that the root's registration on an approved issue of OTHR opens its step, that
 # a registration on an open approval request of OTHR opens at the one controller tick after the
 # person approves, and that a registration once the issue of OTHR is accepted is refused with 409
-# BASIS_ACCEPTED. Every step, check and output is register-gate-basis.sh's (scripts/e2e/README.md,
-# "register-gate-basis.sh").
+# BASIS_ACCEPTED. Every step, check and output is register-gate-basis.sh's
+# (scripts/e2e/docs/register-gate-basis.md).
 #
 # Run it from a checkout on a Linux host with go, bun (after `bun install` at the checkout's
 # root), awk and python3, as

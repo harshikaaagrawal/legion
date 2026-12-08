@@ -1,0 +1,1 @@
+20261114020537_claim_entry_handshake adds four columns of `claims` and touches none of the six, and the contract 146 block of [Pinning a release that drops what a running pod still uses](../kubernetes.md#pinning-a-release-that-drops-what-a-running-pod-still-uses) reverses it too, because the earlier release writes no handshake into them.

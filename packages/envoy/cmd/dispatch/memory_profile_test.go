@@ -193,17 +193,13 @@ func TestProfileTheColdEditOfTheHeaviestDocuments(t *testing.T) {
 			profile(t, memory, shape.name, artifactID)
 		})
 	}
-	for _, path := range []string{"docs/superpowers/plans/2026-09-05-dispatch-conversations.md", "scripts/e2e/README.md", "packages/envoy/README.md"} {
+	for _, path := range []string{"docs/superpowers/plans/2026-09-05-dispatch-conversations.md", "scripts/e2e/docs", "packages/envoy/README.md"} {
 		if len(only) > 0 && !only[path] {
 			continue
 		}
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
-			text, err := os.ReadFile(filepath.Join("..", "..", "..", "..", path))
-			if err != nil {
-				t.Fatal(err)
-			}
-			markdown := string(text) + "\n\nThe " + sentinelWord + " ends it.\n"
+			markdown := readRepositoryMarkdown(t, filepath.Join("..", "..", "..", "..", path)) + "\n\nThe " + sentinelWord + " ends it.\n"
 			memory := newMemoryHarness(t)
 			writer := memory.start(t)
 			upload := writer.upload(t, "json", memory.issue, markdown)
@@ -216,4 +212,50 @@ func TestProfileTheColdEditOfTheHeaviestDocuments(t *testing.T) {
 			profile(t, memory, path, upload.artifactID)
 		})
 	}
+}
+
+// readRepositoryMarkdown is the file at path, or, where path is a directory, every Markdown file
+// under it in lexical path order, each followed by a newline.
+func readRepositoryMarkdown(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	var text strings.Builder
+	var readDirectory func(string)
+	readDirectory = func(directory string) {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			path := filepath.Join(directory, entry.Name())
+			if entry.IsDir() {
+				readDirectory(path)
+				continue
+			}
+			if filepath.Ext(path) != ".md" {
+				continue
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text.Write(contents)
+			text.WriteString("\n")
+		}
+	}
+	readDirectory(path)
+	if text.Len() == 0 {
+		t.Fatalf("%s has no Markdown files", path)
+	}
+	return text.String()
 }

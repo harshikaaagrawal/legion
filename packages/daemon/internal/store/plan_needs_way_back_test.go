@@ -15,10 +15,11 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/record"
 )
 
-// planNeedsWayBackExtract is the committed copy of the way back docs/kubernetes.md gives under
+// planNeedsWayBackExtract is the committed copy of the way back
+// docs/rollbacks/sections/rolling-back-the-release-that-records-each-tasks-needs.md gives under
 // "Rolling back the release that records each task's needs". internal/textcheck's
-// TestThePlanNeedsWayBackExtractIsTheGuidesWayBackBlock holds it to the guide's block, so this
-// file reads the copy and not the guide.
+// TestThePlanNeedsWayBackExtractIsTheGuidesWayBackBlock holds it to that page's block, so this
+// file reads the copy and not the page.
 const planNeedsWayBackExtract = "plan_needs_way_back_extract.txt"
 
 // wayBackExtractFor reads the SQL below file's `#` header and fills in the project key,

@@ -45,7 +45,7 @@
 // row still queued (queuedRetroStarts). So the same file builds and runs on main beside this
 // branch's linger_end_test.go (endLinger) and its change of the Dispatch stand-in
 // (dispatch_board_test.go), which the script's negative control lays over main with it
-// (scripts/e2e/README.md, "retro-after-close.sh").
+// (scripts/e2e/docs/retro-after-close.md).
 //
 // Each step runs on its own and prints `== <step>`, then `ok <step>` or `FAIL <step> at
 // <assertion>`; a step that fails does not stop the next, and the test fails at the end if any

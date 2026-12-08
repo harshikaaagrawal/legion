@@ -17,17 +17,16 @@ import (
 
 // The way back of the release that records each step stands in the header of its roll forward,
 // 20261117064152_step_starts_roll_forward, which ships it with the migration it re-arms, and in a
-// fenced block of docs/kubernetes.md, which is where an operator reads it at a rollback.
+// fenced block on its migration page, which is where an operator reads it at a rollback.
 // internal/store's TestTheRollForwardMarksUncountedEachIssueTheEarlierReleaseMoved runs the
-// header's block; this holds the guide's block to it, byte for byte. The header is read from the
-// embedded migrations (internal/store/migrations, as the guide's migration list is), so neither
-// half reads a file of another package.
+// header's block; this holds the migration page's block to it, byte for byte. The header is read
+// from the embedded migrations (internal/store/migrations, as the migration-page checks are), so
+// neither half reads a file of another package.
 const (
-	// stepRecordsWayBackFirst opens the block in the header and in the guide.
+	// stepRecordsWayBackFirst opens the block in the header and on the migration page.
 	stepRecordsWayBackFirst = "insert into step_starts_rollback (issue, tree, witness, taken_at)"
-	// stepRecordsWayBackSection is the heading of the guide's section that gives the block, which
-	// the entry of each of the release's migrations in the guide's list of the migrations above the
-	// phase entry links.
+	// stepRecordsWayBackSection is the heading of the migration page's section that gives the
+	// block, which the entry of each migration of the release links.
 	stepRecordsWayBackSection = "Rolling back the release that records each step"
 )
 
@@ -39,9 +38,9 @@ var stepRecordsMigrations = []int{20261117000528, 20261117004117, migrations.Ste
 // block and which no other rollback's block carries.
 var stepRecordsWayBackMark = fmt.Sprintf("delete from schema_version where version = %d;", migrations.StepRecordsRollForward)
 
-// The guide's way back of the release that records each step is the block its roll forward's
-// header carries, line for line: an edit to either alone fails here, since the store's test runs
-// the header's and an operator runs the guide's.
+// The migration page's way back of the release that records each step is the block its roll
+// forward's header carries, line for line: an edit to either alone fails here, since the store's
+// test runs the header's and an operator runs the migration page's.
 func TestTheStepRecordsWayBackIsOneTextInTheRollForwardAndTheGuide(t *testing.T) {
 	name := "the header of " + migrationNames(t, migrations.StepRecordsRollForward)[0]
 	header := headersWayBack(t, migrations.StepRecordsRollForward, name)
@@ -53,28 +52,27 @@ func TestTheStepRecordsWayBackIsOneTextInTheRollForwardAndTheGuide(t *testing.T)
 		stepRecordsWayBackSection, stepRecordsWayBackMark)
 }
 
-// The guide's list of the migrations recorded above the phase entry sends an operator from each
-// migration of the release that records each step to that release's own way back: each entry links
-// the section that gives the block, which the page carries under that one heading. The list's own
-// checks hold its names alone (phase_entry_migrations_doc_test.go), so an entry that kept its name
-// and lost the link, or linked another rollback's section, and a heading renamed under its links,
-// would pass them and leave an operator who rolls back below this release with the phase entry's
-// block alone. Each is held where a reader follows it: the section on the one page that holds it
-// (sectionPage), found once so that a heading renamed is reported once, and each entry's link to
-// that page (entryLinkTo).
+// Migration entries send an operator from each migration page of the release that records each
+// step to that release's own way back: each entry links the section that gives the block, which
+// the page carries under that one heading. The migration-page checks hold their names alone
+// (phase_entry_migrations_doc_test.go), so an entry that kept its name and lost the link, or linked
+// another rollback's section, and a heading renamed under its links, would pass them and leave an
+// operator who rolls back below this release with the phase entry's block alone. Each is held
+// where a reader follows it: the section on the one page that holds it (sectionPage), found once
+// so that a heading renamed is reported once, and each entry's link to that page (entryLinkTo).
 func TestTheStepRecordsMigrationsEntriesLinkTheirWayBack(t *testing.T) {
 	pages := shippedPages(t)
 	section, err := sectionPage(pages, stepRecordsWayBackSection)
 	if err != nil {
-		t.Fatalf("%s's section %v: the entries of the release's migrations link it by its anchor, #%s, "+
-			"so the heading and those links change together", wayBackGuide, err, sectionAnchor(stepRecordsWayBackSection))
+		t.Fatalf("find the page of %q: %v", stepRecordsWayBackSection, err)
 	}
 	for _, migration := range migrationNames(t, stepRecordsMigrations...) {
+		entry := rollbackFile(migration)
+		link := pageLink(entry, section) + "#" + sectionAnchor(stepRecordsWayBackSection)
 		if err := entryLinkTo(pages, section, migration, stepRecordsWayBackSection); err != nil {
-			t.Errorf("%s's list of the migrations recorded above %s: %v: give the entry the link [%s](#%s), since "+
-				"a rollback to a release before %s takes that section's steps with the phase entry's block",
-				wayBackGuide, phaseEntryMigration, err, stepRecordsWayBackSection,
-				sectionAnchor(stepRecordsWayBackSection), migration)
+			t.Errorf("%s's migration entry: %v: link it to [%s](%s), since a rollback to a release before %s "+
+				"takes that section's steps with the phase entry's block", entry, err, stepRecordsWayBackSection, link,
+				migration)
 		}
 	}
 }

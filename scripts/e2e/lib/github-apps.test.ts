@@ -177,7 +177,7 @@ echo "defaults $default_implement_app_id $default_implement_app_secret $default_
     expect(stderr).toBe("");
     expect(code).toBe(0);
     // The review App has no default credential of its own: its key command is required and
-    // default_review_app_secret is gone. Pin the three defaults documented in scripts/e2e/README.md.
+    // default_review_app_secret is gone. Pin the three defaults documented in scripts/e2e/docs/lib/github-apps.md.
     expect(line(stdout, "defaults ")).toBe("5341240 LEGION_IMPLEMENT_APP 5341243");
     const sources = appCredentialSources(readFileSync(join(work, "github-apps.yaml"), "utf8"));
     expect(sources.implement).toEqual({

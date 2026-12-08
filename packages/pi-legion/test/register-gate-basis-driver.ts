@@ -23,7 +23,7 @@
 // The file builds the tool through `createLegionTool` alone, so it runs against the tool of
 // another checkout as well: copied into that checkout's packages/pi-legion/test/, it drives that
 // checkout's tool, which is how k8's negative control drives the tool of the commit the branch
-// starts from (scripts/e2e/README.md, "register-gate-basis.sh").
+// starts from (scripts/e2e/docs/register-gate-basis.md).
 import { daemonContract } from "@legion/contracts/daemon-contract";
 import { bearerCredential } from "@legion/envoy-client/bearer";
 import { DispatchClient } from "@legion/envoy-client/dispatch-http";

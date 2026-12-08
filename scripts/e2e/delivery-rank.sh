@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove Dispatch's delivery rank and the daemon's admission line on isolated PostgreSQL databases and JetStream.
-# See scripts/e2e/README.md for prerequisites, evidence and step selection.
+# See scripts/e2e/docs/delivery-rank.md for prerequisites, evidence and step selection.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)

@@ -123,7 +123,7 @@
 # The run refuses to start - no database, no server, no session - when LEGION_TEST_PG_DSN is
 # unset, is no postgres URL, or is a DSN scripts/e2e/lib/loopback-dsn.py refuses, which reads the
 # DSN with libpq's own parser and takes one loopback host alone (its section of
-# scripts/e2e/README.md says what it refuses), when LEGION_OMP_PATH is not executable, when
+# scripts/e2e/docs/lib/loopback-dsn.md says what it refuses), when LEGION_OMP_PATH is not executable, when
 # --tasks is neither 1 nor 2, when --mid-approval is neither word, when --base-commit is missing
 # or names no commit of this checkout, when either arm's daemon module is missing, or when the
 # two arms compose the same prompt byte for byte, which is a base arm that is no control.

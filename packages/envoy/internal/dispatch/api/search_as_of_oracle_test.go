@@ -412,7 +412,7 @@ func TestASearchAtACutKeepsMainsWindowsAndAnswers(t *testing.T) {
 			} else {
 				eventless = cutReadsEventlessIssue(t, database, handler, served, embedder, project)
 				edited = cutReadsEditedComment(t, database, handler, served, embedder, project)
-				cut = cutReadsCutNow(t, database, "embeddings", "search_text_versions", "asks", "issues", "messages", "comments")
+				cut = cutReadsCutNow(t, database)
 			}
 			alice := model.Actor{Kind: "user", ID: "alice"}
 			scoped := cutSearchAt(t, database, cut, identity, "",
@@ -1354,7 +1354,7 @@ func cutReadsCrossingFixture(t *testing.T, database *store.Store, handler http.H
 		where kind = 'message_block' and id like $1`, "message/"+message.ID+"#c%", blocks[0], blocks[1]); err != nil {
 		t.Fatalf("cover the windows of message %s with its blocks: %v", message.ID, err)
 	}
-	cut := cutReadsCutNow(t, database, "embeddings", "search_text_versions", "message_blocks")
+	cut := cutReadsCutNow(t, database)
 	t.Logf("one_message_crosses_cap: message %s holds %d windows at a cosine of 0.999, against the window limit of %d, covering its blocks %q; the cut is %s",
 		message.ID, searchWindowCandidates+3, searchWindowCandidates, blocks, cut)
 	return cut
@@ -1812,9 +1812,8 @@ func cutControlEditedComment(t *testing.T, database *store.Store, search cutSear
 }
 
 // cutReadsCutNow answers a cut at the database's now, once the keyword table's fill has reached
-// it, with tables, those the fixture wrote to since the last analyze of them, vacuumed and
-// analyzed.
-func cutReadsCutNow(t *testing.T, database *store.Store, tables ...string) asof.Cut {
+// it, with every table vacuumed and analyzed after the fixture's writes.
+func cutReadsCutNow(t *testing.T, database *store.Store) asof.Cut {
 	t.Helper()
 	ctx := t.Context()
 	var now time.Time
@@ -1823,10 +1822,8 @@ func cutReadsCutNow(t *testing.T, database *store.Store, tables ...string) asof.
 	}
 	cut := asof.CutAt(now)
 	fillTextVersionsPast(t, database, cut)
-	for _, table := range tables {
-		if _, err := database.Pool.Exec(ctx, "vacuum analyze public."+table); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := database.Pool.Exec(ctx, "vacuum analyze"); err != nil {
+		t.Fatal(err)
 	}
 	return cut
 }

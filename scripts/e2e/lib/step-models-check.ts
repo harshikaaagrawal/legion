@@ -5,7 +5,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 // records with `dispatch steps`. It joins each record to the daemon's log lines of the reads the
 // record used. Between those reads it counts the responses of the record's agent in the agent's
 // own transcript, with the response that holds the step's completion call. The section
-// "step-models-check.sh" of scripts/e2e/README.md says what it prints.
+// "step-models-check.sh" of scripts/e2e/docs/step-models-check.md says what it prints.
 //
 //   bun scripts/e2e/lib/step-models-check.ts --steps <KEY> <file> [--steps <KEY> <file> …] \
 //     --daemon-log <file> --agents <file> [--lower-one]

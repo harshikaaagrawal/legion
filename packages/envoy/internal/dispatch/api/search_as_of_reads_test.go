@@ -17,6 +17,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -484,8 +485,8 @@ type cutReadsCorpus struct {
 // take one vector, nearer the query's than any other, before the vector indexes are built, and the
 // creating event of the comment of that project's first comment window becomes an edit's before
 // the keyword table's fill. It then fills the keyword table past the cut (fillTextVersionsPast),
-// builds the vector indexes again (asOfSyntheticFinish), vacuums and analyzes events and
-// search_text_versions, and records the embeddings project_key fill done.
+// builds the vector indexes again (asOfSyntheticFinish), records the embeddings project_key fill
+// done, then vacuums and analyzes every table so later vacuums cannot change index-only scans' reads.
 func newCutReadsCorpus(t *testing.T, counts asOfSyntheticCounts, ties bool) cutReadsCorpus {
 	t.Helper()
 	ctx := t.Context()
@@ -528,12 +529,13 @@ func newCutReadsCorpus(t *testing.T, counts asOfSyntheticCounts, ties bool) cutR
 	}
 	fillTextVersionsPast(t, database, cut)
 	asOfSyntheticFinish(t, database, "128MB", 0)
-	for _, table := range []string{"events", "search_text_versions"} {
-		if _, err := database.Pool.Exec(ctx, "vacuum analyze public."+table); err != nil {
-			t.Fatalf("vacuum public.%s: %v", table, err)
-		}
-	}
 	recordEmbeddingProjectKeyFill(t, database, true)
+	// The meaning statements also read tables inherited from the template or written while
+	// deriving the corpus. Settle their visibility maps after the last write, before counting
+	// blocks: a later vacuum can otherwise remove an index-only scan's heap fetches.
+	if _, err := database.Pool.Exec(ctx, "vacuum analyze"); err != nil {
+		t.Fatalf("vacuum the corpus database: %v", err)
+	}
 	return cutReadsCorpus{database: database, cut: cut, project: project, issues: issues}
 }
 
@@ -718,6 +720,17 @@ var cutReadsWalkLevel = regexp.MustCompile(`^e(_[0-9]+)?$`)
 // buffers runs it twice: the first run warms the buffers and the second counts them.
 func explainSearch(t *testing.T, database *store.Store, statement explaintest.Statement, scan []string, options, what string, runs int) json.RawMessage {
 	t.Helper()
+	return explainSearchSamples(t, database, statement, scan, options, what, runs-1, 1)
+}
+
+// explainSearchSamples runs statement under explainSearch's settings in one transaction: warmups
+// runs, whose plans it does not decode, then countedRuns counted runs. It answers the whole plan
+// of the counted run whose root hit and read the fewest shared buffers, first on a tie. Multiple
+// counted runs must agree on their ordered nodes' plan and row work (countSpeedStatement), apart
+// from buffer counts and HeapFetches, which depends on the visibility map. A sole counted run
+// needs no node walk.
+func explainSearchSamples(t *testing.T, database *store.Store, statement explaintest.Statement, scan []string, options, what string, warmups, countedRuns int) json.RawMessage {
+	t.Helper()
 	ctx := t.Context()
 	tx, err := database.Pool.Begin(ctx)
 	if err != nil {
@@ -729,18 +742,49 @@ func explainSearch(t *testing.T, database *store.Store, statement explaintest.St
 			t.Fatalf("%s: %v", setting, err)
 		}
 	}
+	var chosen json.RawMessage
+	var work []explaintest.Node
+	fewest := math.Inf(1)
 	var raw []byte
-	for range runs {
+	for run := range warmups + countedRuns {
 		if err := tx.QueryRow(ctx, "explain ("+options+", format json) "+statement.SQL, statement.Args...).Scan(&raw); err != nil {
 			t.Fatalf("explain the %s: %v", what, err)
 		}
+		if run < warmups {
+			continue
+		}
+		plan := explaintest.OnePlan(t, raw)
+		if countedRuns == 1 {
+			return plan
+		}
+		nodes := explaintest.Nodes(t, plan)
+		blocks := nodes[0].SharedHitBlocks + nodes[0].SharedReadBlocks
+		for at := range nodes {
+			nodes[at].SharedHitBlocks = 0
+			nodes[at].SharedReadBlocks = 0
+			nodes[at].HeapFetches = 0
+		}
+		if work == nil {
+			work = nodes
+		} else if !reflect.DeepEqual(work, nodes) {
+			t.Fatalf("two counts of the %s answer different plan or row work:\nfirst: %+v\nthen: %+v", what, work, nodes)
+		}
+		if blocks < fewest {
+			chosen, fewest = plan, blocks
+		}
 	}
-	return explaintest.OnePlan(t, raw)
+	return chosen
 }
 
 // cutReadsArmBlocks runs statement as EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) under the meaning
-// scan's settings, twice (explainSearch), and answers each meaning arm of the second run's plan by
-// its window kind (meaningArms).
+// scan's settings in one transaction: one warm-up run and two counted runs (explainSearchSamples).
+// It answers each meaning arm by its window kind (meaningArms), with every field and the reads
+// by scan taken from the one counted run whose root read the fewest shared buffers, first on a
+// tie.
+//
+// Boundary controls show that catalog-cache loss before a counted run can add
+// shared buffers to that run. Taking the fewest of two counted runs can absorb one such transient
+// inflation at a boundary; the samples must still agree on their plan and row work.
 //
 // An arm's issue reads are the loops of its scans of the issues table whose alias is not
 // present_issue's: the issues shadow's, which every arm but the issue arm reads after its walk for
@@ -759,7 +803,8 @@ func explainSearch(t *testing.T, database *store.Store, statement explaintest.St
 // the plan named cutReadsItemMap in the arm (cutReadsArm).
 func cutReadsArmBlocks(t *testing.T, database *store.Store, statement explaintest.Statement) map[string]cutReadsArm {
 	t.Helper()
-	plan := explainSearch(t, database, statement, searchMeaningScan, "analyze, buffers", "meaning statement", 2)
+	const warmups, countedRuns = 1, 2
+	plan := explainSearchSamples(t, database, statement, searchMeaningScan, "analyze, buffers", "meaning statement", warmups, countedRuns)
 	tree := newSearchPlanTree(t, plan)
 	catalog := newPlanIndexCatalog(database)
 	arms, found := tree.meaningArms(t, catalog)

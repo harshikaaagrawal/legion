@@ -1,16 +1,13 @@
-# A copy of the way back of the release that names the variant on each step record, as
-# docs/kubernetes.md carries it under "Rolling back the release that names the variant on each
-# step record": the content of the fenced block that holds
-# `update outbox set payload = payload - 'experiment' - 'variant'`, in the guide's own bytes and
-# none of the prose around it, `<PROJECT>` standing for the key of the project that rolls back.
+# The SQL block in docs/rollbacks/sections/rolling-back-the-release-that-names-the-variant-on-each-step-record.md
+# that removes experiment and variant from the outbox payload. <PROJECT> is the project key.
 #
-# The guide answers for the block in two halves. This package's
+# The procedure page answers for the block in two halves. This package's
 # TestTheStepVariantWayBackLeavesWhatTheReleaseBeforeReads runs this copy over queued rows and kept
 # starts and reads them as the release before reads them; packages/daemon/internal/textcheck's
-# TestTheStepVariantWayBackExtractIsTheGuidesBlock holds this copy to the guide's fenced block.
-# The split keeps the guide out of this package's CI filter, as the phase entry's way back does
-# (internal/daemon/upgrade_way_back_extract.txt): an edit to the guide alone starts the text-check
-# run rather than every Go lane.
+# TestTheStepVariantWayBackExtractIsTheGuidesBlock holds this copy to the procedure's fenced block.
+# The split keeps the procedure page out of this package's CI filter, as the phase entry's way back
+# does (internal/daemon/upgrade_way_back_extract.txt): an edit to the procedure page alone starts
+# the text-check run rather than every Go lane.
 
 -- The experiment and the variant of the step records one project still has queued.
 update outbox set payload = payload - 'experiment' - 'variant'

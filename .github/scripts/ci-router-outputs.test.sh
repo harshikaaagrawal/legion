@@ -299,6 +299,7 @@ statement_of() {
     if [ ! -e "$verdicts" ]; then
       mkdir -p "${verdicts%/*}"
       cp "${verdicts_modules[@]/#/$script_dir/}" "${verdicts%/*}/"
+      cp -R "$script_dir/audited-scripts" "${verdicts%/*}/"
     fi
   fi
   said_by=harness
@@ -1235,6 +1236,7 @@ engine="$work/engine-does-not-import"
 mkdir -p "$engine/.github/workflows" "$engine/.github/scripts"
 cp "$repo/.github/workflows/ci.yaml" "$engine/.github/workflows/"
 cp "${verdicts_modules[@]/#/$script_dir/}" "$engine/.github/scripts/"
+cp -R "$script_dir/audited-scripts" "$engine/.github/scripts/"
 # The copy imports before the break is planted, so a module verdicts_modules leaves out fails
 # here, by name, rather than as the break.
 fresh=$(import_error "$engine/.github/scripts")

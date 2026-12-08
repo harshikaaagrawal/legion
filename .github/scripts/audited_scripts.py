@@ -19,13 +19,16 @@ test, which steps_of and reading_of both call. go-test-step-expansion.test.sh ho
 readers to the same reading of every step of this head, and checks each digest; the test job runs
 it.
 
-It imports nothing of this repository, so each reader can import it without the other.
+Each JSON file in audited-scripts/ describes one script. When the script changes, reread it and
+update that file's commands and digest together.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -42,145 +45,39 @@ class AuditedScript:
     xargs: dict[str, str] = field(default_factory=dict)
 
 
-# The tests envoy-go's "Count the store-form rows on each backend" names, in the order its run:
-# passes them to backend-count.sh; ci_job_reads.BACKEND_COUNT_TESTS, which the unit step's skip of
-# them is built from, holds the same names by package.
-BACKEND_COUNT_TESTS = (
-    "TestEverySecretFormNamesTheSourceItUses",
-    "TestNoSecretFormAsksTheBrokerForACredential",
-    "TestUseCommandOutsideASessionReachesTheMachineSource",
-    "TestTheChainSkipsAbsenceAndStopsOnABrokenSource",
-    "TestSettingsNameTheGoogleExchangeAudienceOnEitherStore",
-)
+def _load_audited_scripts() -> dict[str, AuditedScript]:
+    directory = Path(__file__).resolve().with_name("audited-scripts")
+    entries: dict[str, AuditedScript] = {}
+    for file in sorted(directory.glob("*.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+            path = record.pop("path")
+            # A person's audit notes belong beside the reading, but are not part of it.
+            record.pop("audit_notes", None)
+            entry = AuditedScript(**record)
+            if not isinstance(path, str) or not path:
+                raise ValueError("path must name a script")
+            if not isinstance(entry.module, str) or not entry.module:
+                raise ValueError("module must name a working directory")
+            for name, commands in (("commands", entry.commands), ("xargs", entry.xargs)):
+                if not isinstance(commands, dict) or not all(
+                    isinstance(key, str) and isinstance(command, str)
+                    for key, command in commands.items()
+                ):
+                    raise ValueError(f"{name} must map argument strings to command strings")
+            if path in entries:
+                raise ValueError(f"script already has an audit record: {path}")
+            if not isinstance(entry.sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", entry.sha256):
+                raise ValueError("sha256 must be a lowercase SHA-256 digest")
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+            raise ValueError(f"{file}: invalid script audit: {exc}") from exc
+        entries[path] = entry
+    if not entries:
+        raise ValueError(f"{directory}: no script audit records")
+    return entries
 
-# envoy-go's unit step's -skip, as ci_job_reads.UNIT_TEST_SCRIPT writes it: the web display
-# fixture's two tests, BACKEND_COUNT_TESTS and the rows whose bound is on time, which
-# envoy-go-alone runs (ci_job_reads.UNIT_ALONE_TESTS). Which packages each leg runs is
-# go_legs.py's, which the legs step's lister runs.
-UNIT_SKIP = ("'^(TestABatchCutOffInFlightKeepsItsOrder|"
-             "TestAClaimLeftByAnotherProcessIsTakenWhenItLapses|"
-             "TestADeletedBucketFailsAWriteWithinTheBudget|"
-             "TestAHolderWhoseRecordFindsTheHoldAnothersStopsItsRenewal|"
-             "TestAProcessReportsASilentNATSCutWithinSeconds|"
-             "TestARollingUpdatesSuccessorHandsEachMentionTheOldProcessLeftOnce|"
-             "TestAStalledListingFailsWithinTheReadTimeout|"
-             "TestAStandbyDoesNotTryTheHoldForEveryEventTheHolderWrites|"
-             "TestAStandbyTakesAFreeHoldWithNoNotification|"
-             "TestAStoppedOutboxHandsThePublisherToTheOtherAtOnce|"
-             "TestAWriteIsEmbeddedOnItsNotification|"
-             "TestAnEventNATSNeverAcknowledgesIsBackedOffAndRecorded|"
-             "TestAnOutboxThatLosesNATSReleasesThePublisher|"
-             "TestAnOutboxWhoseNATSGoesSilentGivesThePublisherToTheOther|"
-             "TestClosingThePoolGivesUpOnALateConnectionOnceTheDatabaseStopsAnswering|"
-             "TestEnrollThroughTheHelperPastTheBoundSaysTheOutcomeIsUnknown|"
-             "TestEverySecretFormNamesTheSourceItUses|TestExecLearnsOfAGrantAfterAFullHold|"
-             "TestExecLearnsOfTheGrantWithinASecond|TestGcloudLoginListAtItsDeadlineKillsGcloudsChild|"
-             "TestGcloudLoginListThatNeverAnswersEndsAtTheCallDeadline|"
-             "TestGcloudSettingsReadAtItsDeadlineKillsGcloudsChild|TestGcloudSettingsReadIsBestEffort|"
-             "TestGcloudThatExitsLeavingAChildTakesTheChildWithIt|"
-             "TestGcloudTokenRefreshAtItsDeadlineKillsGcloudsChild|"
-             "TestGcloudTokenRefreshThatNeverAnswersEndsAtTheStoreDeadline|"
-             "TestHealthzAnswersWhilePostgresAndTheBucketBothStopAnswering|"
-             "TestHealthzAnswersWhilePostgresStopsAnswering|TestHoldExpiryMatchesTheDatabaseClock|"
-             "TestHoldReportsLossBeforeTheDatabaseExpiryWhenRenewalsFail|TestIdentity|"
-             "TestNoSecretFormAsksTheBrokerForACredential|"
-             "TestOneFillHoldsTheLeaseAndAnotherTakesOverWithinSixtySeconds|"
-             "TestOnlyOneOutboxPublishesAtATime|TestReserveTokensSharesItsBudgetAcrossConnections|"
-             "TestSIGTERMWhileARequestHoldsHTTPShutdownStillSettlesTheOwedDocument|"
-             "TestSIGTERMWithOpenStreamsExitsPromptlyAndSettlesTheOwedDocument|"
-             "TestSIGTERMWithTheDatabaseUnansweringExitsWithinTheShutdownBudget|"
-             "TestSamplerHeapReadDelaysNoSample|TestScanPassReturnsWhenThePendingRowsFallDue|"
-             "TestSettingsNameTheGoogleExchangeAudienceOnEitherStore|"
-             "TestSyncDeadlineIsRecordedOnTheRow|TestTheChainSkipsAbsenceAndStopsOnABrokenSource|"
-             "TestTheIdentityStepsRunOnceTheQueueFirstEmbeds|"
-             "TestTheListenerReplacesAHalfOpenConnection|"
-             "TestTheLostLineIsWrittenBeforeTheReleaseAndDatesTheStop|"
-             "TestTheMetadataServerIsPresentWhenItYieldsAToken|TestTheOutboxDoesNotScanWhileIdle|"
-             "TestTheWebFixtureFindsItsFilesFromAnyDirectory|"
-             "TestUseCommandOutsideASessionReachesTheMachineSource|TestWebDisplayFixture|"
-             "TestWithNoSourceTheRefusalNamesEverySource)$'")
 
-# Each script a step of ci.yaml's router runs, read by a person, with the one `go test` it runs for
-# each argument list a step passes it: on the step's own line (commands), or after a legs step's
-# `xargs <path>` (xargs). reading_of says which of them a step's run: is.
-AUDITED_SCRIPTS = {
-    # It moves into packages/envoy (`cd "$(dirname "$0")/.."`) and runs one `go test -json
-    # -count=1` over its packages. It counts skips in the temporary report, and tee keeps the
-    # same bytes for the job's artifact when RUNNER_TEMP is set. With no package argument it
-    # counts its DEFAULT_PACKAGES, ./internal/cipher/..., ./cmd/cipherd/ and ./internal/holdrecord/,
-    # less the import paths its DEFAULT_EXCEPT takes out of `go list` of them with `grep -Ev`, none
-    # today since that pattern is empty (ci_job_reads.DATABASE_SKIPS_PATTERN, built from
-    # DATABASE_SKIPS_RACE_ONLY), with no -tags, -race, -run or -skip, under -timeout
-    # "${GO_TEST_TIMEOUT:-15m}". A package argument replaces those packages, `--race` adds -race,
-    # `--skip P` adds -skip P, `--timeout D` sets the -timeout, and `--var NAME` decides only
-    # whether it runs at all. `--count-table` runs every package its arguments name, in go list's
-    # order, and counts the table's among them; it changes what is counted, never what runs. With
-    # `--report FILE` it reads a report, runs no test and writes no events. `-run=^(Name|...)$`,
-    # which a leg pipes in with its package, adds that -run. envoy-go-race-api's legs and envoy-go's
-    # unit legs pass an xargs argument list below, each leg's packages (and group) after it.
-    "packages/envoy/scripts/database-skips.sh": AuditedScript(
-        module="packages/envoy",
-        commands={},
-        xargs={
-            f"--timeout 20m --skip {UNIT_SKIP} --count-table": f"go test -json -count=1 -skip {UNIT_SKIP} -timeout 20m",
-            # envoy-go-race-api's legs: the API package, and the leg's group as `-run=^(Name|...)$`,
-            # come from go_legs.py through xargs, so the command carries neither.
-            "--var DISPATCH_TEST_DATABASE_URL --var BROKER_TEST_DATABASE_URL --race --timeout 70m":
-                "go test -json -count=1 -race -timeout 70m",
-        },
-        sha256="da366d5879f9e4aaae94e57361d723d08b793fbe53d0e2750914d410e132cf16",
-    ),
-    # It moves into packages/envoy (`cd "$(dirname "$0")/.."`) and runs one `go test -json
-    # -count=1 -timeout "${GO_TEST_TIMEOUT:-5m}" -run '^(TEST|…)$'` over the packages before its
-    # `--`, the -run built from the test names after it, then counts each test's passes on each
-    # store the registry holds (the base names of internal/cipher/secretstore/backends' files).
-    # tee keeps the same report for the job's artifact when RUNNER_TEMP is set.
-    # GO_TEST_SKIP adds a -skip. The job sets neither GO_TEST_SKIP nor GO_TEST_TIMEOUT.
-    # envoy-go's count step passes the argument list below.
-    "packages/envoy/scripts/backend-count.sh": AuditedScript(
-        module="packages/envoy",
-        commands={
-            "./cmd/cipher/ ./internal/cipher/api/ -- " + " ".join(BACKEND_COUNT_TESTS):
-                f"go test -json -count=1 -timeout 5m -run '^({'|'.join(BACKEND_COUNT_TESTS)})$' "
-                "./cmd/cipher/ ./internal/cipher/api/",
-        },
-        sha256="bbee0d855fb27513a16627f8fedeea050f964e96e238226e1c016e2a63a8782b",
-    ),
-    # It moves into packages/envoy/infra (`cd "$(dirname "$0")/.."`) and, given `run`, runs one
-    # `go test -json -count=1 -race` through gotestsum, which writes a separate test2json file.
-    # The run tests the packages `go list ./...` prints less those its EXCLUDE,
-    # '/internal/textcheck$' (ci_job_reads.INFRA_PLAIN_PATTERN), matches, with no -tags, -run or
-    # -skip. envoy-infra-build's unit step passes `run`. Until this entry the reader skipped that
-    # step, so neither verdict saw the module's race run: every untagged test of infra/core,
-    # infra/seed and infra/gcp read as compiled by the natslive step and run by no step, and
-    # infra/host's untagged tests, which envoy-smoke's pulumilive step runs plain, as run once.
-    "packages/envoy/infra/scripts/race-unit.sh": AuditedScript(
-        module="packages/envoy/infra",
-        commands={
-            "run": "go list ./... | grep -Ev '/internal/textcheck$' | xargs go test -count=1 -race",
-        },
-        sha256="fe7ef47be692d2001af60af1a44327d78993e02a9faac6fc13c8856765063280",
-    ),
-    # It moves into packages/envoy/infra (`cd "$(dirname "$0")/.."`), takes the packages to run as
-    # its arguments and refuses none, reads each one's -run from go-tagged-tests.sh's natslive list
-    # before any run starts, then runs one `go test -json -count=1 -timeout 25m -tags natslive
-    # -run <that package's list> <package>` per package through gotestsum, each with its own
-    # test2json file. The three runs start in the background, and the script waits for each by
-    # process ID. The event files, text logs, headings and exit status carry no test.
-    # envoy-infra-go's natslive step passes the argument list below
-    # (ci_job_reads.INFRA_NATSLIVE_PACKAGES). A package added or dropped moves the step's own run:
-    # line and this entry together.
-    "packages/envoy/infra/scripts/natslive.sh": AuditedScript(
-        module="packages/envoy/infra",
-        commands={
-            "./core ./seed ./gcp": "for pkg in ./core ./seed ./gcp; do\n"
-                                   "  pattern=$(../../../.github/scripts/go-tagged-tests.sh natslive \"$pkg\")\n"
-                                   "  go test -count=1 -timeout 25m -tags natslive -run \"$pattern\" \"$pkg\"\n"
-                                   "done",
-        },
-        sha256="df97eb8affaed1e18bf1f94b9be30917d479c27f92f6f4566d759f1274fc2781",
-    ),
-}
+AUDITED_SCRIPTS = _load_audited_scripts()
 
 
 def spellings(path: str, workdir: str) -> set[str]:

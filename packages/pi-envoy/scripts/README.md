@@ -68,7 +68,7 @@ delivery path. `ENVOY_URL` defaults to `http://127.0.0.1:9020` and `OMP_BIN` def
 
 Who asks: by default the script is an agent. It asks the Dispatch a command run from this shell
 resolves, with that command's bearer
-([`scripts/e2e/lib/operator-dispatch.sh`](../../../scripts/e2e/README.md#liboperator-dispatchsh),
+([`scripts/e2e/lib/operator-dispatch.sh`](../../../scripts/e2e/docs/lib/operator-dispatch.md#liboperator-dispatchsh),
 which runs `bun` and needs the checkout's dependencies installed): `DISPATCH_URL`,
 `DISPATCH_TOKEN_FILE` and `DISPATCH_TOKEN` over the `dispatch` section of the envoy.json
 `envoyConfigPath("command")` chooses, whose token goes only to the server written beside it and
@@ -146,7 +146,7 @@ README). `{"op":"entries"}` answers the session's branch, the `envoy-role-claim`
 them, so that test compares the client instance id a claim recorded with the one the listener's
 role lookup names. It runs only with `LEGION_E2E_ENVOY_STACK=1`, in the envoy-session-stall job.
 
-[`scripts/e2e/nats-callout-sessions.sh`](../../../scripts/e2e/README.md#nats-callout-sessionssh)
+[`scripts/e2e/nats-callout-sessions.sh`](../../../scripts/e2e/docs/nats-callout-sessions.md#nats-callout-sessionssh)
 drives the same two clients as the sessions of its stack behind the NATS auth service, with no
 proxy, since a broker token's proof names the listener's own origin: `omp-client.ts` answers
 `{"op":"deliveries"}` with what the extension handed the host, and `claude-client.ts` takes
@@ -410,7 +410,7 @@ memory limits.
 `SKILL_SCENARIOS_WORK` must have no `.omp` in it or above it, so not under your home directory: Oh
 My Pi would load that directory's plugins and not the label's. Its bounded waits, port picks and
 process stops are
-[`scripts/e2e/lib/rig.sh`](../../../scripts/e2e/README.md#librigsh)'s. Nothing a batch runs reaches
+[`scripts/e2e/lib/rig.sh`](../../../scripts/e2e/docs/lib/rig.md#librigsh)'s. Nothing a batch runs reaches
 production Dispatch, GitHub, Envoy or NATS: it starts nothing with the caller's `DISPATCH_*`,
 `ENVOY_*` or `NATS_*` variables, and `seed.ts` refuses to run while `PLAYWRIGHT_BASE_URL` or
 `E2E_AGENT_TOKEN` is set. For NATS this holds only when the batch starts its own NATS, or when

@@ -1,6 +1,6 @@
 # Containers a test starts
 
-Every container a test or a proof script starts carries a CPU limit and a memory limit sized to its work, and is removed when the test stops, except kind's node containers (`scripts/e2e/README.md` says why) and the Pulumi containers of `packages/envoy/infra/host/live_test.go`, whose released `Listener` component has no CPU or memory inputs.
+Every container a test or a proof script starts carries a CPU limit and a memory limit sized to its work, and is removed when the test stops, except kind's node containers (`scripts/e2e/docs/overview.md` says why) and the Pulumi containers of `packages/envoy/infra/host/live_test.go`, whose released `Listener` component has no CPU or memory inputs.
 Tests and the live proofs run on shared dev boxes as well as on CI runners, and an unlimited server can take every core and all the memory of a host that other work shares.
 
 - In Go, set `Resources.NanoCPUs` and `Resources.Memory` in the container's host configuration:
@@ -21,7 +21,7 @@ Tests and the live proofs run on shared dev boxes as well as on CI runners, and 
 
 - In a script, `docker run` takes `--cpus` and `--memory` before the image.
   A Postgres whose data directory is a `tmpfs` mount counts that data against its memory limit.
-  `scripts/e2e/README.md` lists each proof's containers and their limits.
+  `scripts/e2e/docs/overview.md` lists each proof's container limits.
 
 - Remove a container with its anonymous volumes: `docker rm -f -v`, since the Postgres images
   declare a `VOLUME` that a plain `docker rm -f` leaves on the host.

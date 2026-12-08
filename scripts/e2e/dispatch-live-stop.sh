@@ -2,7 +2,7 @@
 # Live proof for stopping a turn. Run on Linux with Go, Bun, Git history, Chromium, the
 # pinned Oh My Pi and a loopback LEGION_TEST_PG_DSN with pgvector. Claude checks use a real gateway.
 # LIVE_STOP_OLD_WEB_COMMIT is required: use the production Dispatch healthz commit.
-# See scripts/e2e/README.md for comparison builds, check selection and evidence.
+# See scripts/e2e/docs/dispatch-live-stop.md for comparison builds, check selection and evidence.
 set +x
 set -euo pipefail
 umask 077

@@ -218,9 +218,9 @@ except ex.Refused:
     print("refused")
 else:
     print("none" if read is None else f"{read.workdir} {read.script}")' "$@"; }
-unit_listing=$(py 'import audited_scripts
+unit_listing=$(cd "$repo" && py 'from ci_job_reads import UNIT_SKIP_TESTS, names_pattern
 print("packages/envoy set -o pipefail\npython3 ../../.github/scripts/go_legs.py packages/envoy envoy-go "
-      "${{ matrix.leg }} ${{ strategy.job-total }} | xargs -r go test -json -count=1 -skip " + audited_scripts.UNIT_SKIP + " -timeout 20m")')
+      "${{ matrix.leg }} ${{ strategy.job-total }} | xargs -r go test -json -count=1 -skip " + names_pattern(UNIT_SKIP_TESTS) + " -timeout 20m")')
 check "envoy-go's unit legs pipe go_legs.py's packages into the counter's go test, less the fixture's, the backend count's and the alone rows' tests" \
   "$(is "$(read_audited .github/workflows/ci-job-envoy-go.yaml "Unit test envoy Go package" "")" "$unit_listing")"
 check "the unit legs' step with one more argument, which the entry's xargs does not list, is refused" \
@@ -253,14 +253,14 @@ else:
     print(command.step.workdir, " ".join(command.packages), command.run)')" \
     "packages/envoy ./cmd/cipher/ ./internal/cipher/api/ ^(TestEverySecretFormNamesTheSourceItUses|TestNoSecretFormAsksTheBrokerForACredential|TestUseCommandOutsideASessionReachesTheMachineSource|TestTheChainSkipsAbsenceAndStopsOnABrokenSource|TestSettingsNameTheGoogleExchangeAudienceOnEitherStore)\$")"
 check "every unit leg skips all five, the four of cmd/cipher and the one of internal/cipher/api" \
-  "$(is "$(py 'import audited_scripts
+  "$(is "$(cd "$repo" && py 'from ci_job_reads import BACKEND_COUNT_TESTS
 ex.shell = lambda script, cwd, what: "(not-run)"
 steps = {step.row: step for step in ex.steps_of(ex.documents())
          if step.key == (".github/workflows/ci-job-envoy-go.yaml", "Unit test envoy Go package") and step.row}
 skipping = {name: {test for command in ex.commands_of(step) for test in ex.skip_names(command.skip) or ()}
             for name, step in steps.items()}
 print(len(steps), " ".join(test + ":" + str(sum(test in tests for tests in skipping.values()))
-                           for test in audited_scripts.BACKEND_COUNT_TESTS))')" \
+                           for names in BACKEND_COUNT_TESTS.values() for test in names))')" \
     "5 TestEverySecretFormNamesTheSourceItUses:5 TestNoSecretFormAsksTheBrokerForACredential:5 TestUseCommandOutsideASessionReachesTheMachineSource:5 TestTheChainSkipsAbsenceAndStopsOnABrokenSource:5 TestSettingsNameTheGoogleExchangeAudienceOnEitherStore:5")"
 
 # The script stops at exit 2 on the first step it cannot read, and it runs by hand, so nothing
@@ -349,6 +349,33 @@ EOF
 check "a line the reader cannot read is refused, by step and line" \
   "$(is "$(reader_refusals "$fixture")" ".github/workflows/ci-job-envoy-go.yaml's envoy-go / Time-box the tests: this script cannot read \`timeout 60 go test ./internal/bus/\`")"
 
+echo "case: malformed audit records are refused on load"
+py 'import json
+import tempfile
+from pathlib import Path
+import audited_scripts as audited
+
+valid = {"path": "scripts/example.sh", "module": "packages/envoy",
+         "commands": {"": "go test ./..."}, "xargs": {}, "sha256": "1" * 64}
+bad_fields = (("module", 5), ("module", ""), ("commands", None), ("commands", []),
+              ("commands", {"": 5}), ("xargs", None), ("xargs", {"run": []}))
+with tempfile.TemporaryDirectory() as directory:
+    directory = Path(directory)
+    audited.__file__ = str(directory / "audited_scripts.py")
+    records = directory / "audited-scripts"
+    records.mkdir()
+    record = records / "example.sh.json"
+    record.write_text(json.dumps(valid))
+    assert audited._load_audited_scripts()["scripts/example.sh"].commands == {"": "go test ./..."}
+    for field, value in bad_fields:
+        record.write_text(json.dumps({**valid, field: value}))
+        try:
+            audited._load_audited_scripts()
+        except ValueError as error:
+            assert record.name in str(error) and field in str(error), error
+        else:
+            raise AssertionError(f"accepted invalid {field}: {value!r}")'
+
 # AUDITED_SCRIPTS holds a person's reading of each script, pinned by its SHA-256, and the script
 # refuses a step whose script's text has moved on. The script runs by hand, so nothing else tells
 # the pull request that edits an audited script: #2856 changed database-skips.sh's
@@ -356,8 +383,10 @@ check "a line the reader cannot read is refused, by step and line" \
 # The go_test_step_expansion_test filter, which the changes job computes from this harness's gate
 # (.github/ci-gates/test.go_test_step_expansion_test.py), names each audited script, so this case
 # runs on that pull request. It also holds each audited script, and each workflow the step reader
-# reads, to the reads that gate declares, so a new AUDITED_SCRIPTS entry or called workflow fails
-# here until its file selects this harness. Both lists are read into variables first: a failed
+# reads, to the reads that gate declares. The gate builds its reads of the audited scripts from
+# AUDITED_SCRIPTS, so a new entry selects this harness by itself, and the check of the scripts
+# catches an edit of the gate file that drops those reads; a new called workflow fails here until
+# its file selects this harness. Both lists are read into variables first: a failed
 # read then stops the harness under `set -e`, where a process substitution's failure would leave
 # the loop with nothing to check.
 echo "case: each script AUDITED_SCRIPTS reads still has the text its entry was read from"
@@ -369,9 +398,9 @@ print("\n".join(read.glob for gate in ci_job_reads.GATES
                 if gate.filter == "go_test_step_expansion_test" for read in gate.reads))')
 while IFS=$'\t' read -r path pinned; do
   actual=$(sha256sum "$repo/$path" | cut -d' ' -f1)
-  check "$path has its entry's SHA-256 (read the script again, then update its AuditedScript entry in .github/scripts/audited_scripts.py)" \
+  check "$path has its entry's SHA-256 (reread the script and update its record in .github/scripts/audited-scripts/)" \
     "$(is "$actual" "$pinned")"
-  check "$path is among the reads the go_test_step_expansion_test gate declares (add it to .github/ci-gates/test.go_test_step_expansion_test.py)" \
+  check "$path selects the go_test_step_expansion_test gate" \
     "$(is "$(grep -Fxq -- "$path" <<<"$declared" && echo yes || echo no)" yes)"
 done <<<"$pins"
 unread=$(py 'import workflow_paths

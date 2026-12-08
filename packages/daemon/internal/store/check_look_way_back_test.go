@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +12,12 @@ import (
 	"github.com/sjawhar/legion/daemon/internal/record"
 	"github.com/sjawhar/legion/daemon/internal/supervise"
 )
+
+// checkLookWayBackExtract is the committed copy of the way back
+// docs/rollbacks/sections/rolling-back-the-release-whose-check-report-names-its-check.md gives.
+// internal/textcheck's TestTheCheckLookWayBackExtractIsTheGuidesWayBackBlock holds it to that
+// page's block, so this file reads the copy and not the page.
+const checkLookWayBackExtract = "check_look_way_back_extract.txt"
 
 // This exercises the operator's SQL and its scope, not the previous daemon's route. That
 // route needs the previous binary; this tree only holds the new explicit-field route.
@@ -40,24 +44,7 @@ func TestTheWayBackClearsTheKeptLookOfAClaimOfARunningIssueAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	guide, err := os.ReadFile("../../../../docs/kubernetes.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, ok := strings.Cut(string(guide), "#### Rolling back the release whose check report names its check\n")
-	if !ok {
-		t.Fatal("the release has no documented way back")
-	}
-	section, _, _ = strings.Cut(section, "\n#### ")
-	_, sql, ok := strings.Cut(section, "```sql\n")
-	if !ok {
-		t.Fatal("the way back has no SQL block")
-	}
-	sql, _, ok = strings.Cut(sql, "```")
-	if !ok {
-		t.Fatal("the way back's SQL block does not end")
-	}
-	if _, err := s.Pool().Exec(t.Context(), strings.ReplaceAll(sql, "<PROJECT>", "LEGION")); err != nil {
+	if _, err := s.Pool().Exec(t.Context(), wayBackExtractFor(t, checkLookWayBackExtract, "LEGION")); err != nil {
 		t.Fatal(err)
 	}
 	for _, fixture := range []struct {

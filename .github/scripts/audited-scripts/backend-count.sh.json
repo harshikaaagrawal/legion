@@ -1,0 +1,21 @@
+{
+  "path": "packages/envoy/scripts/backend-count.sh",
+  "audit_notes": [
+    "It moves into packages/envoy (`cd \"$(dirname \"$0\")/..\"`) and runs one `go test -json",
+    "-count=1 -timeout \"${GO_TEST_TIMEOUT:-5m}\" -run '^(TEST|…)$'` over the packages before its",
+    "`--`, the -run built from the test names after it, then counts each test's passes on each",
+    "store the registry holds (the base names of internal/cipher/secretstore/backends' files).",
+    "tee keeps the same report for the job's artifact when RUNNER_TEMP is set.",
+    "GO_TEST_SKIP adds a -skip. The job sets neither GO_TEST_SKIP nor GO_TEST_TIMEOUT.",
+    "envoy-go's count step passes the argument list below.",
+    "The tests envoy-go's \"Count the store-form rows on each backend\" names, in the order its run:",
+    "passes them to backend-count.sh; ci_job_reads.BACKEND_COUNT_TESTS, which the unit step's skip of",
+    "them is built from, holds the same names by package."
+  ],
+  "module": "packages/envoy",
+  "commands": {
+    "./cmd/cipher/ ./internal/cipher/api/ -- TestEverySecretFormNamesTheSourceItUses TestNoSecretFormAsksTheBrokerForACredential TestUseCommandOutsideASessionReachesTheMachineSource TestTheChainSkipsAbsenceAndStopsOnABrokenSource TestSettingsNameTheGoogleExchangeAudienceOnEitherStore": "go test -json -count=1 -timeout 5m -run '^(TestEverySecretFormNamesTheSourceItUses|TestNoSecretFormAsksTheBrokerForACredential|TestUseCommandOutsideASessionReachesTheMachineSource|TestTheChainSkipsAbsenceAndStopsOnABrokenSource|TestSettingsNameTheGoogleExchangeAudienceOnEitherStore)$' ./cmd/cipher/ ./internal/cipher/api/"
+  },
+  "sha256": "bbee0d855fb27513a16627f8fedeea050f964e96e238226e1c016e2a63a8782b",
+  "xargs": {}
+}

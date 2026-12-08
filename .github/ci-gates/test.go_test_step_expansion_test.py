@@ -1,9 +1,12 @@
+from audited_scripts import AUDITED_SCRIPTS
+
 # The go_test_step_expansion_test filter's gate: what job test reads.
 GATE = harness("go_test_step_expansion_test", "Test the go test step expansion",
         f"{SCRIPTS}/go-test-step-expansion.test.sh", [
     (f"{SCRIPTS}/go-test-step-expansion.py", "the module under test, loaded by path (`.github/scripts/go-test-step-expansion.test.sh#spec_from_file_location`)"),
     (f"{SCRIPTS}/ci_filter_coverage.py", "the module imports it for step_workdir and called_workflows, and its agreement case calls its step_go_lines"),
     (f"{SCRIPTS}/audited_scripts.py", "the readings of the scripts a step runs and reading_of, which the module imports and its AUDITED_SCRIPTS case reads the digests of"),
+    (f"{SCRIPTS}/audited-scripts/*.json", "the script audit records the harness loads"),
     (f"{SCRIPTS}/go_test_step_exceptions.py", "the declared exceptions, which the module imports and its EXCEPTIONS case reads"),
     (f"{SCRIPTS}/workflow_paths.py", "the path model that engine imports"),
     (f"{SCRIPTS}/go_build_tags.py", "the Go build-tag module that engine imports"),
@@ -17,10 +20,7 @@ GATE = harness("go_test_step_expansion_test", "Test the go test step expansion",
     ("tests/models/manifest.json", "model_steps reads it for the formal-models Go test commands"),
     ("tests/models/reads.txt", "the import of ci_job_reads.py loads the formal-models gate, which reads it"),
     (".github/workflows/worker-image.yaml", "its step-reader case reads it, a workflow a job of ci.yaml calls"),
-    ("packages/envoy/scripts/database-skips.sh", "its AUDITED_SCRIPTS case hashes this script, the one AUDITED_SCRIPTS reads"),
-    ("packages/envoy/scripts/backend-count.sh", "its AUDITED_SCRIPTS case hashes this script, which AUDITED_SCRIPTS reads too"),
-    ("packages/envoy/infra/scripts/race-unit.sh", "its AUDITED_SCRIPTS case hashes this script, which AUDITED_SCRIPTS reads too"),
-    ("packages/envoy/infra/scripts/natslive.sh", "its AUDITED_SCRIPTS case hashes this script, which AUDITED_SCRIPTS reads too"),
+    *((path, "the harness checks this audited script's SHA-256") for path in AUDITED_SCRIPTS),
     (f"{SCRIPTS}/ci_job_reads.py", "its AUDITED_SCRIPTS case imports this file for the reads this gate declares"),
     (f"{SCRIPTS}/ci_filter_sources.py", "ci_job_reads.py loads the gate files and //ci: lines through it"),
     (f"{SCRIPTS}/go_legs.py", "the module imports it, and so does ci_job_reads.py, whose import reads .github/go-legs.yaml"),

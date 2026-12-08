@@ -68,6 +68,7 @@ merge base in a clone under a temporary directory:
     git clone --no-local "$(cd "$store" && realpath "$(cat git_target)")" "$TMPDIR/base"
     git -C "$TMPDIR/base" checkout <merge base>
     cp .github/scripts/go-test-step-expansion.py .github/scripts/audited_scripts.py .github/scripts/go_test_step_exceptions.py "$TMPDIR/base/.github/scripts/"
+    cp -R .github/scripts/audited-scripts "$TMPDIR/base/.github/scripts/"
     (cd "$TMPDIR/base" && python3 .github/scripts/go-test-step-expansion.py) > "$TMPDIR/base.txt"
     echo "base: $?"
     grep '^PAIR' "$TMPDIR/head.txt" > "$TMPDIR/head.pairs"
@@ -77,9 +78,8 @@ merge base in a clone under a temporary directory:
 It reads the repository root off its own path, so the copy under the temporary directory checks
 itself and not the workspace it was copied from, and it reads a step's directory and its
 comment-free lines with `ci_filter_coverage`'s own helpers, which sit beside it in both trees.
-Which steps run an audited script, and what they then run, it reads from `audited_scripts.py`,
-which it imports; a merge base older than that module does not hold it, so the recipe copies it
-beside the tool, with this head's AUDITED_SCRIPTS and the base's scripts, whose digests it checks.
+The audited-scripts/ records give the audited steps and their commands. When comparing against a
+base without the reader, copy the records with it. The reader checks the base scripts' digests.
 It imports the declared exceptions from `go_test_step_exceptions.py`, which the recipe copies too,
 for a merge base older than that module: the `PAIR` lines the diff compares do not read them.
 Each job of ci.yaml holds its steps in a `ci-job-<id>.yaml` of its own, so the set of documents
@@ -445,7 +445,7 @@ def audited_step(workflow: str, job: str, name: str, workdir: str, script: str, 
     digest = hashlib.sha256((ROOT / reading.path).read_bytes()).hexdigest()
     if digest != reading.entry.sha256:
         raise Refused(f"{label}: {reading.path} has SHA-256 {digest}, and its entry in "
-                      f".github/scripts/audited_scripts.py's AUDITED_SCRIPTS was read from "
+                      f".github/scripts/audited-scripts/ was read from "
                       f"{reading.entry.sha256}; read the script again and update the entry's "
                       "commands and digest")
     return Step(workflow=workflow, job=job, name=name, workdir=reading.entry.module, row=row,

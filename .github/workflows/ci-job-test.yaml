@@ -599,7 +599,7 @@ jobs:
       # Beside the two checks above, and needing no Go either: every case is text, read by the
       # line and step readers of .github/scripts/go-test-step-expansion.py (the step reader over
       # every go test step of ci.yaml and the workflows its jobs call, so a step it would refuse
-      # fails here), the hash of a script .github/scripts/audited_scripts.py's AUDITED_SCRIPTS
+      # fails here), the hash of a script that a record in .github/scripts/audited-scripts/
       # pins, or check-ci-filters.sh's TAG_RUNS reading of each step that is such a script, which
       # must be the expansion tool's. The script's own run compiles the three Go modules it covers
       # and is run by hand rather than by any job.
@@ -762,9 +762,10 @@ jobs:
 
       # The guides' own layout, in this job because it installs Bun's dependencies, which the
       # test's Markdown parser needs (`scripts/semantic-line-breaks.guides.test.ts#mdast-util-from-markdown`). The
-      # step has a filter of its own, guide_layout, naming the repository guides, every
-      # docs/testing/*.md rule and every docs/rollbacks/*.md file, the README among them, that the
-      # test reads, and the checker it spawns, so a run that changed none of them skips this step.
+      # step has a filter of its own, guide_layout, naming the repository guides, every Markdown
+      # file under scripts/e2e/docs, every docs/testing/*.md rule and every docs/rollbacks/*.md and
+      # docs/rollbacks/sections/*.md file, the README among them, that the test reads, and the
+      # checker it spawns, so a run that changed none of them skips this step.
       # No other step of this job reads one of those Markdown files; the typecheck below compiles
       # the checker and its tests.
       - name: Check the guides' semantic line breaks

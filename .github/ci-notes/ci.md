@@ -445,15 +445,15 @@ contracts gate takes the whole package. The Go the documents are
 emitted from is not named here: a change to it is judged by envoy-go-build's
 `openapi --check`, whose gate declares that Go and both documents.
 
-## guide_layout_files: The repository guides, every docs/testing/*.md rule and every docs/rollbacks/*.md file,
+## guide_layout_files: The repository guides, every Markdown file under scripts/e2e/docs, every docs/testing/*.md rule and every docs/rollbacks/*.md file,
 
-The repository guides, every docs/testing/*.md rule and every docs/rollbacks/*.md file,
-the README among them, that scripts/semantic-line-breaks.guides.test.ts reads, the checker it
-spawns and the test itself: the guide-layout step's filter, guide_layout, is them, and the
-tooling-checks job's filter names them too, since a job's `if:` tests one changes output and that
-step runs in no job the tooling_checks filter did not select. No other step of the job reads a
-guide, a testing page or a rollback file, so the step's own gate is what keeps it off every other
-change.
+The repository guides, every Markdown file under `scripts/e2e/docs`, every docs/testing/*.md rule
+and every docs/rollbacks/*.md file, the README among them, and every docs/rollbacks/sections/*.md
+page, that scripts/semantic-line-breaks.guides.test.ts reads, the checker it spawns and the test
+itself: the guide-layout step's filter, guide_layout, is them, and the tooling-checks job's filter
+names them too, since a job's `if:` tests one changes output and that step runs in no job the
+tooling_checks filter did not select. No other step of the job reads a guide, a script document,
+a testing page or a rollback file, so the step's own gate is what keeps it off every other change.
 
 ## release_push_test: One filter per `*.test.sh` step of the test job: that
 
@@ -889,8 +889,8 @@ not match.
 ## dispatch_memory: `go test -tags memory ./cmd/dispatch`. memory_profile_test.go
 
 `go test -tags memory ./cmd/dispatch`.
-`packages/envoy/cmd/dispatch/memory_profile_test.go#TestProfileTheColdEditOfTheHeaviestDocuments` reads three guides only
-when DISPATCH_EDIT_PROFILE_OUT is set, which CI never sets, so they are
+`packages/envoy/cmd/dispatch/memory_profile_test.go#TestProfileTheColdEditOfTheHeaviestDocuments` reads two guides and every Markdown file under
+`scripts/e2e/docs` only when DISPATCH_EDIT_PROFILE_OUT is set, which CI never sets, so they are
 not here. `packages/envoy/cmd/dispatch/nats_unreachable_test.go#testnats.Start`, which carries no tag, starts the
 in-process NATS.
 
@@ -4045,8 +4045,7 @@ this of go test, go run, go vet and go list). So that one line reaches every go 
 jobs, among them those the skip counter runs (`packages/envoy/scripts/database-skips.sh`), those
 the store-form count runs (`packages/envoy/scripts/backend-count.sh`) and those the skip counter's
 own test runs (`packages/envoy/scripts/database-skips.test.sh`), and no go test line changes: the
-pins of `.github/ci-gates/envoy-go.py` and the hashes
-`.github/scripts/audited_scripts.py` keeps of the audited scripts stay as they are. The wrapper runs
+pins in `.github/ci-gates/envoy-go.py` and the digests in `.github/scripts/audited-scripts/` stay the same. The wrapper runs
 the binary unchanged, writes one JSON row for it into `$RUNNER_TEMP/go-test-events/cpu/`, then
 exits as the binary did; its header says what it passes on and what a row holds.
 `database-skips.test.sh` sets GOFLAGS itself at fourteen call sites, which run 23 times
@@ -4140,7 +4139,7 @@ each run's output is printed whole under its own heading as that run ends, and t
 naming each package that failed. Each go test's -timeout is 25m, which fires before the runner
 cancels this job at its 32 minutes, so a hung test prints the dump that names it. A script and
 not a run: block, because what a script runs cannot be read line by line: one reading of it is
-pinned by its SHA-256 in audited_scripts.AUDITED_SCRIPTS, as envoy-infra-build's race-unit.sh is,
+pinned by its SHA-256 in a file in `.github/scripts/audited-scripts/`, such as `race-unit.sh.json`,
 and both go-test-step-expansion.py and check-ci-filters.sh's TAG_RUNS rule read the step through
 that one reading. The gcp natslive tests pull no image: they install helm,
 nats-server, the config reloader and the exporter with go install, at the versions the clustered

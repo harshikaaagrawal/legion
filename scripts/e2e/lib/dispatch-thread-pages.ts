@@ -1,6 +1,5 @@
-// The production check of an issue's thread pages (scripts/e2e/README.md,
-// "lib/dispatch-thread-pages.ts"): under order=activity, GET /api/v1/issues/{key}/comments,
-// /messages and /asks answer the threads the issue's lists select, newest last activity first;
+// The production check of an issue's thread pages (scripts/e2e/docs/lib/dispatch-thread-pages.md):
+// under order=activity, GET /api/v1/issues/{key}/comments, /messages and /asks answer the threads the issue's lists select, newest last activity first;
 // All's first pages hold the lists' rows; the seven first pages of Threads answer within 200 ms at
 // the 90th percentile; and a reply to a block keeps the words it quotes.
 //

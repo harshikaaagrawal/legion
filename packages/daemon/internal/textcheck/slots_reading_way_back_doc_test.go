@@ -8,18 +8,18 @@ package textcheck
 import "testing"
 
 // The way back of the release that reads the slots stands in two files: the header of store
-// migration 20261121103000_slots_reading_times, which ships the block with the migration, and a
-// fenced block of docs/kubernetes.md, under "Rolling back the release that reads the slots", which
-// is where an operator reads it at a rollback. internal/store's
-// TestTheSlotsReadingWayBackLeavesWhatTheReleaseBeforeReads runs the header's block over a store
-// this release wrote and reads what it leaves; this test holds the guide's block to that one, so
-// the block an operator runs is the block that test proves. The split keeps the guide out of the
-// daemon Go lane's filter, as the phase entry's way back does (way_back_doc_test.go).
+// migration 20261121103000_slots_reading_times, which ships the block with the migration, and
+// docs/rollbacks/20261121103000_slots_reading_times.md, which gives an operator the same block.
+// internal/store's TestTheSlotsReadingWayBackLeavesWhatTheReleaseBeforeReads runs the header's
+// block over a store this release wrote and reads what it leaves; this test holds the operator's
+// block to that one, so the block an operator runs is the block that test proves. The guide keeps
+// a pointer to the rollback page, and the split keeps the guide out of the daemon Go lane's filter,
+// as the phase entry's way back does (way_back_doc_test.go).
 const (
 	// slotsReadingVersion is the version of the migration whose header carries the block, which
 	// migrations.WayBack reads it by and whose name the embedded set gives (migrationNames).
 	slotsReadingVersion = 20261121103000
-	// slotsReadingWayBackSection is the heading of the guide's section that gives the way back.
+	// slotsReadingWayBackSection is the heading of the rollback page that gives the way back.
 	slotsReadingWayBackSection = "Rolling back the release that reads the slots"
 	// slotsReadingWayBackMark is the line that deletes the queued tick notices carrying a slots
 	// reading, which no other rollback's block carries.
@@ -36,15 +36,12 @@ func TestTheSlotsReadingWayBackIsOneTextInTheHeaderAndTheGuide(t *testing.T) {
 		slotsReadingWayBackSection, slotsReadingWayBackMark)
 }
 
-// The guide's list of the migrations recorded above the phase entry sends an operator from the
-// migration of the release that reads the slots to that release's own way back: the migration's
-// entry links the section that gives the block, held where a reader follows it (entryLinkIn).
+// The rollback documentation sends an operator from the migration of the release that reads the
+// slots to that release's own way back: the migration entry links the section that gives the
+// block, held where a reader follows it (entryLinkIn).
 func TestTheSlotsReadingMigrationsEntryLinksItsWayBack(t *testing.T) {
 	migration := migrationNames(t, slotsReadingVersion)[0]
 	if err := entryLinkIn(shippedPages(t), migration, slotsReadingWayBackSection); err != nil {
-		t.Errorf("%s's list of the migrations recorded above %s: %v: give the entry the link [%s](#%s), since "+
-			"a rollback to a release before %s takes that section's steps",
-			wayBackGuide, phaseEntryMigration, err, slotsReadingWayBackSection,
-			sectionAnchor(slotsReadingWayBackSection), migration)
+		t.Errorf("%s: %v", rollbackFile(migration), err)
 	}
 }

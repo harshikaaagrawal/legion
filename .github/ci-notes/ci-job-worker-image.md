@@ -326,7 +326,7 @@ A build pushes the `sha-` tag of the commit it checked out, and the proof reads 
 The list names `$SHA` as its `head_sha`, and the run's `head_sha` check below holds a reused run to `$SHA` as it holds a dispatched one.
 
 Two proofs at one head dispatched within the same few seconds can both find no run and both dispatch a build.
-`scripts/e2e/README.md` therefore dispatches the second proof at a head only once the first e2e run's `head-worker-image` job has printed its build run, which the second then finds and waits on.
+[`scripts/e2e/docs/issue-pod-start-kind.md`](../../scripts/e2e/docs/issue-pod-start-kind.md) therefore dispatches the second proof at a head only once the first e2e run's `head-worker-image` job has printed its build run, which the second then finds and waits on.
 
 The dispatch is one POST to the workflow's dispatches route with `return_run_details=true`.
 GitHub answers it with the id of the run it started (GitHub's changelog, "Workflow dispatch API now returns run IDs", 2026-02-19), so after a dispatch the script reads the run it started rather than look for it in a list.

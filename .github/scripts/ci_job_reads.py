@@ -1841,8 +1841,7 @@ UNIT_TEST_TIMEOUT = "20m"
 # (the verification's check c8). It runs them in envoy-go-skips, with the job's env, no -tags and
 # no -race, the build the unit legs run cmd/cipher and internal/cipher/api in, so a second run in
 # a leg asked nothing the count does not: the legs skip them by name, and the count is their one
-# run (O15 of dispatch://INFRA-1408, which go-test-step-expansion.py's duplicate verdict reads;
-# .github/scripts/audited_scripts.py's BACKEND_COUNT_TESTS is this list).
+# run, which go-test-step-expansion.py reads through audited-scripts/backend-count.sh.json.
 BACKEND_COUNT_AGENT_SECRETS = "cmd/cipher"
 BACKEND_COUNT_BROKER_API = f"{DATABASE_SKIPS_TREE}/api"
 BACKEND_COUNT_TESTS = {
@@ -3049,10 +3048,12 @@ GUIDE_LAYOUT_READS = reads(
     ("AGENTS.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file of `scripts/semantic-line-breaks.guides.test.ts#GUIDES`"),
     ("CONTRIBUTING.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file of `scripts/semantic-line-breaks.guides.test.ts#GUIDES`"),
     ("scripts/e2e/README.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file of `scripts/semantic-line-breaks.guides.test.ts#GUIDES`"),
+    ("scripts/e2e/docs/**/*.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file `scripts/semantic-line-breaks.guides.test.ts#e2eDocFiles` reads from `scripts/semantic-line-breaks.guides.test.ts#E2E_DOCS`, which `scripts/semantic-line-breaks.guides.test.ts#markdownFiles` walks recursively"),
     ("docs/kubernetes.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file of `scripts/semantic-line-breaks.guides.test.ts#GUIDES`"),
     ("docs/testing.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file of `scripts/semantic-line-breaks.guides.test.ts#GUIDES`"),
     ("docs/testing/*.md", "`scripts/semantic-line-breaks.guides.test.ts#the repository guides keep the layout` runs the checker over each file `scripts/semantic-line-breaks.guides.test.ts#testingGuideFiles` reads from `scripts/semantic-line-breaks.guides.test.ts#TESTING`"),
-    ("docs/rollbacks/*.md", "`scripts/semantic-line-breaks.guides.test.ts#the rollback files keep the layout` runs the checker over each file `scripts/semantic-line-breaks.guides.test.ts#rollbackFiles` reads from `scripts/semantic-line-breaks.guides.test.ts#ROLLBACKS`"),
+    ("docs/rollbacks/*.md", "`scripts/semantic-line-breaks.guides.test.ts#the rollback files keep the layout` runs the checker over each file `scripts/semantic-line-breaks.guides.test.ts#markdownFiles` reads from `scripts/semantic-line-breaks.guides.test.ts#ROLLBACKS`"),
+    ("docs/rollbacks/sections/*.md", "`scripts/semantic-line-breaks.guides.test.ts#markdownFiles` reads the rollback section-only pages under `scripts/semantic-line-breaks.guides.test.ts#ROLLBACKS` for the same layout check"),
     ("packages/envoy/AGENTS.md", "`scripts/semantic-line-breaks.guides.test.ts#the Envoy guide and the Dispatch server README keep the layout` runs the checker over it"),
     ("packages/envoy/cmd/dispatch/README.md", "`scripts/semantic-line-breaks.guides.test.ts#the Envoy guide and the Dispatch server README keep the layout` runs the checker over it"),
 )

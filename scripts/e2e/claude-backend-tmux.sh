@@ -1023,7 +1023,7 @@ implementer_start_read() {
     "$evidence/logs/daemon.log"
 }
 # write_step_models_agents DIR writes DIR/agents.json, the agents file step-models-check.sh reads
-# (its README section, and stepModelsAgent in
+# (scripts/e2e/docs/step-models-check.md, and stepModelsAgent in
 # packages/daemon/internal/daemon/step_models_live_test.go): a JSON object keyed by claim token,
 # each {"harness", "transcript", "setModel"}, for every claim `legion claims list` records with a
 # session file. Each transcript is copied into DIR as transcript-<token>.jsonl, which the file names
@@ -1065,7 +1065,7 @@ write_step_models_agents() {
 }
 
 # read_step_models DIR reads the issue's step records as an operator does by hand
-# (scripts/e2e/step-models-check.sh, its README section), with DIR/agents.json and the daemon's
+# (scripts/e2e/step-models-check.sh, scripts/e2e/docs/step-models-check.md), with DIR/agents.json and the daemon's
 # log, twice: as it is, into $evidence/step-models-check.txt, and with --lower-one, its negative
 # control, into $evidence/step-models-check-lower-one.txt. Its Dispatch is the run's own, in the
 # shape the Go live proofs run the comparator in (handoff_records_live_test.go's cliShell and

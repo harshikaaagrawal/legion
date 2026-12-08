@@ -63,7 +63,7 @@ Each directory below that is marked "guide" has an `AGENTS.md` of its own.
 
 - `skills/` (guide): the skills Legion's agents load.
 
-- `scripts/e2e/`: the end-to-end tests; `scripts/e2e/README.md` says how each one runs.
+- `scripts/e2e/`: the end-to-end tests; `scripts/e2e/README.md` indexes the document for each one.
 
 - `tools/moves/`: `legion-carry`, which carries an open pull request across a structural move, and the move maps under `registry/`;
   `tools/moves/README.md` says how to make a move and how to carry a branch.

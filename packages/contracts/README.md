@@ -32,6 +32,9 @@ Change the source and regenerate; never edit these by hand.
   are reflected from Dispatch's Go route table. In `packages/envoy`,
   `go run ./cmd/dispatch openapi --check` compares each with a fresh render and prints the command
   that rewrites it.
+  A conflict in either document resolves by running `go run ./cmd/dispatch openapi` in
+  `packages/envoy` after the sources merge and build, never by hand, and CI's `envoy-go-build`
+  job checks both with `--check`.
 - `src/dispatch-api.generated.ts` and `src/dispatch-api-v2.generated.ts` are rendered from those
   documents, one each, by `scripts/gen-api.ts` and are in no commit, so two branches that each add
   a route never edit one generated file. Every `bun install` renders both, and so does the

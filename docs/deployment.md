@@ -873,7 +873,7 @@ under the operator's `HOME`, it finds that config as a parent directory's config
 record and exits 1, and boot refuses with `scrub the private tmux server's environment: … not
 trusted`. Put a real tmux binary first on the daemon's `PATH`
 (`mise which tmux` prints its install path), as the live proofs do with `real_bin_path`
-(`scripts/e2e/README.md`).
+(`scripts/e2e/docs/lib/rig.md`).
 
 The private server reads no tmux configuration file: the command that starts it carries
 `-f /dev/null`, so the server's start does not run, or wait for, the operator's `~/.tmux.conf`

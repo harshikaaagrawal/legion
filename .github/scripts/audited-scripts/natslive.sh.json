@@ -1,0 +1,20 @@
+{
+  "path": "packages/envoy/infra/scripts/natslive.sh",
+  "audit_notes": [
+    "It moves into packages/envoy/infra (`cd \"$(dirname \"$0\")/..\"`), takes the packages to run as",
+    "its arguments and refuses none, reads each one's -run from go-tagged-tests.sh's natslive list",
+    "before any run starts, then runs one `go test -json -count=1 -timeout 25m -tags natslive",
+    "-run <that package's list> <package>` per package through gotestsum, each with its own",
+    "test2json file. The three runs start in the background, and the script waits for each by",
+    "process ID. The event files, text logs, headings and exit status carry no test.",
+    "envoy-infra-go's natslive step passes the argument list below",
+    "(ci_job_reads.INFRA_NATSLIVE_PACKAGES). A package added or dropped moves the step's own run:",
+    "line and this entry together."
+  ],
+  "module": "packages/envoy/infra",
+  "commands": {
+    "./core ./seed ./gcp": "for pkg in ./core ./seed ./gcp; do\n  pattern=$(../../../.github/scripts/go-tagged-tests.sh natslive \"$pkg\")\n  go test -count=1 -timeout 25m -tags natslive -run \"$pattern\" \"$pkg\"\ndone"
+  },
+  "sha256": "df97eb8affaed1e18bf1f94b9be30917d479c27f92f6f4566d759f1274fc2781",
+  "xargs": {}
+}
