@@ -966,8 +966,8 @@ const coverageSettings = `set local enable_seqscan = off; set local enable_sort 
 // use, or that holds every column the statement reads (an index-only scan). The kind test is a
 // regex that no btree reads and that proves no other index's predicate (windowItems), as its
 // blank test is; it groups by the kind's position, an expression no index is ordered by
-// (windowClasses); it reads columns no index holds; the HNSW index embeddings_cosine, on
-// embedding, answers an order by distance alone and has no bitmap scan; and it selects embedded
+// (windowClasses); it reads columns no index holds; each HNSW index of embeddings answers an
+// order by distance alone and has no bitmap scan; and it selects embedded
 // rows and dead ones, so its conditions do not prove embeddings_pending's predicate
 // (embedded_hash is distinct from content_hash and not dead). That leaves a sequential scan, which
 // would run the blank test over every window's text and which enable_seqscan = off disables, and

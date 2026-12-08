@@ -944,14 +944,17 @@ func searchAsOfWindows(kind, cut, item string, scope meaningProjectScope, window
 	if scope == meaningOneProject {
 		// Keep scoped historical reads on the project index and test items only to their final
 		// depth. On the scoped corpus the exact walk used at most 6,413 comment-walk buffers;
-		// binary oversampling used 22,958 and tested 2,000 windows instead of 1,000.
+		// binary oversampling used 22,958 and tested 2,000 windows instead of 1,000. The order adds
+		// zero to the distance so no float HNSW index can serve it: with one standing, the planner
+		// walks it instead, an approximate walk that passes over every other project's vectors.
+		exact := "(x.embedding <=> $9::vector) + 0"
 		if kind == "comment_block" {
 			// Several windows share one comment version and state. Read that metadata once
 			// per owner, independently of the ordered vector stream, then join it back.
 			return `(
               with comment_exact_windows as materialized (
                 select e.*, ` + item + ` as owner_id
-                  from (` + windows("x.embedding <=> $9::vector", "x.embedding <=> $9::vector", "") + `) e
+                  from (` + windows("x.embedding <=> $9::vector", exact, "") + `) e
               ), comment_owner_rows as materialized (
                 select lookup.* from public.comments lookup
                  where lookup.id = any(array(select distinct owner_id from comment_exact_windows))
@@ -972,7 +975,7 @@ func searchAsOfWindows(kind, cut, item string, scope meaningProjectScope, window
               ` + limit + `
             ) w`
 		}
-		return "(" + tested(windows("x.embedding <=> $9::vector", "x.embedding <=> $9::vector", ""), visible) + "\n " + limit + ") w"
+		return "(" + tested(windows("x.embedding <=> $9::vector", exact, ""), visible) + "\n " + limit + ") w"
 	}
 	depth := strings.TrimPrefix(limit, "limit ")
 	over := "greatest((" + depth + ") * 2, " + strconv.Itoa(searchMeaningMinCandidates) + ")"

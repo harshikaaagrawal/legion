@@ -399,6 +399,12 @@ func TestASearchAtACutWalksEachArmThroughTheHNSWIndex(t *testing.T) {
 		searchParameters{text: "index test", project: "WALK", limit: searchDefaultLimit}, queryVector(), embedder.Identity())}
 	plan = explainSearch(t, database, statement, searchMeaningScan, "analyze", "scoped search at the cut", 1)
 	requireCutWalkPlan(t, database, plan, false)
+	// The scoped arms order by exact distance, which a float HNSW index could serve while one
+	// stands. With every sort priced out, the planner takes any index that serves the order, so a
+	// plan with no float graph here shows no float graph can serve it.
+	plan = explainSearch(t, database, statement, append(slices.Clone(searchMeaningScan), "set local enable_sort = off"),
+		"analyze", "scoped search at the cut with every sort priced out", 1)
+	requireCutWalkPlan(t, database, plan, false)
 }
 
 // The corpus at this scale once let a joined test read every window again for each item. Send

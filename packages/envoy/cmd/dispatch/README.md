@@ -6687,22 +6687,21 @@ Scoped historical comment searches read each owner's version and state once, the
 The cosine threshold, per-item window deduplication and final candidate depths do not change.
 If filters or duplicate bit patterns exhaust a graph before its oversampled limit, the arm instead sorts its eligible rows by exact cosine.
 The related-item check and unscoped searches at a past time use the same candidate access path.
-Project-scoped searches at a past time retain an exact project-index scan, which avoids multiplying their historical item checks.
+Project-scoped searches at a past time retain an exact project-index scan, which avoids multiplying their historical item checks; their order adds zero to the cosine distance, so the planner cannot serve it from a float HNSW index while one stands.
 Visibility and historical-state checks remain below the candidate limits.
 
-Migrations `20261208053139` through `20261208053143` build those indexes concurrently, one per migration, and the next four migrations drop the unused float HNSW indexes.
+Migrations `20261208053139` through `20261208053143` build those indexes concurrently, one per migration.
 Each build allows ordinary reads and writes while it scans the heap twice; a failed build's invalid index is dropped and rebuilt on the next attempt by the migration runner.
-Each drop also runs concurrently, changes no row, and waits for older users without taking `ACCESS EXCLUSIVE` on `embeddings`.
-Its lock waits use the marked runner's five-minute bound.
-An older binary still executes its cosine queries during an overlapping rollout or rollback, but without its float graph it must sort those vectors, which can be slower.
-Embedding writes keep their original batched update and maintain only one compact graph per row rather than the global float graph and, for some kinds, another float graph beside it.
 
-After deployment, `/healthz` reports a schema version of at least `20261208053147`.
-Check `pg_index.indisvalid` for all five `embeddings_hamming_*` names above, and confirm that the four `embeddings_cosine*` indexes are absent.
+This release keeps the four float HNSW indexes, `embeddings_cosine`, `embeddings_cosine_issue`, `embeddings_cosine_ask_part` and `embeddings_cosine_message_block`.
+No statement of this release reads them, but a binary of the release before it, during the rollout or after an image rollback, still orders its meaning arms by them.
+Until the next release drops them, each embedding write maintains its float graphs beside its kind's compact graph.
+
+After deployment, `/healthz` reports a schema version of at least `20261208053143`.
+Check `pg_index.indisvalid` for all five `embeddings_hamming_*` names above; the four `embeddings_cosine*` indexes stay valid beside them.
 Five valid indexes confirm the migration, not the query cutover.
-A representative every-project meaning plan must order its candidate walks by `binary_quantize(...)::bit(1536) <~> ...` and rescore the limited candidates by exact cosine.
+A representative every-project meaning plan must order its candidate walks by `binary_quantize(...)::bit(1536) <~> ...` and rescore the limited candidates by exact cosine, and no plan of this release names an `embeddings_cosine*` index.
 Project-scoped historical searches instead retain their exact project-index path.
-
 
 An issue's write enqueues its text through its table's trigger (0073, as 0140 replaced it) in the same transaction.
 Every other kind is embedded in windows of its blocks, written through `embeddings_enqueue_window`, which also deletes the owner's windows the new set does not name.

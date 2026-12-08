@@ -117,14 +117,21 @@ func (r *seedRun) writeEmbeddings(ctx context.Context) error {
 
 // hnswIndexes is every HNSW index of embeddings, each as its migration builds it, without
 // CONCURRENTLY, which the seed's own transaction cannot run: embeddings_cosine (0072), which
-// holds every kind's vectors, and the index of each kind's vectors alone that search's issue, ask
-// and message arms walk (migrations 20261206023335 to 20261206023337). A vector written while an
-// index stands is one per-row insertion into it, so each is dropped before the writes.
+// holds every kind's vectors, and the float index of the issues', asks' and messages' vectors
+// alone (migrations 20261206023335 to 20261206023337), which the release before binary meaning
+// search walks and this one keeps for it; and the binary index of each kind's vectors that
+// search's five arms walk (migrations 20261208053139 to 20261208053143). A vector written while
+// an index stands is one per-row insertion into it, so each is dropped before the writes.
 var hnswIndexes = []struct{ name, create string }{
 	{"embeddings_cosine", `create index embeddings_cosine on embeddings using hnsw (embedding vector_cosine_ops) where (embedding is not null)`},
 	{"embeddings_cosine_issue", `create index embeddings_cosine_issue on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'issue' and embedding is not null`},
 	{"embeddings_cosine_ask_part", `create index embeddings_cosine_ask_part on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'ask_part' and embedding is not null`},
 	{"embeddings_cosine_message_block", `create index embeddings_cosine_message_block on embeddings using hnsw (embedding vector_cosine_ops) where kind = 'message_block' and embedding is not null`},
+	{"embeddings_hamming_issue", `create index embeddings_hamming_issue on embeddings using hnsw ((binary_quantize(embedding)::bit(1536)) bit_hamming_ops) where kind = 'issue' and embedding is not null`},
+	{"embeddings_hamming_document_block", `create index embeddings_hamming_document_block on embeddings using hnsw ((binary_quantize(embedding)::bit(1536)) bit_hamming_ops) where kind = 'document_block' and embedding is not null`},
+	{"embeddings_hamming_comment_block", `create index embeddings_hamming_comment_block on embeddings using hnsw ((binary_quantize(embedding)::bit(1536)) bit_hamming_ops) where kind = 'comment_block' and embedding is not null`},
+	{"embeddings_hamming_ask_part", `create index embeddings_hamming_ask_part on embeddings using hnsw ((binary_quantize(embedding)::bit(1536)) bit_hamming_ops) where kind = 'ask_part' and embedding is not null`},
+	{"embeddings_hamming_message_block", `create index embeddings_hamming_message_block on embeddings using hnsw ((binary_quantize(embedding)::bit(1536)) bit_hamming_ops) where kind = 'message_block' and embedding is not null`},
 }
 
 // windowedKinds is each kind of row meaning search embeds in windows of its blocks rather than
