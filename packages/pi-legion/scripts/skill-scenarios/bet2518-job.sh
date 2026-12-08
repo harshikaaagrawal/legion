@@ -21,9 +21,9 @@ git checkout --detach "$BET2518_COMMIT"
 job=$(mktemp -d "$TMPDIR/job.XXXXXX")
 export SKILL_SCENARIOS_WORK=$job/work
 mkdir -p "$job/bin" "$SKILL_SCENARIOS_WORK"
-legion-testpg ensure
 export SKILL_SCENARIOS_POSTGRES_URL='postgres://legion_test@127.0.0.1:5433/legion_test?sslmode=disable'
 export LEGION_TEST_PG_DSN=$SKILL_SCENARIOS_POSTGRES_URL
+legion-testpg ensure
 (cd "$root/packages/envoy" && go build -o "$job/bin/natsd" ./internal/testnats/cmd/natsd)
 "$job/bin/natsd" -js -p 4222 -m 8222 -sd "$job/nats" >"$job/nats.log" 2>&1 &
 nats_pid=$!
