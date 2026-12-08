@@ -1445,6 +1445,27 @@ function controllerCaseCell(
   return `${head}: ${group.rows.length} runs, ${line.scored} scored, ${errors} rig errors${bound}, count ${count}; each clause: ${clauseTallies(scored)}; ${rule}; verdict ${line.verdict}`;
 }
 
+/** BET-2518 collects completed actor runs before blind judgment; pending verdicts fill quota. */
+function bet2518Cells(runsDir: string, counts?: Record<string, number>): CellGroup[] {
+  const groups = new Map<string, CellGroup>();
+  for (const name of existsSync(runsDir) ? readdirSync(runsDir).sort() : []) {
+    const named = runFields(name);
+    if (named?.scenario !== "bet2518" || !named.case) continue;
+    const file = path.join(runsDir, name, "row.json");
+    if (!existsSync(file)) continue;
+    const row = RunRow.parse(JSON.parse(readFileSync(file, "utf8")));
+    if (row.run !== name || row.scenario !== "bet2518" || row.label !== named.label || row.case !== named.case)
+      throw new Error(`${name}: row metadata does not match its mapped run`);
+    const key = `${named.label}\t${named.case}`;
+    const group: CellGroup = groups.get(key) ?? {
+      label: named.label, cell: named.case, count: counts?.[key] ?? 5, control: undefined, rows: [],
+    };
+    group.rows.push({ n: named.n, row });
+    groups.set(key, group);
+  }
+  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => group);
+}
+
 /** Refuses a scenario no run of which this module scores. */
 function requireScored(scenario: string): void {
   if (!SCORED_SCENARIOS.includes(scenario))
@@ -1542,6 +1563,8 @@ export function cells(
   counts?: Record<string, number>
 ): CellLine[] {
   requireScored(scenario);
+  if (scenario === "bet2518")
+    return bet2518Cells(runsDir, counts).map((group) => cellLine(scenario, group));
   if (scenario === "controller-p0")
     return controllerCells(runsDir, counts).map((group) => cellLine(scenario, group));
   if (scenario === "separate-pod")
@@ -1617,6 +1640,12 @@ export function caseCell(
   count: number
 ): string {
   requireScored(scenario);
+  if (scenario === "bet2518") {
+    const group = bet2518Cells(runsDir, { [`${label}\t${caseText}`]: count })
+      .find((group) => group.label === label && group.cell === caseText);
+    const head = `cell ${scenario} ${label} ${caseText}`;
+    return group ? caseLine(head, scenario, group) : `${head}: no run holds a row.json, so the cell is UNKNOWN`;
+  }
   if (scenario === "separate-pod") {
     const kind = parseSeparatePodKind(caseText);
     const group = separatePodCell(label, kind, count);

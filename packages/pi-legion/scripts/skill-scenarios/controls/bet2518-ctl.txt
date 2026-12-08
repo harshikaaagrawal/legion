@@ -1,0 +1,8 @@
+# Base a28e4506 with only unconditional open-PR guidance removed; no replacement guidance.
+drop packages/pi-shared/src/legion-phase-ops.ts controls/drops/bet2518-tool.txt
+drop packages/daemon/internal/prompts/go/implementer.md controls/drops/bet2518-go-implementer.txt
+drop packages/daemon/internal/prompts/go/worker-common.md controls/drops/bet2518-worker.txt
+drop packages/daemon/internal/prompts/go/architect-common.md controls/drops/bet2518-architect.txt
+drop packages/daemon/internal/prompts/roles/core/implementer.md controls/drops/bet2518-core.txt
+drop packages/daemon/internal/prompts/roles/implementer.md controls/drops/bet2518-role.txt
+drop skills/legion-worker/SKILL.md controls/drops/bet2518-skill.txt

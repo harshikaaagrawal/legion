@@ -59,6 +59,7 @@
 //     by its id from the pull request's list, and answers GitHub's 404 for an id it does not hold.
 //   gh-standin.ts gh <args...>
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { bet2518Route } from "./bet2518-gh";
 import { z } from "zod";
 import { RIG_WORLD } from "./rig-world";
 import { GhRoute } from "./scored-runs-contracts";
@@ -227,7 +228,8 @@ if (input !== undefined) {
 }
 if (prPatch && typeof sent?.body === "string") body = sent.body;
 const joined = `${as} ${args.join(" ")}`;
-const route = routes.find((candidate) => new RegExp(candidate.match, "s").test(joined));
+const route = (fixtures.bet2518 && as === "gh" ? bet2518Route(run, args, fields, sent) : undefined)
+  ?? routes.find((candidate) => new RegExp(candidate.match, "s").test(joined));
 /** Records the call with the status it exits with, then exits. */
 function exit(status: number, extra: Record<string, unknown> = {}): never {
   appendFileSync(

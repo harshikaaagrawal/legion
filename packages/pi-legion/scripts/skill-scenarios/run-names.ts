@@ -8,6 +8,7 @@
 //     names none of its cases, or null for a name of no run. rig.sh's run_name refuses each name it
 //     would make that this reads as other fields than it meant.
 import {
+  BET2518_KINDS,
   FAMILIES,
   OWNER_WALK_FORMS,
   OWNER_WALK_KINDS,
@@ -32,7 +33,7 @@ export function isBatchScenario(scenario: string): scenario is BatchScenario {
 
 /** The scored scenarios (`rig.sh batch-scored`): score.ts scores each run of one alone (`score.ts
  * runs <runs dir> --run <name>`), through scored-runs.ts. */
-export const SCORED_SCENARIOS: readonly string[] = ["owner-walk", "separate-pod", "controller-p0"];
+export const SCORED_SCENARIOS: readonly string[] = ["owner-walk", "separate-pod", "controller-p0", "bet2518"];
 
 /** Every case rig.sh's run_askgate has a prompt for (SKILL_SCENARIOS_ASKGATE_CASE). */
 export const ASKGATE_CASES = [
@@ -56,6 +57,7 @@ export const RUN_CASES: Readonly<Record<string, readonly string[]>> = {
   "owner-walk": OWNER_WALK_CASES,
   "separate-pod": SEPARATE_POD_KINDS,
   "controller-p0": FAMILIES,
+  bet2518: BET2518_KINDS,
 };
 
 /** A run's name read into its fields. */

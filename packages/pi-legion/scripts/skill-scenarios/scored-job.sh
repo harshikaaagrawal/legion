@@ -121,6 +121,7 @@ case $scenario in
 owner-walk) case_var=SKILL_SCENARIOS_OWNER_WALK_CASE ;;
 separate-pod) case_var=SKILL_SCENARIOS_SEPARATE_POD_KIND ;;
 controller-p0) case_var=SKILL_SCENARIOS_FAMILY ;;
+bet2518) case_var=SKILL_SCENARIOS_BET2518_CASE ;;
 *) refuse "$scenario is no scenario a Job runs: use owner-walk, separate-pod or controller-p0" ;;
 esac
 [ -z "$count" ] || [[ $count =~ ^[1-9][0-9]*$ ]] || refuse "--count '$count' is not a whole number above 0"
@@ -134,6 +135,9 @@ separate-pod:head) labels=(head) ;;
 separate-pod:controls) labels=(ctl-4611) ;;
 separate-pod:*) refuse "the label group '$group' is none of head and controls" ;;
 controller-p0:pair) labels=(head base-step3) ;;
+bet2518:arms) labels=(old new ctl) ;;
+bet2518:old | bet2518:new | bet2518:ctl) labels=("$group") ;;
+bet2518:*) refuse "bet2518 runs arms, old, new or ctl" ;;
 controller-p0:*) refuse "controller-p0 runs the label group pair, not '$group'" ;;
 esac
 
@@ -161,6 +165,8 @@ manifest_of() {
   ctl-d-strict) echo "$here/controls/owner-walk-D-strict.txt" ;;
   ctl-4611) echo "$here/controls/separate-pod.txt" ;;
   base-step3) echo "$here/controls/controller-p0-base-step3.txt" ;;
+  ctl) echo "$here/controls/bet2518-ctl.txt" ;;
+  old | new) echo "$here/controls/bet2518-empty.txt" ;;
   esac
 }
 patch_of() {
@@ -194,7 +200,7 @@ elif [ -n "$one_case" ]; then
     [[ " ${forms[*]} " == *" $form "* ]] || refuse "--case $one_case is of form $form, which the label group $group does not run (${forms[*]})"
   fi
   selected=("$one_case")
-elif [ "$scenario" = separate-pod ]; then
+elif [ "$scenario" = separate-pod ] || [ "$scenario" = bet2518 ]; then
   while read -r name _; do selected+=("$name"); done <<<"$all_cases"
 else
   case ${SKILL_SCENARIOS_FAMILY:-} in claude | gpt) ;; *) refuse "a Job of every case of its group runs one family: set SKILL_SCENARIOS_FAMILY to claude or gpt, or name --case" ;; esac
@@ -207,7 +213,7 @@ fi
 [ ${#selected[@]} -gt 0 ] || refuse "$scenario.ts cases names no case of the forms ${forms[*]}"
 # separate-pod runs on the Claude family; owner-walk and controller-p0 name their own.
 case $scenario in
-separate-pod) family=claude ;;
+separate-pod | bet2518) family=claude ;;
 owner-walk) family=${selected[0]##*-} ;;
 esac
 case_count() { if [ -n "$count" ]; then echo "$count"; else sed -n "s/^$1 //p" <<<"$all_cases"; fi; }
@@ -282,7 +288,7 @@ fi
 # The profile packs the label's plugins from that tree, and a pack builds through the tree's own
 # node_modules (scripts/e2e/lib/pack-plugin.sh), which a new control tree has none of.
 used=()
-if [ "$scenario" = controller-p0 ]; then
+if [ "$scenario" = controller-p0 ] || [ "$scenario" = bet2518 ]; then
   used=("${labels[@]}")
 else
   for label in "${labels[@]}"; do
@@ -297,7 +303,12 @@ fi
 for label in "${used[@]}"; do
   tree=$checkout
   if [ "$label" != head ]; then
-    bash "$rig" label-tree "$label" "$commit" "$(manifest_of "$label")"
+    tree_commit=$commit
+    if [ "$scenario" = bet2518 ]; then
+      tree_commit=a28e45060da25a728d72016f478d9ae1c6783778
+      [ "$label" != new ] || tree_commit=b379b2f6ad2f8b1915460e2c06851b80136aa97f
+    fi
+    bash "$rig" label-tree "$label" "$tree_commit" "$(manifest_of "$label")"
     tree=$SKILL_SCENARIOS_WORK/label-trees/$label/tree
     [ -z "$(patch_of "$label")" ] || bash "$rig" unpatch-holds "$label" "$(patch_of "$label")"
     (cd "$tree" && bun install --frozen-lockfile) >>"$SKILL_SCENARIOS_WORK/bun-install.log" 2>&1 ||
@@ -309,6 +320,10 @@ done
 # Each case's batch, then the rows and the reach lines, then the cells.
 if [ "$scenario" = controller-p0 ]; then
   SKILL_SCENARIOS_FAMILY=$family bash "$rig" batch-scored "$scenario" "$(case_count "$family")" "${used[@]}"
+elif [ "$scenario" = bet2518 ]; then
+  for name in "${selected[@]}"; do
+    SKILL_SCENARIOS_BET2518_CASE=$name bash "$rig" batch-scored bet2518 "$(case_count "$name")" "${used[@]}"
+  done
 else
   for name in "${selected[@]}"; do
     env "$case_var=$name" bash "$rig" batch-scored "$scenario" "$(case_count "$name")" "$(label_of "$name")"
@@ -329,6 +344,14 @@ for row in "$SKILL_SCENARIOS_WORK/maps/runs/$scenario"-*/row.json; do
     tail -n 20 "$log" | sed 's/^/  /'
   done
 done
+if [ "$scenario" = bet2518 ]; then
+  for name in "${selected[@]}"; do
+    for label in "${used[@]}"; do
+      bash "$rig" cell bet2518 "$label" "$name" "$(case_count "$name")"
+    done
+  done
+  exit 0
+fi
 if [ "$scenario" = controller-p0 ]; then
   # Give cells the count this Job ran, not the default, in its label/family keys.
   ran_count=$(case_count "$family")

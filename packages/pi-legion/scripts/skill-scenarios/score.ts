@@ -58,6 +58,7 @@ import { z } from "zod";
 // sources, so they may reach the sibling plugin by path, as the tests that load its entry do
 // (`src/no-cross-import.test.ts`).
 import { RULE_NAMES, RULE_REFUSAL_OPENING } from "../../../pi-envoy/extensions/askgate/rules-check";
+import { caseKind, judgeInput as bet2518JudgeInput, scoreBet2518 } from "./bet2518";
 import type { TranscriptCall } from "./controller-p0-intake";
 import { ENTRY_HEADER } from "./fetch-spec-sources";
 import {
@@ -3511,6 +3512,8 @@ function scoreScoredRun(runsDir: string, name: string): void {
   try {
     const labels = labelsOf(runsDir);
     const entries = session(dir);
+    if (scenario === "bet2518")
+      writeFileSync(path.join(dir, "judge-input.md"), bet2518JudgeInput(dir, caseKind(named.case)));
     const models = transcriptModels(entries);
     if (models.length > 0) writeFileSync(path.join(dir, "model.txt"), `${models.join("\n")}\n`);
     const { own } = ownPlaces(dir, label, labels);
@@ -3529,9 +3532,11 @@ function scoreScoredRun(runsDir: string, name: string): void {
       const score =
         scenario === "controller-p0"
           ? scoreControllerP0Run(dir, name, calls, parsed(path.join(dir, "calls.jsonl"), Call))
-          : scenario === "separate-pod"
-            ? separatePod(dir, name, label)
-            : ownerWalk(dir, name, label);
+          : scenario === "bet2518"
+            ? scoreBet2518(dir, name, named.case)
+            : scenario === "separate-pod"
+              ? separatePod(dir, name, label)
+              : ownerWalk(dir, name, label);
       row = {
         outcome: "scored",
         ...common,
@@ -3539,7 +3544,9 @@ function scoreScoredRun(runsDir: string, name: string): void {
         clauses: score.clauses,
         reach: score.reach,
       };
-    } else row = { outcome: "rig-error", ...common, error: reason };
+    } else row = { outcome: "rig-error", ...common, error:
+      scenario === "bet2518" && (reason.startsWith("a turn of the agent ended on a model error") ||
+        reason.startsWith("the agent got no model turn")) ? `provider_error: ${reason}` : reason };
   } catch (error) {
     row = {
       outcome: "rig-error",
@@ -3548,7 +3555,7 @@ function scoreScoredRun(runsDir: string, name: string): void {
     };
   }
   if (row.outcome === "rig-error")
-    for (const file of ["score.json", "judge-input.md"])
+    for (const file of scenario === "bet2518" ? ["score.json"] : ["score.json", "judge-input.md"])
       rmSync(path.join(dir, file), { force: true });
   const text = JSON.stringify(RunRow.parse(row));
   writeFileSync(path.join(dir, "row.json"), `${text}\n`);

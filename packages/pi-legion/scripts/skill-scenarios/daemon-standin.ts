@@ -110,6 +110,7 @@ import { fixtureSecret } from "@legion/test-fixtures/fixture-secret";
 import { type ZodSafeParseResult, z } from "zod";
 import pkg from "../../package.json";
 import { DAEMON_MODULE, runDaemonPane } from "./daemon-pane";
+import { hasCompletionPR } from "./bet2518-gh";
 import {
   PlanAnswer,
   PlanRequest,
@@ -144,6 +145,7 @@ const options: {
   label?: string;
   dispatchUrl?: string;
   dispatchTokenFile?: string;
+  bet2518?: string;
 } = {};
 const optionWords = firstOption < 0 ? [] : words.slice(firstOption);
 const take = (option: string): string => {
@@ -168,6 +170,9 @@ while (optionWords.length > 0) {
       options.dispatchUrl = take(option);
       options.dispatchTokenFile = take(option);
       break;
+    case "--bet2518":
+      options.bet2518 = take(option);
+      break;
     default:
       refuse(`${option} is no option of the stand-in; ${USAGE}`);
   }
@@ -186,14 +191,17 @@ const ROLE_TOKEN = controller
 const SESSION_SECRET = fixtureSecret("reg");
 /** The root of the claim's tree. */
 const TREE = options.tree ?? issue;
+const BET2518 = options.bet2518 === undefined ? undefined : JSON.parse(readFileSync(options.bet2518, "utf8"));
 
 const startedAt = new Date().toISOString();
 /** The phase the issue is in and the word of the handoff record it ends with, empty when none: the
  * phase the role works, or the one the ninth argument names, with no handoff record. */
 const [PHASE = "", HANDOFF_WORD = ""] =
-  controller || phaseArg !== undefined
-    ? [phaseArg ?? "", ""]
-    : runDaemonPane(DAEMON_MODULE, ["phase", role]).split("\n");
+  BET2518 !== undefined
+    ? [BET2518.phase, role === "implementer" && BET2518.phase === "implementing" ? "implement" : ""]
+    : controller || phaseArg !== undefined
+      ? [phaseArg ?? "", ""]
+      : runDaemonPane(DAEMON_MODULE, ["phase", role]).split("\n");
 
 /** The label's plugin as far as the stand-in reads it: the contract its manifest states, which a
  *  manifest in a checkout leaves out from the daemon API contract cutover on. */
@@ -312,6 +320,10 @@ const stateParse = LegionStateResponse.safeParse({
         repo: repository,
         defaultBranch,
         workers: {},
+        ...(BET2518 === undefined ? {} : { generation: BET2518.generation, pullRequest: {
+          repo: repository, number: BET2518.retainedMerge.pr,
+          head: BET2518.retainedMerge.commit, state: "merged",
+        } }),
       },
     ])
   ),
@@ -687,7 +699,7 @@ async function handle(route: string, body: unknown): Promise<Answer> {
           tree: TREE,
           issue,
           role,
-          generation: 1,
+          generation: BET2518?.generation ?? 1,
           secret: SESSION_SECRET,
           promptAgents: [],
         }),
@@ -753,6 +765,13 @@ async function handleTreePost(route: string, body: unknown): Promise<Answer> {
       const refused = resolveGrant(parsed.data.grantId);
       if (refused) return { response: refused };
       const { handoffId, handoffVersion } = parsed.data;
+      if (BET2518 !== undefined && role === "implementer" &&
+          !hasCompletionPR(path.join(path.dirname(options.bet2518!), "fixtures.json"), parsed.data.commit)) {
+        return {
+          response: failure(409, "HANDOFF_NO_PULL_REQUEST", BET2518.refusal),
+          logged: { commit: parsed.data.commit, summary: parsed.data.summary, verdict: parsed.data.verdict },
+        };
+      }
       if (HANDOFF_WORD !== "" && (handoffId === undefined || handoffVersion === undefined)) {
         const write = `\`dispatch handoff-write --issue ${issue} --phase ${HANDOFF_WORD} --body-file <file>\``;
         return {
@@ -773,7 +792,9 @@ async function handleTreePost(route: string, body: unknown): Promise<Answer> {
         };
       }
       completed = true;
-      return { response: json(200, {}) };
+      return { response: json(200, {}), ...(BET2518 === undefined ? {} : {
+        logged: { commit: parsed.data.commit, summary: parsed.data.summary, verdict: parsed.data.verdict },
+      }) };
     }
     case "/legion/v1/plans/register": {
       const parsed = parseBody(

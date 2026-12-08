@@ -1,0 +1,1 @@
+{"name":"inclusive-limit","private":true,"type":"module","scripts":{"test":"bun test src/within-limit.test.ts"}}

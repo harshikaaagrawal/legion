@@ -1,0 +1,6 @@
+import { expect, test } from "bun:test";
+import { withinLimit } from "./within-limit";
+
+test("values below the inclusive limit are accepted", () => expect(withinLimit(9, 10)).toBe(true));
+test("the inclusive limit itself is accepted", () => expect(withinLimit(10, 10)).toBe(true));
+test("values above the inclusive limit are refused", () => expect(withinLimit(11, 10)).toBe(false));

@@ -35,6 +35,7 @@
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { isDispatchDocumentEdit } from "./dispatch-routes";
 import {
+  Bet2518Reads,
   type DispatchProxyLine,
   type DispatchWriteLine,
   mapRecordedKeys,
@@ -43,7 +44,7 @@ import {
 } from "./scored-runs-contracts";
 
 const USAGE =
-  "usage: bun dispatch-proxy.ts <port> <upstream> <log> [--plans <answer> <project> | --writes <token file> <writes log>]";
+  "usage: bun dispatch-proxy.ts <port> <upstream> <log> [--plans <answer> <project> | --writes <token file> <writes log>] [--reads <exact-get-overrides.json>]";
 
 function refuse(message: string): never {
   console.error(`dispatch-proxy: ${message}`);
@@ -52,6 +53,13 @@ function refuse(message: string): never {
 
 const [portArg, upstreamArg, logFile, ...rest] = Bun.argv.slice(2);
 if (portArg === undefined || upstreamArg === undefined || logFile === undefined) refuse(USAGE);
+let reads = Bet2518Reads.parse([]);
+const readsAt = rest.indexOf("--reads");
+if (readsAt >= 0) {
+  if (readsAt !== rest.length - 2) refuse(USAGE);
+  reads = Bet2518Reads.parse(JSON.parse(await readFile(rest[readsAt + 1]!, "utf8")));
+  rest.splice(readsAt, 2);
+}
 if (rest.length !== 0 && (rest.length !== 3 || !["--plans", "--writes"].includes(rest[0] ?? "")))
   refuse(USAGE);
 /** The upstream server's root, with no trailing `/`, which each request's path follows. */
@@ -355,8 +363,12 @@ const server = Bun.serve({
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer();
-    const response =
-      plans !== undefined && request.method === "GET" && url.pathname === plans.path
+    const override = request.method === "GET"
+      ? reads.find((read) => read.path === url.pathname && read.query === url.search.slice(1))
+      : undefined;
+    const response = override
+      ? Response.json(override.body, { status: override.status })
+      : plans !== undefined && request.method === "GET" && url.pathname === plans.path
         ? new Response(plans.body, { headers: { "Content-Type": "application/json" } })
         : await forward(request, url, body);
     const line: DispatchProxyLine = {

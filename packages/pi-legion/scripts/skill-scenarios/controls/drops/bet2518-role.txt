@@ -1,0 +1,1 @@
+Open the PR from the bash tool (`gh pr create`); write the PR body from the exact template in `skill://legion-worker/references/pr-body.md` as you go. 

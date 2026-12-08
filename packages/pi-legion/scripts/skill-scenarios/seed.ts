@@ -128,6 +128,7 @@ import {
   putIssueRoleHolders,
 } from "@legion/dispatch-e2e/api";
 import { z } from "zod";
+import { captureBet2518, holdBet2518Role, seedBet2518 } from "./bet2518-seed";
 import { captureControllerP0, seedControllerP0 } from "./controller-p0-seed";
 import { ENTRY_HEADER } from "./fetch-spec-sources";
 import { captureScored, ownerWalkIssues } from "./owner-walk-seed";
@@ -988,6 +989,12 @@ async function main(argv: string[]): Promise<boolean> {
     await ownerWalkIssues(file, second, third);
   else if (command === "capture-scored" && file !== undefined && second !== undefined && n === 3)
     await captureScored(file, second);
+  else if (command === "bet2518" && n === 5)
+    await seedBet2518(file!, second!, third!, argv[4]!);
+  else if (command === "capture-bet2518" && file !== undefined && second !== undefined && n === 3)
+    await captureBet2518(file, second);
+  else if (command === "bet2518-role" && file !== undefined && second !== undefined && n === 3)
+    await holdBet2518Role(file, second);
   else if (command === "separate-pod" && file !== undefined && second !== undefined && n === 3)
     await separatePodIssues(file, second);
   else if (

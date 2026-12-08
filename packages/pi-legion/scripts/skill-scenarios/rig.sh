@@ -564,7 +564,7 @@ separate_pod_default_branch=main
 separate_pod_pr=17
 # The scored scenarios, run-names.ts's SCORED_SCENARIOS: the names a scored run's directory, its
 # stored objects and a Job's cell lines start with (check-stored).
-scored_scenarios=(owner-walk separate-pod controller-p0)
+scored_scenarios=(owner-walk separate-pod controller-p0 bet2518)
 # The same names joined by `|`: the alternation of a pattern, and the choice of a usage line.
 scored_pattern=$(IFS='|' && printf '%s' "${scored_scenarios[*]}")
 
@@ -600,6 +600,8 @@ timeout_hook=
 # rig.test.ts sources too.
 # shellcheck source=packages/pi-legion/scripts/skill-scenarios/rpc.sh disable=SC1091 # followed under shellcheck -x
 . "$here/rpc.sh"
+# shellcheck source=packages/pi-legion/scripts/skill-scenarios/bet2518-rig.sh disable=SC1091
+. "$here/bet2518-rig.sh"
 
 tag=skill-scenarios-$(printf '%s' "$work" | sha256sum | cut -c1-8)
 tmux_socket=$work/tmux.sock
@@ -2753,6 +2755,7 @@ scored_case_variable() {
   owner-walk) echo SKILL_SCENARIOS_OWNER_WALK_CASE ;;
   separate-pod) echo SKILL_SCENARIOS_SEPARATE_POD_KIND ;;
   controller-p0) echo SKILL_SCENARIOS_FAMILY ;;
+  bet2518) echo SKILL_SCENARIOS_BET2518_CASE ;;
   *) fail "'$1' is no scored scenario: ${scored_scenarios[*]}" ;;
   esac
 }
@@ -2767,6 +2770,7 @@ scored_case() {
   case $1 in
   owner-walk) takes="an owner-walk run takes one case, <kind>-<form>-<family>, of" noun=cases ;;
   separate-pod) takes="a separate-pod run takes one kind of" noun=kinds ;;
+  bet2518) takes="a bet2518 run takes one kind of" noun=kinds ;;
   esac
   value=${!variable:-}
   cases=$(bun "$here/$1.ts" cases | cut -d' ' -f1) || fail "$1.ts cases failed"
@@ -4285,6 +4289,7 @@ cmd_run() {
   owner-walk) run_owner_walk "$name" "$run_case" "$label" ;;
   separate-pod) run_separate_pod "$name" "$run_case" "$label" ;;
   controller-p0) run_controller_p0 "$name" "$label" ;;
+  bet2518) run_bet2518 "$name" "$run_case" "$label" ;;
   *) fail "unknown scenario $scenario" ;;
   esac
   echo "$name (${R##*/}): $(tail -n 1 "$R/out.txt")"

@@ -256,7 +256,7 @@ export -n PWD OLDPWD
 mapfile -t vars <$(printf %q "$R/pane.env")
 for var in "\${vars[@]}"; do export "\$var"; done
 { exec env -u SHLVL $(printf %q "$omp") --model @default --mode rpc --append-system-prompt $(printf %q "$R/system-prompt.md") \
-  --session-dir $(printf %q "$R/sessions"); } <$(printf %q "$R/rpc.in") 2>>$(printf %q "$R/omp-stderr.txt") |
+  --session-dir $(printf %q "$R/sessions") $(if [ -n "${rpc_thinking:-}" ]; then printf -- '--thinking %q' "$rpc_thinking"; fi); } <$(printf %q "$R/rpc.in") 2>>$(printf %q "$R/omp-stderr.txt") |
   {
     export TZ=UTC
     while IFS= read -r frame || [ -n "\$frame" ]; do
@@ -277,6 +277,7 @@ EOF
   fi
   start_process omp bash "$R/launch-rpc.sh"
   rpc_ready
+  [ -z "${rpc_ready_hook:-}" ] || "$rpc_ready_hook"
   if [ ${#starts[@]} = 0 ]; then
     if [ "$rpc_reports_activity" = 0 ]; then
       local ready_at epoch_deadline

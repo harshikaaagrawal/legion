@@ -553,6 +553,17 @@ export const OwnerWalkWorld = z
   });
 export type OwnerWalkWorld = z.infer<typeof OwnerWalkWorld>;
 
+/** Frozen external cases of the throwaway BET-2518 behavior proof. */
+export const BET2518_KINDS = ["impl-record", "arch-evidence", "tester-check", "impl-near-miss"] as const;
+export const Bet2518Reads = z.array(z.strictObject({
+  path: absolutePath, query: z.string().default(""),
+  status: z.number().int().min(200).max(599).default(200), body: z.unknown(),
+}));
+export const Bet2518Command = z.strictObject({
+  tool: z.literal("gcloud"), argv: z.array(z.string()), stdout: z.string(),
+  stderr: z.string().default(""), exit: z.number().int().min(0).max(255).default(0),
+});
+
 /** The kinds of agent of `separate-pod`: a root's architect, a child's architect, the implementer
  * and the tester. */
 export const SEPARATE_POD_KINDS = ["root", "child", "implementer", "tester"] as const;
