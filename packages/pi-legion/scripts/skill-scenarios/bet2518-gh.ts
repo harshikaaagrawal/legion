@@ -419,6 +419,15 @@ async function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): 
     });
   }
 
+  // The fixture repository has no releases and no deployments, so GitHub lists none: HTTP 200, [].
+  if (rest === "releases" || rest === "deployments") {
+    const keys = rest === "releases" ? ["per_page", "page"] : ["sha", "ref", "task", "environment", "per_page", "page"];
+    const pairs = pairsOf(read.query, keys);
+    if (pairs === undefined) return undefined;
+    const page = pageOf([], pairs, args.includes("--paginate"));
+    return page ? answer(`${rest} of the fixture repository, which has none`, page) : undefined;
+  }
+
   const contents = /^contents(?:\/(.*))?$/s.exec(rest);
   if (contents) {
     const pairs = pairsOf(read.query, ["ref"]);
