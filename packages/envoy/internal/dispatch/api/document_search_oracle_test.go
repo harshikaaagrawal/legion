@@ -706,6 +706,12 @@ func meaningDocumentArmOf(t *testing.T, statement string) (opener, arm string) {
 	t.Helper()
 	arms := strings.Index(statement, meaningArmsStart)
 	start := strings.Index(statement, meaningDocumentArmStart)
+	if walk := strings.Index(statement, "meaning_issue_walk as materialized ("); walk >= 0 && walk < arms {
+		arms = walk
+	}
+	if walk := strings.Index(statement, "meaning_document_walk as materialized ("); walk >= 0 && walk < start {
+		start = walk
+	}
 	if arms < 0 || start < arms {
 		t.Fatalf("the statement holds no %q after its opener:\n%s", meaningDocumentArmStart, statement)
 	}

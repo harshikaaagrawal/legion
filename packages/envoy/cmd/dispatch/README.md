@@ -3298,10 +3298,14 @@ A migration edited in place after this runner's first release needs its replaces
 The pre-deploy census (`envoy-dispatch census`) reads only which versions are recorded, and judges no identity.
 
 A file whose first line is exactly `-- pgmigrate:non-transactional` runs outside a transaction (`pgmigrate.ExecNonTransactional`).
-The store's test `TestTheEmbeddedMigrationsPassEveryCheckLoadMakes` holds the embedded set to `pgmigrate.Load`, which accepts that marker only on one non-unique `CREATE INDEX CONCURRENTLY IF NOT EXISTS` statement, parsed as PostgreSQL parses it; UNIQUE indexes, multiple statements and other commands refuse the whole set there.
+The store's embedded-set test holds it to `pgmigrate.Load`, which accepts that marker only on one non-unique `CREATE INDEX CONCURRENTLY IF NOT EXISTS` or one `DROP INDEX CONCURRENTLY IF EXISTS`, parsed as PostgreSQL parses it.
+Drops must name one index and cannot use `CASCADE`.
+Unique builds, multiple statements and all other commands refuse the whole set.
 A start does not repeat that parse, which compiles libpg_query's WebAssembly, for a set that cannot change after the build: a marked migration the database has not applied is parsed when its turn comes, and refused before its statement runs (`pgmigrate.ExecNonTransactional`), after the pending migrations before it have been applied.
 The loader, at a start as in that test, refuses, naming the line, a file that holds the marker as a comment of its own on any other line, as one does with a replaces line written above it: that file would run in a transaction, and its concurrent index would fail on a fresh database.
-The runner owns and closes that connection and holds the session-level advisory lock on the same migration key through the build and its separate version insert, excluding transactional runners and schema-version readers too.
+The runner owns and closes that connection and holds the session-level advisory lock through the index operation and its separate version insert, excluding transactional runners and schema-version readers too.
+An interrupted concurrent drop can leave its index invalid.
+The next attempt repeats `DROP INDEX CONCURRENTLY IF EXISTS`, finishing that removal or doing nothing if the drop completed before its version was recorded.
 Every runner takes that key by polling `pg_try_advisory_lock` as statements of its own, with nothing open between two tries, and never by a blocking call: a backend blocked on a lock keeps the snapshot its statement took, and a concurrent index build waits for every older snapshot, so a blocking wait and the build that holds the key deadlock (SQLSTATE 40P01, measured on PostgreSQL 18.6).
 That holds at each of the three places a boot waits for the key (`prepareVersionTable`, `applyMigrationOnce`, `applyNonTransactionalMigration`) and at the auto-deployer's schema read.
 If recording the version fails after a successful build, the next boot safely repeats the idempotent statement.
@@ -3312,7 +3316,7 @@ An index of another name, INVALID or not, is neither dropped nor refused.
 The broker's all-in-one-transaction runner refuses a marked file before applying any migration.
 
 Every transactional migration's lock waits are bounded at five seconds (`pgmigrate.LockTimeout`), set transaction-local in `pgmigrate.Exec` after the runner's advisory lock.
-A non-transactional migration's concurrent build, and the drop of its leftover (below), wait up to five minutes for each lock (`pgmigrate.IndexBuildLockTimeout`), set session-local in `pgmigrate.ExecNonTransactional` after the runner's advisory lock and restored on return.
+A non-transactional migration's concurrent index build or drop waits up to five minutes for each lock (`pgmigrate.IndexBuildLockTimeout`), set session-local in `pgmigrate.ExecNonTransactional` and restored on return.
 Before a transactional migration's own statements, `pgmigrate.Exec` takes a first lock, `SHARE UPDATE EXCLUSIVE`, on each table whose autovacuum can hold up the migration's statements: each table that a statement other than an insert, an update or a delete names (`alter table`, `create index`, `create trigger`, `drop trigger`, `drop table`, `truncate`, `lock table`, a foreign key's `references`), the table of each index a `drop index` drops or an `alter index` alters, and each table that a foreign key of a dropped table references, which `drop table` locks `ACCESS EXCLUSIVE` as it drops the key.
 It takes them one by one in sorted order, partitions included, under a `lock_timeout` of two seconds (`pgmigrate.FirstLockTimeout`), then sets `lock_timeout` back to five seconds before the migration's statements run.
 It skips a table the migration creates, and a table on which the runner's login holds none of `UPDATE`, `DELETE` or `TRUNCATE`, which that lock needs; a runner that owns its tables never meets one.
@@ -6278,6 +6282,31 @@ then, and whenever the query's embedding fails, a search answers by keyword alon
 A local harness embeds without a model service:
 `DISPATCH_DEV_EMBEDDER=1`, which the server reads only beside `DISPATCH_DEV_SIGNIN=1`, hashes a text's words into a vector in the process (`embed/dev.go`), so two texts rank near each other by the words they share and nothing else.
 Each vector records its embedder's identity in `embeddings.model`, `us.cohere.embed-v4:0` on Bedrock and `azure:<endpoint host>/<deployment>` on Azure, and search compares a query vector only with stored vectors of its own identity.
+
+Meaning candidates use five partial HNSW indexes, one each for `issue`, `document_block`, `comment_block`, `ask_part` and `message_block`, over `binary_quantize(embedding)::bit(1536)` with `bit_hamming_ops`.
+The measured present-time pool keeps 500 issue neighbours and 1,000 neighbours for each window kind, then orders those candidates by exact cosine.
+Unscoped historical searches keep 500 issue neighbours and 2,000 window neighbours, leaving room for historical eligibility checks without repeating them in an exact fallback.
+Scoped historical comment searches read each owner's version and state once, then join that result back to its windows.
+The cosine threshold, per-item window deduplication and final candidate depths do not change.
+If filters or duplicate bit patterns exhaust a graph before its oversampled limit, the arm instead sorts its eligible rows by exact cosine.
+The related-item check and unscoped searches at a past time use the same candidate access path.
+Project-scoped searches at a past time retain an exact project-index scan, which avoids multiplying their historical item checks.
+Visibility and historical-state checks remain below the candidate limits.
+
+Migrations `20261208053139` through `20261208053143` build those indexes concurrently, one per migration, and the next four migrations drop the unused float HNSW indexes.
+Each build allows ordinary reads and writes while it scans the heap twice; a failed build's invalid index is dropped and rebuilt on the next attempt by the migration runner.
+Each drop also runs concurrently, changes no row, and waits for older users without taking `ACCESS EXCLUSIVE` on `embeddings`.
+Its lock waits use the marked runner's five-minute bound.
+An older binary still executes its cosine queries during an overlapping rollout or rollback, but without its float graph it must sort those vectors, which can be slower.
+Embedding writes keep their original batched update and maintain only one compact graph per row rather than the global float graph and, for some kinds, another float graph beside it.
+
+After deployment, `/healthz` reports a schema version of at least `20261208053147`.
+Check `pg_index.indisvalid` for all five `embeddings_hamming_*` names above, and confirm that the four `embeddings_cosine*` indexes are absent.
+Five valid indexes confirm the migration, not the query cutover.
+A representative every-project meaning plan must order its candidate walks by `binary_quantize(...)::bit(1536) <~> ...` and rescore the limited candidates by exact cosine.
+Project-scoped historical searches instead retain their exact project-index path.
+
+
 An issue's write enqueues its text through its table's trigger (0073, as 0140 replaced it) in the same transaction.
 Every other kind is embedded in windows of its blocks, written through `embeddings_enqueue_window`, which also deletes the owner's windows the new set does not name.
 No write writes them: a document's version write and a comment's, a message's or an ask's own write record the blocks and mark their owner owed its windows in the same transaction, and the block-index tick's window arm writes them within a tick, in a transaction of its own.

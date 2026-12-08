@@ -3095,7 +3095,11 @@ func TestSearchAnswersMainsRowsOrderTotalAndReachable(t *testing.T) {
 										"set local enable_indexscan = off",
 										"set local enable_bitmapscan = off")
 								}
-								want := readStatementAnswer(t, ctx, fixture.database, main, arguments, referenceSettings)
+								referenceArguments := arguments
+								if statement.meaning {
+									main, referenceArguments = replaySearchANNWindows(t, fixture.database, live, main, arguments, settings)
+								}
+								want := readStatementAnswer(t, ctx, fixture.database, main, referenceArguments, referenceSettings)
 								got := readStatementAnswer(t, ctx, fixture.database, live, arguments, settings)
 								if !slices.Equal(got.rows, want.rows) {
 									t.Fatalf("this build's statement answered\n%s\nwant main's\n%s",

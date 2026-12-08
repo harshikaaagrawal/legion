@@ -557,12 +557,11 @@ func buildAsOfSyntheticCorpus(t *testing.T, database *store.Store, counts asOfSy
 	return append(steps, asOfSyntheticFinish(t, database, memory, workers)...)
 }
 
-// asOfSyntheticVectorIndexes is every HNSW index of embeddings: embeddings_cosine, which holds
-// every kind's vectors, and the index of each kind's vectors alone that search's issue, ask and
-// message arms read (searchMeaningArmIndexes). The load drops each, so no row is inserted into a
-// graph one at a time, and asOfSyntheticFinish builds each again.
+// asOfSyntheticVectorIndexes holds every meaning candidate HNSW graph. Drop them before
+// bulk loading so COPY does not insert one window at a time into each graph.
 var asOfSyntheticVectorIndexes = []string{
-	"embeddings_cosine", "embeddings_cosine_issue", "embeddings_cosine_ask_part", "embeddings_cosine_message_block",
+	"embeddings_hamming_issue", "embeddings_hamming_document_block", "embeddings_hamming_comment_block",
+	"embeddings_hamming_ask_part", "embeddings_hamming_message_block",
 }
 
 // dropAsOfSyntheticVectorIndexes drops each of asOfSyntheticVectorIndexes before a bulk load of

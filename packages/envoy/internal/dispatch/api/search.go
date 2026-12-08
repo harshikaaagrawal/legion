@@ -113,7 +113,7 @@ const (
 	// windows alone fill the arm, which then yields that one document and every other document
 	// the query matches is lost. Ten times the depth leaves room for a thousand windows, which
 	// is the one document's hundreds and the rest of the page's items beside them, and the arm
-	// still reads them through embeddings_cosine, nearest first.
+	// rescores their binary-index neighbours before it picks the nearest windows.
 	searchWindowCandidates = 10 * contracts.SearchKindDepth
 )
 
@@ -969,29 +969,20 @@ var searchWindowLimit = "limit " + strconv.Itoa(searchWindowCandidates)
 //     with it needs a connection the saturated server may refuse; with the check, the backend
 //     reads the closed socket within a second and ends the statement itself, rather than running
 //     it to the bound for nobody.
-//   - hnsw.ef_search: how many nearest vectors the HNSW index walks before the kind, project
-//     and model filters run. pgvector's default, 40, is spent on whichever kind holds the most
-//     vectors - the document windows, tens of thousands of them against one row per issue - so
-//     the issue and message arms are left with few candidates or none, and the project filter
-//     can take the rest. 400 keeps them, at a wider walk of the index paid once per query.
-//   - hnsw.iterative_scan: with it off, an arm whose kind filter rejects every one of those 400
-//     answers nothing at all; relaxed_order lets the scan carry on past them instead of stopping
-//     there. It does not promise the arm's LIMIT: measured on the load-test corpus, an arm forced
-//     through embeddings_cosine over 1,104 qualifying rows took 245 of them, and that number did
-//     not move at ef_search 40, 400 or 1,000, with iterative_scan relaxed_order or off, at
-//     work_mem 256MB or hnsw.scan_mem_multiplier 16 - so neither the LIMIT nor
-//     hnsw.max_scan_tuples (20,000) was what ended the walk. Near-duplicate vectors can exhaust
-//     the graph before its limit (INFRA-988). The issue, ask and message arms replace a short
-//     per-kind walk with an exact sort (searchMeaningCandidates). The document and comment
-//     arms keep the shared index's approximate reach. Relaxed rather than
-//     strict: every arm re-ranks its rows by r (distinct on, then ranked), so nothing downstream
-//     reads the index's order.
+//   - hnsw.ef_search: the initial binary-neighbour search breadth. Each kind has its own graph,
+//     so the initial budget is not spent on windows of another kind.
+//   - hnsw.iterative_scan: relaxed_order continues the walk when model, project or visibility
+//     filters reject neighbours. Exact cosine rescoring restores order before candidates leave
+//     the arm. max_scan_tuples and scan_mem_multiplier give filtered oversampling room to run;
+//     neither guarantees a full walk, so searchMeaningCandidates retains an exact fallback.
 //
 // Both meaning queries run in a transaction beginMeaningScan opens, and set them there.
 var searchMeaningScan = []string{
 	searchClientConnectionCheck,
-	`set local hnsw.ef_search = 400`,
+	`set local hnsw.ef_search = 200`,
 	`set local hnsw.iterative_scan = relaxed_order`,
+	`set local hnsw.max_scan_tuples = 200000`,
+	`set local hnsw.scan_mem_multiplier = 8`,
 }
 
 // searchKeywordScan is what the keyword statement's transaction sets before it runs
@@ -1197,78 +1188,25 @@ func (s *server) beginSearchScan(ctx context.Context, scan []string, bound time.
 	return tx, nil
 }
 
-// searchQueryMeaning extends searchQuery with a second list per kind, ranked by cosine distance
-// to the query's own embedding ($9, a pgvector literal) against embeddings.embedding
-// (0072_embeddings_core.up.sql), rather than ts_rank_cd. Each kind's meaning candidates are their
-// own CTE (meaning_issue_candidates and so on), with a walk doing plainly
-// `order by embedding <=> $9 limit n`, which pgvector's HNSW index serves directly
-// (TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan), rather than joining meaning rows into
-// one shared window spanning every kind, which would force a sequential scan of embeddings once
-// per leg. The document and comment arms walk embeddings_cosine, which holds every kind's vectors
-// and most of them theirs; the issue, ask and message arms each have the HNSW index of its own
-// kind's vectors alone (migrations 20261206023335 to 20261206023337) to walk, because in the
-// shared graph such a kind is a small share - 0.6%, 0.75% and 2.2% of production's 3,471,625
-// vectors on 2026-12-06 - and the planner sorted every vector of it exactly instead: about 1.14
-// million of the statement's 1.25 million shared buffers in production's split of 2026-11-26
-// (dispatch://INFRA-6601). Whether a statement's plan walks such an index is the planner's choice;
-// searchMeaningIssueArm says what the issue arm needed for it. Each of those indexes is partial on the arm's own
-// `kind = '…' and embedding is not null`, which the arm writes as literals so the planner proves
-// it in a generic plan too. The vector is the bound parameter itself ($9::vector), never a column
-// of q: the index orders by distance only to a value fixed for the whole scan, and a column
-// joined in from q is not one, so ordering by it sorts every candidate in memory instead. Each
-// candidate CTE reads
-// only vectors whose embeddings.model is $11, the query embedder's own identity
-// (embed.Embedder.Identity, INFRA-393): a vector another model or place made lives in a different
-// space, and its cosine distance to this query means nothing. The coverage pass (embedqueue.Cover)
-// drops such vectors once the configured embedder has answered, so the filter has to catch what a
-// differently configured process writes during a roll, and every vector of the identity before
-// it while a newly configured embedder has not embedded anything yet. Each candidate set is then
-// floor-filtered (searchMeaningFloor) before kinds ever sees it: a candidate below the floor is
-// noise, not a weak match, and reaching legs at all would put it on the page as an answer and
-// score it as one.
+// searchQueryMeaning extends keyword search with one meaning list per kind. Each candidate arm
+// walks its kind's partial HNSW index over binary_quantize(embedding)::bit(1536), oversamples the
+// requested depth, and rescores only those neighbours by exact cosine against $9::vector.
+// Keeping the query vector a bound value, rather than a column of q, permits an ordered index
+// scan even in a generic prepared plan. Kind and embedding-is-not-null are literals matching
+// each partial index's predicate. Model $11, project and visibility stay inside candidate limits.
 //
-// The per-kind arms count their materialized walk once (searchMeaningCandidates). When it
-// reaches its candidate limit, only those rows are read. When it stops short, the candidates
-// come from an exact sort of the same qualifying rows instead, with `distance + 0` preventing
-// another HNSW walk. This also applies to both issue branches and every joined scope.
+// A short walk falls back to an exact cosine sort of the same eligible rows: HNSW can exhaust
+// its graph under filters or when many vectors quantize to the same bits. Both branches have
+// one-time gates, so a full walk reads no exact fallback. An issue keeps $7 candidates; a window
+// arm keeps searchWindowCandidates, since several windows may belong to one item. Deduplication
+// keeps each item's nearest window, and the unchanged cosine floor $10 rejects unrelated hits.
 //
-// Four of the five arms read windows of neighbouring blocks (INFRA-370: kinds document_block,
-// comment_block, message_block and ask_part), where an issue's arm still reads the issue's one
-// whole-text row. A window's id is "<owner key>#<suffix>", so the item it belongs to is
-// split_part(id, '#', 1) - the artifact id for a document, "<kind>/<uuid>" for a comment, a
-// message or an ask - and each arm projects the item's own kind and id, so fusion still ranks
-// one row per item however many of its windows the index hands back. A window arm takes
-// searchWindowCandidates of them, ten times the items any arm keeps, because one long
-// document's windows would otherwise fill an arm of contracts.SearchKindDepth and leave every
-// other document of the page out. Each arm then keeps the item's
-// nearest window alone (distinct on (id), the highest cosine first) and carries that window's
-// id and covers, the blocks its vector holds, on to legs_unique and the page, which names the
-// one of them that matched (searchPageAndTailSQL).
-//
-// The comment arm is a named piece of its own (searchMeaningCommentArm), and it is two arms:
-// scoped on the candidate row's own column or unscoped, it takes its windows through the index
-// under the kind, model and project filters alone and joins the comment above that limit, where
-// the three window arms beside it join inside the ordered select; scoped on the owner it joins
-// inside that select as they do, which is the arm the release before this change ran and the
-// arm a request narrowing by status, author or updated_since takes (meaningStatementFor).
-//
-// Every arm's project filter is one predicate on the candidate row itself,
-// `e.project_key = $2` (meaningProjectScope), and the statement is composed three times: once
-// scoped on that column, with the predicate in each candidate CTE; once scoped on the owner
-// table each arm already joins, as every arm found a project before that column existed; and
-// once unscoped, with no project predicate in any of them. runMeaningSearch picks between them
-// over three things: whether the request narrows by any of q's three filters, whether the caller
-// named a project, and whether the fill that labels the stored rows has finished
-// (meaningStatementFor). A filtered request takes the joined one whatever the other two say,
-// because its comment arm is the only one of the three that applies those filters inside its
-// candidate limit. Statements rather than one predicate reading "$2 is empty, or it is the
-// row's project", because one generic plan of that OR has to serve both cases and
-// can lose the good plan of either: measured on the load-test deployment, the scoped form
-// takes a small project's windows through embeddings_kind_project (800 of 800 rows, 13.7 ms)
-// and the unscoped form takes every project's through embeddings_cosine (INFRA-988, migration
-// 20261109120000's header holds the four measured plans). All three take the same eighteen
-// parameters with the same meanings; in the unscoped one $2 is read by the keyword
-// legs alone, which keep the project predicate they share with searchQuery.
+// The scopes keep project filtering below the limit, either on the vector's labelled project
+// or on its joined owner while that label is being filled. Filtered searches use joined scopes
+// so status, author and date narrow the candidate set rather than an already limited answer.
+// The unfiltered issue and comment arms join their item metadata after their candidate limits:
+// those joins cannot drop a live window, and moving them inside makes the planner overprice an
+// ordered walk because window-owner expressions have no statistics.
 //
 // kinds unions searchKeywordLegs - the same five-arm keyword text searchQuery's own kinds CTE
 // uses verbatim, each arm already carrying 'keyword' as list - with the five meaning_* CTEs
@@ -1402,28 +1340,23 @@ func searchQueryMeaningBody(keywordLegs, fused, exclude string, seen int, scope 
 // project scope, date window and kinds so the fused result observes the same filters.
 func buildSearchMeaningBody(keywordLegs, fused, exclude string, seen int, scope meaningProjectScope, window searchWindow, kinds searchKinds) string {
 	issue := searchMeaningIssueArm(scope, window, seen)
-	document := `meaning_document_candidates as (
-  select a.issue_key, a.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
-         coalesce(i.updated_at, ds.created_at) as updated_at,
-         e.embedding <=> $9::vector as distance
+	document := searchMeaningCandidates("meaning_document", `
+  a.issue_key, a.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
+  coalesce(i.updated_at, ds.created_at) as updated_at`, `
     from embeddings e
-    join artifacts a on a.id = ` + windowOwnerUUID + `
+    join artifacts a on a.id = `+windowOwnerUUID+`
     left join issues i on i.key = a.issue_key
     join projects p on p.key = a.project_key
     join lateral (select ds.created_at from document_search ds where ds.artifact_id = a.id limit 1) ds on true, q
-   where e.kind = 'document_block' and a.kind = 'doc' and e.embedding is not null and e.model = $11` + scope.candidateProject("p.key") + `
-     and ` + refs.VisibleKind("artifact", "a.ref_key", searchParam(seen)) +
-		searchRowFilters("i.status", "a.created_by", "ds.created_at", window) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
-` + searchMeaningDocumentProjection
+   where e.kind = 'document_block' and a.kind = 'doc' and e.embedding is not null and e.model = $11`+scope.candidateProject("p.key")+`
+     and `+refs.VisibleKind("artifact", "a.ref_key", searchParam(seen))+
+		searchRowFilters("i.status", "a.created_by", "ds.created_at", window),
+		strconv.Itoa(searchWindowCandidates)) + searchMeaningDocumentProjection
 	comment := searchMeaningCommentArm(scope, window, seen) + ",\n"
 	ask := searchMeaningCandidates("meaning_ask", `
-  select k.issue_key, k.artifact_id, k.block_artifact_id, k.anchor, k.id, `+askBlockNodeSQL+` as block_id, e.id as window_id, e.covers,
-         i.title as issue_title, i.status as issue_status,
-         p.key as owner_project, a.slug as owner_slug, a.name as owner_name, coalesce(i.updated_at, k.created_at) as updated_at,
-         e.embedding <=> $9::vector as distance
+  k.issue_key, k.artifact_id, k.block_artifact_id, k.anchor, k.id, `+askBlockNodeSQL+` as block_id, e.id as window_id, e.covers,
+  i.title as issue_title, i.status as issue_status,
+  p.key as owner_project, a.slug as owner_slug, a.name as owner_name, coalesce(i.updated_at, k.created_at) as updated_at`, `
     from embeddings e
     join asks k on k.id = `+windowItemUUID+`
     left join issues i on i.key = k.issue_key
@@ -1432,42 +1365,69 @@ func buildSearchMeaningBody(keywordLegs, fused, exclude string, seen int, scope 
    where e.kind = 'ask_part' and e.embedding is not null and e.model = $11`+scope.candidateProject("coalesce(i.project_key, p.key)")+`
      and `+refs.VisibleKind("ask", "k.id::text", searchParam(seen))+
 		searchRowFilters("i.status", "k.author", "coalesce(k.edited_at, k.created_at)", window),
-		"e.embedding <=> $9::vector", strconv.Itoa(searchWindowCandidates)) + searchMeaningAskProjection
+		strconv.Itoa(searchWindowCandidates)) + searchMeaningAskProjection
 	message := searchMeaningCandidates("meaning_message", `
-  select m.issue_key, m.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, i.updated_at,
-         e.embedding <=> $9::vector as distance
+  m.issue_key, m.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, i.updated_at`, `
     from embeddings e
     join messages m on m.id = `+windowItemUUID+`
     join issues i on i.key = m.issue_key, q
    where e.kind = 'message_block' and e.embedding is not null and e.model = $11`+scope.candidateProject("i.project_key")+`
      and `+refs.VisibleKind("message", "m.id::text", searchParam(seen))+
 		searchRowFilters("i.status", "m.author", "coalesce(m.edited_at, m.created_at)", window),
-		"e.embedding <=> $9::vector", strconv.Itoa(searchWindowCandidates)) + searchMeaningMessageProjection
+		strconv.Itoa(searchWindowCandidates)) + searchMeaningMessageProjection
 	return joinMeaningSearchArms(kinds, [...]string{issue, document, comment, ask, message}) +
 		searchMeaningRankedPage(keywordLegs, fused, exclude, searchPresentTexts, "", seen, kinds)
 }
 
-// searchMeaningCandidates keeps a per-kind HNSW walk's fast path without losing candidate
-// reach when near-duplicate vectors or filters exhaust the graph before its limit. Count the
-// materialized walk once. A full walk supplies the candidates; a short walk is replaced by an
-// exact sort of the same filtered rows. Adding zero to the distance prevents pgvector from
-// serving that sort through the same short index walk. Both alternatives have one-time gates,
-// so the exact read does no work while the walk is full.
-func searchMeaningCandidates(name, selection, distance, depth string) string {
-	walk, full := name+"_walk", name+"_walk_full"
-	return walk + ` as materialized (` + selection + `
-   order by ` + distance + `
-   limit ` + depth + `
+// The measured pool keeps five times the fixed issue depth. Window arms already retain ten
+// times that depth before item deduplication, so their existing window depth is the wider pool.
+const (
+	searchMeaningOversample    = 1
+	searchMeaningMinCandidates = 5 * contracts.SearchKindDepth
+)
+
+func searchMeaningCandidateDepth(depth string) string {
+	if depth == "$7" {
+		// The bound issue depth is fixed by SearchKindDepth. Keep the wider walk budget
+		// literal so a generic plan does not estimate it as a fraction of the whole kind.
+		return strconv.Itoa(searchMeaningMinCandidates)
+	}
+	return "greatest((" + depth + ") * " + strconv.Itoa(searchMeaningOversample) + ", " + strconv.Itoa(searchMeaningMinCandidates) + ")"
+}
+
+// searchMeaningCandidates walks the kind's compact binary index, then reads float vectors only
+// for that materialized candidate set. A tuple address is valid throughout this statement's
+// snapshot; carrying it avoids fetching a TOASTed vector while walking or probing its primary
+// key again to rescore. The exact sort remains the short-walk fallback: filters and duplicate
+// binary vectors can exhaust an HNSW graph before its requested depth.
+// columns and source form a select over embeddings e, without its distance or tuple address.
+func searchMeaningCandidates(name, columns, source, depth string) string {
+	return searchMeaningCandidatesFor(name, columns, source, depth, "$9::vector")
+}
+
+// searchMeaningCandidatesFor also serves meaning-only callers with another parameter layout.
+func searchMeaningCandidatesFor(name, columns, source, depth, vector string) string {
+	walk, full, rescored := name+"_walk", name+"_walk_full", name+"_rescored"
+	over := searchMeaningCandidateDepth(depth)
+	return walk + ` as materialized (
+  select ` + columns + `, e.ctid as embedding_row` + source + `
+   order by binary_quantize(e.embedding)::bit(1536) <~> binary_quantize(` + vector + `)::bit(1536)
+   limit ` + over + `
 ),
 ` + full + ` as materialized (
-  select count(*) = ` + depth + ` as complete from ` + walk + `
+  select count(*) = ` + over + ` as complete from ` + walk + `
+),
+` + rescored + ` as materialized (
+  select w.*, (select v.embedding <=> ` + vector + ` from embeddings v where v.ctid = w.embedding_row) as distance
+    from ` + walk + ` w
+   where (select complete from ` + full + `)
 ),
 ` + name + `_candidates as (
-  select * from ` + walk + ` where (select complete from ` + full + `)
+ (select * from ` + rescored + ` order by distance + 0 limit ` + depth + `)
   union all
-(` + selection + `
+ (select ` + columns + `, e.ctid as embedding_row, e.embedding <=> ` + vector + ` as distance` + source + `
      and not (select complete from ` + full + `)
-   order by (` + distance + `) + 0
+   order by (e.embedding <=> ` + vector + `) + 0
    limit ` + depth + `)
 ),
 `
@@ -1572,43 +1532,29 @@ totals as (
 // Each branch is gated by a test of q alone (searchUnfiltered), an uncorrelated subquery that
 // Postgres runs once, before either branch, and the branch it refuses reads nothing.
 //
-// Why the join moved. The arm walks embeddings_cosine_issue (migration 20261206023335), and the
-// planner takes that walk only while it believes the limit cuts it short. Inside the select, the
-// join `i.key = e.id` is priced by the distinct ids of the whole of embeddings, every kind's, so
-// the planner counts a few dozen issues where every issue qualifies, prices a walk of the whole
-// index to fill $7, and sorts every issue vector instead: on production on 2026-12-06 it planned
-// 25 rows for 21,947 issues and sorted them all (dispatch://INFRA-6601/artifact/infra6601-meaning-plans-out-txt),
-// and on a seeded copy with the index present it planned 349 for 10,000 and did the same. Above
-// the limit the join reads $7 issues by their key. Nothing it could drop takes a place in the
-// limit: an issue vector's id is its issue's key, and no path deletes an issue row. The project
-// predicate stays inside, on the vector's own column (meaningProjectScope.candidateProject), as
-// does the visibility predicate, over the issue key the vector's id is, so neither another
-// project's issues nor issues the acting person may not see take a place in the limit.
-//
-// The filtered branch keeps the join inside for its filters' sake. A search a person sends with a
-// filter runs the joined statement in any case (meaningStatementFor); this branch is for a caller
-// that runs an unjoined statement with one, which answers as it did before the walk
-// (TestSearchAnswersMainsRowsOrderTotalAndReachable).
+// Keep the unfiltered branch's issue metadata above the candidate limit. The planner otherwise
+// estimates that joining an issue key against all embedding kinds leaves very few rows, and
+// sorts every issue vector instead of walking the issue graph. Project and visibility remain
+// below the limit; the filtered branch also joins there because its filters need issue fields.
 func searchMeaningIssueArm(scope meaningProjectScope, window searchWindow, seen int) string {
 	if scope.joined() {
 		return searchMeaningIssueArmJoined(scope, window, seen)
 	}
 	unfiltered := searchUnfiltered(window)
 	return searchMeaningCandidates("meaning_issue", `
-  select e.id as issue_key, e.embedding <=> $9::vector as distance
+  e.id as issue_key`, `
     from embeddings e
    where e.kind = 'issue' and e.embedding is not null and e.model = $11`+scope.candidateProject("e.project_key")+`
      and `+refs.VisibleKind("issue", "e.id", searchParam(seen))+`
-     and (select `+unfiltered+` from q)`, "e.embedding <=> $9::vector", "$7") +
+     and (select `+unfiltered+` from q)`, "$7") +
 		searchMeaningCandidates("meaning_issue_filtered", `
-  select i.key as issue_key, i.title as issue_title, i.status as issue_status, i.updated_at,
-         e.embedding <=> $9::vector as distance
+  i.key as issue_key, i.title as issue_title, i.status as issue_status, i.updated_at`, `
     from embeddings e
     join issues i on i.key = e.id, q
    where e.kind = 'issue' and e.embedding is not null and e.model = $11`+scope.candidateProject("i.project_key")+`
      and `+refs.VisibleKind("issue", "i.key", searchParam(seen))+
 			searchRowFilters("i.status", "i.created_by", "i.updated_at", window)+`
-     and (select not (`+unfiltered+`) from q)`, "e.embedding <=> $9::vector", "$7") +
+     and (select not (`+unfiltered+`) from q)`, "$7") +
 		`meaning_issue as (
   select 'issue' as kind, 'meaning' as list, i.key as issue_key, null::uuid as owner_artifact_id, null::uuid as artifact_id, i.key as id, null::text as block_id,
          null::text as window_id, null::text[] as covers,
@@ -1641,108 +1587,32 @@ func searchUnfiltered(window searchWindow) string {
 // the joined scopes read the project off the issue and apply q's three filters.
 func searchMeaningIssueArmJoined(scope meaningProjectScope, window searchWindow, seen int) string {
 	return searchMeaningCandidates("meaning_issue", `
-  select i.key as issue_key, i.key as id, i.title as issue_title, i.status as issue_status, i.updated_at,
-         e.embedding <=> $9::vector as distance
+  i.key as issue_key, i.key as id, i.title as issue_title, i.status as issue_status, i.updated_at`, `
     from embeddings e
     join issues i on i.key = e.id, q
    where e.kind = 'issue' and e.embedding is not null and e.model = $11`+scope.candidateProject("i.project_key")+`
      and `+refs.VisibleKind("issue", "i.key", searchParam(seen))+
 		searchRowFilters("i.status", "i.created_by", "i.updated_at", window),
-		"e.embedding <=> $9::vector", "$7") + searchMeaningIssueProjection
+		"$7") + searchMeaningIssueProjection
 }
 
-// searchMeaningCommentArm is searchQueryMeaningBody's comment arm. It is two arms, not one,
-// and which of them is scope's: the arm this change buys, below, under meaningOneProject and
-// meaningEveryProject, and the arm the release before it ran under meaningOneProjectJoined
-// (searchMeaningCommentArmJoined). The two differ in where the comment's own tables are joined
-// and therefore in nearly every line, so the second is written out rather than switched inside
-// this one: a body that parameterised the join's place would read as neither arm.
-//
-// This arm is written apart from the three window arms beside it because its order differs
-// from theirs and that order is the whole of it: it takes the nearest comment windows through
-// the index first - under `embedding is not null`, which is embeddings_cosine's own partial
-// predicate, and the kind, model and project filters, which the scan applies as it walks, so
-// the ordering stays the index's to serve - and joins comments, issues, artifacts and projects
-// above that limit, for the row's own fields alone.
-//
-// That join is a filter as well as a read: `join comments` drops a window whose comment row is
-// gone, and above the limit it drops it after the window has taken a place in the candidate set,
-// where main's arm drops it inside the ordered select. So 1,001 windows of comments that no longer
-// exist, nearer than a project's three comments, would answer that project with none of them,
-// where main answers all three (measured on such a corpus, INFRA-988). It loses no row today
-// because no path deletes a comment row: a comment's delete (deleteCommentAs, dispatch://INFRA-1523)
-// keeps the row and clears its body, and nothing outside the tests runs `delete from comments`.
-// That delete drops the comment's windows in its own transaction (clearDeletedPostBody,
-// refs.TombstoneItem), so no window of a deleted comment is left for this join to read; one
-// left behind by some later defect would join here, and its hit carries the comment's delete
-// mark (stampSearchPostMarks), which is the backstop for that case. A change that deletes comment rows must delete the comment's
-// windows in the same transaction, or move this join back inside the limit.
-//
-// The three window arms beside it filter and join inside the ordered, limited select, and for
-// comments that order costs the index. The item join is on an expression of the window's id
-// (windowItemUUID), which carries no statistics, so the planner misreads it: measured on the
-// load-test deployment (INFRA-988, EXPLAIN (ANALYZE, BUFFERS) of this route's own statement with
-// the eleven arguments it took then), the join planned for 475 rows and got 120,519, its hash side
-// planned 1,030 and got 158,727 per loop, and one hash batch became 32 spilled ones, 330 MB of
-// temp I/O. With that join below the ordering, `order by embedding <=> $9` could not be served
-// by embeddings_cosine at all: the arm read embeddings whole (1.27 M rows for the 117 K
-// comment_block vectors it wanted), read comments whole, and top-N-sorted 120 K rows - 5,166 ms
-// of the statement's 5,351 ms. The document arm, which does the same work the index can serve,
-// read 1,060 rows in 146.8 ms.
-//
-// Searching first and filtering after is paid in candidate depth, and that is why this arm
-// could not simply keep its project filter where the join is: with the filter above the limit,
-// the windows of every project consume the candidate set a project-scoped search then filters,
-// and a project holding 800 windows was answered with 2 of them while another project's were
-// nearer, however deep the candidate set was made. The filter is a predicate on the candidate
-// row itself here (scope.candidateProject, migration 20261109120000), inside the ordered,
-// limited select where the other arms carry theirs: the limit is spent on the project that
-// asked, and the planner chooses between embeddings_kind_project for a small project and the
-// HNSW scan with the predicate inside it for a large one.
-//
-// The depth asked for is still ten times the items the arm keeps (searchWindowCandidates), for
-// the reason that constant gives: one long thread's windows would otherwise fill the arm. What
-// the index delivers against it is its own: searchMeaningScan sets hnsw.iterative_scan to
-// relaxed_order, which lets an HNSW scan carry on past the first hnsw.ef_search = 400 vectors
-// rather than stopping there, and that is the whole of what it promises. It does not fill the
-// LIMIT - measured on the load-test corpus, this arm forced through embeddings_cosine over
-// 1,104 qualifying rows took 245, unmoved by every scan setting tried (the list beside
-// searchMeaningScan holds the numbers) - so the depth is a request, not a guarantee, and a
-// project the index does not reach is as absent as one a predicate excluded.
-//
-// Everything else is as the other window arms have it, bar where q's filters run. The floor
-// (searchMeaningFloor, $10) and the per-item window dedup - `distinct on` over the comment, its
-// nearest window first, carrying that window's id and covers - run above the join rather than
-// beside it, which is where the joined arm keeps them too, so neither of them moved. q's own
-// three filters (searchRowFilters) did move: they run above the limit here, since status, author
-// and written are columns of the comment and its issue, which only that select has joined, where
-// the joined arm carries them inside it. A filter above the limit narrows the wrong rows - one
-// author's searchWindowCandidates+1 nearer windows fill the candidate set, and a search for
-// another author's comment is answered with none of them - so a request that names any of the
-// three does not run this arm at all: it runs the joined statement, whose comment arm is main's
-// (meaningStatementFor). The project predicate is the one filter that had to move the other
-// way, down into the candidate CTE: it is the one a search names on nearly every request, so it
-// is the one whose absence from the index scan spent the whole candidate set on other projects.
-//
-// seen is the parameter the acting credential is bound at: this arm binds the comment
-// predicate inside its candidate CTE, over the comment the window belongs to
-// (windowItemUUID), because the CTE cuts to its limit by distance before the join above it
-// ever sees a row, so a comment the acting person may not see would otherwise take a place in
-// that cut and hide one they may.
+// searchMeaningCommentArm keeps comment metadata above the binary walk and exact rescore.
+// Its project and visibility tests stay below both limits, so another project's or a hidden
+// comment's windows cannot consume the candidate budget. No write deletes a comment row without
+// deleting its windows in the same transaction, so the metadata join cannot drop a live window.
+// A request with status, author or date filters uses the joined arm instead: those predicates
+// need comment fields and must run before the candidate limit.
 func searchMeaningCommentArm(scope meaningProjectScope, window searchWindow, seen int) string {
 	if scope.joined() {
 		return searchMeaningCommentArmJoined(scope, window, seen)
 	}
-	return `meaning_comment_candidates as (
-  select e.id as window_id, e.covers, ` + windowItemUUID + ` as comment_id,
-         e.embedding <=> $9::vector as distance
+	return searchMeaningCandidates("meaning_comment", `
+  e.id as window_id, e.covers, `+windowItemUUID+` as comment_id`, `
     from embeddings e
-   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11` +
-		scope.candidateProject(searchMeaningCommentProject) + `
-     and ` + refs.VisibleKind("comment", windowItemUUID+`::text`, searchParam(seen)) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
+   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11`+
+		scope.candidateProject(searchMeaningCommentProject)+`
+     and `+refs.VisibleKind("comment", windowItemUUID+`::text`, searchParam(seen)),
+		strconv.Itoa(searchWindowCandidates)) + `
 meaning_comment as (
   select distinct on (c.id) 'comment' as kind, 'meaning' as list, c.issue_key, c.artifact_id, coalesce(c.artifact_id, (c.anchor->>'artifact_id')::uuid), c.id::text, null::text,
          meaning_comment_candidates.window_id, meaning_comment_candidates.covers,
@@ -1772,23 +1642,19 @@ const searchMeaningCommentProject = `coalesce(i.project_key, p.key)`
 // not been filled, and prevents windows outside the requested project, status,
 // author, date range, or visibility from consuming the candidate budget.
 func searchMeaningCommentArmJoined(scope meaningProjectScope, window searchWindow, seen int) string {
-	return `meaning_comment_candidates as (
-  select c.issue_key, c.artifact_id, c.anchor, c.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
-         coalesce(i.updated_at, c.created_at) as updated_at,
-         e.embedding <=> $9::vector as distance
+	return searchMeaningCandidates("meaning_comment", `
+  c.issue_key, c.artifact_id, c.anchor, c.id, e.id as window_id, e.covers, i.title as issue_title, i.status as issue_status, p.key as owner_project, a.slug as owner_slug, a.name as owner_name,
+  coalesce(i.updated_at, c.created_at) as updated_at`, `
     from embeddings e
-    join comments c on c.id = ` + windowItemUUID + `
+    join comments c on c.id = `+windowItemUUID+`
     left join issues i on i.key = c.issue_key
     left join artifacts a on a.id = c.artifact_id
     left join projects p on p.key = a.project_key, q
-   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11` +
-		scope.candidateProject(searchMeaningCommentProject) + `
-     and ` + refs.VisibleKind("comment", "c.id::text", searchParam(seen)) +
-		searchRowFilters("i.status", "c.author", "coalesce(c.edited_at, c.created_at)", window) + `
-   order by distance
-   ` + searchWindowLimit + `
-),
-` + searchMeaningCommentJoinedProjection
+   where e.kind = 'comment_block' and e.embedding is not null and e.model = $11`+
+		scope.candidateProject(searchMeaningCommentProject)+`
+     and `+refs.VisibleKind("comment", "c.id::text", searchParam(seen))+
+		searchRowFilters("i.status", "c.author", "coalesce(c.edited_at, c.created_at)", window),
+		strconv.Itoa(searchWindowCandidates)) + searchMeaningCommentJoinedProjection
 }
 
 // searchMeaningCommentJoinedProjection is the comment arm over the candidates of

@@ -21,26 +21,11 @@ import (
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
 
-// TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan proves each meaning candidate CTE's own
-// shape - `order by embedding <=> $qvec limit $k` against embeddings alone, with no shared window
-// spanning every kind, filtered to the query embedder's identity - is what lets pgvector's planner
-// pick an Index Scan on the arm's HNSW index (searchMeaningArmIndexes: embeddings_cosine for the
-// document and comment arms, and the index of its own kind's vectors for the issue, ask and
-// message arms) rather than a sequential scan sorted in memory. It explains searchQueryMeaning,
-// the shape a search that names no project runs (meaningProjectScope), every parameter bound as
-// runMeaningSearch binds it for one ($2 empty, $11 the fake embedder's identity), and reads each
-// candidate walk's subtree of the plan, so the statements under test are the ones search
-// runs, not a copy of them. The scoped shape's own plan is
-// TestTheScopedMeaningStatementReadsTheProjectIndex below. meaningQueryPlan forces
-// enable_seqscan and enable_sort off for this EXPLAIN only: a handful of test rows is too small
-// for the planner to ever prefer an index on cost alone (reading a few rows via its primary key
-// and sorting them in memory is cheaper than any index no matter what exists - confirmed
-// empirically: without enable_sort off, the planner chose exactly that plan, an Index Scan on
-// embeddings_pkey feeding a Sort node, not embeddings_cosine at all), so this proves the query's
-// shape permits an index scan and which index the planner takes among them, which is the claim
-// under test. What a corpus of production's size makes the planner choose is
-// dispatch://INFRA-6601/artifact/infra6601-meaning-plans-out-txt's: there it sorted every issue,
-// ask window and message window exactly while embeddings_cosine was their only HNSW index.
+// Each meaning arm must permit an ordered scan of its own compact binary index. Explain the
+// actual production statement, not a copy of its candidate SQL, and inspect every walk's
+// subtree. Disable sequential scans and sorting only for this shape check: tiny fixtures
+// otherwise favour reading and sorting their few vectors. This does not assert which plan a
+// production-sized corpus chooses.
 func TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan(t *testing.T) {
 	t.Parallel()
 	const title, spec = "A title to embed for the index test", "Body text."
@@ -55,10 +40,7 @@ func TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan(t *testing.T) {
 
 	for kind, index := range searchMeaningArmIndexes {
 		t.Run(kind, func(t *testing.T) {
-			alias := "meaning_" + kind + "_candidates"
-			if kind == "issue" || kind == "ask" || kind == "message" {
-				alias = "meaning_" + kind + "_walk"
-			}
+			alias := "meaning_" + kind + "_walk"
 			leg := root.find(func(node planNode) bool {
 				return node.SubplanName == "CTE "+alias || node.Alias == alias
 			})
@@ -83,19 +65,14 @@ func TestSearchMeaningLegsUseTheHNSWIndexNotASequentialScan(t *testing.T) {
 	}
 }
 
-// searchMeaningArmIndexes is the HNSW index each meaning arm of search orders its candidates by:
-// the arms of the kinds that hold most of embeddings_cosine's vectors, documents and comments,
-// read that shared index, and the issue, ask and message arms each read the index of its own
-// kind's vectors alone (migrations 20261206023335 to 20261206023337), since a kind that holds a
-// small share of the shared graph is sorted exactly rather than walked there at production's
-// counts (dispatch://INFRA-6601). Each of those three is partial on the arm's own `kind = '…'
-// and embedding is not null`, so a plan that reads it is the arm's own.
+// searchMeaningArmIndexes names each kind's compact Hamming-distance candidate index.
+// The plan must use these indexes, not merely find any index scan over embeddings.
 var searchMeaningArmIndexes = map[string]string{
-	"issue":    "embeddings_cosine_issue",
-	"document": "embeddings_cosine",
-	"comment":  "embeddings_cosine",
-	"ask":      "embeddings_cosine_ask_part",
-	"message":  "embeddings_cosine_message_block",
+	"issue":    "embeddings_hamming_issue",
+	"document": "embeddings_hamming_document_block",
+	"comment":  "embeddings_hamming_comment_block",
+	"ask":      "embeddings_hamming_ask_part",
+	"message":  "embeddings_hamming_message_block",
 }
 
 // meaningQueryPlan is the plan Postgres builds for searchQueryMeaning, the unscoped shape, with
@@ -155,36 +132,10 @@ func planTreeOf(
 	return plan[0].Plan, planJSON
 }
 
-// TestTheCrossProjectQuestionStatementReadsTheHNSWIndex holds relatedOtherProjectsSQL to
-// embeddings_cosine_ask_part, the HNSW index of the ask windows alone, as the test at the top of
-// this file holds search's own ask arm to it. The statement is the cross-project leg of the
-// related-item check (relatedOtherProjects): it reads the ask_part windows of the other projects,
-// ordered by the cosine distance to the check's own vector and cut to searchWindowCandidates.
-// Every test of its filters (`e.model`, `k.kind`, `k.state`, `k.answer` and the project) names a
-// joined table or a column the HNSW index does not hold. The joins and those filters stand inside
-// the ordered, limited candidate select, between the index scan and the limit, as they do in
-// search's own ask arm (meaning_ask_candidates), so what keeps the index is the order alone: the
-// windows are taken from embeddings by the cosine distance, which the ask windows' index serves.
-//
-// Nothing else in the suite would say that this order was lost. The failure is silent by the
-// leg's design: a plan that reads embeddings whole takes far longer than the 300 ms grace of a
-// question's check (crossProjectGrace), the stage then answers with no cross-project item and
-// records no reason, since the leg is offered beside the check's own result and never decides it
-// (TestCrossProjectRelatedQueryFailingKeepsTheOneProjectAnswer). Production offers nothing of
-// another project, other_project_offers reads 0, and 0 is also what "no other project qualified"
-// reads. This case catches a statement whose order the index cannot serve. It does not catch a
-// planner that chooses to join first and order after, as the comment arm's did on the load-test
-// corpus, where it read 5,166 ms of a 5,351 ms statement (INFRA-988, searchMeaningCommentArm in
-// search.go): the three assertions below do not look for a join between the index scan and its
-// limit. TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins walks the plan for that, for
-// the comment arm alone.
-//
-// enable_seqscan and enable_sort are off for this EXPLAIN only, for the reason the test at the
-// top of this file gives: a fixture's handful of rows is read whole and sorted however the
-// statement is written, so without those two the plan says nothing about the statement's shape.
-// So this proves that the statement's shape permits the index scan, which is the claim under
-// test, not what a real corpus's planner would choose. No test measures this statement on a real
-// corpus: search_bench_test.go's TestSearchLatencyOnCorpus times GET /api/v1/search alone.
+// The cross-project question statement must also permit the ask windows' binary index.
+// Its answer-state, model and project filters stay below the candidate limit. As in the
+// search plan test, forcing index scans proves the access path is available, not that a
+// production-sized corpus's cost estimates choose it.
 func TestTheCrossProjectQuestionStatementReadsTheHNSWIndex(t *testing.T) {
 	t.Parallel()
 	embedder := newCrossProjectEmbedder()
@@ -226,15 +177,9 @@ func TestTheCrossProjectQuestionStatementReadsTheHNSWIndex(t *testing.T) {
 		windows, cosine.NodeType, index, cosine.Filter+cosine.IndexCond)
 }
 
-// TestTheScopedMeaningStatementReadsTheProjectIndex is the other half of the pair above, and
-// the reason there are three statements rather than one predicate (meaningProjectScope). A
-// project-scoped search carries `e.project_key = $2` inside every candidate CTE, and for a
-// project holding few of a kind's rows the plan that answers it is an exact read of those rows
-// through embeddings_kind_project (migration 20261110155257) and a sort of them, not a walk of
-// embeddings_cosine filtered down to them: on the load-test deployment that is 800 of 800
-// windows in 13.7 ms against 2 of 800 in 225 ms (INFRA-988). The unscoped statement's own plan
-// is the test above, which reads each arm's HNSW index (searchMeaningArmIndexes); one "$2 is
-// empty, or it matches" predicate would have to be planned once for all of them and can lose any.
+// A small project's labelled windows can be read through embeddings_kind_project instead of
+// walking the binary graph across other projects. Explain the actual scoped statement selected
+// by the read path, and require that project index to remain available below its candidate limit.
 //
 // It is also the switch's other side. The statement explained is the one the read path itself
 // picks for this project (meaningStatementFor) over the flag it itself reads
@@ -272,9 +217,9 @@ func TestTheScopedMeaningStatementReadsTheProjectIndex(t *testing.T) {
 	recordEmbeddingProjectKeyFill(t, database, true)
 	root, planJSON := meaningPlanOf(t, database, embedder, meaningStatementAsSearchPicksIt(t, database, "SARM"),
 		"SARM", "set local enable_seqscan = off")
-	leg := root.find(func(node planNode) bool { return node.Alias == "meaning_comment_candidates" })
+	leg := root.find(func(node planNode) bool { return node.SubplanName == "CTE meaning_comment_walk" })
 	if leg == nil {
-		t.Fatalf("the plan has no node for meaning_comment_candidates:\n%s", planString(t, planJSON))
+		t.Fatalf("the plan has no node for meaning_comment_walk:\n%s", planString(t, planJSON))
 	}
 	scan := leg.find(func(node planNode) bool { return node.IndexName == "embeddings_kind_project" })
 	if scan == nil {
@@ -301,9 +246,9 @@ func TestTheScopedMeaningStatementReadsTheProjectIndex(t *testing.T) {
 	recordEmbeddingProjectKeyFill(t, database, false)
 	joined := meaningStatementAsSearchPicksIt(t, database, "SARM")
 	root, planJSON = meaningPlanOf(t, database, embedder, joined, "SARM", "set local enable_seqscan = off")
-	leg = root.find(func(node planNode) bool { return node.Alias == "meaning_comment_candidates" })
+	leg = root.find(func(node planNode) bool { return node.SubplanName == "CTE meaning_comment_walk" })
 	if leg == nil {
-		t.Fatalf("the plan has no node for meaning_comment_candidates:\n%s", planString(t, planJSON))
+		t.Fatalf("the plan has no node for meaning_comment_walk:\n%s", planString(t, planJSON))
 	}
 	limit := leg.find(func(node planNode) bool { return node.NodeType == "Limit" })
 	if limit == nil {
@@ -345,17 +290,8 @@ func meaningStatementAsSearchPicksIt(t *testing.T, database *store.Store, projec
 	return statement
 }
 
-// TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins holds INFRA-988's measurement as a
-// plan. embeddings_cosine answers `order by embedding <=> $9` only while nothing between that
-// scan and the LIMIT it feeds has to see every row it hands up: the comment arm this replaced
-// joined comments, issues, artifacts and projects inside its ordered, limited select, and the
-// planner then joined first and ordered after - on the load-test corpus a parallel hash join
-// whose 475 planned rows were 120,519, spilling one hash batch into 32, both tables read whole
-// and 120 K rows top-N sorted, 5,166 ms of a 5,351 ms statement. The test explains
-// searchQueryMeaning itself (meaningQueryPlan), finds the index scan that reads the comment
-// windows, and walks up from it: the first node above that could see its rows must be the arm's
-// own LIMIT. Against the arm this replaced the walk meets a join instead, and this fails - which
-// is what makes the test a test of the arm's order rather than of its index.
+// The comment arm's binary index scan must feed its candidate limit before metadata joins.
+// A sort or hash join below that limit would require the planner to read every comment window.
 func TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins(t *testing.T) {
 	t.Parallel()
 	const title, spec = "A title to embed for the comment arm's plan", "Body text."
@@ -370,10 +306,10 @@ func TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins(t *testing.T) {
 
 	root, planJSON := meaningQueryPlan(t, database, embedder)
 	path := root.pathTo(func(node planNode) bool {
-		return node.IndexName == "embeddings_cosine" && strings.Contains(node.Filter+node.IndexCond, "comment_block")
+		return node.IndexName == searchMeaningArmIndexes["comment"]
 	})
 	if path == nil {
-		t.Fatalf("no scan of embeddings_cosine reads the comment windows:\n%s", planString(t, planJSON))
+		t.Fatalf("no scan of the comment's binary index reads its windows:\n%s", planString(t, planJSON))
 	}
 	for above := len(path) - 2; above >= 0; above-- {
 		node := path[above]
@@ -381,23 +317,15 @@ func TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins(t *testing.T) {
 			return
 		}
 		if seesEveryRow(node.NodeType) {
-			t.Fatalf("a %s stands between the comment arm's scan of embeddings_cosine and its limit of %d windows, so the arm joins and orders before the index cuts its candidates:\n%s",
-				node.NodeType, searchWindowCandidates, planString(t, planJSON))
+			t.Fatalf("a %s stands between the comment arm's binary scan and its oversampled limit:\n%s",
+				node.NodeType, planString(t, planJSON))
 		}
 	}
-	t.Fatalf("the comment arm's scan of embeddings_cosine feeds no limit, so it reads every comment window:\n%s", planString(t, planJSON))
+	t.Fatalf("the comment arm's binary scan feeds no limit, so it reads every comment window:\n%s", planString(t, planJSON))
 }
 
-// TestSearchMeaningIssueArmTakesItsIssuesBeforeItsJoin holds the issue arm of the statements a
-// search runs unfiltered to the comment arm's order (TestSearchMeaningCommentArmTakesItsWindowsBeforeItsJoins):
-// its walk of embeddings_cosine_issue feeds its own LIMIT with no join between them. Inside the
-// limit, the join `i.key = e.id` is priced by the distinct ids of every kind's rows, so the planner
-// counts a few dozen issues, prices a walk of the whole index and sorts every issue vector instead
-// (searchMeaningIssueArm says what production planned). It explains searchQueryMeaning
-// (meaningQueryPlan) and the scoped statement a search of the issue's project picks
-// (meaningStatementAsSearchPicksIt), finds the scan of the issue index and walks up from it.
-// Against the arm that joined issues inside its limit the walk meets a Nested Loop first, and this
-// fails.
+// The unfiltered issue arm likewise keeps its metadata join above the binary candidate limit.
+// With that join inside, a bad estimate of the distinct embedding ids can favour a full sort.
 func TestSearchMeaningIssueArmTakesItsIssuesBeforeItsJoin(t *testing.T) {
 	t.Parallel()
 	const title, spec = "A title to embed for the issue arm's plan", "Body text."
@@ -463,6 +391,14 @@ func TestASearchAtACutWalksEachArmThroughTheHNSWIndex(t *testing.T) {
 	plan := explainSearch(t, database, statement,
 		append(slices.Clone(searchMeaningScan), "set local enable_seqscan = off", "set local enable_sort = off"), "analyze", "search at the cut", 1)
 	requireCutWalkPlan(t, database, plan, true)
+	scoped, err := asof.Bind(searchAsOfMeaningScopedQuery(store.TextVersions{Cut: cut.Time()}, true, 0), cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement = explaintest.Statement{SQL: scoped, Args: searchMeaningQueryArguments(
+		searchParameters{text: "index test", project: "WALK", limit: searchDefaultLimit}, queryVector(), embedder.Identity())}
+	plan = explainSearch(t, database, statement, searchMeaningScan, "analyze", "scoped search at the cut", 1)
+	requireCutWalkPlan(t, database, plan, false)
 }
 
 // The corpus at this scale once let a joined test read every window again for each item. Send
@@ -494,40 +430,57 @@ func TestASearchAtACutReadsEachArmOnceAtSmallScale(t *testing.T) {
 	requireCutWalkPlan(t, database, plan, false)
 }
 
-// requireCutWalkPlan counts physical reads rather than a bitmap scan and its index child as
-// two reads. For the large kinds, only streaming nodes may separate the ordered scan from its
-// LIMIT; a sort or join there makes the planner retrieve the whole walk instead. plan is an
-// analyzed plan: the single-read check reads how often each scan ran, which a plan explained
-// without ANALYZE gives as 0 (explaintest.Scan).
+// requireCutWalkPlan distinguishes the binary walk, bounded tuple rescoring and the gated exact
+// fallback. A short graph legitimately runs the walk and one exact fallback; a full graph may
+// fetch at most the oversampled candidate count by tuple address, never one scan per item.
 func requireCutWalkPlan(t *testing.T, database *store.Store, plan json.RawMessage, ordered bool) {
 	t.Helper()
 	tree := newSearchPlanTree(t, plan)
+	for _, node := range tree.nodes {
+		if strings.HasPrefix(node.Index, "embeddings_cosine") {
+			t.Errorf("historical meaning still reads a float graph: %s", node.Index)
+		}
+	}
 	catalog := newPlanIndexCatalog(database)
 	arms, found := tree.meaningArms(t, catalog)
 	if !found {
 		t.Fatalf("the cut's plan holds no meaning arms:\n%s", explaintest.Outline(t, plan))
 	}
 	for _, kind := range searchIndexedKinds {
-		var scans []int
+		var walks []int
 		for _, at := range arms[searchMeaningArmKinds[kind]] {
-			if tree.physicalScanOf(t, at, "embeddings", catalog) {
-				scans = append(scans, at)
+			if !tree.physicalScanOf(t, at, "embeddings", catalog) {
+				continue
+			}
+			scan := tree.nodes[at]
+			if scan.Type == "Tid Scan" {
+				depth := searchWindowCandidates
+				if kind == "issue" {
+					depth = contracts.SearchKindDepth
+				}
+				if scan.Loops > float64(max(depth*2, searchMeaningMinCandidates)) {
+					t.Errorf("the %s arm rescored %.0f vectors, above its oversampled budget", kind, scan.Loops)
+				}
+				continue
+			}
+			if scan.Loops > 1 {
+				t.Errorf("the %s arm repeats its %s %.0f times", kind, scan, scan.Loops)
+			}
+			if strings.HasPrefix(scan.Index, "embeddings_cosine") {
+				t.Errorf("the %s arm still reads a float HNSW index: %s", kind, scan.Index)
+			}
+			if scan.Index == searchMeaningArmIndexes[kind] {
+				walks = append(walks, at)
 			}
 		}
-		if len(scans) != 1 {
-			t.Errorf("SINGLE READ: the %s arm reads embeddings in %d scans, want one", kind, len(scans))
+		if !ordered {
 			continue
 		}
-		scan := tree.nodes[scans[0]]
-		if scan.Loops > 1 {
-			t.Errorf("SINGLE READ: the %s arm's %s runs %.0f times, want at most once", kind, scan, scan.Loops)
-		}
-		if !ordered || (kind != "comment" && kind != "document") {
+		if len(walks) != 1 {
+			t.Errorf("the %s arm has %d binary index walks, want one", kind, len(walks))
 			continue
 		}
-		if want := searchMeaningArmIndexes[kind]; scan.Type != "Index Scan" || scan.Index != want {
-			t.Errorf("ORDERED WALK: the %s arm reads embeddings by %s, want %s", kind, scan, want)
-		}
+		scan := tree.nodes[walks[0]]
 		limited := false
 		for above := scan.Parent; above >= 0; above = tree.nodes[above].Parent {
 			node := tree.nodes[above]
@@ -891,6 +844,51 @@ func (tree searchPlanTree) kindsArms() ([]int, bool) {
 	return nil, false
 }
 
+// subtreeWithCTEs includes the providers of CTE scans, which EXPLAIN places outside a consumer's
+// physical subtree. Keep the consumer root first for its inclusive buffer count, and visit each
+// provider once. A locally nested provider is already in the subtree; other names must resolve
+// uniquely so a walk cannot silently attribute another arm's reads to this one.
+func (tree searchPlanTree) subtreeWithCTEs(t *testing.T, root int) []int {
+	t.Helper()
+	nodes := explaintest.Subtree(tree.nodes, root)
+	seen := make(map[int]bool, len(nodes))
+	for _, at := range nodes {
+		seen[at] = true
+	}
+	// Nodes grows as providers are found; a range over its initial length would miss
+	// transitive CTE references.
+	for next := 0; next < len(nodes); next++ {
+		name := tree.nodes[nodes[next]].CTE
+		if name == "" {
+			continue
+		}
+		provider, count, local := -1, 0, false
+		providerName := "CTE " + name
+		for at, node := range tree.nodes {
+			if node.SubplanName == providerName {
+				provider, count = at, count+1
+				if seen[at] {
+					local = true
+					break
+				}
+			}
+		}
+		if local {
+			continue
+		}
+		if count != 1 {
+			t.Fatalf("CTE %s has %d providers outside the arm, want one", name, count)
+		}
+		for _, at := range explaintest.Subtree(tree.nodes, provider) {
+			if !seen[at] {
+				seen[at] = true
+				nodes = append(nodes, at)
+			}
+		}
+	}
+	return nodes
+}
+
 // embeddingsKind matches the window kind a scan of embeddings tests, as a plan writes it.
 var embeddingsKind = regexp.MustCompile(`kind = '([a-z_]+)'`)
 
@@ -907,7 +905,7 @@ func (tree searchPlanTree) meaningArms(t *testing.T, catalog *planIndexCatalog) 
 	}
 	meaning := map[string][]int{}
 	for _, arm := range arms {
-		nodes := explaintest.Subtree(tree.nodes, arm)
+		nodes := tree.subtreeWithCTEs(t, arm)
 		for _, at := range nodes {
 			if tree.relationOf(t, at, catalog) != "embeddings" {
 				continue
@@ -1109,6 +1107,9 @@ func TestEverySearchStatementReadsEachGrowingTableThroughAnIndex(t *testing.T) {
 					tree := newSearchPlanTree(t, plan.plan)
 					unkeyed := 0
 					for at, node := range tree.nodes {
+						if strings.HasPrefix(node.Index, "embeddings_cosine") {
+							t.Errorf("%s, %s plan still reads a float graph: %s", name, plan.mode, node.Index)
+						}
 						if node.Type != "Seq Scan" && (!slices.Contains(searchIndexScanTypes, node.Type) || node.IndexCond != "") {
 							continue
 						}
@@ -1120,7 +1121,7 @@ func TestEverySearchStatementReadsEachGrowingTableThroughAnIndex(t *testing.T) {
 						}
 						switch {
 						case relation == "projects":
-						case node.Type == "Index Scan" && method == "hnsw" && strings.Contains(node.OrderBy, "<=>"):
+						case node.Type == "Index Scan" && method == "hnsw" && (strings.Contains(node.OrderBy, "<=>") || strings.Contains(node.OrderBy, "<~>")):
 						case node.Type == "Bitmap Index Scan" && method == "gin":
 						default:
 							t.Errorf("%s, %s plan: %s reads %s with no index condition (under %q)",

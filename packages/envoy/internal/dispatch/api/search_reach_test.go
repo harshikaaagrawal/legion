@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sjawhar/envoy/internal/contracts"
+	"github.com/sjawhar/envoy/internal/dispatch/embed"
 	"github.com/sjawhar/envoy/internal/explaintest"
 )
 
@@ -20,11 +22,6 @@ func TestPerKindMeaningWalksKeepExactSortReach(t *testing.T) {
 	t.Parallel()
 	fixture := newSearchResultsFixture(t)
 	ctx := context.Background()
-	// The shared index can win on a tiny limit even with sorting disabled. Remove it only
-	// from this disposable database, so the executed walk must use its own kind's index.
-	if _, err := fixture.database.Pool.Exec(ctx, "drop index embeddings_cosine"); err != nil {
-		t.Fatal(err)
-	}
 	walkSettings := append(searchScanSettings(searchMeaningScan, searchStatementBound), searchPlanSettings...)
 	walkSettings = append(walkSettings, "set local jit = off", searchGenericPlanSetting)
 	exactSettings := append(searchScanSettings(searchMeaningScan, searchStatementBound),
@@ -120,9 +117,26 @@ select count(*) from ` + source
 	}
 
 	t.Run("full walk skips the exact read", func(t *testing.T) {
+		// Dense, unrelated vectors have distinct bit patterns. The ordinary near-duplicate
+		// fixture intentionally cannot fill the binary graph and exercises the exact fallback.
+		ids, vectors := []string{}, []string{}
+		for n := range searchMeaningMinCandidates + 100 {
+			id := "quantized-walk-control-" + strconv.Itoa(n)
+			vector := asOfSyntheticQueryVector(id)
+			vector[0] = 0
+			ids = append(ids, id)
+			vectors = append(vectors, embed.Literal(vector))
+		}
+		if _, err := fixture.database.Pool.Exec(ctx, `
+			insert into embeddings(kind,id,text_snapshot,content_hash,model,embedding)
+			select 'issue', id, 'control', 'control', $3, vector::vector
+			  from unnest($1::text[], $2::text[]) v(id,vector)`,
+			ids, vectors, fixture.embedder.Identity()); err != nil {
+			t.Fatal(err)
+		}
 		parameters := searchParameters{text: "unmatchedlexeme", limit: searchDefaultLimit, kinds: searchNoKind &^ 1}
 		arguments := searchMeaningQueryArguments(parameters, fixture.embedder.vectors["wombat"], fixture.embedder.Identity())
-		arguments[6] = 10 // Below this graph's short walk, so the candidate walk is full.
+		arguments[6] = 1
 		statement := parameters.kinds.statements().meaningEvery
 		var raw []byte
 		runSearchStatement(t, ctx, fixture.database, "explain (analyze, format json) "+statement, arguments, walkSettings,
@@ -131,8 +145,8 @@ select count(*) from ` + source
 		inWalk := map[int]bool{}
 		for at, node := range nodes {
 			if node.SubplanName == "CTE meaning_issue_walk" {
-				if node.Rows != 10 || node.Loops != 1 {
-					t.Fatalf("the full-walk control read %g rows in %g loops, want 10 rows once", node.Rows, node.Loops)
+				if node.Rows != float64(searchMeaningMinCandidates) || node.Loops != 1 {
+					t.Fatalf("the full-walk control read %g rows in %g loops, want %d rows once", node.Rows, node.Loops, searchMeaningMinCandidates)
 				}
 				for _, child := range explaintest.Subtree(nodes, at) {
 					inWalk[child] = true
@@ -141,19 +155,19 @@ select count(*) from ` + source
 		}
 		walked := false
 		for at, node := range nodes {
-			if inWalk[at] && node.Index == "embeddings_cosine_issue" && node.Loops > 0 {
+			if inWalk[at] && node.Index == searchMeaningArmIndexes["issue"] && node.Loops > 0 {
 				walked = true
 			}
-			if !inWalk[at] && node.Relation == "embeddings" && node.Loops > 0 {
-				t.Errorf("a full walk still ran an exact embedding read: %s (%g loops)", node.String(), node.Loops)
+			if !inWalk[at] && node.Relation == "embeddings" && node.Type != "Tid Scan" && node.Loops > 0 {
+				t.Errorf("a full binary walk still ran an exact fallback: %s (%g loops)", node.String(), node.Loops)
 			}
 		}
 		if !walked {
-			t.Fatalf("the full-walk control never executed embeddings_cosine_issue:\n%s", raw)
+			t.Fatalf("the full-walk control never executed the issue's binary index:\n%s", raw)
 		}
 		answer := readStatementAnswer(t, ctx, fixture.database, statement, arguments, walkSettings)
-		if answer.reachable != 10 {
-			t.Errorf("full-walk reachable = %d, want 10", answer.reachable)
+		if answer.reachable != 1 {
+			t.Errorf("full-walk reachable = %d, want 1", answer.reachable)
 		}
 	})
 }

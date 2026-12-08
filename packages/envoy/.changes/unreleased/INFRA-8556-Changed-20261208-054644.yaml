@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+  Meaning search uses one compact binary HNSW graph per item kind, then ranks its nearest candidates by exact cosine distance. The related-item check and unscoped historical searches use the same candidate path. Project-scoped historical searches keep their exact project-index scan. The similarity threshold and final candidate depths stay unchanged. Concurrent migrations build the compact graphs and remove the unused float graphs, so embedding writes maintain one graph per row.
+time: 2026-12-08T05:46:44Z
+custom:
+    Issue: INFRA-8556

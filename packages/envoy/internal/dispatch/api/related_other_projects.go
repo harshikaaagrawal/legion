@@ -26,17 +26,11 @@ import (
 // The project test has two parts, and the `is not null` part is necessary: `null <> $2` is unknown,
 // so an ask that belongs to no project would drop out of the answer and nothing would say so.
 //
-// Those tests sit inside the candidate CTE, before its LIMIT. The transaction that runs the
-// statement sets hnsw.iterative_scan = relaxed_order (searchMeaningScan), which keeps the index
-// scan going until the LIMIT is met or hnsw.max_scan_tuples (20,000) rows are read. An arm with
-// narrow filters rarely meets its LIMIT, so that budget is what bounds the cost. Because the
-// tests sit before the LIMIT, the scan never hands back a row the check must not offer, and such
-// a row never takes the place of a qualifying one.
-//
-// The candidate CTE takes searchWindowCandidates windows, as the same-project ask arm does: one
-// ask holds more than one window. The rows at or above searchMeaningFloor are then folded to the
-// best window of each ask (distinct on), ordered by the score and cut to the depth every other
-// leg is read to (contracts.SearchKindDepth).
+// The eligibility tests stay below the binary candidate limit. The shared candidate builder
+// oversamples the ask graph and rescores those neighbours by exact cosine, with an exact
+// fallback when a filtered walk stops short. The check then keeps searchWindowCandidates
+// windows, rejects those below searchMeaningFloor, folds each ask to its best window and
+// keeps the original item depth, contracts.SearchKindDepth.
 //
 // Parameters: $1 the question's embedding (a vector literal), $2 the project that asks, $3 the
 // embedder's identity (embed.Embedder.Identity), $4 searchMeaningFloor, $5
@@ -46,27 +40,27 @@ import (
 // and name), the project of the row, the document the ask stands on (its slug, its name and
 // whether it is the issue's primary document, which the href reads), the ask's id, the ask's
 // typed block while that block is a node of the reference graph (askBlockNodeSQL), and its cosine score.
-var relatedOtherProjectsSQL = `with candidates as (
-  select k.id, k.issue_key,
+var relatedOtherProjectsSQL = `with ` + searchMeaningCandidatesFor("other_projects", `
+  k.id, k.issue_key,
          case when k.issue_key is null then coalesce(k.artifact_id, k.block_artifact_id) end as owner_artifact_id,
-         coalesce(k.artifact_id, k.block_artifact_id, ` + store.CastableUUID(`k.anchor->>'artifact_id'`) + `) as artifact_id,
-         ` + askBlockNodeSQL + ` as block_id,
+         coalesce(k.artifact_id, k.block_artifact_id, `+store.CastableUUID(`k.anchor->>'artifact_id'`)+`) as artifact_id,
+         `+askBlockNodeSQL+` as block_id,
          i.title as issue_title, i.status as issue_status,
          coalesce(i.project_key, a.project_key) as project,
          a.slug as owner_slug, a.name as owner_name,
-         e.id as window_id,
-         1 - (e.embedding <=> $1::vector) as r
+         e.id as window_id`, `
     from embeddings e
-    join asks k on k.id = ` + windowItemUUID + `
+    join asks k on k.id = `+windowItemUUID+`
     left join issues i on i.key = k.issue_key
     left join artifacts a on a.id = coalesce(k.artifact_id, k.block_artifact_id)
    where e.kind = 'ask_part' and e.embedding is not null and e.model = $3
-     and k.kind = 'question' and ` + asks.NodeStateOf("k") + ` = '` + asks.StateAnswered + `'
-     and btrim(coalesce(` + asks.NodeAnswerTextOf("k") + `, '')) <> ''
+     and k.kind = 'question' and `+asks.NodeStateOf("k")+` = '`+asks.StateAnswered+`'
+     and btrim(coalesce(`+asks.NodeAnswerTextOf("k")+`, '')) <> ''
      and coalesce(i.project_key, a.project_key) is not null
-     and coalesce(i.project_key, a.project_key) <> $2
-   order by e.embedding <=> $1::vector
-   ` + searchWindowLimit + `
+     and coalesce(i.project_key, a.project_key) <> $2`,
+	fmt.Sprint(searchWindowCandidates), "$1::vector") + `
+candidates as (
+  select *, 1 - distance as r from other_projects_candidates
 ),
 best as (
   select distinct on (candidates.id) * from candidates

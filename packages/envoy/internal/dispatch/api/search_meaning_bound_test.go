@@ -123,7 +123,7 @@ func holdKeywordStatements(t *testing.T, database *store.Store) (release func())
 // the pool is full, since pgx cancels out of band and a CancelRequest needs a connection of its
 // own, so the statement has to end itself. The connection check is read beside it, the other half
 // of that: a backend whose client closed its connection ends its statement within a second. The
-// two index settings are read with them: all four reach a query the same way, and a list that
+// four index settings are read with them: all six reach a query the same way, and a list that
 // lost one of them fails here.
 //
 // The settings are local to the transaction, so the connection goes back to the pool without them.
@@ -137,9 +137,10 @@ func TestMeaningScanAppliesTheServersBoundToItsTransaction(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var timeout, check, efSearch, iterativeScan string
+	var timeout, check, efSearch, iterativeScan, maxScan, scanMemory string
 	if err := tx.QueryRow(ctx, `select current_setting('statement_timeout'), current_setting('client_connection_check_interval'),
-		current_setting('hnsw.ef_search'), current_setting('hnsw.iterative_scan')`).Scan(&timeout, &check, &efSearch, &iterativeScan); err != nil {
+		current_setting('hnsw.ef_search'), current_setting('hnsw.iterative_scan'),
+		current_setting('hnsw.max_scan_tuples'), current_setting('hnsw.scan_mem_multiplier')`).Scan(&timeout, &check, &efSearch, &iterativeScan, &maxScan, &scanMemory); err != nil {
 		t.Fatalf("read the settings the meaning transaction applies: %v", err)
 	}
 	if timeout != "15s" {
@@ -150,8 +151,8 @@ func TestMeaningScanAppliesTheServersBoundToItsTransaction(t *testing.T) {
 		t.Fatalf("client_connection_check_interval = %q in a meaning query's transaction, want 1s: the check is what "+
 			"ends a statement whose client closed its connection before the bound does", check)
 	}
-	if efSearch != "400" || iterativeScan != "relaxed_order" {
-		t.Fatalf("hnsw.ef_search = %q and hnsw.iterative_scan = %q, want 400 and relaxed_order", efSearch, iterativeScan)
+	if efSearch != "200" || iterativeScan != "relaxed_order" || maxScan != "200000" || scanMemory != "8" {
+		t.Fatalf("meaning index settings = %q, %q, %q, %q, want 200, relaxed_order, 200000, 8", efSearch, iterativeScan, maxScan, scanMemory)
 	}
 
 	if err := tx.Rollback(ctx); err != nil {
@@ -883,7 +884,7 @@ func TestEverySearchStatementRunsInsideItsBoundedTransaction(t *testing.T) {
 // the settings in at the present (asof.Bind), so it sends each of them in an Exec of its own
 // there: a scan whose settings went in one Exec would fail to begin here. Each scan is begun on a
 // context that carries a cut, and the bound and the check are read with `show` inside it, the
-// meaning scan's two index settings with them, and the server's own defaults on the pool after
+// meaning scan's four index settings with them, and the server's own defaults on the pool after
 // it: every setting is local to the transaction.
 func TestSearchScansAtACutApplyTheBoundAndTheConnectionCheck(t *testing.T) {
 	t.Parallel()
@@ -917,13 +918,14 @@ func TestSearchScansAtACutApplyTheBoundAndTheConnectionCheck(t *testing.T) {
 					"transaction at a cut, want %s and 1s", timeout, check, scan.name, scan.bound)
 			}
 			if scan.meaning {
-				var efSearch, iterativeScan string
-				if err := tx.QueryRow(context.Background(), `select current_setting('hnsw.ef_search'), current_setting('hnsw.iterative_scan')`).
-					Scan(&efSearch, &iterativeScan); err != nil {
+				var efSearch, iterativeScan, maxScan, scanMemory string
+				if err := tx.QueryRow(context.Background(), `select current_setting('hnsw.ef_search'), current_setting('hnsw.iterative_scan'),
+					current_setting('hnsw.max_scan_tuples'), current_setting('hnsw.scan_mem_multiplier')`).
+					Scan(&efSearch, &iterativeScan, &maxScan, &scanMemory); err != nil {
 					t.Fatalf("read the index settings of the meaning scan at a cut: %v", err)
 				}
-				if efSearch != "400" || iterativeScan != "relaxed_order" {
-					t.Fatalf("hnsw.ef_search = %q and hnsw.iterative_scan = %q at a cut, want 400 and relaxed_order", efSearch, iterativeScan)
+				if efSearch != "200" || iterativeScan != "relaxed_order" || maxScan != "200000" || scanMemory != "8" {
+					t.Fatalf("meaning index settings at a cut = %q, %q, %q, %q, want 200, relaxed_order, 200000, 8", efSearch, iterativeScan, maxScan, scanMemory)
 				}
 			}
 			if err := tx.Rollback(context.Background()); err != nil {

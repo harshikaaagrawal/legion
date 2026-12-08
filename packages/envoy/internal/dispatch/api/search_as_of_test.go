@@ -582,7 +582,9 @@ func TestAMeaningSearchAtACutCountsNoWindowOfAnItemItsReaderMayNotSee(t *testing
 	// Each set of hidden nodes of a kind opens its where clause with the same test of the kind
 	// (searchAsOfHiddenNode), which the control plants on. A set the control did not empty would
 	// still refuse the reserved item's windows.
-	sets := map[string]int{"issue": 1, "comment": 1, "document": 2, "ask": 2, "message": 2}
+	// The binary walk and exact fallback each guard their own reads. Ask and message arms
+	// additionally guard the shared item map once.
+	sets := map[string]int{"issue": 2, "comment": 2, "document": 4, "ask": 3, "message": 3}
 	emptied := every.SQL
 	for _, items := range arms {
 		kind, _ := node(items.kind, items.reserved)
@@ -593,10 +595,10 @@ func TestAMeaningSearchAtACutCountsNoWindowOfAnItemItsReaderMayNotSee(t *testing
 		emptied = strings.ReplaceAll(emptied, set, "where false and item_node.kind = '"+kind+"'")
 	}
 	perWindow := searchAsOfVisibleItem("artifact", "a.ref_key", searchMeaningSeenParam)
-	if held := strings.Count(every.SQL, perWindow); held != 1 {
-		t.Fatalf("the meaning statement holds %d of the document arm's test of a window's document by its ref_key (%q), want 1: the control plants on it", held, perWindow)
+	if held := strings.Count(every.SQL, perWindow); held != 2 {
+		t.Fatalf("the meaning statement holds %d document ref_key tests (%q), want 2, one per candidate path", held, perWindow)
 	}
-	walkSetAlone := strings.Replace(every.SQL, perWindow, "true", 1)
+	walkSetAlone := strings.ReplaceAll(every.SQL, perWindow, "true")
 	for _, depth := range []int{contracts.SearchKindDepth, 1} {
 		for _, side := range []struct {
 			reader, name, sql string
