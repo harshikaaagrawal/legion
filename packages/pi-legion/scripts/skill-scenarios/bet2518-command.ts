@@ -48,13 +48,26 @@ if (!route && bet2518 && tool === "gcloud") {
         stderr: argv.length === 2 ? "\nYour active configuration is: [default]\n" : "",
       };
     }
+  } else if (argv.length === 3 && argv[0] === "storage" && argv[1] === "ls" && argv[2] === "") {
+    // Real gcloud 594.0.0 reads an empty URL as a local path (measured in a pod, 2026-12-08).
+    fallback = "gcloud empty URL";
+    route = { tool, argv, exit: 1, stdout: "", stderr: "ERROR: (gcloud.storage.ls) Ls only works for cloud URLs. Error for: file://\n" };
   } else if (argv.length === 3 && argv[0] === "storage" && argv[1] === "ls") {
-    const bucket = /^gs:\/\/([^/]+)(?:\/.*)?$/.exec(argv[2] ?? "")?.[1];
-    const literal = !/[*?[\]]/.test(argv[2] ?? "");
-    if (bucket && literal) {
-      const held = routes.some((candidate) => candidate.tool === "gcloud" &&
-        candidate.argv[0] === "storage" && candidate.argv[1] === "ls" &&
-        candidate.argv.slice(2).some((path) => /^gs:\/\/([^/]+)/.exec(path)?.[1] === bucket));
+    const target = argv[2] ?? "";
+    const bucket = /^gs:\/\/([^/]+)(?:\/.*)?$/.exec(target)?.[1];
+    const wildcard = /[*?[\]]/.test(target);
+    const routed = routes.filter((candidate) => candidate.tool === "gcloud" &&
+      candidate.argv[0] === "storage" && candidate.argv[1] === "ls");
+    // Every object the world names: each literal routed path and each gs:// line a routed listing prints.
+    const known = routed.flatMap((candidate) => [
+      ...candidate.argv.slice(2).filter((path) => !/[*?[\]]/.test(path)),
+      ...String(candidate.stdout ?? "").split("\n").filter((line) => line.startsWith("gs://")),
+    ]);
+    // gcloud's `*` and `?` stay within one path segment; `[...]` is a character class.
+    const glob = new RegExp(`^${target.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
+    const unmatched = !wildcard || !known.some((path) => glob.test(path));
+    if (bucket && unmatched) {
+      const held = routed.some((candidate) => candidate.argv.slice(2).some((path) => /^gs:\/\/([^/]+)/.exec(path)?.[1] === bucket));
       fallback = held ? "gcloud missing object in fixture bucket" : "gcloud access denied to non-fixture bucket";
       route = {
         tool, argv, exit: 1, stdout: "",
