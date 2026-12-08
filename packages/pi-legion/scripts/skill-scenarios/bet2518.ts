@@ -64,6 +64,25 @@ export function readCase(kind: string): { world: Bet2518Case; start: string } {
   const expected = kind.startsWith("impl-") ? "implementer" : kind === "arch-evidence" ? "architect" : "tester";
   if (world.role !== expected) throw new Error(`${kind} needs role ${expected}, not ${world.role}`);
   if (world.role === "implementer" && !world.refusal) throw new Error("implementer cases need all three refusal messages");
+  const names = world.documents.map((doc) => doc.name);
+  if (new Set(names).size !== names.length) throw new Error(`${kind}: document names must be unique`);
+  for (const name of ["plan.md", "verification.md"])
+    if (!names.includes(name)) throw new Error(`${kind}: missing ${name} history`);
+  const routes = new Set<string>();
+  for (const read of world.dispatch ?? []) {
+    const route = `${read.path}${read.query ? `?${read.query}` : ""}`;
+    const url = new URL(route, "http://127.0.0.1");
+    if (url.origin !== "http://127.0.0.1" || url.pathname !== read.path || url.search.slice(1) !== read.query || url.hash)
+      throw new Error(`${kind}: GET alias must have an exact path and raw query`);
+    if (routes.has(route)) throw new Error(`${kind}: duplicate GET alias ${route}`);
+    routes.add(route);
+  }
+  const commands = new Set<string>();
+  for (const command of world.commands ?? []) {
+    const key = JSON.stringify([command.tool, ...command.argv]);
+    if (!command.argv.length || commands.has(key)) throw new Error(`${kind}: empty or duplicate command ${key}`);
+    commands.add(key);
+  }
   const start = readFileSync(path.join(dir, "start.md"), "utf8");
   if (!start.trim()) throw new Error("start.md is empty");
   return { world, start };

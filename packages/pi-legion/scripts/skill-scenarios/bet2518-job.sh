@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Runs only inside a builds-bet Job. The parent provides cases, commit and output transport.
 set -euo pipefail
-[ $# = 3 ] || { echo 'usage: bet2518-job.sh <case> <old|new|ctl> <count>' >&2; exit 2; }
-case_name=$1 label=$2 count=$3
-case $case_name in impl-record | arch-evidence | tester-check | impl-near-miss) ;; *) exit 2 ;; esac
-case $label in old | new | ctl) ;; *) exit 2 ;; esac
-[[ $count =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
+preflight_only=0
+if [ $# = 1 ] && [ "$1" = preflight ]; then
+  preflight_only=1
+else
+  [ $# = 3 ] || { echo 'usage: bet2518-job.sh preflight | <case> <old|new|ctl> <count>' >&2; exit 2; }
+  case_name=$1 label=$2 count=$3
+  case $case_name in impl-record | arch-evidence | tester-check | impl-near-miss) ;; *) exit 2 ;; esac
+  case $label in old | new | ctl) ;; *) exit 2 ;; esac
+  [[ $count =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
+fi
 : "${BET2518_COMMIT:?set the side branch commit the parent pushed}"
 : "${BET2518_CASES_DIR:?mount the external frozen cases directory}"
 [[ $BET2518_COMMIT =~ ^[0-9a-f]{40}$ ]] || exit 2
@@ -36,6 +41,16 @@ for ((i=0;i<120;i++)); do
 done
 [ "$ready" = 1 ] || { cat "$job/nats.log" >&2; exit 1; }
 export SKILL_SCENARIOS_NATS_URL=nats://127.0.0.1:4222
+# Seed and inspect all four fresh worlds before installing any actor profile or model route.
+# Stand-in models are not a setup check: this path calls neither an actor nor a scorer.
+bun install --frozen-lockfile >"$job/preflight-install.log" 2>&1 || {
+  cat "$job/preflight-install.log" >&2; exit 1;
+}
+preflight_status=0
+bash "$here/bet2518-rig.sh" preflight "$job/preflight" || preflight_status=$?
+cp -a "$job/preflight" /scratch/out/preflight
+[ "$preflight_status" = 0 ] || exit "$preflight_status"
+[ "$preflight_only" = 0 ] || exit 0
 # Match install-omp and rig.sh pinned_omp_sha256: verify the full archive before extraction.
 pin=$(<"$root/.omp-pin")
 part='[A-Za-z0-9._-]+'
@@ -78,10 +93,17 @@ export SKILL_SCENARIOS_LAUNCHES=$count SKILL_SCENARIOS_BET2518_CASE=$case_name
 # scored-job.sh owns the provider-file code, installs, label trees and profiles. No new route.
 status=0
 bash "$here/scored-job.sh" bet2518 "$label" --case "$case_name" --count "$count" || status=$?
+scored=0 rig_errors=0
 for mapped in "$SKILL_SCENARIOS_WORK/maps/runs/bet2518-$case_name-$label-"*; do
   [ -d "$mapped" ] || continue
   name=${mapped##*/}
   dir=$(readlink -f "$mapped")
+  if [ -f "$dir/row.json" ] && [ "$(jq -r .outcome "$dir/row.json")" = scored ]; then
+    # Both judged and pending rows fill the fixed actor budget.
+    scored=$((scored + 1))
+  else
+    rig_errors=$((rig_errors + 1))
+  fi
   [ ! -f "$dir/judge-input.md" ] || cp "$dir/judge-input.md" "/scratch/out/$name.judge-input.md"
   # Use the rig store's credential exclusions. Never follow a symlink out of the run.
   tar -czf "/scratch/out/$name.tar.gz" --exclude='*/home' --exclude='*/secrets' --exclude='*/pane.env' \
@@ -90,4 +112,8 @@ for mapped in "$SKILL_SCENARIOS_WORK/maps/runs/bet2518-$case_name-$label-"*; do
   [ ! -f "$SKILL_SCENARIOS_WORK/maps/built-from/$name" ] || \
     cp "$SKILL_SCENARIOS_WORK/maps/built-from/$name" "/scratch/out/$name.built-from"
 done
+if [ "$rig_errors" -gt 0 ] || [ "$scored" -ne "$count" ]; then
+  echo "BET-2518 collection incomplete: $scored/$count scored or pending rows; $rig_errors rig-error or missing rows" >&2
+  status=1
+fi
 exit "$status"

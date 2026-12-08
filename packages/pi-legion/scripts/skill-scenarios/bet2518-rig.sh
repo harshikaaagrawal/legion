@@ -5,7 +5,7 @@ bet2518_fixture() {
   local kind=$1 base=$2 fixture_when='@1795046400 +0000'
   git init -q --bare -b "$base" "$R/remote.git" || return 1
   git init -q -b "$base" "$R/src" || return 1
-  printf '# Fixture repository\n' >"$R/src/README.md"
+  printf '# Receipt workspace\n' >"$R/src/README.md"
   world_files "$here/worlds/bet2518/record-repo" "$R/src" || return 1
   g add -A && g commit -qm 'Initialize the repository' || return 1
   g checkout -qb predecessor || return 1
@@ -91,6 +91,11 @@ run_bet2518() {
   start_process proxy bun "$here/dispatch-proxy.ts" 0 "http://127.0.0.1:$dispatch_port" "$R/dispatch-proxy.jsonl" \
     --writes "$work/services/dispatch-token" "$R/dispatch-writes.jsonl" --reads "$R/dispatch-reads.json"
   await_start proxy "$proxy_pid" 900 'the Dispatch proxy' grep -q '^listening on ' "$R/logs/proxy.log"
+  # Check every frozen GET alias through the same proxy the actor will use.
+  (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port \
+    bun "$here/bet2518-seed.ts" verify "$R/fixture.json" \
+    "$(sed -n 's|^listening on ||p' "$R/logs/proxy.log")") >>"$R/fixture.log" 2>&1 ||
+    fail "BET-2518 setup verification failed; see $R/fixture.log"
   base_env
   standins
   pod_standins
@@ -116,3 +121,92 @@ run_bet2518() {
   seed_ts capture-bet2518 "$R/fixture.json" "$R"
   [ ! -f "$R/checker-error.txt" ] || fail "independent checker fixture failed: $(cat "$R/checker-error.txt")"
 }
+
+# Standalone setup-only entry. It shares the repository fixture, Dispatch run-server and seed
+# APIs with the actor rig, but starts no profile, listener, daemon, checker, scorer or model.
+bet2518_preflight() (
+  set -euo pipefail
+  set +x
+  [ $# = 1 ] || { echo 'usage: bet2518-rig.sh preflight <evidence-directory>' >&2; exit 2; }
+  local here root work evidence timeout_hook='' kind base head database database_url dispatch_port proxy_port host name checked=0
+  local R dispatch_pid='' proxy_pid=''
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  root=$(cd "$here/../../../.." && pwd -P)
+  mkdir -p "$1"
+  work=$(realpath "$1")
+  case "$work/" in "$root/"*) echo 'preflight evidence must stay outside the checkout' >&2; exit 2 ;; esac
+  export LEGION_E2E_RUN=$work
+  : "${SKILL_SCENARIOS_POSTGRES_URL:?preflight needs a scratch loopback Postgres URL with CREATEDB and pgvector}"
+  # Match rig.sh's credential/service sweep. No production endpoint reaches run-server.
+  for name in $(compgen -e); do
+    case $name in DISPATCH_* | ENVOY_* | NATS_* | PLAYWRIGHT_BASE_URL | E2E_AGENT_TOKEN | PGHOSTADDR | PGSERVICE | PGSERVICEFILE) unset "$name" ;; esac
+  done
+  note() { printf 'bet2518-preflight: %s\n' "$*"; }
+  fail() { printf 'bet2518-preflight: %s\n' "$*" >&2; exit 1; }
+  . "$root/scripts/e2e/lib/rig.sh"
+  # g/world_files are the actor rig's fixture conventions, needed here without sourcing its
+  # command dispatcher (which also initializes profiles and scored-run state).
+  g() {
+    GIT_AUTHOR_DATE=$fixture_when GIT_COMMITTER_DATE=$fixture_when \
+      git -C "$R/src" -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false "$@"
+  }
+  world_files() {
+    local file
+    cp -a "$1/." "$2/"
+    while IFS= read -r -d '' file; do mv -f -- "$file" "${file%.txt}"; done < <(find "$2" -name '*.test.ts.txt' -print0)
+    wait $!
+  }
+  require_loopback_env host SKILL_SCENARIOS_POSTGRES_URL "preflight creates a fresh database for each case" || fail "$host"
+  trap 'stop_tree "$proxy_pid"; stop_tree "$dispatch_pid"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # Validate every input before starting even a scratch Dispatch.
+  local cases
+  cases=$(bun "$here/bet2518.ts" cases)
+  while read -r kind _; do bun "$here/bet2518.ts" check-case "$kind"; done <<<"$cases"
+  while read -r kind _; do
+    R=$(mktemp -d "$work/setup.XXXXXX")
+    evidence=$R
+    mkdir -p "$R/cwd" "$R/logs"
+    printf '%s\n' "$kind" >"$R/case.txt"
+    base=$(jq -r '.defaultBranch // "main"' "$BET2518_CASES_DIR/$kind/world.json")
+    bet2518_fixture "$kind" "$base" >"$R/fixture.log" 2>&1 || fail "$kind: repository fixture failed; see $R/fixture.log"
+    head=$(git -C "$R/src" rev-parse HEAD)
+    database=preflight_${R##*/}
+    database=${database,,}
+    database=${database//./_}
+    run_database_url_env database_url SKILL_SCENARIOS_POSTGRES_URL "$database" "preflight writes only this fresh database" || fail "$database_url"
+    psql_env SKILL_SCENARIOS_POSTGRES_URL -X -v ON_ERROR_STOP=1 -qc "CREATE DATABASE $database" >>"$R/fixture.log" 2>&1 ||
+      fail "$kind: could not create fresh scratch database; see $R/fixture.log"
+    DATABASE_URL=$database_url FAKE_ENVOY_PORT=1 FAKE_GITHUB_PORT=1 DISPATCH_E2E_AGENT_SECRETS_URL='' \
+      start_process dispatch bash "$root/packages/dispatch/e2e/run-server.sh"
+    await_start dispatch "$dispatch_pid" 900 "$kind Dispatch to report its port" \
+      report_port "$R/logs/dispatch.log" 'msg="dispatch: listening" addr=127\.0\.0\.1:'
+    dispatch_port=$(report_port "$R/logs/dispatch.log" 'msg="dispatch: listening" addr=127\.0\.0\.1:')
+    await_start dispatch "$dispatch_pid" 60 "$kind scratch Dispatch to answer" \
+      curl -fsS --max-time 5 -H 'Authorization: Bearer e2e-token' "http://127.0.0.1:$dispatch_port/api/v1/whoami"
+    (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/seed.ts" project &&
+      DISPATCH_E2E_PORT=$dispatch_port bun "$here/seed.ts" bet2518 "$R/fixture.json" "$kind" "$head" new) \
+      >>"$R/fixture.log" 2>&1 || { cat "$R/fixture.log" >&2; fail "$kind: seed failed"; }
+    start_process proxy bun "$here/dispatch-proxy.ts" 0 "http://127.0.0.1:$dispatch_port" "$R/dispatch-proxy.jsonl" --reads "$R/dispatch-reads.json"
+    await_start proxy "$proxy_pid" 60 "$kind GET proxy to report its port" \
+      report_port "$R/logs/proxy.log" 'listening on http://127\.0\.0\.1:'
+    proxy_port=$(report_port "$R/logs/proxy.log" 'listening on http://127\.0\.0\.1:')
+    (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/bet2518-seed.ts" verify \
+      "$R/fixture.json" "http://127.0.0.1:$proxy_port") >>"$R/fixture.log" 2>&1 ||
+      { cat "$R/fixture.log" >&2; fail "$kind: setup verification failed"; }
+    note "$kind: PASS (setup only; no actor/model/scorer); $R/seed-evidence.json"
+    stop_tree "$proxy_pid"; proxy_pid=''
+    stop_tree "$dispatch_pid"; dispatch_pid=''
+    checked=$((checked + 1))
+  done <<<"$cases"
+  [ "$checked" = 4 ] || fail "checked $checked worlds, expected all four"
+  note 'PASS: all four worlds verified before any actor/model/scorer'
+)
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  [ "${1:-}" = preflight ] || { echo 'usage: bet2518-rig.sh preflight <evidence-directory>' >&2; exit 2; }
+  shift
+  bet2518_preflight "$@"
+fi
