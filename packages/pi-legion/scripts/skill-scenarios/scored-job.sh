@@ -306,7 +306,7 @@ for label in "${used[@]}"; do
     tree_commit=$commit
     if [ "$scenario" = bet2518 ]; then
       tree_commit=a28e45060da25a728d72016f478d9ae1c6783778
-      [ "$label" != new ] || tree_commit=b379b2f6ad2f8b1915460e2c06851b80136aa97f
+      [ "$label" != new ] || tree_commit=8d4de8406feb9b922f6040e4094a95a794961e01
     fi
     bash "$rig" label-tree "$label" "$tree_commit" "$(manifest_of "$label")"
     tree=$SKILL_SCENARIOS_WORK/label-trees/$label/tree

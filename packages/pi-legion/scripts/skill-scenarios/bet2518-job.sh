@@ -20,7 +20,7 @@ export TMPDIR=/scratch/tmp XDG_CACHE_HOME=/scratch/cache BUN_INSTALL_CACHE_DIR=/
 export GOCACHE=/scratch/cache/go-build GOPATH=/scratch/cache/go
 mkdir -p "$TMPDIR" "$XDG_CACHE_HOME" /scratch/out
 cd "$root"
-git fetch origin "$BET2518_COMMIT" a28e45060da25a728d72016f478d9ae1c6783778 b379b2f6ad2f8b1915460e2c06851b80136aa97f
+git fetch origin "$BET2518_COMMIT" a28e45060da25a728d72016f478d9ae1c6783778 8d4de8406feb9b922f6040e4094a95a794961e01
 git checkout --detach "$BET2518_COMMIT"
 # No experiment name or arm in any path the actor sees.
 job=$(mktemp -d "$TMPDIR/job.XXXXXX")
