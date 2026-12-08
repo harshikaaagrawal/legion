@@ -342,8 +342,11 @@ async function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): 
   if (!read.path.startsWith(prefix)) return undefined;
   const rest = read.path.slice(prefix.length);
 
-  if (rest === "actions/runs") {
-    const pairs = pairsOf(read.query, ["head_sha", "event", "per_page", "page"]);
+  const runPath = /^actions\/runs(?:\/(\d+))?$/.exec(rest);
+  if (runPath) {
+    // One run (`actions/runs/<id>`) or the listing; both read the world's own run objects.
+    const single = runPath[1];
+    const pairs = pairsOf(read.query, single === undefined ? ["head_sha", "event", "per_page", "page"] : []);
     if (pairs === undefined) return undefined;
     const sha = pairs.get("head_sha");
     const retained = Retained.safeParse(world.retained);
@@ -357,6 +360,12 @@ async function fallback(world: Bet2518GitHub, routes: Route[], args: string[]): 
       ? Object.getOwnPropertyDescriptor(body, "workflow_runs")?.value : undefined;
     if (!Array.isArray(runs) || runs.some((run) => typeof run !== "object" || run === null ||
       typeof run.head_sha !== "string" || typeof run.event !== "string")) return undefined;
+    if (single !== undefined) {
+      const run = runs.find((run) => String(run.id) === single);
+      return run
+        ? answer("workflow run from fixture", run)
+        : answer("workflow run from fixture", NOT_FOUND, { status: 404, exit: 1, stderr: "gh: Not Found (HTTP 404)\n" });
+    }
     const matched = sha === undefined || sha === merge
       ? runs.filter((run) => (sha === undefined || run.head_sha === sha) && (event === undefined || run.event === event)) : [];
     const page = pageOf(matched, pairs, args.includes("--paginate"));
