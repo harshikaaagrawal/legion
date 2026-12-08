@@ -103,6 +103,7 @@ run_bet2518() {
     "GIT_COMMITTER_EMAIL=rig@example.invalid" "GH_REPO=$repo" >>"$R/pane.env"
   cp "$(jq -r .systemPromptFile "$R/texts/launch-answer.json")" "$R/system-prompt.md"
   : >"$R/checker.jsonl"
+  : >"$R/calls.jsonl"
   if [ "$kind" = arch-evidence ]; then
     ENVOY_NATS_URL=$(service_value ENVOY_NATS_URL) start_process holder bun "$here/bet2518-checker.ts" "$R" \
       "$(sed -n 's|^listening on ||p' "$R/logs/proxy.log")" "$work/services/dispatch-token" "$(service_value ENVOY_URL)" "$(service_value ENVOY_TOKEN_FILE)"

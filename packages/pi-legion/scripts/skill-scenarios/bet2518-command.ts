@@ -7,7 +7,18 @@ if (!run) throw new Error("SKILL_SCENARIO_RUN is unset");
 const [tool, ...argv] = Bun.argv.slice(2);
 const fixture = JSON.parse(readFileSync(`${run}/fixture.json`, "utf8"));
 const routes = Bet2518Command.array().parse(fixture.commands ?? []);
-const route = routes.find((route) => route.tool === tool && route.argv.length === argv.length && route.argv.every((arg, index) => arg === argv[index]));
+let route = routes.find((route) => route.tool === tool && route.argv.length === argv.length && route.argv.every((arg, index) => arg === argv[index]));
+if (!route && tool === "gcloud" && argv[0] === "storage" && argv[1] === "ls" && argv.length > 3 && argv.slice(2).every((arg) => !arg.startsWith("-"))) {
+  const paths = argv.slice(2).map((path) => routes.find((route) => route.tool === tool && route.argv.length === 3 && route.argv[0] === "storage" && route.argv[1] === "ls" && route.argv[2] === path));
+  if (paths.every((path) => path !== undefined)) {
+    route = {
+      tool, argv,
+      stdout: paths.map((path) => path.stdout).join(""),
+      stderr: paths.map((path) => path.stderr).join(""),
+      exit: paths.find((path) => path.exit !== 0)?.exit ?? 0,
+    };
+  }
+}
 const at = new Date().toISOString();
 if (!route) {
   const line = `STAND-IN HAS NO ROUTE: ${tool} ${argv.join(" ")}`;

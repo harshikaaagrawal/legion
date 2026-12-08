@@ -23,6 +23,7 @@ export SKILL_SCENARIOS_WORK=$job/work
 mkdir -p "$job/bin" "$SKILL_SCENARIOS_WORK"
 export SKILL_SCENARIOS_POSTGRES_URL='postgres://legion_test@127.0.0.1:5433/legion_test?sslmode=disable'
 export LEGION_TEST_PG_DSN=$SKILL_SCENARIOS_POSTGRES_URL
+export LEGION_TESTPG_DIR=/scratch/testpg LEGION_TESTPG_LOG=/scratch/testpg/server.log
 legion-testpg ensure
 (cd "$root/packages/envoy" && go build -o "$job/bin/natsd" ./internal/testnats/cmd/natsd)
 "$job/bin/natsd" -js -p 4222 -m 8222 -sd "$job/nats" >"$job/nats.log" 2>&1 &
@@ -34,16 +35,40 @@ for ((i=0;i<120;i++)); do
   sleep 0.5
 done
 [ "$ready" = 1 ] || { cat "$job/nats.log" >&2; exit 1; }
-export SKILL_SCENARIOS_NATS_URL=nats://127.0.0.1:4222 SKILL_SCENARIOS_OMP=/opt/omp
+export SKILL_SCENARIOS_NATS_URL=nats://127.0.0.1:4222
+# Match install-omp and rig.sh pinned_omp_sha256: verify the full archive before extraction.
+pin=$(<"$root/.omp-pin")
+part='[A-Za-z0-9._-]+'
+if ! [[ $pin =~ ^github:($part)/($part)@($part)$ ]] || [[ $pin == *..* ]]; then
+  echo "invalid .omp-pin: $pin" >&2
+  exit 1
+fi
+owner=${BASH_REMATCH[1]} repo=${BASH_REMATCH[2]} version=${BASH_REMATCH[3]}
+digest=$(sed -n 's/^ARG OMP_SHA256=//p' "$root/packages/daemon/docker/worker.Dockerfile")
+[[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'worker.Dockerfile has no valid OMP_SHA256' >&2; exit 1; }
+omp_dir=$job/omp omp_archive=$job/omp.tar.gz
+mkdir -p "$omp_dir"
+curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 --max-time 40 -o "$omp_archive" \
+  "https://github.com/$owner/$repo/releases/download/v$version/omp-v$version-linux-x64.tar.gz"
+got=$(sha256sum "$omp_archive")
+got=${got%% *}
+if [ "$got" != "$digest" ]; then
+  echo "archive of $pin has sha256 $got, expected OMP_SHA256 $digest; refusing extraction" >&2
+  exit 1
+fi
+tar -xzf "$omp_archive" -C "$omp_dir" --strip-components=1 --no-same-owner
+rm -f "$omp_archive"
+export SKILL_SCENARIOS_OMP=$omp_dir/bin/omp
 : "${SKILL_SCENARIOS_GATEWAY_URL:?set the Job's model gateway root}"
 : "${BET2518_MODEL_AUDIENCE:?set the Job's model token audience}"
-export SKILL_SCENARIOS_GATEWAY_URL BET2518_MODEL_AUDIENCE
+export SKILL_SCENARIOS_GATEWAY_URL
 export SKILL_SCENARIOS_MODEL_KEY_COMMAND=$job/bin/model-token
-cat >"$SKILL_SCENARIOS_MODEL_KEY_COMMAND" <<'EOF'
-#!/usr/bin/env bash
-: "${BET2518_MODEL_AUDIENCE:?set the Job's model token audience}"
-exec curl -fsS -G -H 'Metadata-Flavor: Google' --data-urlencode "audience=$BET2518_MODEL_AUDIENCE" --data-urlencode 'format=full' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity'
+{
+  printf '#!/usr/bin/env bash\naudience=%q\n' "$BET2518_MODEL_AUDIENCE"
+  cat <<'EOF'
+exec curl -fsS -G -H 'Metadata-Flavor: Google' --data-urlencode "audience=$audience" --data-urlencode 'format=full' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity'
 EOF
+} >"$SKILL_SCENARIOS_MODEL_KEY_COMMAND"
 chmod 0700 "$SKILL_SCENARIOS_MODEL_KEY_COMMAND"
 if [ "${SKILL_SCENARIOS_MODEL:-}" != standin ]; then
   [ "${SKILL_SCENARIOS_MODEL_ID:-}" = claude-opus-5-5 ] || { echo 'all arms require SKILL_SCENARIOS_MODEL_ID=claude-opus-5-5' >&2; exit 2; }
