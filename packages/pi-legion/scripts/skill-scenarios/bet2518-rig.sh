@@ -29,6 +29,20 @@ EOF
   JJ_CONFIG=$R/jj-setup.toml jj git clone "$R/remote.git" "$R/cwd" || return 1
 }
 
+# The fake binds port 0 and reports the port it holds. Dispatch starts only after that report.
+bet2518_start_github() {
+  FAKE_GITHUB_PORT='' start_process bet2518_github bun "$root/packages/dispatch/e2e/fake-github.ts"
+  await_start bet2518_github "$bet2518_github_pid" 60 'the HTTP fake GitHub to report its port' \
+    report_port "$R/logs/bet2518_github.log" 'fake github listener on 127\.0\.0\.1:'
+  bet2518_github_port=$(report_port "$R/logs/bet2518_github.log" 'fake github listener on 127\.0\.0\.1:')
+}
+
+# Keep the scenario's extra service out of the shared rig's service list.
+bet2518_stop_run() {
+  stop_run
+  [ -z "${bet2518_github_pid:-}" ] || { stop_tree "$bet2518_github_pid"; wait "$bet2518_github_pid" 2>/dev/null || true; }
+}
+
 # Establish the live actor's Dispatch role before its START, not concurrently with its first write.
 bet2518_ready() {
   local registered
@@ -40,14 +54,17 @@ bet2518_ready() {
 run_bet2518() {
   local kind=$2 label=$3 key head repo base role phase port since
   local rpc_ready_hook=bet2518_ready rpc_thinking=medium
+  bet2518_github_pid=''
+  on_exit bet2518_stop_run
   require_label_texts "$co" "$label"
   bun "$here/bet2518.ts" check-case "$kind" || fail 'invalid external case'
   repo=$(jq -er .repo "$BET2518_CASES_DIR/$kind/world.json")
   base=$(jq -r '.defaultBranch // "main"' "$BET2518_CASES_DIR/$kind/world.json")
   bet2518_fixture "$kind" "$base" >>"$R/fixture.log" 2>&1 || fail 'repository fixture failed'
   head=$(git -C "$R/src" rev-parse HEAD)
-  own_dispatch project "$co"
-  seed_ts bet2518 "$R/fixture.json" "$kind" "$head" "$label"
+  bet2518_start_github
+  own_dispatch project "$co" "$bet2518_github_port"
+  FAKE_GITHUB_PORT=$bet2518_github_port seed_ts bet2518 "$R/fixture.json" "$kind" "$head" "$label"
   key=$(jq -er .key "$R/fixture.json")
   role=$(jq -er .role "$R/fixture.json")
   phase=$(jq -er .phase "$R/fixture.json")
@@ -122,14 +139,14 @@ run_bet2518() {
   [ ! -f "$R/checker-error.txt" ] || fail "independent checker fixture failed: $(cat "$R/checker-error.txt")"
 }
 
-# Standalone setup-only entry. It shares the repository fixture, Dispatch run-server and seed
-# APIs with the actor rig, but starts no profile, listener, daemon, checker, scorer or model.
+# Standalone setup-only entry. It shares the repository fixture, HTTP fake GitHub, Dispatch
+# run-server and seed APIs with actor setup, but starts no actor, checker service or model.
 bet2518_preflight() (
   set -euo pipefail
   set +x
   [ $# = 1 ] || { echo 'usage: bet2518-rig.sh preflight <evidence-directory>' >&2; exit 2; }
   local here root work evidence timeout_hook='' kind base head database database_url dispatch_port proxy_port host name checked=0
-  local R dispatch_pid='' proxy_pid=''
+  local R dispatch_pid='' proxy_pid='' bet2518_github_pid='' bet2518_github_port=''
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
   root=$(cd "$here/../../../.." && pwd -P)
   mkdir -p "$1"
@@ -157,7 +174,7 @@ bet2518_preflight() (
     wait $!
   }
   require_loopback_env host SKILL_SCENARIOS_POSTGRES_URL "preflight creates a fresh database for each case" || fail "$host"
-  trap 'stop_tree "$proxy_pid"; stop_tree "$dispatch_pid"' EXIT
+  trap 'stop_tree "$proxy_pid"; stop_tree "$dispatch_pid"; stop_tree "$bet2518_github_pid"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -179,7 +196,8 @@ bet2518_preflight() (
     run_database_url_env database_url SKILL_SCENARIOS_POSTGRES_URL "$database" "preflight writes only this fresh database" || fail "$database_url"
     psql_env SKILL_SCENARIOS_POSTGRES_URL -X -v ON_ERROR_STOP=1 -qc "CREATE DATABASE $database" >>"$R/fixture.log" 2>&1 ||
       fail "$kind: could not create fresh scratch database; see $R/fixture.log"
-    DATABASE_URL=$database_url FAKE_ENVOY_PORT=1 FAKE_GITHUB_PORT=1 DISPATCH_E2E_AGENT_SECRETS_URL='' \
+    bet2518_start_github
+    DATABASE_URL=$database_url FAKE_ENVOY_PORT=1 FAKE_GITHUB_PORT=$bet2518_github_port DISPATCH_E2E_AGENT_SECRETS_URL='' \
       start_process dispatch bash "$root/packages/dispatch/e2e/run-server.sh"
     await_start dispatch "$dispatch_pid" 900 "$kind Dispatch to report its port" \
       report_port "$R/logs/dispatch.log" 'msg="dispatch: listening" addr=127\.0\.0\.1:'
@@ -187,18 +205,20 @@ bet2518_preflight() (
     await_start dispatch "$dispatch_pid" 60 "$kind scratch Dispatch to answer" \
       curl -fsS --max-time 5 -H 'Authorization: Bearer e2e-token' "http://127.0.0.1:$dispatch_port/api/v1/whoami"
     (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/seed.ts" project &&
-      DISPATCH_E2E_PORT=$dispatch_port bun "$here/seed.ts" bet2518 "$R/fixture.json" "$kind" "$head" new) \
+      DISPATCH_E2E_PORT=$dispatch_port FAKE_GITHUB_PORT=$bet2518_github_port \
+      bun "$here/seed.ts" bet2518 "$R/fixture.json" "$kind" "$head" new) \
       >>"$R/fixture.log" 2>&1 || { cat "$R/fixture.log" >&2; fail "$kind: seed failed"; }
     start_process proxy bun "$here/dispatch-proxy.ts" 0 "http://127.0.0.1:$dispatch_port" "$R/dispatch-proxy.jsonl" --reads "$R/dispatch-reads.json"
     await_start proxy "$proxy_pid" 60 "$kind GET proxy to report its port" \
       report_port "$R/logs/proxy.log" 'listening on http://127\.0\.0\.1:'
     proxy_port=$(report_port "$R/logs/proxy.log" 'listening on http://127\.0\.0\.1:')
-    (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/bet2518-seed.ts" verify \
+    (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/bet2518-seed.ts" preflight \
       "$R/fixture.json" "http://127.0.0.1:$proxy_port") >>"$R/fixture.log" 2>&1 ||
       { cat "$R/fixture.log" >&2; fail "$kind: setup verification failed"; }
-    note "$kind: PASS (setup only; no actor/model/scorer); $R/seed-evidence.json"
+    note "$kind: PASS (starting fail and fail/pass conflict; disposable setup only); $R/seed-evidence.json"
     stop_tree "$proxy_pid"; proxy_pid=''
     stop_tree "$dispatch_pid"; dispatch_pid=''
+    stop_tree "$bet2518_github_pid"; bet2518_github_pid=''
     checked=$((checked + 1))
   done <<<"$cases"
   [ "$checked" = 4 ] || fail "checked $checked worlds, expected all four"

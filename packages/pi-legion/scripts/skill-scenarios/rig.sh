@@ -1562,10 +1562,10 @@ listener_answers() {
     curl -fsS -o /dev/null -H @- "http://127.0.0.1:$envoy_port/v1/sessions"
 }
 
-# start_dispatch DATABASE_URL [CHECKOUT] starts the e2e harness's Dispatch server on that
-# database, from CHECKOUT's run-server.sh (a scored run's label's), this checkout's by default. The
-# harness's fake Envoy and GitHub, which run-server.sh names and this rig does not run, are port 1,
-# where nothing listens; its broker switch is empty, so the server has no secrets broker.
+# start_dispatch DATABASE_URL [CHECKOUT] [GITHUB_PORT] starts the e2e harness's Dispatch server
+# from CHECKOUT's run-server.sh (a scored run's label's), this checkout's by default. The fake
+# Envoy is port 1. GitHub is port 1 unless the scenario explicitly supplies its own fake's port.
+# The broker switch is empty, so the server has no secrets broker.
 # With no DISPATCH_E2E_PORT, run-server.sh serves Dispatch on a port the kernel chose, held until
 # the server serves on it, and the server reports it (`msg="dispatch: listening"
 # addr=127.0.0.1:<port>`), which sets dispatch_port. Each run has an evidence directory of its own,
@@ -1573,7 +1573,7 @@ listener_answers() {
 start_dispatch() {
   local url=$1 log=$evidence/logs/dispatch.log
   : >"$log"
-  DATABASE_URL=$url FAKE_ENVOY_PORT=1 FAKE_GITHUB_PORT=1 DISPATCH_E2E_AGENT_SECRETS_URL='' \
+  DATABASE_URL=$url FAKE_ENVOY_PORT=1 FAKE_GITHUB_PORT=${3:-1} DISPATCH_E2E_AGENT_SECRETS_URL='' \
     start_process dispatch bash "${2:-$root}/packages/dispatch/e2e/run-server.sh"
   await_start dispatch "$dispatch_pid" "${SKILL_SCENARIOS_TIMEOUT:-1500}" "Dispatch to report its port" \
     report_port "$log" 'msg="dispatch: listening" addr=127\.0\.0\.1:'
@@ -1824,7 +1824,7 @@ services_down() {
   rm -f "$services_env" "$services_postgres" "$S/up"
 }
 
-# own_dispatch SEED [CHECKOUT] gives the run a Dispatch of its own and seeds it with `seed.ts SEED`,
+# own_dispatch SEED [CHECKOUT] [GITHUB_PORT] gives the run its own Dispatch and seeds `seed.ts SEED`,
 # the world the scenario needs (project, or brainstorm): a database named after the run's
 # directory in the batch's Postgres, and a Dispatch server on it from CHECKOUT's run-server.sh
 # (start_dispatch), which stop_run stops. It records the Postgres, the database and the server in
@@ -1863,7 +1863,7 @@ own_dispatch() {
     pg_url="postgres:///postgres?host=$socket&user=postgres&sslmode=disable"
     url="postgres:///$database?host=$socket&user=postgres&sslmode=disable"
   fi
-  start_dispatch "$url" "${2:-}"
+  start_dispatch "$url" "${2:-}" "${3:-1}"
   jq -n --arg postgres "$postgres" --arg database "$database" --argjson port "$dispatch_port" \
     '{postgres:$postgres, database:$database, port:$port, url:("http://127.0.0.1:" + ($port|tostring))}' >"$R/dispatch.json"
   (cd "$root/packages/dispatch" && DISPATCH_E2E_PORT=$dispatch_port bun "$here/seed.ts" "$seed") >>"$R/fixture.log" 2>&1 ||

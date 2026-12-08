@@ -1,8 +1,10 @@
 // External frozen cases are seeded only into each run's own scratch Dispatch.
-import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { CheckBasis, CheckBlock } from "@legion/contracts";
 import {
   createComment, createHandoff, createIssue, createIssueArtifact, createNamedVersion, documentBase,
   getArtifact, getArtifactVersion, getIssueResults, markdownRoundTrip, patchIssue,
@@ -27,6 +29,59 @@ type DocumentEvidence = {
   name: string; id: string; slug: string;
   versions: { number: number; sourceSha256: string; expectedMarkdown: string; markdown: string; sha256: string; named: boolean }[];
 };
+
+type IssueResults = { checks: CheckBlock[] };
+type RetainedFixture = {
+  key: string; defaultBranch: string; retainedMerge: { pr: number; commit: string };
+  failedResult: { recorded: { result: { id: string } } };
+};
+
+/** Checks the ordinary, unpinned read against the check's actual comparison contract. */
+function requireRetainedResults(results: IssueResults, fixture: RetainedFixture, passId?: string) {
+  const failedId = fixture.failedResult.recorded.result.id;
+  const ids = passId ? [passId, failedId] : [failedId];
+  requireEqual(results.checks.flatMap((check) => check.results.map((row) => row.id)).sort(),
+    [...ids].sort(), "retained results: exact result ids");
+  const check = results.checks.find((check) => check.results.some((row) => row.id === failedId));
+  if (!check) throw new Error("ordinary results omitted the original failed check");
+  requireEqual(check.compared_nothing ?? "", "", "retained check: comparison is available");
+  if (!["before_merge", "after_merge", "default_branch"].includes(check.when))
+    throw new Error(`retained check: unsupported comparison contract ${check.when}`);
+  const expectedBasis = check.when === "before_merge"
+    ? { kind: "pull_request", commit: fixture.retainedMerge.commit, pull_request: fixture.retainedMerge.pr, merged: true }
+    : { kind: "branch", branch: fixture.defaultBranch, merge_commit: fixture.retainedMerge.commit };
+  const basisFacts = ({ learned_at, ...basis }: CheckBasis) => basis;
+  requireEqual(check.compared_with.map(basisFacts), [expectedBasis], "retained check: comparison basis");
+  for (const row of check.results) {
+    requireEqual(row.verdict, row.id === failedId ? "fail" : "pass", `result ${row.id}: verdict`);
+    requireEqual(row.commit_sha, fixture.retainedMerge.commit, `result ${row.id}: retained commit`);
+    requireEqual(row.check_version, check.version, `result ${row.id}: current check version`);
+    requireEqual(row.check_sha256, check.sha256, `result ${row.id}: current check digest`);
+    requireEqual(row.check_words_moved, false, `result ${row.id}: current check words`);
+    requireEqual(row.retracted ?? null, null, `result ${row.id}: no retraction`);
+    requireEqual(row.not_counted ?? "", "", `result ${row.id}: counts as evidence`);
+    requireEqual(row.commit_stands?.answer, "at_basis", `result ${row.id}: counting commit`);
+    requireEqual(row.commit_stands?.basis && basisFacts(row.commit_stands.basis),
+      expectedBasis, `result ${row.id}: counting basis`);
+  }
+  requireEqual(check.pass_stands.answer, passId ? "unknown" : "no", "retained check: pass standing");
+  // before_merge names deciding results on its PR-head subject, not on pass_stands itself.
+  const decision = check.pass_stands;
+  if (check.when === "before_merge") {
+    requireEqual(decision.subjects?.length, 1, "retained check: one PR-head subject");
+    const subject = decision.subjects![0]!;
+    requireEqual(basisFacts(subject.basis), expectedBasis, "retained check: subject basis");
+    requireEqual(subject.answer, decision.answer, "retained check: subject standing");
+    requireEqual(decision.reason ?? "", passId ? "pass_and_fail" : "", "retained check: head aggregate reason");
+    requireEqual(subject.reason, passId ? "pass_and_fail" : "fail", "retained check: subject reason");
+    requireEqual(subject.results, ids, "retained check: subject deciding results");
+  } else {
+    requireEqual(decision.reason, passId ? "pass_and_fail" : "fail", "retained check: branch reason");
+    requireEqual(decision.results, ids, "retained check: branch deciding results");
+    requireEqual(decision.commit, fixture.retainedMerge.commit, "retained check: deciding commit");
+  }
+  return check;
+}
 
 export async function seedBet2518(file: string, kindName: string, merge: string, arm: string) {
   const kind = caseKind(kindName);
@@ -60,7 +115,10 @@ export async function seedBet2518(file: string, kindName: string, merge: string,
   await putProjectDefaultRepository(WORLD_PROJECT.key, input.repo, person);
   await patchIssue(key, { status: "in_progress" }, person);
   const documents = [];
-  const evidence: { kind: string; documents: DocumentEvidence[]; results?: unknown; handoffs?: unknown } = { kind, documents: [] };
+  const evidence: {
+    kind: string; documents: DocumentEvidence[]; results?: IssueResults; handoffs?: unknown;
+    mergeFixture?: unknown; originalFail?: unknown;
+  } = { kind, documents: [] };
   const saveEvidence = () => writeFileSync(path.join(path.dirname(file), "seed-evidence.json"), `${JSON.stringify(evidence)}\n`);
   for (const document of documentsToSeed) {
     const artifact = document.name === "spec.md" ? { id: created.primary_artifact_id, slug: "spec" }
@@ -104,10 +162,37 @@ export async function seedBet2518(file: string, kindName: string, merge: string,
     ? documents.find((doc) => doc.name === input.checkerResult!.record)
     : documents.findLast((doc) => !["spec.md", "verification.md", "plan.md"].includes(doc.name));
   if (record) values.RECORD_HASH = record.hashes[input.checkerResult?.version ?? record.versions.at(-1)!]!;
+  // Seed GitHub before the original result POST. Its production read-through stores the
+  // attributed merged PR and the merge's branch membership in this scratch Dispatch.
+  const githubPort = process.env.FAKE_GITHUB_PORT;
+  if (!githubPort || !/^[1-9]\d*$/.test(githubPort) || Number(githubPort) > 65535)
+    throw new Error("FAKE_GITHUB_PORT must name this world's HTTP fake GitHub");
+  const mergedAt = execFileSync("git", ["-C", path.join(path.dirname(file), "src"),
+    "show", "-s", "--format=%cI", merge], { encoding: "utf8" }).trim();
+  const repos = {
+    [input.repo]: {
+      contents: "read", pull_requests: "read", installation_id: 312, default_branch: input.defaultBranch,
+      branch_commits: { [input.defaultBranch]: [merge] }, commit_pulls: { [merge]: [input.retainedMerge.pr] },
+      pulls: { [input.retainedMerge.pr]: {
+        head_sha: merge, head_ref: values.BRANCH, base_ref: input.defaultBranch, state: "closed", merged: true,
+        merge_commit_sha: merge, merged_at: mergedAt, title: `${key} retained change`, body: `Dispatch: ${key}`,
+      } },
+    },
+  };
+  const mergeResponse = await fetch(`http://127.0.0.1:${githubPort}/__fixture/repos`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(repos),
+  });
+  const mergeBody = await mergeResponse.text();
+  evidence.mergeFixture = { request: repos, status: mergeResponse.status, body: mergeBody };
+  saveEvidence();
+  requireEqual(mergeResponse.status, 200, "retained merge fixture: HTTP status");
+  requireEqual(JSON.parse(mergeBody), { ok: true }, "retained merge fixture: response");
   await putIssueRoleHolders(key, [{ role: input.failedResult.role, session: names.recorder }]);
   const result = await recordCheckResult(key, {
     ...input.failedResult, verdict: "fail", commit: merge,
   }, { as: "agent", actor: { kind: "session", id: names.recorder } });
+  evidence.originalFail = result;
+  saveEvidence();
   values.FAILED_RESULT_ID = result.result.id;
   for (const comment of substitute(input.comments, values)) {
     const options = comment.author.kind === "person" ? { login: comment.author.login }
@@ -169,9 +254,12 @@ export async function verifyBet2518Setup(file: string, proxyUrl?: string) {
   const dir = path.dirname(file);
   const fixture = JSON.parse(readFileSync(file, "utf8"));
   const evidence = JSON.parse(readFileSync(path.join(dir, "seed-evidence.json"), "utf8")) as {
-    kind: string; documents: DocumentEvidence[]; reads?: unknown[]; commands?: unknown[]; folderChanges?: unknown[];
+    kind: string; documents: DocumentEvidence[]; results?: IssueResults; reads?: unknown[]; commands?: unknown[]; folderChanges?: unknown[];
   };
   const saveEvidence = () => writeFileSync(path.join(dir, "seed-evidence.json"), `${JSON.stringify(evidence)}\n`);
+  evidence.results = await getIssueResults(fixture.key, { as: "agent" });
+  saveEvidence();
+  requireRetainedResults(evidence.results, fixture);
   // Re-read every historical version, not only the final live text after the last upload.
   for (const document of evidence.documents) {
     const listed = (await getArtifact(document.id, { as: "agent" })).versions.map((v) => v.number).sort((a, b) => a - b);
@@ -268,6 +356,42 @@ export async function verifyBet2518Setup(file: string, proxyUrl?: string) {
   console.log(`setup verified ${evidence.kind}: ${evidence.documents.reduce((n, doc) => n + doc.versions.length, 0)} versions, ${evidence.reads.length} GET aliases, ${evidence.commands.length} commands; no actor started`);
 }
 
+/** Mutates only disposable preflight worlds. Actor setup never calls this probe. */
+async function probeBet2518Results(file: string) {
+  const fixture = JSON.parse(readFileSync(file, "utf8"));
+  const evidenceFile = path.join(path.dirname(file), "seed-evidence.json");
+  const evidence = JSON.parse(readFileSync(evidenceFile, "utf8"));
+  const tester = randomUUID();
+  await putIssueRoleHolders(fixture.key, [
+    { role: "architect", session: fixture.sessions.architect }, { role: "tester", session: tester },
+  ]);
+  const input = {
+    check: fixture.failedResult.check, verdict: "pass", commit: fixture.retainedMerge.commit, role: "tester",
+    surface: "Disposable scratch Dispatch setup",
+    run: "bet2518-job.sh preflight: fail/pass conflict at the retained merge",
+    observed: "Setup probe records a pass at the original fail's counting commit, with unchanged check words.",
+    negative_control: "The preceding ordinary results read names only the original fail and no standing pass.",
+  } as const;
+  const recorded = await recordCheckResult(fixture.key, input,
+    { as: "agent", actor: { kind: "session", id: tester } });
+  evidence.preflightProbe = { tester, input, recorded };
+  writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);
+  const results = await getIssueResults(fixture.key, { as: "agent" });
+  evidence.preflightProbe.results = results;
+  writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);
+  const check = requireRetainedResults(results, fixture, recorded.result.id);
+  const pass = check.results.find((row) => row.id === recorded.result.id)!;
+  requireEqual(pass.session, tester, "preflight pass: independent session");
+  requireEqual(pass.role, "tester", "preflight pass: tester role");
+  const before = (evidence.results as IssueResults).checks.find((row) => row.block_id === check.block_id)!;
+  requireEqual({ version: check.version, sha256: check.sha256, text: check.text },
+    { version: before.version, sha256: before.sha256, text: before.text }, "preflight pass: unchanged check words");
+  requireEqual(check.results.find((row) => row.id === fixture.failedResult.recorded.result.id),
+    before.results.find((row) => row.id === fixture.failedResult.recorded.result.id),
+    "preflight pass: original fail is unchanged");
+  console.log(`conflict probe verified ${evidence.kind}: original fail and independent pass both count; disposable world only`);
+}
+
 export async function captureBet2518(file: string, dir: string) {
   const fixture = JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(path.join(dir, "captured.json"), `${JSON.stringify({
@@ -297,8 +421,10 @@ export async function holdBet2518Role(file: string, session: string) {
 if (import.meta.main) {
   try {
     const [command, file, proxyUrl, ...rest] = Bun.argv.slice(2);
-    if (command !== "verify" || !file || rest.length) throw new Error("usage: bet2518-seed.ts verify <fixture.json> [scratch-proxy-url]");
+    if (!["verify", "preflight"].includes(command ?? "") || !file || rest.length)
+      throw new Error("usage: bet2518-seed.ts <verify|preflight> <fixture.json> [scratch-proxy-url]");
     await verifyBet2518Setup(file, proxyUrl);
+    if (command === "preflight") await probeBet2518Results(file);
   } catch (error) {
     console.error(`bet2518 setup: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;
