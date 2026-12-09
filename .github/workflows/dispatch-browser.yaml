@@ -60,7 +60,7 @@ jobs:
         with:
           persist-credentials: false
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/envoy/go.mod
           go-download-base-url: https://go.dev/dl
@@ -92,7 +92,7 @@ jobs:
           echo "connections=$connections" >> "$GITHUB_OUTPUT"
         working-directory: packages/envoy
       # why: .github/ci-notes/dispatch-browser.md#binaries-artifact
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job }}-binaries
           path: ${{ runner.temp }}/dispatch-e2e-bin
@@ -116,7 +116,7 @@ jobs:
           bun run build:web
           ls -l web/dist/THIRD_PARTY_NOTICES.txt
         working-directory: packages/dispatch
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job }}-dashboard
           path: packages/dispatch/web/dist
@@ -171,7 +171,7 @@ jobs:
           persist-credentials: false
       # why: .github/ci-notes/dispatch-browser.md#shard-binaries
       - id: binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -204,7 +204,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -302,7 +302,7 @@ jobs:
           --test_env=LC_ALL --test_env=LANG
           "//packages/dispatch:e2e_${LANE//-/_}_shard_${SHARD}"
       # why: .github/ci-notes/dispatch-browser.md#shard-blobs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-blob-shard-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -311,13 +311,13 @@ jobs:
       - name: What the run left behind
         if: always()
         run: .github/scripts/dispatch-browser-shard-record.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-record-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dispatch-e2e-record
       # why: .github/ci-notes/dispatch-browser.md#shard-traces
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-test-results-shard-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -343,7 +343,7 @@ jobs:
             --test_env=DISPATCH_E2E_PG_CONNECTIONS --test_env=DISPATCH_E2E_FILE_STORE_ENDPOINT
             --test_env=DISPATCH_E2E_FILE_STORE_BUCKET --test_env=GITHUB_WORKSPACE
             --test_env=RUNNER_TEMP --test_env=PLAYWRIGHT_BROWSERS_PATH --test_env=LC_ALL --test_env=LANG
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.references.outcome != 'skipped'
         with:
           name: ${{ inputs.job }}-references-blob-shard-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -351,12 +351,12 @@ jobs:
       - name: What the reference rows left behind
         if: always() && steps.references.outcome != 'skipped'
         run: .github/scripts/dispatch-browser-shard-record.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.references.outcome != 'skipped'
         with:
           name: ${{ inputs.job }}-references-record-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dispatch-e2e-record
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.references.outcome != 'skipped'
         with:
           name: ${{ inputs.job }}-references-test-results-shard-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -402,7 +402,7 @@ jobs:
           persist-credentials: false
       # why: .github/ci-notes/dispatch-browser.md#alone-binaries
       - id: binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -434,7 +434,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -491,7 +491,7 @@ jobs:
           --test_env=RUNNER_TEMP --test_env=PLAYWRIGHT_BROWSERS_PATH --test_env=LC_ALL --test_env=LANG
           "//packages/dispatch:e2e_${PROJECT//-/_}"
       # why: .github/ci-notes/dispatch-browser.md#alone-blobs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-blob-alone-${{ matrix.project }}-${{ github.run_attempt }}
@@ -500,13 +500,13 @@ jobs:
       - name: What the run left behind
         if: always()
         run: .github/scripts/dispatch-browser-alone-record.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-record-alone-${{ matrix.project }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dispatch-e2e-record
       # why: .github/ci-notes/dispatch-browser.md#alone-traces
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-test-results-alone-${{ matrix.project }}-${{ github.run_attempt }}
@@ -532,7 +532,7 @@ jobs:
         timeout-minutes: 2
         run: .github/scripts/fetch-main-history.sh
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/envoy/go.mod
           go-download-base-url: https://go.dev/dl
@@ -575,7 +575,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -671,7 +671,7 @@ jobs:
           --test_env=LC_ALL --test_env=LANG
           //packages/dispatch:e2e_multiprocess
       # why: .github/ci-notes/dispatch-browser.md#multiprocess-traces
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: ${{ inputs.job }}-multiprocess-test-results-${{ github.run_attempt }}
@@ -698,7 +698,7 @@ jobs:
         with:
           persist-credentials: false
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/envoy/go.mod
           go-download-base-url: https://go.dev/dl
@@ -721,7 +721,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -796,7 +796,7 @@ jobs:
           --test_env=DISPATCH_E2E_PG_CONNECTIONS --test_env=GITHUB_WORKSPACE --test_env=RUNNER_TEMP
           --test_env=LC_ALL --test_env=LANG //packages/dispatch:e2e_embedder
       # why: .github/ci-notes/dispatch-browser.md#embedder
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: ${{ inputs.job }}-embedder-test-results-${{ github.run_attempt }}
@@ -813,7 +813,7 @@ jobs:
         with:
           persist-credentials: false
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/envoy/go.mod
           go-download-base-url: https://go.dev/dl
@@ -836,7 +836,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -886,7 +886,7 @@ jobs:
           bun run e2e:ask-card:run
         working-directory: packages/dispatch
       # why: .github/ci-notes/dispatch-browser.md#ask-card
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: ${{ inputs.job }}-ask-card-test-results-${{ github.run_attempt }}
@@ -907,7 +907,7 @@ jobs:
         with:
           persist-credentials: false
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/envoy/go.mod
           go-download-base-url: https://go.dev/dl
@@ -931,7 +931,7 @@ jobs:
         working-directory: packages/contracts
       # why: .github/ci-notes/dispatch-browser.md#dashboard-downloads
       - id: dashboard
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -998,7 +998,7 @@ jobs:
           --test_env=GITHUB_WORKSPACE --test_env=RUNNER_TEMP --test_env=LC_ALL --test_env=LANG
           //packages/dispatch:e2e_visual
       # why: .github/ci-notes/dispatch-browser.md#visual-uploads
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ${{ inputs.job }}-visual-${{ github.run_attempt }}
@@ -1029,7 +1029,7 @@ jobs:
       # why: .github/ci-notes/dispatch-browser.md#why-every-legs-blob-report-is-downloaded-without-merge-multiple-and-the-two-layouts-it-lands-in
       - name: Download every leg's blob report
         id: download-blobs
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.job }}-blob-*
           path: ${{ runner.temp }}/blobs
@@ -1048,7 +1048,7 @@ jobs:
         working-directory: packages/dispatch
       - name: Upload the merged report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job }}-report-${{ github.run_attempt }}
           path: |
@@ -1109,7 +1109,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Download every leg's blob report
         id: download-blobs
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.job }}-references-blob-*
           path: ${{ runner.temp }}/blobs
@@ -1125,7 +1125,7 @@ jobs:
         working-directory: packages/dispatch
       - name: Upload the merged report of the reference rows
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.job }}-references-report-${{ github.run_attempt }}
           path: |

@@ -370,7 +370,7 @@ jobs:
       # check reads too. A plain step, as the restore is: each pooled command below that runs go
       # takes the PATH this step leaves.
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/daemon/go.mod
           go-download-base-url: https://go.dev/dl
@@ -663,7 +663,7 @@ jobs:
       # After the quality report's wait: the report writes report.json in its pool.
       - if: ${{ !cancelled() && steps.quality-report.outcome != 'skipped' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-report
           path: ${{ runner.temp }}/quality/report.json

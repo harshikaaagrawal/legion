@@ -132,7 +132,7 @@ jobs:
       # scripts/skill-scenarios/daemon-pane.test.ts runs daemon-pane.go with `go run`, and
       # daemon-pane_test.go with `go test -c`, inside packages/daemon.
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/daemon/go.mod
           go-download-base-url: https://go.dev/dl
@@ -219,7 +219,7 @@ jobs:
       # The pack target's tarball, from its undeclared outputs, which the step above keeps beside
       # its BEP file. The pack runs only on a run that reaches it, so a run with no tarball uploads
       # none.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-legion-pr
           path: ${{ runner.temp }}/bazel-test/pi-legion-build-pi-legion-build-1/testlogs/packages/pi-legion/pack/test.outputs/*.tgz
